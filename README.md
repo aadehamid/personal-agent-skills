@@ -71,10 +71,17 @@ npx skills add kunchenguid/lavish-axi --skill lavish -g
 ./scripts/update-pstack.sh   # optional: pstack from cursor/plugins, without its unslop
 ```
 
-The lavish skill runs the `lavish-axi` command from npm. That command sends
-anonymous usage counts (command name, version and OS) to its author's server by
-default. To turn this off, add `export LAVISH_AXI_TELEMETRY=0` to your shell
-profile.
+The lavish skill runs the `lavish-axi` command through `npx -y lavish-axi`, so it
+needs Node 22 or newer but no separate npm install. By default, each run sends
+anonymous usage data to its author's server: the command name (without its
+arguments), the lavish-axi version, the OS, the CPU architecture and whether the
+command succeeded. To turn this off, set `LAVISH_AXI_TELEMETRY=0` (`false` and
+`off` also work) where every agent reads it: add `export LAVISH_AXI_TELEMETRY=0`
+to `~/.zshenv`, and add `"LAVISH_AXI_TELEMETRY": "0"` to the `env` block of
+`~/.claude/settings.json` for Claude Code started from an app. Checked against
+lavish-axi 0.1.99 (26 November 2026): its `skills/lavish/SKILL.md` and the
+README's "Quick Start" and "Telemetry" sections at
+https://github.com/kunchenguid/lavish-axi.
 
 Configure the pre-push hook following the conditions and command in
 [AGENTS.md](AGENTS.md).
