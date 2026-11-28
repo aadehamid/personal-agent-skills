@@ -40,6 +40,7 @@ Installed from elsewhere, not stored here:
 |---|---|---|
 | retro | `npx skills add mattpocock/skills --skill retro -g` | Reviews a session and ranks improvements to the agent environment. |
 | writing-for-agents | `npx skills add mattpocock/skills --skill writing-for-agents -g` | Writing documents an agent reads: skills, CLAUDE.md, AGENTS.md. Clear-writing hands those to it. |
+| lavish | `npx skills add kunchenguid/lavish-axi --skill lavish -g` | Opens an agent's plan, comparison, diagram or report as a local web page you mark up, and sends your notes back to the agent. Use it for reviews and approvals when the agent runs on your own machine. |
 
 ## Layout
 
@@ -66,8 +67,14 @@ git clone https://github.com/aadehamid/personal-agent-skills.git
 cd personal-agent-skills
 ./scripts/link-skills.sh --global --tools
 npx skills add mattpocock/skills --skill writing-for-agents --skill retro -g
+npx skills add kunchenguid/lavish-axi --skill lavish -g
 ./scripts/update-pstack.sh   # optional: pstack from cursor/plugins, without its unslop
 ```
+
+The lavish skill runs the `lavish-axi` command from npm. That command sends
+anonymous usage counts (command name, version and OS) to its author's server by
+default. To turn this off, add `export LAVISH_AXI_TELEMETRY=0` to your shell
+profile.
 
 Configure the pre-push hook following the conditions and command in
 [AGENTS.md](AGENTS.md).
