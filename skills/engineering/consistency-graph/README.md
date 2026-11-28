@@ -12,7 +12,7 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
 |---|---|---|
 | `SKILL.md` | agent | The steps, from inventorying sources to making `check` a gate, and the hazards. |
 | `references/check-catalog.md` | agent, when choosing checks | The kinds of finding, each with a real case from PPC or tar-twin. |
-| `scripts/start.py` | agent runs it | Copies the template into a project under the tool's own name, and refuses to overwrite. |
+| `scripts/start.py` | agent runs it | Copies the template into a project under the tool's own name, and refuses to overwrite. `--dry-run` lists the files it would write and changes nothing. |
 | `scripts/test_start.py` | `scripts/check.sh` | Tests that `start.py` renames the copy and that the copy passes its own tests. |
 | `templates/graph_tool.py` | copied into projects | The generic core (sources, clashes, checks, relate queries, command line) and an example PROJECT section to replace. |
 | `templates/test_graph_tool.py` | copied into projects | Tests for the core and the example, with a fixture to replace. |
