@@ -52,6 +52,9 @@ def main(argv=None):
         if os.path.islink(part):
             print(f"start: {os.path.relpath(part, repo)} is a symlink; use a real folder", file=sys.stderr)
             return 2
+        if os.path.lexists(part) and not os.path.isdir(part):
+            print(f"start: {os.path.relpath(part, repo)} is not a folder", file=sys.stderr)
+            return 2
     targets = {"graph_tool.py": f"{args.name}.py", "test_graph_tool.py": f"test_{args.name}.py"}
     existing = [t for t in targets.values() if os.path.lexists(os.path.join(folder, t))]
     if existing:

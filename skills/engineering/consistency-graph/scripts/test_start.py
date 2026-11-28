@@ -75,17 +75,48 @@ class Start(unittest.TestCase):
             with self.subTest(folder):
                 self.assertEqual(self.start("plant_graph", "--dir", folder).returncode, 2)
 
+    def tree(self):
+        found = {}
+        for root, dirs, files in os.walk(self.repo):
+            dirs[:] = [d for d in dirs if d != ".git"]
+            for name in dirs + files:
+                path = os.path.join(root, name)
+                found[os.path.relpath(path, self.repo)] = None if os.path.isdir(path) else open(path, "rb").read()
+        return found
+
     def test_dry_run_writes_nothing(self):
-        p = self.start("plant_graph", "--dry-run", "--dir", "tools/graphs")
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("would write tools/graphs/plant_graph.py", p.stdout)
-        self.assertFalse(os.path.exists(os.path.join(self.repo, "tools")), "a dry run must not create the folder")
+        for folder in ("scripts", "tools/graphs"):
+            with self.subTest(folder):
+                before = self.tree()
+                p = self.start("plant_graph", "--dry-run", "--dir", folder)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(p.stdout.splitlines(), [f"would write {folder}/plant_graph.py",
+                                                         f"would write {folder}/test_plant_graph.py"])
+                self.assertEqual(self.tree(), before)
 
     def test_dry_run_refuses_like_a_real_run(self):
-        self.assertEqual(self.start("plant_graph").returncode, 0)
-        p = self.start("plant_graph", "--dry-run")
-        self.assertEqual(p.returncode, 1)
-        self.assertIn("the project owns it now", p.stderr)
+        os.makedirs(os.path.join(self.repo, "scripts"))
+        for target in ("plant_graph.py", "test_plant_graph.py"):
+            with self.subTest(target):
+                path = os.path.join(self.repo, "scripts", target)
+                with open(path, "w") as fh:
+                    fh.write("mine\n")
+                before = self.tree()
+                for args in (("--dry-run",), ()):
+                    p = self.start("plant_graph", *args)
+                    self.assertEqual(p.returncode, 1, args)
+                    self.assertEqual(p.stdout, "", args)
+                    self.assertIn(target, p.stderr)
+                    self.assertEqual(self.tree(), before, args)
+                os.remove(path)
+
+    def test_folder_that_is_a_file_is_refused(self):
+        with open(os.path.join(self.repo, "tools"), "w") as fh:
+            fh.write("not a folder\n")
+        for folder in ("tools", "tools/graphs"):
+            for args in (("--dry-run",), ()):
+                with self.subTest(folder=folder, args=args):
+                    self.assertEqual(self.start("plant_graph", "--dir", folder, *args).returncode, 2)
 
     def test_keywords_are_not_names(self):
         for name in ("class", "import", "lambda"):
