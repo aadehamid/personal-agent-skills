@@ -72,16 +72,25 @@ npx skills add kunchenguid/lavish-axi --skill lavish -g
 ```
 
 The lavish skill runs the `lavish-axi` command through `npx -y lavish-axi`, so it
-needs Node 22 or newer but no separate npm install. By default, each run sends
-anonymous usage data to its author's server: the command name (without its
-arguments), the lavish-axi version, the OS, the CPU architecture and whether the
-command succeeded. To turn this off, set `LAVISH_AXI_TELEMETRY=0` (`false` and
-`off` also work) where every agent reads it: add `export LAVISH_AXI_TELEMETRY=0`
-to `~/.zshenv`, and add `"LAVISH_AXI_TELEMETRY": "0"` to the `env` block of
-`~/.claude/settings.json` for Claude Code started from an app. Checked against
-lavish-axi 0.1.99 (26 November 2026): its `skills/lavish/SKILL.md` and the
-README's "Quick Start" and "Telemetry" sections at
-https://github.com/kunchenguid/lavish-axi.
+needs Node 22 or newer (`engines` in its `package.json`) but no separate npm
+install. `npx skills add` asks which agents to link unless you add `-y`.
+
+By default, every `lavish-axi` command except `--version` sends two anonymous
+requests to its author's usage server. They carry the command name (without its
+arguments), the lavish-axi version, the OS, the CPU architecture and a status
+that says `error` only when the command itself crashes. To turn this off, set
+`LAVISH_AXI_TELEMETRY=0` (`false` and `off` also work) in each agent's
+environment. Each place reaches only some agents:
+
+- `~/.zshenv` reaches every zsh shell and the agents started from one.
+- The `env` block of `~/.claude/settings.json` reaches Claude Code, however it
+  was started.
+- Agents that a desktop app or a background service starts, or that use another
+  shell, need the variable in their own settings.
+
+Checked against lavish-axi 0.1.99, published on npm on 26 November 2026 (UTC):
+its `package.json`, its `skills/lavish/SKILL.md`, and the "Quick Start" and
+"Telemetry" sections of its README (https://github.com/kunchenguid/lavish-axi).
 
 Configure the pre-push hook following the conditions and command in
 [AGENTS.md](AGENTS.md).
