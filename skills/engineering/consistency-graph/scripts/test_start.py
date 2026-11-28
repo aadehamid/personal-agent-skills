@@ -76,10 +76,16 @@ class Start(unittest.TestCase):
                 self.assertEqual(self.start("plant_graph", "--dir", folder).returncode, 2)
 
     def test_dry_run_writes_nothing(self):
-        p = self.start("plant_graph", "--dry-run")
+        p = self.start("plant_graph", "--dry-run", "--dir", "tools/graphs")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("write", p.stdout)
-        self.assertIn("plant_graph.py", p.stdout)
+        self.assertIn("would write tools/graphs/plant_graph.py", p.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "tools")), "a dry run must not create the folder")
+
+    def test_dry_run_refuses_like_a_real_run(self):
+        self.assertEqual(self.start("plant_graph").returncode, 0)
+        p = self.start("plant_graph", "--dry-run")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("the project owns it now", p.stderr)
 
     def test_keywords_are_not_names(self):
         for name in ("class", "import", "lambda"):

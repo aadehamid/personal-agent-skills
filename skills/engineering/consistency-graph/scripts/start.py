@@ -53,15 +53,15 @@ def main(argv=None):
             print(f"start: {os.path.relpath(part, repo)} is a symlink; use a real folder", file=sys.stderr)
             return 2
     targets = {"graph_tool.py": f"{args.name}.py", "test_graph_tool.py": f"test_{args.name}.py"}
-    os.makedirs(folder, exist_ok=True)
-    if args.dry_run:
-        for target in targets.values():
-            print(f"would write {os.path.join(args.dir, target)}")
-        return 0
     existing = [t for t in targets.values() if os.path.lexists(os.path.join(folder, t))]
     if existing:
         print(f"start: already exists in {args.dir}: {', '.join(existing)}; the project owns it now", file=sys.stderr)
         return 1
+    if args.dry_run:
+        for target in targets.values():
+            print(f"would write {os.path.join(args.dir, target)}")
+        return 0
+    os.makedirs(folder, exist_ok=True)
     for template, target in targets.items():
         with open(os.path.join(TEMPLATES, template), encoding="utf-8") as fh:
             text = render(fh.read(), args.name)
