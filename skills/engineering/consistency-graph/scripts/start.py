@@ -2,12 +2,15 @@
 """Start a consistency-graph tool in a repository from the skill's tested template.
 
 Usage:
-  start.py REPO NAME [--dir scripts]
+  start.py REPO NAME [--dir scripts] [--dry-run]
 
 Copies templates/graph_tool.py to <dir>/NAME.py and templates/test_graph_tool.py
 to <dir>/test_NAME.py, renaming the module, the command name in messages and
 the GRAPH_ROOT variable to NAME's. It refuses to overwrite a file, so it only
 ever starts a tool; from then on the project owns the copy.
+
+--dry-run prints the files it would write and changes nothing. Like a real
+run, it exits 1 when one of them already exists.
 """
 import argparse
 import keyword
@@ -30,6 +33,7 @@ def main(argv=None):
     parser.add_argument("repo")
     parser.add_argument("name", help="a Python module name, such as twin_graph or plant_graph")
     parser.add_argument("--dir", default="scripts", help="folder for the tool and its tests (default: scripts)")
+    parser.add_argument("--dry-run", action="store_true", help="print the files it would write; change nothing")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[a-z][a-z0-9_]*", args.name) or args.name == "graph_tool" or keyword.iskeyword(args.name):
         print("start: NAME must be a lower-case Python module name, not a keyword or graph_tool", file=sys.stderr)
@@ -49,11 +53,15 @@ def main(argv=None):
             print(f"start: {os.path.relpath(part, repo)} is a symlink; use a real folder", file=sys.stderr)
             return 2
     targets = {"graph_tool.py": f"{args.name}.py", "test_graph_tool.py": f"test_{args.name}.py"}
+    os.makedirs(folder, exist_ok=True)
+    if args.dry_run:
+        for target in targets.values():
+            print(f"would write {os.path.join(args.dir, target)}")
+        return 0
     existing = [t for t in targets.values() if os.path.lexists(os.path.join(folder, t))]
     if existing:
         print(f"start: already exists in {args.dir}: {', '.join(existing)}; the project owns it now", file=sys.stderr)
         return 1
-    os.makedirs(folder, exist_ok=True)
     for template, target in targets.items():
         with open(os.path.join(TEMPLATES, template), encoding="utf-8") as fh:
             text = render(fh.read(), args.name)

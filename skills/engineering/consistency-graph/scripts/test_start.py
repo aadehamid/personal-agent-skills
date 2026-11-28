@@ -75,6 +75,12 @@ class Start(unittest.TestCase):
             with self.subTest(folder):
                 self.assertEqual(self.start("plant_graph", "--dir", folder).returncode, 2)
 
+    def test_dry_run_writes_nothing(self):
+        p = self.start("plant_graph", "--dry-run")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("write", p.stdout)
+        self.assertIn("plant_graph.py", p.stdout)
+
     def test_keywords_are_not_names(self):
         for name in ("class", "import", "lambda"):
             with self.subTest(name):
