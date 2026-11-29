@@ -13,17 +13,29 @@ Take the fast path only when every one of these holds:
 
 Otherwise, or when in doubt, take the full path (`changing.md`, "The flow"). The owner can name the path for any change.
 
-## Setup, once per repository
+## Setup
 
-- `no-mistakes init` in the repository adds the gate remote `no-mistakes`, and `no-mistakes doctor` passes.
-- A `.no-mistakes.yaml` on the default branch, merged through the full path, names the project's check script as the lint command:
+A repository is ready for the fast path when all four checks below pass, on this machine, in that repository's clone. Run them before the first fast-path change in a repository and in every new session. When one fails, do its fix, then run the checks again from the top. When a fix is not yours to make, take the full path and tell the owner which check failed.
 
-  ```yaml
-  commands:
-    lint: "scripts/check.sh"
-  ```
+1. **The binary.** Run `no-mistakes --version`. It prints v1.106.1 or later.
+   Fix: ask the owner to install it (`tools.md`, "no-mistakes"). The installer pipes a script from the network into `sh`, so an agent does not run it unasked.
+2. **Health.** Run `no-mistakes doctor` from the clone. It exits 0, every line under "System" shows ✓, and so does the line for the reviewer agent that "Steps", step 3, picks. Other agents may show "not found"; they are not used.
+   Fix: for the daemon line, `no-mistakes daemon start` starts it. For any other failing line, and for a reviewer agent that shows "not found", ask the owner to install or sign in to it, and take the full path meanwhile.
+3. **The gate.** Run `git remote get-url no-mistakes`, then `test -d` on the path it prints. The path is under `~/.no-mistakes/repos/` and the directory exists.
+   Fix: run `no-mistakes init` from the clone's main checkout. It adds the `no-mistakes` remote and a local bare repository with a hook, and records the clone in no-mistakes' database. It changes no tracked file. Each clone on each machine needs its own `init`; a linked worktree shares its main checkout's. It also installs a `/no-mistakes` skill; on the fast path, follow the steps below, not that skill.
+4. **The lint command on the default branch.** Run `git fetch -q origin && git remote set-head origin -a && git show origin/HEAD:.no-mistakes.yaml`. `set-head -a` asks GitHub for the current default branch, so a missing or stale `origin/HEAD` cannot mislead the check. The file prints `lint: "scripts/check.sh"` under `commands:`, with the project's check script in place of `scripts/check.sh` if it has another name.
+   Fix: through the full path (`changing.md`, "The flow"), as its own pull request, add the file, or add the `lint` key to the one already there and keep its other keys:
 
-  no-mistakes trusts this file only from the default branch. Its lint step runs after its review, test and document steps and before its push, so every head it pushes, its own fix commits included, has passed the check script. Without the file, take the full path.
+   ```yaml
+   # no-mistakes reads this file only from the default branch. Its lint step runs the
+   # check script, so every head it pushes, its own fix commits included, has passed it.
+   commands:
+     lint: "scripts/check.sh"
+   ```
+
+   The fast path for this repository starts after that pull request merges. no-mistakes trusts the file only from the default branch, so a copy on a feature branch does nothing. Its lint step runs after its review, test and document steps and before its push. A repository without a check script gets one first (`guardrails.md`, "A project with nothing yet").
+
+The reviewer setting is a fifth condition, but it changes between runs, so "Steps", step 3, checks it before every run.
 
 ## Steps
 
