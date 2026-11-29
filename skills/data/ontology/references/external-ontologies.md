@@ -15,7 +15,7 @@ Search the web for the domain plus "ontology", "OWL", "vocabulary" and "code lis
 
 Search all four core registries for the domain's main nouns and record each search in the registry-search table of `templates/survey-register.md`: the registry, the date, the query terms, and the hits by name, or "no hits". Each hit worth assessing then gets its own row in the survey table. A registry's listing is a lead; assess the source itself (below).
 
-**Offline.** When a registry cannot be reached, record its row as "not run (offline)" with the date and the query terms you would use, and list the search as an open item (`governance.md`, rule 14). The "Done when" below is then not met, so Step 0 stays open with that reason, and Step 1 may start: the survey changes nothing a later step builds on, because a mapping found later is applied at its own step (rule 1) and a gap is a finding either way (rule 8). Run each open search at the first connection, fill its row, and close the step then. When the build's own network blocks a registry that the internet can reach, the search may run on another machine, such as the owner's computer; note where it ran beside the registry's name in the row.
+**Offline.** When a registry cannot be reached, record its row as "not run (offline)" with the date and the query terms you would use, and list the search as an open item (`governance.md`, rule 14). The "Done when" below is then not met, so Step 0 stays open with that reason, and Step 1 may start: the survey changes nothing a later step builds on, because a mapping found later is applied at its own step (rule 1) and a gap is a finding either way (rule 8). Run each open search at the first connection, fill its row, and close the step then. When the build's own network blocks a registry that the internet can reach, the search may run on another machine, such as the owner's computer; note where it ran beside the registry's name in the row. The same holds for a source whose host refuses automated readers (a bot-protection page such as "Access Denied" served with HTTP 200 is a refusal, not the content): read it in a browser on another machine, and on a GitLab or GitHub host list its folders through the host's API from that browser page, which returns the file names and paths without scraping. Note the machine and the commit or release you read.
 
 | Registry | What it holds | How to search it |
 |---|---|---|
@@ -61,7 +61,8 @@ Some vocabularies recur across industries. Check each one whose topic your scope
 | Point | Question |
 |---|---|
 | Scope fit | Which of your competency questions or concepts does it cover? |
-| Licence | May you link to it, copy terms, redistribute? Read the licence or end-user agreement itself, not a summary. |
+| Licence | May you link to it, copy terms, redistribute? Read the licence or end-user agreement itself, not a summary. Where it travels only inside a download or behind a sign-in, read it there, and quote the notice and attribution it requires in the register. |
+| Governance of its code lists | Who may change each list: only the publisher (fixed), anyone by extending it (open), or each adopter (local)? Map a reference concept only to a list your reference layer may rely on unchanged. |
 | Maintenance | Date and version IRI of the last release; who maintains it? |
 | Upper ontology | Does it pull in BFO or another foundation you would also have to adopt? |
 | Size | How much of it would you never use? |
@@ -93,6 +94,12 @@ Keep every mapping to another vocabulary as a row in an SSSOM/TSV file (Simple S
 10. **Use the SKOS mapping relations and `rdfs:seeAlso` only.** `owl:equivalentClass` and `owl:sameAs` import the other ontology's logic, which "map, don't import" rules out; `scripts/check_sssom.py` refuses them unless `--allow-predicate` names one, and that needs a decision record. Record a rejected candidate as a row with `predicate_modifier: Not`, so nobody proposes it again.
 11. **Say how each mapping was found:** `semapv:ManualMappingCuration` for a person's judgement; a matcher's justification (`semapv:LexicalMatching`, or with `sssom_version: 1.1` a value such as `semapv:StructuralMatching`) for a candidate a tool proposed, then `semapv:MappingReview` once a person has checked it. A candidate a language model proposed has no released justification of its own yet (the development branch's `semapv:LLMBasedMatching` is in no release), so record it as `semapv:UnspecifiedMatching` with the model named in `mapping_tool`. *Why:* a tool's candidate is not a decision; the human gate in `quality.md` applies to mappings too.
 12. **Pin the other vocabulary's version** in `object_source_version`, in the metadata block or on every row (rule 7; the check fails a set that states it in neither), and run `scripts/check_sssom.py` on every `*.sssom.tsv` the project keeps from its check script; `templates/check.sh`, section 2b, has the lines.
+
+
+## Keep vendored copies and counts true
+
+13. **Keep a vendored copy of a third-party source exactly as published, and keep it out of the project's word sweeps and redaction scripts.** At each re-check, compare it with a fresh copy from the publisher, sheet by sheet and cell by cell for a workbook, and record every difference. *Why:* a sweep that replaces a word across the repository also edits the vendored file, and the copy then no longer matches the publisher's; in one build a sweep changed one word in a vendored framework's element description, found only when a fresh download was compared cell by cell.
+14. **Count the cited elements from the built ontology, never from a note.** Re-verify each cited external element against the publisher's copy by its identifier, and state the count the check found. *Why:* a register carried 252 cited elements where the built files cite 251; the check, not the note, says what is cited.
 
 ## Done when
 
