@@ -5,10 +5,10 @@ Read this before opening a pull request.
 ## The flow
 
 1. Branch from the current main.
-2. Make one concern's change. A follow-up fix found while working goes in its own PR unless it is the same concern.
+2. Make one concern's change. A follow-up fix found while working goes in its own PR unless it is the same concern. A small, low-risk change can take the fast path in `fast-path.md` from here; it says which changes qualify.
 3. **Refine the code before review.** Run the `ce-simplify-code` skill on the change. It launches three parallel reviewers (code-reuse, code-quality, efficiency), applies worthwhile findings while preserving behavior, verifies with typecheck/lint/tests, and summarizes. This is the pass that makes the diff reviewable — do it before the checks below, so the independent review reads the code you intend to ship, not a first draft. Skip it only when the change is documentation, generated or vendored files, or mechanical churn with no substantive code (the skill's own preflight decides).
 4. Run the checks in `before-push.md`.
-5. Open the PR. Its body carries what "What the body says" below lists. That section is the one place that says what a body holds.
+5. Open the PR. Its body carries what "What the body says" below lists. That section is the one place that says what a body holds. Label it with `~/.agents/skills/way-of-working/scripts/path-ledger.py mark <number> --path full --agent <your name>`, so `fast-path.md`, "Measuring the paths", can compare the two paths.
 6. Watch the PR until it merges. See "Watching a pull request" below.
 7. After merge, run `~/.agents/skills/way-of-working/scripts/after-merge.sh <branch>` and move to the next item.
 
@@ -56,6 +56,7 @@ The body carries these:
 - **What the checks found, including the independent review.** Which findings it raised, and what became of each.
 - **Any judgement call the reviewer should weigh.** Which findings you fixed and which you answered, with the reasoning the reviewer needs to weigh the answer. This one is prose, and prose stays.
 - **The shared tool's commit line for every figure.** Quoted, so the reader can re-run it.
+- **The defect it fixes, by number.** When the change fixes a bug that an earlier merged pull request let through, the line `Fixes a defect from #N` (or `owner/repo#N`). `path-ledger.py report` counts it against that pull request's path.
 - **Whether the code was refined.** "Simplify: ran on <commit>" and what it changed, or why it was skipped, so a skipped refinement pass ("The flow", step 3) shows.
 
 Three things make that readable.
