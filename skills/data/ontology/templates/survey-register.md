@@ -39,7 +39,7 @@ Checked <YYYY-MM-DD>.
 
 ## Survey of public ontologies and code lists
 
-| Source | What it covers | Licence (read in full; quote any notice or attribution it requires) | Version or version IRI, date checked | Treatment (map, import, ignore) and why | Target step |
+| Source | What it covers | Licence (read in full; quote any notice or attribution it requires; who may change its code lists, or "not stated") | Version or version IRI, date checked | Treatment (map, import, ignore) and why | Target step |
 |---|---|---|---|---|---|
 | <name and URL> | <the questions or concepts it covers> | <licence> | <version, date> | <treatment> | <step> |
 
