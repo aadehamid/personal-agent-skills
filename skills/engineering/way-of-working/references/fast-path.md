@@ -1,6 +1,6 @@
 # The fast path
 
-The fast path sends a small, low-risk change through no-mistakes (v1.106.1 or later) instead of `ce-simplify-code` and the independent review. no-mistakes runs its review, test, document and lint steps in a disposable worktree, then pushes and opens the pull request. The owner chose it on 2026-11-28 as a second path, to run beside the full path until `path-ledger.py report` shows which serves better (`SOURCES.md`, 1u). Each change takes one path.
+The fast path sends a small, low-risk change through no-mistakes (v1.106.1 or later) instead of `ce-simplify-code`, the independent review and the manual push. no-mistakes runs its review, test, document and lint steps in a disposable worktree, then pushes and opens the pull request. The owner chose it on 2026-11-28 as a second path, to run beside the full path until `path-ledger.py report` shows which serves better (`docs/decisions/2026-11-28-fast-path.md` in personal-agent-skills; `SOURCES.md`, 1u). Each change takes one path.
 
 ## Which path
 
@@ -14,22 +14,21 @@ Otherwise, or when in doubt, take the full path (`changing.md`, "The flow"). The
 
 ## Setup, once per repository
 
-- `no-mistakes init` in the repository adds the gate remote `no-mistakes`, and `no-mistakes doctor` passes.
-- no-mistakes' reviewer is a different model from the writer's. The global `agent` in `~/.no-mistakes/config.yaml` names it: `codex` when Claude writes the change, `claude` when Codex writes it. `auto` picks Claude first.
-- Keep Antigravity out of no-mistakes. It starts `agy` with `--dangerously-skip-permissions` and its own prompt, without the lock in `agy-review.sh`, and in the trial that review found nothing.
+`no-mistakes init` in the repository adds the gate remote `no-mistakes`, and `no-mistakes doctor` passes.
 
 ## Steps
 
 1. Branch from the current main, make the change, and commit it.
-2. Do `before-push.md` items 1 to 5 as on the full path. no-mistakes' review step is item 6.
-3. Write the intent to a file: what the owner set out to do and why, in their words where you have them.
-4. Run `no-mistakes axi run --intent-file <file> --skip ci --wait 9m` as a background job. `--skip ci` ends the run once the pull request opens: its CI step rebases and pushes on its own, and a push while the PR reviewer reads wastes the round (`changing.md`, "Watching a pull request"). When the wait ends first, read `no-mistakes axi status` and run `no-mistakes axi run` again to reattach.
-5. At each gate, reproduce every finding first. Then `no-mistakes axi respond --action fix --findings <ids> --ignore <ids>`, and keep each ignored finding with its reason for the PR body.
-6. When the pull request opens, run `~/.agents/skills/way-of-working/scripts/path-ledger.py mark <number> --path fast --agent <your name>`. Check its body against `changing.md`, "What the body says", and add the no-mistakes version, its reviewer agent and the ignored findings.
-7. From here the full path's rules apply unchanged: the PR review in `changing.md`, "Who reviews", watching the pull request, and `after-merge.sh`. no-mistakes merges nothing.
+2. Do `before-push.md` items 1 to 5. no-mistakes' review step is item 6.
+3. **Check no-mistakes' reviewer before every run.** It is the global `agent` in `~/.no-mistakes/config.yaml`, one setting for every repository and agent on the machine; `auto` picks Claude first, and a run has no flag to choose it. It must be neither the writer's model nor the PR reviewer the "Who reviews" table in `changing.md` names: `codex` when Claude writes and the Cursor bot reviews, `claude` when Codex writes. When it must change, run `no-mistakes axi status` first and change it only while no run is in progress. Never name Antigravity there: no-mistakes starts `agy` with `--dangerously-skip-permissions` and its own prompt, without the lock in `agy-review.sh`, and in the trial that review found nothing.
+4. Write the intent to a file: what the owner set out to do and why, in their words where you have them.
+5. Run `no-mistakes axi run --intent-file <file> --skip ci --wait 9m` as a background job. `--skip ci` ends the run once the pull request opens: its CI step rebases and pushes on its own, and a push while the PR reviewer reads wastes the round (`changing.md`, "Watching a pull request"). When the wait ends first, read `no-mistakes axi status` and reattach with `no-mistakes axi run --wait 9m`, which keeps the run's intent.
+6. At each gate, reproduce every finding first. Then `no-mistakes axi respond --action fix --findings <ids> --ignore <ids>`. no-mistakes commits and pushes the fixes itself, without the project's check script; CI runs that script on the pushed head, and `merge-on-verdict.sh` merges only once it passes. That is the fast path's trade for skipping the manual push.
+7. When the pull request opens, run `~/.agents/skills/way-of-working/scripts/path-ledger.py mark <number> --path fast --agent <your name>`, and post one comment, never an edit to the description, that adds what "What the body says" in `changing.md` asks for and no-mistakes' body lacks: the no-mistakes version, its reviewer agent, each ignored finding with its reason, and any `Fixes a defect from #N` line on a line of its own.
+8. From here the full path's rules apply: the PR review in "Who reviews", watching the pull request, and `after-merge.sh`. no-mistakes merges nothing. On a HOLD, fix on the same branch as the full path does: `before-push.md` items 1 to 6 with the independent reviewer in the "Who reviews" order, then a push to `origin`, not to the gate.
 
 ## Measuring the paths
 
-Every pull request on either path carries its path and agent labels (`mark`), and a fix for a bug a merged pull request let through says `Fixes a defect from #N` in its body. `path-ledger.py report` reads those from GitHub across the owner's repositories and prints, per path: pull requests, median minutes from first commit to merge, median lines changed, PR-review holds per pull request, and escaped defects per pull request. `--by-agent` splits each path by the agent that wrote the change, and `--since` limits the window. It rebuilds a Relate graph of them each run, for questions the table does not answer.
+Every pull request on either path carries its path and agent labels (`mark`), and a fix for a bug a merged pull request let through says `Fixes a defect from #N`, on a line of its own, in its body or in a comment from its author. `path-ledger.py report` reads those from GitHub across the owner's repositories and prints, per path: pull requests, median minutes from first commit to merge, median lines changed, PR-review holds per pull request, and escaped defects per pull request. `--by-agent` splits each path by the agent that wrote the change, and `--since` limits the window. It rebuilds a Relate graph of them each run, for questions the table does not answer. A fix with no path label is not read, so label every pull request.
 
 Bring the report to the owner once each path has about ten merged pull requests. Fewer make the medians noise. The owner decides which path stays.

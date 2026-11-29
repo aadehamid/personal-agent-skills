@@ -8,16 +8,20 @@ Usage:
 The record lives on the pull requests, so every agent on every machine writes it the same way:
   - the label path:fast or path:full, and the label agent:NAME, which `mark` adds (creating
     the labels when the repository lacks them);
-  - the line "Fixes a defect from #N" (or OWNER/NAME#N) in the body of a pull request that
-    fixes a bug an earlier merged pull request let through.
+  - the line "Fixes a defect from #N" (or OWNER/NAME#N), on a line of its own, in the body of
+    a pull request that fixes a bug an earlier merged pull request let through, or in a
+    comment its author posts on it. Lines inside HTML comments and fenced code do not count.
 
 `report` reads every merged pull request of OWNER (default: the gh user) with a path label,
 rebuilds a Relate graph of them in --db (default ~/.agents/way-of-working/path-ledger.rl),
 replacing the file each run so it never drifts from GitHub, and prints one row per path, or
 per path and agent: pull requests, median minutes from first commit to merge, median lines
 changed, PR-review holds per pull request, and escaped defects per pull request. A hold is a
-review or comment whose first line starts with HOLD. An escaped defect is a later pull request
-whose body names this one with the line above. The graph stays for other questions:
+review or comment whose first line, after leading HTML comments, starts with HOLD, **HOLD**,
+Held. or **Held.**, as merge-on-verdict.sh reads the Cursor bot. An escaped defect is a pull
+request merged later than this one that names it with the line above. Repository names are
+compared without case. A fix pull request with no path label is not read, so its defect is
+not counted. The graph stays for other questions:
   relate query --database <db> "MATCH (p:PR) RETURN p.key, p.path, p.minutes"
 
 Exit codes: 0 done, 1 gh or relate failed, 2 bad arguments.
@@ -33,10 +37,11 @@ from datetime import datetime
 
 PATHS = ("fast", "full")
 DEFAULT_DB = os.path.join(os.path.expanduser("~"), ".agents", "way-of-working", "path-ledger.rl")
-DEFECT = re.compile(r"Fixes a defect from (?:([\w.-]+/[\w.-]+))?#(\d+)")
+DEFECT = re.compile(r"^Fixes a defect from (?:([\w.-]+/[\w.-]+))?#(\d+)[ \t.]*$", re.MULTILINE)
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+FENCE = re.compile(r"^(`{3,}|~{3,}).*?(^\1[ \t]*$|\Z)", re.DOTALL | re.MULTILINE)
 AGENT = re.compile(r"[a-z0-9][a-z0-9._-]*")
-HOLD = re.compile(r"HOLD\b")
+HOLD = re.compile(r"(\*\*)?(HOLD\b|Held\.)")
 
 
 class Failed(Exception):
@@ -65,18 +70,30 @@ def first_line(body):
     return ""
 
 
+def prose(text):
+    """Text without HTML comments and fenced code, where a quoted defect line is evidence, not a claim."""
+    return FENCE.sub("", HTML_COMMENT.sub("", text or ""))
+
+
 def facts(repo, pr):
     """One merged pull request, as the graph stores it."""
     labels = [label["name"] for label in pr.get("labels", [])]
     paths = [n.split(":", 1)[1] for n in labels if n.startswith("path:")]
     agents = [n.split(":", 1)[1] for n in labels if n.startswith("agent:")]
+    repo = repo.lower()
     key = f"{repo}#{pr['number']}"
     if len(paths) != 1 or paths[0] not in PATHS:
         raise Failed(f"{key} needs exactly one label of path:fast or path:full, has {paths}")
+    if not pr.get("commits"):
+        raise Failed(f"{key} lists no commits")
     started = min(when(c["authoredDate"]) for c in pr["commits"])
     merged = when(pr["mergedAt"])
     said = [first_line(x.get("body")) for x in pr.get("reviews", []) + pr.get("comments", [])]
-    fixes = {f"{owner_repo or repo}#{number}" for owner_repo, number in DEFECT.findall(pr.get("body") or "")}
+    author = (pr.get("author") or {}).get("login")
+    own = [pr.get("body")] + [c.get("body") for c in pr.get("comments", [])
+                              if author and (c.get("author") or {}).get("login") == author]
+    fixes = {f"{(owner_repo or repo).lower()}#{number}"
+             for text in own for owner_repo, number in DEFECT.findall(prose(text))} - {key}
     return {
         "key": key,
         "repo": repo,
@@ -104,7 +121,7 @@ def collect(owner, since):
     rows = []
     for repo, number in sorted(found):
         pr = gh_json("pr", "view", str(number), "--repo", repo, "--json",
-                     "number,body,labels,mergedAt,additions,deletions,commits,reviews,comments")
+                     "number,author,body,labels,mergedAt,additions,deletions,commits,reviews,comments")
         try:
             rows.append(facts(repo, pr))
         except Failed as err:
@@ -126,7 +143,7 @@ MERGE (fix)-[:FIXES]->(caused)
 
 REPORT = """
 MATCH (p:PR) WHERE p.path IS NOT NULL
-WITH p, COUNT { (p)<-[:FIXES]-() } AS escaped
+WITH p, COUNT { (p)<-[:FIXES]-(fix) WHERE fix.mergedAt > p.mergedAt } AS escaped
 RETURN p.path AS path, {by} count(*) AS prs,
        percentileCont(p.minutes, 0.5) AS median_minutes,
        percentileCont(p.lines, 0.5) AS median_lines,
@@ -136,10 +153,10 @@ ORDER BY path {order}
 """
 
 
-def relate(db, statement, rows=None):
+def relate(db, statement, params=None):
     cmd = ["relate", "query", "--database", db, "--mode", "jsonl", "--max-rows", "0"]
-    if rows is not None:
-        cmd += ["--param", "rows=" + json.dumps(rows)]
+    if params is not None:
+        cmd += ["--fetch-params", "rows=" + params]
     out = run(cmd + ["--command", statement])
     return [json.loads(line) for line in out.splitlines() if line.strip()]
 
@@ -148,17 +165,18 @@ def report(args):
     owner = args.owner or run(["gh", "api", "user", "--jq", ".login"]).strip()
     rows = collect(owner, args.since)
     group = ["agent"] if args.by_agent else []
-    table = []
-    if rows:
-        folder = os.path.dirname(os.path.abspath(args.db))
-        os.makedirs(folder, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=folder) as tmp:
-            fresh = os.path.join(tmp, "new.rl")
-            relate(fresh, BUILD, rows)
-            by = "".join(f"p.{c} AS {c}, " for c in group)
-            order = "".join(f", {c}" for c in group)
-            table = relate(fresh, REPORT.replace("{by}", by).replace("{order}", order))
-            os.replace(fresh, args.db)
+    folder = os.path.dirname(os.path.abspath(args.db))
+    os.makedirs(folder, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        fresh = os.path.join(tmp, "new.rl")
+        params = os.path.join(tmp, "rows.json")
+        with open(params, "w", encoding="utf-8") as fh:
+            json.dump(rows, fh)
+        relate(fresh, BUILD, params)
+        by = "".join(f"p.{c} AS {c}, " for c in group)
+        order = "".join(f", {c}" for c in group)
+        table = relate(fresh, REPORT.replace("{by}", by).replace("{order}", order))
+        os.replace(fresh, args.db)
     columns = ["path", *group,
                "prs", "median_minutes", "median_lines", "holds_per_pr", "escaped_per_pr"]
     print("\t".join(columns))
@@ -166,7 +184,7 @@ def report(args):
         print("\t".join(str(row[c]) for c in columns))
     print(f"{len(rows)} merged pull requests of {owner} with a path label"
           + (f", merged since {args.since}" if args.since else "")
-          + (f"; graph in {args.db}" if rows else ""), file=sys.stderr)
+          + f"; graph in {args.db}", file=sys.stderr)
 
 
 def mark(args):
@@ -180,7 +198,7 @@ def mark(args):
                  else "path-ledger: the agent that wrote the change"])
     current = gh_json("pr", "view", args.pr, *repo, "--json", "labels")
     stale = [x["name"] for x in current["labels"]
-             if x["name"].startswith("path:") and x["name"] != names[0]]
+             if x["name"].split(":", 1)[0] in ("path", "agent") and ":" in x["name"] and x["name"] not in names]
     edit = ["pr", "edit", args.pr, *repo, "--add-label", ",".join(names)]
     if stale:
         edit += ["--remove-label", ",".join(stale)]

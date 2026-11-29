@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests for path-ledger.py, with a fake gh on PATH. The report tests skip where relate is missing."""
+import importlib.util
 import json
 import os
 import shutil
@@ -42,25 +43,30 @@ else:
 
 
 def pr(number, path, minutes, lines, agent="claude", body="", reviews=(), comments=(), extra=()):
+    """PR number N starts on 2026-11-0N at 10:00, so a higher number merges later."""
     labels = [{"name": f"path:{path}"}, {"name": f"agent:{agent}"}] + [{"name": n} for n in extra]
+    day = f"2026-11-{number:02d}"
     return {
-        "number": number, "body": body, "labels": labels,
-        "commits": [{"authoredDate": "2026-11-01T10:00:00Z"}, {"authoredDate": "2026-11-01T10:05:00Z"}],
-        "mergedAt": f"2026-11-01T{10 + minutes // 60:02d}:{minutes % 60:02d}:00Z",
-        "additions": lines, "deletions": 0,
-        "reviews": [{"body": b} for b in reviews], "comments": [{"body": b} for b in comments],
+        "number": number, "author": {"login": "writer"}, "body": body, "labels": labels,
+        "commits": [{"authoredDate": f"{day}T10:05:00Z"}, {"authoredDate": f"{day}T10:00:00Z"}],
+        "mergedAt": f"{day}T{10 + minutes // 60:02d}:{minutes % 60:02d}:00Z",
+        "additions": lines - 1, "deletions": 1,
+        "reviews": [{"body": b} for b in reviews],
+        "comments": [c if isinstance(c, dict) else {"author": {"login": "bot"}, "body": c} for c in comments],
     }
 
 
 # Expected, by hand:
 #   full: a/x#1 60 min, 100 lines, 1 hold, fixed by a/x#3; a/y#4 30 min, 10 lines, 0 holds
 #         -> 2 PRs, median 45 min, median 55 lines, 0.5 holds, 0.5 escaped
-#   fast: a/x#2 10 min, 20 lines, 1 hold (behind an HTML comment), fixed by a/y#4;
+#   fast: a/x#2 10 min, 20 lines, 1 hold (behind an HTML comment), fixed by a/y#4; its own
+#         "Fixes a defect from #3" does not count, because #3 merged after it;
 #         a/x#3 20 min, 40 lines, 0 holds ("Fixed the HOLD" and MERGE do not count)
 #         -> 2 PRs, median 15 min, median 30 lines, 0.5 holds, 0.5 escaped
 PRS = {
     "a/x#1": pr(1, "full", 60, 100, reviews=["HOLD\nReviewed commit: abc", "MERGE"]),
-    "a/x#2": pr(2, "fast", 10, 20, agent="codex", comments=["<!-- bot -->\n\nHOLD: the guard is loose"]),
+    "a/x#2": pr(2, "fast", 10, 20, agent="codex", body="Fixes a defect from #3",
+                comments=["<!-- bot -->\n\nHOLD: the guard is loose"]),
     "a/x#3": pr(3, "fast", 20, 40, body="Fixes a defect from #1", comments=["Fixed the HOLD above", "MERGE"]),
     "a/y#4": pr(4, "full", 30, 10, body="Fixes a defect from a/x#2"),
 }
@@ -113,7 +119,7 @@ class Ledger(unittest.TestCase):
         ])
         self.assertIn("4 merged pull requests of a with a path label", p.stderr)
         self.assertEqual(self.query("MATCH (f:PR)-[:FIXES]->(c:PR) RETURN f.key AS f, c.key AS c ORDER BY f"),
-                         [{"f": "a/x#3", "c": "a/x#1"}, {"f": "a/y#4", "c": "a/x#2"}])
+                         [{"f": "a/x#2", "c": "a/x#3"}, {"f": "a/x#3", "c": "a/x#1"}, {"f": "a/y#4", "c": "a/x#2"}])
 
     @unittest.skipUnless(HAVE_RELATE, "relate is not installed")
     def test_report_by_agent(self):
@@ -139,6 +145,16 @@ class Ledger(unittest.TestCase):
         self.assertEqual(self.query("MATCH (p:PR) RETURN count(p) AS n"), [{"n": 2}])
         self.assertEqual(sorted(os.listdir(self.tmp.name)), ["bin", "gh.json", "gh.log", "ledger.rl"])
 
+    @unittest.skipUnless(HAVE_RELATE, "relate is not installed")
+    def test_an_empty_report_replaces_an_old_graph(self):
+        self.assertEqual(self.ledger("report", "--db", self.db).returncode, 0)
+        self.give({"login": "a", "prs": {}})
+        p = self.ledger("report", "--db", self.db)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.splitlines()[1:], [])
+        self.assertEqual(self.query("MATCH (n) RETURN count(n) AS n"), [{"n": 0}])
+
+    @unittest.skipUnless(HAVE_RELATE, "relate is not installed")
     def test_since_and_owner_reach_the_search(self):
         self.give({"login": "a", "prs": {}})
         p = self.ledger("report", "--owner", "someone", "--since", "2026-11-28", "--db", self.db)
@@ -148,7 +164,7 @@ class Ledger(unittest.TestCase):
         for c in searches:
             self.assertEqual(c[c.index("--owner") + 1], "someone")
             self.assertEqual(c[c.index("--merged-at") + 1], ">=2026-11-28")
-        self.assertFalse(os.path.exists(self.db))
+        self.assertEqual(self.query("MATCH (n) RETURN count(n) AS n") if HAVE_RELATE else [{"n": 0}], [{"n": 0}])
 
     def test_bad_arguments_exit_2(self):
         for args in (["report", "--db", "x.db"], ["report", "--since", "28/11/2026"],
@@ -164,15 +180,66 @@ class Ledger(unittest.TestCase):
 
     def test_mark_creates_missing_labels_and_swaps_a_stale_path(self):
         self.give({"repo": "a/x", "labels": ["agent:claude"],
-                   "prs": {"a/x#2": pr(2, "full", 10, 20)}})
-        p = self.ledger("mark", "2", "--path", "fast", "--agent", "claude", "--repo", "a/x")
+                   "prs": {"a/x#2": pr(2, "full", 10, 20, extra=["bug"])}})
+        p = self.ledger("mark", "2", "--path", "fast", "--agent", "codex", "--repo", "a/x")
         self.assertEqual(p.returncode, 0, p.stderr)
         calls = self.calls()
         created = [c[2] for c in calls if c[:2] == ["label", "create"]]
-        self.assertEqual(created, ["path:fast"])
+        self.assertEqual(created, ["path:fast", "agent:codex"])
         edit = [c for c in calls if c[:2] == ["pr", "edit"]][0]
-        self.assertEqual(edit[edit.index("--add-label") + 1], "path:fast,agent:claude")
-        self.assertEqual(edit[edit.index("--remove-label") + 1], "path:full")
+        self.assertEqual(edit[edit.index("--add-label") + 1], "path:fast,agent:codex")
+        self.assertEqual(edit[edit.index("--remove-label") + 1], "path:full,agent:claude")
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("path_ledger", LEDGER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Facts(unittest.TestCase):
+    """facts() without gh or relate, so CI checks every figure the report is built from."""
+
+    def setUp(self):
+        self.m = load()
+
+    def test_figures_of_one_pull_request(self):
+        f = self.m.facts("A/X", pr(3, "fast", 20, 40, agent="codex"))
+        self.assertEqual(f, {
+            "key": "a/x#3", "repo": "a/x", "number": 3, "path": "fast", "agent": "codex",
+            "startedAt": "2026-11-03T10:00:00+00:00", "mergedAt": "2026-11-03T10:20:00+00:00",
+            "minutes": 20.0, "lines": 40, "holds": 0, "fixes": []})
+
+    def test_holds_in_every_form_the_bot_writes(self):
+        held = ["HOLD", "HOLD: the guard", "**HOLD**. Fix it.", "Held. The count is wrong.", "**Held.** x",
+                "<!-- cursor -->\n\nHOLD\nReviewed commit: abc"]
+        not_held = ["Held pending CI", "Fixed the HOLD", "MERGE", "HOLDING", "> HOLD", ""]
+        f = self.m.facts("a/x", pr(2, "full", 10, 10, reviews=held[:3], comments=held[3:] + not_held))
+        self.assertEqual(f["holds"], len(held))
+
+    def test_defect_lines_count_only_as_their_own_line_outside_quotes(self):
+        body = "\n".join([
+            "Fixes a defect from #1",
+            "Fixes a defect from A/Y#7.",
+            "See: Fixes a defect from #8",
+            "<!-- Fixes a defect from #9 -->",
+            "```text", "Fixes a defect from #10", "```",
+            "Fixes a defect from #5",
+        ])
+        comments = [{"author": {"login": "writer"}, "body": "Fixes a defect from #4"},
+                    {"author": {"login": "bot"}, "body": "Fixes a defect from #11"}]
+        f = self.m.facts("a/x", pr(5, "fast", 10, 10, body=body, comments=comments))
+        self.assertEqual(f["fixes"], ["a/x#1", "a/x#4", "a/y#7"])
+
+    def test_a_pull_request_with_no_commits_is_refused(self):
+        p = pr(2, "fast", 10, 10)
+        p["commits"] = []
+        with self.assertRaisesRegex(self.m.Failed, "a/x#2 lists no commits"):
+            self.m.facts("a/x", p)
+
+    def test_two_agent_labels_read_as_unknown(self):
+        self.assertEqual(self.m.facts("a/x", pr(2, "fast", 10, 10, extra=["agent:codex"]))["agent"], "unknown")
 
 
 if __name__ == "__main__":
