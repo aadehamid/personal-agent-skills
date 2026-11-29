@@ -10,7 +10,7 @@ Checked <YYYY-MM-DD>.
 
 - **Framework:** <name, version, publication date, publisher's URL>
 - **Licence and attribution notice:** <the notice as the publisher states it, and where it must travel>
-- **Copy stored at:** <path in the repository, with the notice intact>
+- **Copy stored at:** <path in the repository, with the notice intact; kept exactly as published (`references/external-ontologies.md`, rule 13)>
 
 ### Cited elements
 
@@ -39,7 +39,7 @@ Checked <YYYY-MM-DD>.
 
 ## Survey of public ontologies and code lists
 
-| Source | What it covers | Licence (read in full) | Version or version IRI, date checked | Treatment (map, import, ignore) and why | Target step |
+| Source | What it covers | Licence (read in full; quote any notice or attribution it requires) | Version or version IRI, date checked | Treatment (map, import, ignore) and why | Target step |
 |---|---|---|---|---|---|
 | <name and URL> | <the questions or concepts it covers> | <licence> | <version, date> | <treatment> | <step> |
 
