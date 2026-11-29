@@ -60,3 +60,11 @@ outside Herdr TUI and Rex, `herdr-review.sh` hands off to `hc-review.sh` (`befor
   OSC 7501. On 2026-10-29 Codex CLI 0.166.0 reported one and the Cursor agent CLI
   2026.10.22 did not; Kimi Code was not checked. `hc-review.sh` reads a reviewer that reports
   none from its screen.
+
+## no-mistakes
+
+no-mistakes runs the fast path (`fast-path.md`): a local gate remote and a background daemon that review, test and document a pushed branch in a disposable worktree, then push it and open the pull request.
+
+- **Binary.** Install from `https://github.com/kunchenguid/no-mistakes`. Verify with `no-mistakes --version` (v1.106.1 or later) and `no-mistakes doctor` from the repository.
+- **Skill.** `no-mistakes init` also installs a `/no-mistakes` skill in `~/.claude/skills` and `~/.agents/skills`. The commands in `fast-path.md` are enough to drive a run.
+- **Configuration it trusts.** Per-repository settings come only from `.no-mistakes.yaml` on the default branch; machine settings, the reviewer `agent` among them, from `~/.no-mistakes/config.yaml`.
