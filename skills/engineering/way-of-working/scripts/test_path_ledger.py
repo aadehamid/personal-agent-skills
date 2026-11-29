@@ -66,7 +66,7 @@ def pr(number, path, minutes, lines, agent="claude", body="", reviews=(), commen
 PRS = {
     "a/x#1": pr(1, "full", 60, 100, reviews=["HOLD\nReviewed commit: abc", "MERGE"]),
     "a/x#2": pr(2, "fast", 10, 20, agent="codex", body="Fixes a defect from #3",
-                comments=["<!-- bot -->\n\nHOLD: the guard is loose"]),
+                comments=["<!-- pi -->\n\nHOLD: the guard is loose\nReviewed commit: abc1234", "HOLD fixed in def5678."]),
     "a/x#3": pr(3, "fast", 20, 40, body="Fixes a defect from #1", comments=["Fixed the HOLD above", "MERGE"]),
     "a/y#4": pr(4, "full", 30, 10, body="Fixes a defect from a/x#2"),
 }
@@ -212,11 +212,13 @@ class Facts(unittest.TestCase):
             "minutes": 20.0, "lines": 40, "holds": 0, "fixes": []})
 
     def test_holds_in_every_form_the_bot_writes(self):
-        held = ["HOLD", "HOLD: the guard", "**HOLD**. Fix it.", "Held. The count is wrong.", "**Held.** x",
-                "<!-- cursor -->\n\nHOLD\nReviewed commit: abc"]
-        not_held = ["Held pending CI", "Fixed the HOLD", "MERGE", "HOLDING", "> HOLD", ""]
-        f = self.m.facts("a/x", pr(2, "full", 10, 10, reviews=held[:3], comments=held[3:] + not_held))
-        self.assertEqual(f["holds"], len(held))
+        reviews = ["HOLD", "HOLD: the guard", "**HOLD**. Fix it.", "Held. The count is wrong.", "**Held.** x",
+                   "<!-- cursor -->\r\n\r\nHOLD\r\nReviewed commit: abc1234",
+                   "Held pending CI", "Fixed the HOLD", "MERGE", "HOLDING", "> HOLD", ""]
+        comments = ["HOLD\nReviewed commit: abc1234\nrun-mark", "HOLD\r\nReviewed commit: 0123456789abcdef\r\nx",
+                    "HOLD fixed in abc1234.", "HOLD findings addressed:\n- one", "MERGE\nReviewed commit: abc1234"]
+        f = self.m.facts("a/x", pr(2, "full", 10, 10, reviews=reviews, comments=comments))
+        self.assertEqual(f["holds"], 6 + 2)
 
     def test_defect_lines_count_only_as_their_own_line_outside_quotes(self):
         body = "\n".join([
@@ -224,13 +226,15 @@ class Facts(unittest.TestCase):
             "Fixes a defect from A/Y#7.",
             "See: Fixes a defect from #8",
             "<!-- Fixes a defect from #9 -->",
-            "```text", "Fixes a defect from #10", "```",
+            "```text", "Fixes a defect from #10", "````",
+            "Fixes a defect from #12",
+            "~~~", "Fixes a defect from #13", "~~~",
             "Fixes a defect from #5",
-        ])
+        ]).replace("\n", "\r\n")
         comments = [{"author": {"login": "writer"}, "body": "Fixes a defect from #4"},
                     {"author": {"login": "bot"}, "body": "Fixes a defect from #11"}]
         f = self.m.facts("a/x", pr(5, "fast", 10, 10, body=body, comments=comments))
-        self.assertEqual(f["fixes"], ["a/x#1", "a/x#4", "a/y#7"])
+        self.assertEqual(f["fixes"], ["a/x#1", "a/x#12", "a/x#4", "a/y#7"])
 
     def test_a_pull_request_with_no_commits_is_refused(self):
         p = pr(2, "fast", 10, 10)

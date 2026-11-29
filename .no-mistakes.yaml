@@ -1,0 +1,5 @@
+# no-mistakes reads this file only from the default branch. The lint step runs the repository's
+# check script, so a branch no-mistakes pushes, its own fix commits included, has passed it.
+# way-of-working's references/fast-path.md says why.
+commands:
+  lint: "scripts/check.sh"

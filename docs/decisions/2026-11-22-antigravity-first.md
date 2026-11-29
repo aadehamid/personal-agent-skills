@@ -50,3 +50,5 @@ From [the answers file](2026-11-22-antigravity-first-answers.md), 13:43:05 UTC, 
 > Ship antigravity FIRST
 
 The file also holds the question this answered, in full, and the earlier words with how each reached the agent.
+
+Amended 2026-11-28 by [A fast path through no-mistakes, measured against the full path](2026-11-28-fast-path.md): on the fast path, no-mistakes' review stands in for the independent review, and this record governs the full path.

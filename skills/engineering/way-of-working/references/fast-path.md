@@ -9,23 +9,32 @@ Take the fast path only when every one of these holds:
 - One concern, under about 150 changed lines.
 - No decision record, figure, count or ID list, and nothing outward-facing: published documents, repository settings, messages to people.
 - No change to a shared script that checks, reviews or merges: this skill's scripts, a check script, CI, a hook.
+- The project requires no PR-body section (`merge-on-verdict.sh --require-section`): no-mistakes writes the body, and the fast path does not edit it.
 
 Otherwise, or when in doubt, take the full path (`changing.md`, "The flow"). The owner can name the path for any change.
 
 ## Setup, once per repository
 
-`no-mistakes init` in the repository adds the gate remote `no-mistakes`, and `no-mistakes doctor` passes.
+- `no-mistakes init` in the repository adds the gate remote `no-mistakes`, and `no-mistakes doctor` passes.
+- A `.no-mistakes.yaml` on the default branch, merged through the full path, names the project's check script as the lint command:
+
+  ```yaml
+  commands:
+    lint: "scripts/check.sh"
+  ```
+
+  no-mistakes trusts this file only from the default branch. Its lint step runs after its review, test and document steps and before its push, so every head it pushes, its own fix commits included, has passed the check script. Without the file, take the full path.
 
 ## Steps
 
 1. Branch from the current main, make the change, and commit it.
-2. Do `before-push.md` items 1 to 5. no-mistakes' review step is item 6.
-3. **Check no-mistakes' reviewer before every run.** It is the global `agent` in `~/.no-mistakes/config.yaml`, one setting for every repository and agent on the machine; `auto` picks Claude first, and a run has no flag to choose it. It must be neither the writer's model nor the PR reviewer the "Who reviews" table in `changing.md` names: `codex` when Claude writes and the Cursor bot reviews, `claude` when Codex writes. When it must change, run `no-mistakes axi status` first and change it only while no run is in progress. Never name Antigravity there: no-mistakes starts `agy` with `--dangerously-skip-permissions` and its own prompt, without the lock in `agy-review.sh`, and in the trial that review found nothing.
+2. Do `before-push.md` items 2 to 5. no-mistakes' lint step is item 1 and its review step is item 6.
+3. **Check no-mistakes' reviewer before every run.** It is the global `agent` in `~/.no-mistakes/config.yaml`, one setting for every repository and agent on the machine; `auto` picks Claude first, and a run has no flag to choose it. It must be neither the writer's model nor the PR reviewer the "Who reviews" table in `changing.md` names: `codex` when Claude writes and the Cursor bot reviews, `claude` when Codex writes. `no-mistakes runs` lists the runs of the current repository only, so before changing it, ask the owner whether another agent is on a fast-path run. Never name Antigravity there: no-mistakes starts `agy` with `--dangerously-skip-permissions` and its own prompt, without the lock in `agy-review.sh`, and in the trial that review found nothing.
 4. Write the intent to a file: what the owner set out to do and why, in their words where you have them.
 5. Run `no-mistakes axi run --intent-file <file> --skip ci --wait 9m` as a background job. `--skip ci` ends the run once the pull request opens: its CI step rebases and pushes on its own, and a push while the PR reviewer reads wastes the round (`changing.md`, "Watching a pull request"). When the wait ends first, read `no-mistakes axi status` and reattach with `no-mistakes axi run --wait 9m`, which keeps the run's intent.
-6. At each gate, reproduce every finding first. Then `no-mistakes axi respond --action fix --findings <ids> --ignore <ids>`. no-mistakes commits and pushes the fixes itself, without the project's check script; CI runs that script on the pushed head, and `merge-on-verdict.sh` merges only once it passes. That is the fast path's trade for skipping the manual push.
+6. At each gate, reproduce every finding first. Then `no-mistakes axi respond --action fix --findings <ids> --ignore <ids>`. no-mistakes commits the fixes itself, and its lint step runs the check script on them before it pushes.
 7. When the pull request opens, run `~/.agents/skills/way-of-working/scripts/path-ledger.py mark <number> --path fast --agent <your name>`, and post one comment, never an edit to the description, that adds what "What the body says" in `changing.md` asks for and no-mistakes' body lacks: the no-mistakes version, its reviewer agent, each ignored finding with its reason, and any `Fixes a defect from #N` line on a line of its own.
-8. From here the full path's rules apply: the PR review in "Who reviews", watching the pull request, and `after-merge.sh`. no-mistakes merges nothing. On a HOLD, fix on the same branch as the full path does: `before-push.md` items 1 to 6 with the independent reviewer in the "Who reviews" order, then a push to `origin`, not to the gate.
+8. From here the full path's rules apply: the PR review in "Who reviews", watching the pull request, and `after-merge.sh`. no-mistakes merges nothing. On a HOLD, first run `no-mistakes sync`, which moves the local branch to the head no-mistakes pushed, then fix on the same branch as the full path does: `before-push.md` items 1 to 6 with the independent reviewer in the "Who reviews" order, then a push to `origin`, not to the gate.
 
 ## Measuring the paths
 

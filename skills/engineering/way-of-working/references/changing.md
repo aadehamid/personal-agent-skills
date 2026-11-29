@@ -56,7 +56,7 @@ The body carries these:
 - **What the checks found, including the independent review.** Which findings it raised, and what became of each.
 - **Any judgement call the reviewer should weigh.** Which findings you fixed and which you answered, with the reasoning the reviewer needs to weigh the answer. This one is prose, and prose stays.
 - **The shared tool's commit line for every figure.** Quoted, so the reader can re-run it.
-- **The defect it fixes, by number.** When the change fixes a bug that an earlier merged pull request let through, the line `Fixes a defect from #N` (or `owner/repo#N`). `path-ledger.py report` counts it against that pull request's path.
+- **The defect it fixes, by number.** When the change fixes a bug that an earlier merged pull request let through, the line `Fixes a defect from #N` (or `owner/repo#N`), on a line of its own, outside HTML comments and fenced code. `path-ledger.py report` counts it against that pull request's path.
 - **Whether the code was refined.** "Simplify: ran on <commit>" and what it changed, or why it was skipped, so a skipped refinement pass ("The flow", step 3) shows.
 
 Three things make that readable.

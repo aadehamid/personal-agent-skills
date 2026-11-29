@@ -1,6 +1,6 @@
 # Before every push
 
-Run these before you open a PR and again before every review-fix push. Fixes cause as many misses as first pushes. On the fast path's first push (`fast-path.md`), items 1 to 5 apply as written and no-mistakes' review step is item 6; a fix for a HOLD there takes all six.
+Run these before you open a PR and again before every review-fix push. Fixes cause as many misses as first pushes. On the fast path's first push (`fast-path.md`), no-mistakes' lint step is item 1, items 2 to 5 apply as written, and its review step is item 6; a fix for a HOLD there takes all six.
 
 1. **The check script passes.** Run the project's check script (for example `scripts/check.sh`). If the project has none, see `guardrails.md`. When Antigravity or Pi is the independent reviewer, do not run it on its own first: do items 2 to 5, commit, then start this one run beside the review, as item 6 says. In a worktree another agent also edits, stage the files you changed by name before you commit: `git commit -a` takes the other agent's unfinished work too.
 2. **Figures come from the shared tool.** Every count, total and ID list is recomputed by the project's tool from the source files, never copied from memory, a summary or an earlier message. Count the population the sentence claims, not a neighbouring one: the listed items, not IDs cited in another item's rationale or explanation. A claim in a pull request body or a commit message counts too: run the search or the count before you write it, not after.

@@ -69,3 +69,5 @@ From [the answers file](2026-11-22-reviewer-file-access-answers.md), 13:50:45 an
 > Working agents should have access to files and folders outside if the repo
 
 > Yes
+
+Amended 2026-11-28 by [A fast path through no-mistakes, measured against the full path](2026-11-28-fast-path.md): on the fast path, no-mistakes' review stands in for the independent review, and this record governs the full path.

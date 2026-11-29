@@ -17,8 +17,10 @@ rebuilds a Relate graph of them in --db (default ~/.agents/way-of-working/path-l
 replacing the file each run so it never drifts from GitHub, and prints one row per path, or
 per path and agent: pull requests, median minutes from first commit to merge, median lines
 changed, PR-review holds per pull request, and escaped defects per pull request. A hold is a
-review or comment whose first line, after leading HTML comments, starts with HOLD, **HOLD**,
-Held. or **Held.**, as merge-on-verdict.sh reads the Cursor bot. An escaped defect is a pull
+review whose first line, after leading HTML comments, starts with HOLD, **HOLD**, Held. or
+**Held.**, as merge-on-verdict.sh reads the Cursor bot, or a comment that starts so and has a
+"Reviewed commit: <sha>" line, as pi-review.sh posts; a reply such as "HOLD fixed in abc" is
+not one. An escaped defect is a pull
 request merged later than this one that names it with the line above. Repository names are
 compared without case. A fix pull request with no path label is not read, so its defect is
 not counted. The graph stays for other questions:
@@ -39,9 +41,10 @@ PATHS = ("fast", "full")
 DEFAULT_DB = os.path.join(os.path.expanduser("~"), ".agents", "way-of-working", "path-ledger.rl")
 DEFECT = re.compile(r"^Fixes a defect from (?:([\w.-]+/[\w.-]+))?#(\d+)[ \t.]*$", re.MULTILINE)
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-FENCE = re.compile(r"^(`{3,}|~{3,}).*?(^\1[ \t]*$|\Z)", re.DOTALL | re.MULTILINE)
+FENCE = re.compile(r"^(`{3,}|~{3,}).*?(^\1\1*?[`~]*[ \t]*$|\Z)", re.DOTALL | re.MULTILINE)
 AGENT = re.compile(r"[a-z0-9][a-z0-9._-]*")
 HOLD = re.compile(r"(\*\*)?(HOLD\b|Held\.)")
+VERDICT_COMMENT = re.compile(r"^Reviewed commit: [0-9a-f]{7,40}\s*$", re.MULTILINE)
 
 
 class Failed(Exception):
@@ -63,8 +66,13 @@ def when(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
+def lf(text):
+    """GitHub returns text typed in its web page with CRLF line ends."""
+    return (text or "").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def first_line(body):
-    for line in HTML_COMMENT.sub("", body or "").splitlines():
+    for line in HTML_COMMENT.sub("", lf(body)).splitlines():
         if line.strip():
             return line.strip()
     return ""
@@ -72,7 +80,7 @@ def first_line(body):
 
 def prose(text):
     """Text without HTML comments and fenced code, where a quoted defect line is evidence, not a claim."""
-    return FENCE.sub("", HTML_COMMENT.sub("", text or ""))
+    return FENCE.sub("", HTML_COMMENT.sub("", lf(text)))
 
 
 def facts(repo, pr):
@@ -88,7 +96,8 @@ def facts(repo, pr):
         raise Failed(f"{key} lists no commits")
     started = min(when(c["authoredDate"]) for c in pr["commits"])
     merged = when(pr["mergedAt"])
-    said = [first_line(x.get("body")) for x in pr.get("reviews", []) + pr.get("comments", [])]
+    said = [first_line(r.get("body")) for r in pr.get("reviews", [])]
+    said += [first_line(c.get("body")) for c in pr.get("comments", []) if VERDICT_COMMENT.search(lf(c.get("body")))]
     author = (pr.get("author") or {}).get("login")
     own = [pr.get("body")] + [c.get("body") for c in pr.get("comments", [])
                               if author and (c.get("author") or {}).get("login") == author]
