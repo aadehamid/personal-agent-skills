@@ -40,6 +40,7 @@ Installed from elsewhere, not stored here:
 |---|---|---|
 | retro | `npx skills add mattpocock/skills --skill retro -g` | Reviews a session and ranks improvements to the agent environment. |
 | writing-for-agents | `npx skills add mattpocock/skills --skill writing-for-agents -g` | Writing documents an agent reads: skills, CLAUDE.md, AGENTS.md. Clear-writing hands those to it. |
+| lavish | `npx skills add kunchenguid/lavish-axi --skill lavish -g` | Opens an agent's plan, comparison, diagram or report as a local web page you mark up, and sends your notes back to the agent. Use it for reviews and approvals when the agent runs on your own machine. |
 
 ## Layout
 
@@ -66,8 +67,29 @@ git clone https://github.com/aadehamid/personal-agent-skills.git
 cd personal-agent-skills
 ./scripts/link-skills.sh --global --tools
 npx skills add mattpocock/skills --skill writing-for-agents --skill retro -g
+npx skills add kunchenguid/lavish-axi --skill lavish -g
 ./scripts/update-pstack.sh   # optional: pstack from cursor/plugins, without its unslop
 ```
+
+The lavish skill runs `npx -y lavish-axi`, so it needs Node 22 or newer but no
+separate npm install. `npx skills add` asks which agents to link; to skip that
+question, put `-y` at the end (`... --skill lavish -g -y`).
+
+lavish-axi sends anonymous usage telemetry by default; its README's "Telemetry"
+section lists what is sent. To turn it off for zsh shells and the agents started
+from them, add this line to `~/.zshenv`:
+
+```bash
+export LAVISH_AXI_TELEMETRY=0
+```
+
+For Claude Code, also add `"LAVISH_AXI_TELEMETRY": "0"` to the `env` block of
+`~/.claude/settings.json`. An agent that starts outside zsh and outside Claude
+Code needs the variable set in its own environment.
+
+Checked against lavish-axi 0.1.99, published on npm on 26 November 2026 (UTC):
+its `package.json`, its `skills/lavish/SKILL.md`, and the "Quick Start" and
+"Telemetry" sections of its README (https://github.com/kunchenguid/lavish-axi).
 
 Configure the pre-push hook following the conditions and command in
 [AGENTS.md](AGENTS.md).
