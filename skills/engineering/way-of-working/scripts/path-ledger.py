@@ -36,6 +36,7 @@ DEFAULT_DB = os.path.join(os.path.expanduser("~"), ".agents", "way-of-working", 
 DEFECT = re.compile(r"Fixes a defect from (?:([\w.-]+/[\w.-]+))?#(\d+)")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 AGENT = re.compile(r"[a-z0-9][a-z0-9._-]*")
+HOLD = re.compile(r"HOLD\b")
 
 
 class Failed(Exception):
@@ -75,9 +76,7 @@ def facts(repo, pr):
     started = min(when(c["authoredDate"]) for c in pr["commits"])
     merged = when(pr["mergedAt"])
     said = [first_line(x.get("body")) for x in pr.get("reviews", []) + pr.get("comments", [])]
-    fixes = []
-    for owner_repo, number in DEFECT.findall(pr.get("body") or ""):
-        fixes.append(f"{owner_repo or repo}#{number}")
+    fixes = {f"{owner_repo or repo}#{number}" for owner_repo, number in DEFECT.findall(pr.get("body") or "")}
     return {
         "key": key,
         "repo": repo,
@@ -88,8 +87,8 @@ def facts(repo, pr):
         "mergedAt": merged.isoformat(),
         "minutes": round((merged - started).total_seconds() / 60, 1),
         "lines": pr.get("additions", 0) + pr.get("deletions", 0),
-        "holds": sum(1 for line in said if re.match(r"HOLD\b", line)),
-        "fixes": sorted(set(fixes)),
+        "holds": sum(1 for line in said if HOLD.match(line)),
+        "fixes": sorted(fixes),
     }
 
 
@@ -148,23 +147,20 @@ def relate(db, statement, rows=None):
 def report(args):
     owner = args.owner or run(["gh", "api", "user", "--jq", ".login"]).strip()
     rows = collect(owner, args.since)
+    group = ["agent"] if args.by_agent else []
     table = []
     if rows:
         folder = os.path.dirname(os.path.abspath(args.db))
         os.makedirs(folder, exist_ok=True)
-        fresh = os.path.join(tempfile.mkdtemp(dir=folder), "new.rl")
-        try:
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            fresh = os.path.join(tmp, "new.rl")
             relate(fresh, BUILD, rows)
-            by = "p.agent AS agent," if args.by_agent else ""
-            order = ", agent" if args.by_agent else ""
+            by = "".join(f"p.{c} AS {c}, " for c in group)
+            order = "".join(f", {c}" for c in group)
             table = relate(fresh, REPORT.replace("{by}", by).replace("{order}", order))
             os.replace(fresh, args.db)
-        finally:
-            if os.path.exists(fresh):
-                os.remove(fresh)
-            os.rmdir(os.path.dirname(fresh))
-    columns = ["path"] + (["agent"] if args.by_agent else []) + [
-        "prs", "median_minutes", "median_lines", "holds_per_pr", "escaped_per_pr"]
+    columns = ["path", *group,
+               "prs", "median_minutes", "median_lines", "holds_per_pr", "escaped_per_pr"]
     print("\t".join(columns))
     for row in table:
         print("\t".join(str(row[c]) for c in columns))

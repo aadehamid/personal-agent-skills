@@ -92,6 +92,12 @@ class Ledger(unittest.TestCase):
     def ledger(self, *args):
         return subprocess.run([sys.executable, LEDGER, *args], env=self.env, capture_output=True, text=True, timeout=120)
 
+    def query(self, cypher):
+        q = subprocess.run(["relate", "query", "--database", self.db, "--mode", "jsonl", "--command", cypher],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(q.returncode, 0, q.stderr)
+        return [json.loads(x) for x in q.stdout.splitlines()]
+
     def calls(self):
         with open(self.log) as fh:
             return [json.loads(line) for line in fh]
@@ -106,10 +112,7 @@ class Ledger(unittest.TestCase):
             "full\t2\t45.0\t55.0\t0.5\t0.5",
         ])
         self.assertIn("4 merged pull requests of a with a path label", p.stderr)
-        q = subprocess.run(["relate", "query", "--database", self.db, "--mode", "jsonl", "--command",
-                            "MATCH (f:PR)-[:FIXES]->(c:PR) RETURN f.key AS f, c.key AS c ORDER BY f"],
-                           capture_output=True, text=True, timeout=60)
-        self.assertEqual([json.loads(x) for x in q.stdout.splitlines()],
+        self.assertEqual(self.query("MATCH (f:PR)-[:FIXES]->(c:PR) RETURN f.key AS f, c.key AS c ORDER BY f"),
                          [{"f": "a/x#3", "c": "a/x#1"}, {"f": "a/y#4", "c": "a/x#2"}])
 
     @unittest.skipUnless(HAVE_RELATE, "relate is not installed")
@@ -133,9 +136,7 @@ class Ledger(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("left out: a/x#2 needs exactly one label", p.stderr)
         self.assertEqual(p.stdout.splitlines()[1:], ["fast\t1\t20.0\t40.0\t0.0\t0.0", "full\t1\t60.0\t100.0\t1.0\t1.0"])
-        q = subprocess.run(["relate", "query", "--database", self.db, "--mode", "jsonl", "--command",
-                            "MATCH (p:PR) RETURN count(p) AS n"], capture_output=True, text=True, timeout=60)
-        self.assertEqual(json.loads(q.stdout), {"n": 2})
+        self.assertEqual(self.query("MATCH (p:PR) RETURN count(p) AS n"), [{"n": 2}])
         self.assertEqual(sorted(os.listdir(self.tmp.name)), ["bin", "gh.json", "gh.log", "ledger.rl"])
 
     def test_since_and_owner_reach_the_search(self):
