@@ -9,6 +9,7 @@ Definition evidence file (industry reference only): <path>.
 | Term | Kind | 1 Form for its kind | 2 Distinguishing | 3 Parent test | 4 Bounded | 5 Stable terms | 6 Park | 7 Evidence | 8 Provenance | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | `lib:renewal` | activity | P | P | P | P | P | P | P | F | No `dcterms:dateAccepted` yet; awaits the owner's approval. |
+| `lib:circulation` | activity | P | P | P | P | P | P | P | F | Top concept: parent test run from above only. Lending carries putting copies into members' hands and setting the time; renewal carries extending it. Judgement call: "getting them back" is carried by no narrower concept yet; it passes because the scope note names returning as parked (parked list, P-3). No `dcterms:dateAccepted` yet; awaits the owner's approval. |
 | `lib:overdue` | code value | P | P | P | n/a (candidate) | F | P | P | F | "due date" used but not defined: define `lib:dueDate` first. |
 | `lib:Loan` | thing | P | P | n/a (no parent) | P | P | P | P | F | |
 | <term> | <activity / thing / code value / property> | | | | | | | | | |
