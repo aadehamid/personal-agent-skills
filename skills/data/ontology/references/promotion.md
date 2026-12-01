@@ -4,6 +4,8 @@ Serves Step 4. Read it before Step 4, and whenever rough source data (a workbook
 
 The usual pattern: capture the source first as provisional annotations in a staging namespace (for example `intake:`), then promote them. The staging layer may be the only copy of facts like "which process uses which input", so a careless promotion corrupts them without any visible error: the triples look fine but no longer say what the business said.
 
+When a build generalizes an existing release, the relationships the baseline asserted from its own internal material first leave the new ontology and come back one by one on public evidence: `generalization.md`, rules 12 to 18.
+
 ## The eleven rules
 
 1. **Pin all evidence to one commit.** Every evidence file records its commit and the hashes of its inputs; re-pin to the current approved commit before release. *Why:* a stale baseline approves different data: target labels can be renamed under approved rows between two package versions, and only the pin and a field diff show it.

@@ -43,7 +43,7 @@ Keep the order, except Step 8, which runs right after Step 0; Step 1 may also st
    Done when: every node has an HTTP IRI under the base the URI policy records, every node has a kind, and nothing in the build identifies a node by its label.
 3. **Taxonomy, classes and properties.** Read `references/domain-model.md`, `references/identity-taxonomy.md` and `references/quality.md`; start from `templates/ontology-skeleton.ttl` and `templates/shapes-skeleton.ttl`.
    Done when: every concept has a label and a definition that meets the quality bar for its kind; every concept except the top concepts has exactly one parent; every class and property has a label and a definition, and every object and datatype property one domain, one range and a cardinality shape (`references/domain-model.md`, rules 5 to 8); `scripts/check_taxonomy.py` passes; the review is recorded in `templates/definition-review.md`.
-4. **Relationships.** Read `references/promotion.md`.
+4. **Relationships.** Read `references/promotion.md`; when the build generalizes an existing release, also `references/generalization.md`, rules 12 to 18, for the relationships the baseline asserted.
    Done when: every row has a recorded verdict (APPROVE, STAND or HOLD), the conservation ledger reconciles, and the evidence gate in `references/promotion.md` passes. The release gate for the first module release (the source-correction backlog) is in `references/promotion.md`; Step 10 checks it.
 5. **Organizations and roles.** Read `references/organization.md`.
    Done when: under a recorded scope, every in-scope process has its RACI assignments and none is inferred from the hierarchy; every role string is in the role register; every reference instance cites its source and an as-of date.
