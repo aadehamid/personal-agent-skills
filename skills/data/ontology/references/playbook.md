@@ -134,7 +134,7 @@ Two principles run through every step:
 
 The steps take a domain through six stages of maturity. A stage adds no
 rules of its own: it is reached when the gates of its steps, or the named
-part of a step's gate that `references/stages.md` gives it, are met. The
+part of a step's gate that `stages.md` gives it, are met. The
 stages give the owner a plain answer to "how far has the build gone?".
 
 | Stage | What it adds | Where in the method |
