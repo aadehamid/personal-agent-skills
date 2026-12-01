@@ -6,7 +6,7 @@ Run: uv run --with pyyaml python3 check_requirements.py requirements.yaml
 The schema is written at the top of templates/requirements.yaml; the rule is
 references/governance.md, rule 2. This script enforces its structure: every field present,
 each value of the stated type, every enumerated value from its list, ids unique, and the
-assumption-record states, and an input_mode of internal, industry or hybrid
+assumption-record states, and an input_mode of organization, industry or industry-from-organization
 (references/stages.md, "Input modes"). It cannot judge meaning: that the purpose is one sentence, that
 users are roles rather than personal names, or that a question and its rationale say what
 they should. A person reviews those. A conflict is a competency
@@ -26,7 +26,7 @@ INPUT_KINDS = ("purpose", "competency_questions", "representative_data",
                "reusable_vocabularies", "semantic_evidence", "constraints")
 TOP_KEYS = ("purpose", "input_mode", "users", "use_cases", "inputs", "scope",
             "competency_questions", "assumptions", "constraints")
-INPUT_MODES = ("internal", "industry", "hybrid")
+INPUT_MODES = ("organization", "industry", "industry-from-organization")
 CQ_FIELDS = ("id", "question", "priority", "rationale", "needs", "status")
 
 
@@ -55,7 +55,7 @@ def check(req):
     if not text(req["purpose"]):
         fails.append(("schema", "'purpose' must be one non-empty sentence"))
     if req["input_mode"] not in INPUT_MODES:
-        fails.append(("schema", "'input_mode' must be internal, industry or hybrid"))
+        fails.append(("schema", "'input_mode' must be organization, industry or industry-from-organization"))
     if not text_list(req["users"], allow_empty=False):
         fails.append(("schema", "'users' must be a non-empty list of roles or systems"))
     if not text_list(req["constraints"]):

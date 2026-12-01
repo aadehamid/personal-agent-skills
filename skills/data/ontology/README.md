@@ -33,7 +33,7 @@ If you have no hierarchy, the agent records it as missing, says how that limits 
 
 To add a module to an ontology that already has releases, start at `references/new-module.md` instead.
 
-**How far it goes.** The steps take a domain through six stages: controlled vocabulary, vocabulary metadata, taxonomy, thesaurus, ontology with its rules and checks, and knowledge graph. You choose one of three input modes at intake: your own documents only (each gap named and filled from industry standards or by you), industry standards for a reference that cites none of your own documents, or a hybrid that builds an industry reference from your own material. `references/stages.md` maps each stage to its steps and gates, and the `ontology-to-lpg`, `rdf-store` and `ontology-visualization` skills carry the optional parts of stage 6, where the build calls for them.
+**How far it goes.** The steps take a domain through six stages: controlled vocabulary, vocabulary metadata, taxonomy, thesaurus, ontology with its rules and checks, and knowledge graph. You choose one of three input modes at intake: your own documents only (each gap named and filled from industry standards or by you), industry standards for a reference that cites none of your own documents, or an industry reference built from your own material (industry from organization), which you then specialize. `references/stages.md` maps each stage to its steps and gates, and the `ontology-to-lpg`, `rdf-store` and `ontology-visualization` skills carry the optional parts of stage 6, where the build calls for them.
 
 ## How to use it
 

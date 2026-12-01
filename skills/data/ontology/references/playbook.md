@@ -159,7 +159,7 @@ The owner chooses one of three input modes at intake, and the agent
 records it in `input_mode` in `requirements.yaml`. The mode decides which
 evidence order governs (`stages.md`, "Input modes"):
 
-- **Internal documents only (`internal`).** One organization's model. Its
+- **One organization's model (`organization`).** Internal documents. Its
   own governing documents rank first (`foundations.md`, policy 3). Every
   gap is named, never guessed. A peer's published equivalent, a sector
   standard or a generic framework may fill it, cited at its tier of
@@ -170,7 +170,8 @@ evidence order governs (`stages.md`, "Input modes"):
   bodies come first, then the public disclosures of three or more
   independent organizations, term by term (`industry-reference.md`,
   rule 3).
-- **Hybrid (`hybrid`).** An industry reference built from one
+- **Industry from organization (`industry-from-organization`).** A
+  neutral industry reference built from one
   organization's own material plus industry evidence, such as an existing
   release turned into a neutral one (`generalization.md`). The reference
   layer follows `industry-reference.md`, rule 3; the organization's own

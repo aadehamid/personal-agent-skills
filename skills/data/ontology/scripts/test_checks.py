@@ -728,7 +728,7 @@ class RequirementsChecks(OneBreak, unittest.TestCase):
         self.broken(lambda r: r.pop("input_mode"), "schema", "missing field 'input_mode'")
 
     def test_unknown_input_mode(self):
-        self.broken(lambda r: r.update(input_mode="mixed"), "schema", "'input_mode' must be internal, industry or hybrid")
+        self.broken(lambda r: r.update(input_mode="mixed"), "schema", "'input_mode' must be organization, industry or industry-from-organization")
 
     def test_users_not_a_list(self):
         self.broken(lambda r: r.update(users="staff"), "schema", "'users' must be a non-empty list")

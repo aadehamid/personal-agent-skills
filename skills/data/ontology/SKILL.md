@@ -29,7 +29,7 @@ The steps take any domain through six stages. `references/stages.md` gives each 
 5. Ontology, with rules and checks: Step 3, its class and property part, then Steps 4 to 7 and 9, and the competency questions written as queries.
 6. Knowledge graph: Steps 10 and 11; where policy 10 or the owner calls for it, Step 12 with `ontology-to-lpg`, and the `rdf-store` and `ontology-visualization` skills.
 
-The owner chooses one of three input modes at intake, recorded in `input_mode` in the requirements file: `internal` (internal documents only; each gap named and filled from industry standards or by the owner), `industry` (minimal internal documents, relying on industry standards) or `hybrid` (an industry reference built from one organization's own material plus industry evidence). The mode decides the evidence order; `references/stages.md`, "Input modes", says which.
+The owner chooses one of three input modes at intake, recorded in `input_mode` in the requirements file: `organization` (one organization's model from its own documents; each gap named and filled from industry standards or by the owner), `industry` (minimal internal documents, relying on industry standards) or `industry-from-organization` (a neutral industry reference built from one organization's own material plus industry evidence, which that organization, or any other, can then specialize). The mode decides the evidence order; `references/stages.md`, "Input modes", says which.
 
 ## The steps
 
