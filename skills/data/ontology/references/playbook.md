@@ -128,6 +128,44 @@ Two principles run through every step:
   Record each decision as you make it, and change the source of truth
   with one consolidated proposal per step, not one change per decision.
 
+### Stages and input modes
+
+**Rules:** `stages.md`.
+
+The steps take a domain through six stages of maturity. A stage adds no
+rules of its own: it is reached when the gates of its steps are met. The
+stages give the owner a plain answer to "how far has the build gone?".
+
+| Stage | What it adds | Where in the method |
+|---|---|---|
+| 1. Controlled vocabulary | One agreed name and one meaning per term, inside a recorded scope | Steps 0, 1, 8 and 2 |
+| 2. Vocabulary metadata | Each term's definition, scope note, source, owner by role, status, notation and change note | Step 3, its metadata part |
+| 3. Taxonomy | A broader-narrower hierarchy, one parent per concept | Step 3, its hierarchy part |
+| 4. Thesaurus | Other labels, related links and mappings to external vocabularies | Step 3, its alias and link part, with Step 0's mappings |
+| 5. Ontology, with rules and checks | Classes and properties, relationships, roles, plans and runs, integration, SHACL shapes and the competency questions as SPARQL | Step 3, its class and property part, then Steps 4 to 7, 9 and 11 |
+| 6. Knowledge graph | A published release, loaded into stores, projected and drawn | Step 10; Step 12 with `ontology-to-lpg`; `rdf-store`; `ontology-visualization` |
+
+Stages 2 to 5 overlap inside Step 3, because a term's definition, its
+place and its kind are decided together. The metadata comes before the
+hierarchy in the list because a definition can be written and reviewed
+first; its parent test waits for the hierarchy. The rules and checks sit
+in stage 5 because they test the classes and properties as they are
+written, against the questions the owner locked in stage 1.
+
+A build runs in one of three input modes, recorded at intake in
+`requirements.yaml`:
+
+- **Internal documents only.** The organization's own terms, hierarchy
+  and decisions are the source. Every gap is named, never guessed, and
+  filled from industry standards (cited as outside evidence) or by the
+  owner, whose answer is saved word for word.
+- **Minimal internal documents, relying on industry standards.** The
+  terms come from standards and regulators, then from three or more
+  independent organizations, term by term (`industry-reference.md`).
+- **Hybrid.** Own inputs where they exist and industry evidence for the
+  rest, with each term's source recorded; or an organization's existing
+  release turned into a neutral reference (`generalization.md`).
+
 ### Step 0. Align the reference framework and survey existing ontologies
 
 **Rules:** `foundations.md`, "Step 0"; `external-ontologies.md`.
@@ -169,8 +207,9 @@ label used as a key here breaks silently at every later step.
 
 **Rules:** `domain-model.md`, `identity-taxonomy.md`, "Step 3", and `quality.md`.
 
-**Purpose.** Build the controlled vocabulary: the hierarchy of names, with
-labels and definitions. It is a vocabulary of names, not a class hierarchy,
+**Purpose.** Take the vocabulary through stages 2 to 4 (its metadata, the
+hierarchy of names and the thesaurus links) and start stage 5 with the
+classes and properties. The hierarchy is one of names, not of classes,
 so it uses SKOS first; turning each level into OWL classes asserts logical
 commitments a naming hierarchy does not make. Decide each term's kind first
 (`domain-model.md`): concept, class, property, code value or reference

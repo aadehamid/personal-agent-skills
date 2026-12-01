@@ -2,7 +2,7 @@
 
 An agent skill for loading RDF releases into a triple store and proving that nothing was lost. The agent loads each release file as its own named graph, exports everything the store holds, and compares the two sides by their RDF Dataset Canonicalization (RDFC-1.0) hash. Equal hashes mean every triple, literal, datatype, language tag and graph came back, and nothing was added.
 
-It supports two stores: Apache Jena Fuseki (or any store that speaks the SPARQL 1.1 Graph Store Protocol), and a Delta table in Databricks, on Free Edition or Enterprise. The skill was split out of `ontology-to-lpg` on 2026-10-24, so the projection skill keeps Neo4j and Aura and this one keeps the triple stores.
+It supports two stores: Apache Jena Fuseki (or any store that speaks the SPARQL 1.1 Graph Store Protocol), and a Delta table in Databricks, on Free Edition or Enterprise. The skill was split out of `ontology-to-lpg` on 2026-10-24, so the projection skill keeps Neo4j and Aura and this one keeps the triple stores. Loading a release and proving the round trip is part of stage 6, the knowledge graph, in the `ontology` skill's `references/stages.md`.
 
 This README is for people. Agents read `SKILL.md` and the files it points to.
 

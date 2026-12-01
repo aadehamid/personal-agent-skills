@@ -15,6 +15,10 @@ or layout update can use the same ontology release without changing packages or
 reloading stores. Publication follows the consuming project's authorization and
 review requirements.
 
+A viewer built from a release is part of stage 6, the knowledge graph, in the
+`ontology` skill's `references/stages.md`. It reads the release and never
+changes it.
+
 ## Files
 
 | Path | Reader | Purpose |

@@ -33,6 +33,8 @@ If you have no hierarchy, the agent records it as missing, says how that limits 
 
 To add a module to an ontology that already has releases, start at `references/new-module.md` instead.
 
+**How far it goes.** The steps take a domain through six stages: controlled vocabulary, vocabulary metadata, taxonomy, thesaurus, ontology with its rules and checks, and knowledge graph. They work from your own documents (with each gap named and filled from industry standards or by you), from industry standards with few documents of your own, or from a mix. `references/stages.md` maps each stage to its steps and gates, and the `ontology-to-lpg`, `rdf-store` and `ontology-visualization` skills carry stage 6.
+
 ## How to use it
 
 1. Install the skill where your agent finds skills, and ask the agent to start an ontology for your domain.
@@ -67,6 +69,7 @@ The skill works on its own. If the `way-of-working` skill is installed too, the 
 | `references/shacl.md` | agent, Step 9 | What to shape and in what order, how to test shapes, and how to check a SHACL feature in a target engine. |
 | `references/release.md` | agent, Step 10 and any release | Change classification, deprecation, approvals, release packages, candidates, the catalog and the ontology header. |
 | `references/regression.md` | agent, Step 11 | Tracing elements to competency questions, writing them as SPARQL, question statuses, and when the suite runs. |
+| `references/stages.md` | agent and people, at intake and when asked how far a build has gone | The six stages from controlled vocabulary to knowledge graph mapped onto the steps, the three input modes, and the end-to-end smoke test. |
 | `references/lpg-projection.md` | agent, Step 12 and Step 1's target formats | When to project into a property graph and the Rule 4 choice; points to the `ontology-to-lpg` skill, which holds the method. |
 | `references/external-ontologies.md` | agent, Step 0 or when asked about existing ontologies | Where to find public ontologies and code lists, how to assess them, the map, import or ignore choice, and how to keep vendored copies, cited counts and code-list mappings true. |
 | `references/packaging-walkthrough.md` | agent, Step 10, when a user has files but no packages | The interview that turns files into a release: releases versus plain files, the git setup, twelve questions with an example and a reason each, then build, show and check. |

@@ -18,6 +18,10 @@ Scope: from intake to a released, checked ontology; Step 12 hands its property-g
 4. To add a module to an ontology that already has releases, read `references/new-module.md`; it narrows the steps below. For a logical data model exported from a modelling tool, also read `references/logical-model.md`.
 5. Name the current step and its open gate before you do any work.
 
+## Stages and input modes
+
+The steps take any domain through six stages: 1, controlled vocabulary (Steps 0, 1, 8, 2); 2, vocabulary metadata (definitions, scope notes, sources, owners by role, status, notations); 3, taxonomy; 4, thesaurus; 5, ontology with its rules and checks (stages 2 to 4 are parts of Step 3; stage 5 is its class and property part, then Steps 4 to 7, 9 and 11); 6, knowledge graph (Step 10, Step 12 with `ontology-to-lpg`, and the `rdf-store` and `ontology-visualization` skills). A build runs in one of three input modes: internal documents only, with each gap named and filled from industry standards or by the owner; minimal internal documents, relying on industry standards; or a hybrid of the two. `references/stages.md` gives each stage's deliverable and gate, says how each input mode enters, and describes the end-to-end smoke test to run after any change to these skills.
+
 ## The steps
 
 Keep the order, except Step 8, which runs right after Step 0; Step 1 may also start while Step 0 waits only on offline registry searches. Before you work on a step, read the reference it names. When the user asks why the method works this way, or wants it explained step by step with an example, read `references/playbook.md`, the narrative guide; the references below hold the rules.
