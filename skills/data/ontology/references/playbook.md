@@ -128,6 +128,54 @@ Two principles run through every step:
   Record each decision as you make it, and change the source of truth
   with one consolidated proposal per step, not one change per decision.
 
+### Stages and input modes
+
+**Rules:** `stages.md`.
+
+The steps take a domain through six stages of maturity. A stage adds no
+rules of its own: it is reached when the gates of its steps, or the named
+part of a step's gate that `stages.md` gives it, are met. The
+stages give the owner a plain answer to "how far has the build gone?".
+
+| Stage | What it adds | Where in the method |
+|---|---|---|
+| 1. Controlled vocabulary | One agreed name per term, inside a recorded scope | Steps 0, 8, 1 and 2, in that order |
+| 2. Vocabulary metadata | Each term's definition, scope note, source, owner by role, status, notation and change note | Step 3, its metadata part |
+| 3. Taxonomy | A broader-narrower hierarchy, one parent per concept | Step 3, its hierarchy part |
+| 4. Thesaurus | Other labels, related links and mappings to external vocabularies | Step 3, its alias and link part, with the mappings from Step 0's survey |
+| 5. Ontology, with rules and checks | Classes and properties, relationships, roles, plans and runs, integration, SHACL shapes and the competency questions written as SPARQL | Step 3, its class and property part, then Steps 4 to 7 and 9 |
+| 6. Knowledge graph | A published release with the competency questions run on it; where the build calls for it, loaded into stores, projected and drawn | Steps 10 and 11; where policy 10 or the owner calls for it, Step 12 with `ontology-to-lpg`, `rdf-store` and `ontology-visualization` |
+
+Stages 2 to 4 overlap inside Step 3, and stage 5 starts there, because a
+term's definition, its place and its kind are decided together. The
+metadata comes before the hierarchy in the list because a definition can
+be written and reviewed first; its parent test waits for the hierarchy.
+The shapes and the queries sit in stage 5 because they test the classes
+and properties as they are written. The exam itself, Step 11, runs on the
+released packages, so it closes in stage 6, after Step 10. A build that
+will not be projected reaches stage 6 with its tested release.
+
+The owner chooses one of three input modes at intake, and the agent
+records it in `input_mode` in `requirements.yaml`. The mode decides which
+evidence order governs (`stages.md`, "Input modes"):
+
+- **Internal documents only (`internal`).** One organization's model. Its
+  own governing documents rank first (`foundations.md`, policy 3). Every
+  gap is named, never guessed. A peer's published equivalent, a sector
+  standard or a generic framework may fill it, cited at its tier of
+  policy 3; or the owner answers it, and the answer is saved word for
+  word.
+- **Minimal internal documents, relying on industry standards
+  (`industry`).** A reference for a whole industry. Standards and sector
+  bodies come first, then the public disclosures of three or more
+  independent organizations, term by term (`industry-reference.md`,
+  rule 3).
+- **Hybrid (`hybrid`).** An industry reference built from one
+  organization's own material plus industry evidence, such as an existing
+  release turned into a neutral one (`generalization.md`). The reference
+  layer follows `industry-reference.md`, rule 3; the organization's own
+  specialization layer follows `foundations.md`, policy 3.
+
 ### Step 0. Align the reference framework and survey existing ontologies
 
 **Rules:** `foundations.md`, "Step 0"; `external-ontologies.md`.
@@ -169,8 +217,9 @@ label used as a key here breaks silently at every later step.
 
 **Rules:** `domain-model.md`, `identity-taxonomy.md`, "Step 3", and `quality.md`.
 
-**Purpose.** Build the controlled vocabulary: the hierarchy of names, with
-labels and definitions. It is a vocabulary of names, not a class hierarchy,
+**Purpose.** Take the vocabulary through stages 2 to 4 (its metadata, the
+hierarchy of names and the thesaurus links) and start stage 5 with the
+classes and properties. The hierarchy is one of names, not of classes,
 so it uses SKOS first; turning each level into OWL classes asserts logical
 commitments a naming hierarchy does not make. Decide each term's kind first
 (`domain-model.md`): concept, class, property, code value or reference

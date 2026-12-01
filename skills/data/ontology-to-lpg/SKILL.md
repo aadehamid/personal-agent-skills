@@ -8,7 +8,7 @@ description: >-
 
 Project the ontology in **gated** steps. Each step ends on its "Done when" gate; start the next step only when the gate is met. The Turtle release is the master copy: the graph is a projection that can be rebuilt from it at any time.
 
-Scope: from design rules to a verified, repeatable graph. Building the ontology itself (identity, taxonomy, shapes, releases) belongs to the `ontology` skill, whose Step 1 records the projection policy and whose Step 12 hands over to step 2 here; application Cypher and graph data-modelling advice belong to a graph-database skill.
+Scope: from design rules to a verified, repeatable graph. Building the ontology itself (identity, taxonomy, shapes, releases) belongs to the `ontology` skill, whose Step 1 records the projection policy and whose Step 12 hands over to step 2 here (an optional part of stage 6 of the build, taken where its policy 10 calls for a projection, `ontology/references/stages.md`); application Cypher and graph data-modelling advice belong to a graph-database skill.
 
 ## First, find where the projection stands
 

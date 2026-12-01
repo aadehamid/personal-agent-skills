@@ -8,7 +8,7 @@ description: >-
 
 Load releases into a store in **gated** steps; each step ends on its "Done when" gate. The release files are the master copy: a store holds a copy that must come back **isomorphic**, and the round trip is the proof.
 
-Scope: RDF files into a store and back out. Building the ontology belongs to the `ontology` skill; projecting it into a labelled property graph (Neo4j, Aura) belongs to `ontology-to-lpg`, whose multi-store plan uses this skill for its triple-store hops.
+Scope: RDF files into a store and back out. Building the ontology belongs to the `ontology` skill; projecting it into a labelled property graph (Neo4j, Aura) belongs to `ontology-to-lpg`, whose multi-store plan uses this skill for its triple-store hops. Loading a release is an optional part of stage 6 of the `ontology` skill's build (`ontology/references/stages.md`).
 
 The script is `scripts/rdfstore.py`; run it with `uv run --no-project --with pyoxigraph python3 scripts/rdfstore.py <command>` (add `--with databricks-sql-connector` for Databricks). Its docstring lists every command and option; it refuses an option a command does not take, before touching any file or store.
 

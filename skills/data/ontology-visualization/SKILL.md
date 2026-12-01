@@ -9,6 +9,8 @@ Build a readable, source-backed view of an ontology. Readers must be able to fin
 a concept, understand its meaning, distinguish the kinds of information shown,
 and follow relationships within and between modules.
 
+A viewer built from a release is an optional part of stage 6 of the `ontology` skill's build (`ontology/references/stages.md`); it reads the release and never changes it.
+
 ## Choose the work
 
 - **New viewer:** read [the visualization playbook](references/playbook.md),

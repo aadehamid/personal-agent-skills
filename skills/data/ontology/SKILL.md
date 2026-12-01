@@ -18,6 +18,19 @@ Scope: from intake to a released, checked ontology; Step 12 hands its property-g
 4. To add a module to an ontology that already has releases, read `references/new-module.md`; it narrows the steps below. For a logical data model exported from a modelling tool, also read `references/logical-model.md`.
 5. Name the current step and its open gate before you do any work.
 
+## Stages and input modes
+
+The steps take any domain through six stages. `references/stages.md` gives each stage's deliverable and gate, and the end-to-end smoke test to run after any change to these skills.
+
+1. Controlled vocabulary: Steps 0, 8, 1 and 2.
+2. Vocabulary metadata (definitions, scope notes, sources, owners by role, status, notations): Step 3, its metadata part.
+3. Taxonomy: Step 3, its hierarchy part.
+4. Thesaurus: Step 3, its alias and link part, and the mappings.
+5. Ontology, with rules and checks: Step 3, its class and property part, then Steps 4 to 7 and 9, and the competency questions written as queries.
+6. Knowledge graph: Steps 10 and 11; where policy 10 or the owner calls for it, Step 12 with `ontology-to-lpg`, and the `rdf-store` and `ontology-visualization` skills.
+
+The owner chooses one of three input modes at intake, recorded in `input_mode` in the requirements file: `internal` (internal documents only; each gap named and filled from industry standards or by the owner), `industry` (minimal internal documents, relying on industry standards) or `hybrid` (an industry reference built from one organization's own material plus industry evidence). The mode decides the evidence order; `references/stages.md`, "Input modes", says which.
+
 ## The steps
 
 Keep the order, except Step 8, which runs right after Step 0; Step 1 may also start while Step 0 waits only on offline registry searches. Before you work on a step, read the reference it names. When the user asks why the method works this way, or wants it explained step by step with an example, read `references/playbook.md`, the narrative guide; the references below hold the rules.
