@@ -26,7 +26,7 @@ lib:circulation a skos:Concept ;
     skos:topConceptOf lib:lending ;
     skos:notation "C" ;
     skos:prefLabel "Circulation"@en ;
-    skos:definition "The library's recurring work of putting copies into members' hands for a limited time and getting them back, so that members can use the collection away from the library."@en ;
+    skos:definition "The library's recurring work of putting copies into members' hands for a limited time, setting and extending that time, and getting them back, so that members can use the collection away from the library."@en ;
     skos:scopeNote "Includes lending and renewal. Returning copies is part of circulation but not yet its own activity (parked list, P-3). Excludes holds (parked until a holds export exists), cataloguing and acquisitions."@en ;
     dcterms:source "Example lending policy, edition 2026-01, section 3"@en .
 
