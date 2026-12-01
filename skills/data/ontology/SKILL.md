@@ -20,7 +20,16 @@ Scope: from intake to a released, checked ontology; Step 12 hands its property-g
 
 ## Stages and input modes
 
-The steps take any domain through six stages: 1, controlled vocabulary (Steps 0, 1, 8, 2); 2, vocabulary metadata (definitions, scope notes, sources, owners by role, status, notations); 3, taxonomy; 4, thesaurus; 5, ontology with its rules and checks (stages 2 to 4 are parts of Step 3; stage 5 is its class and property part, then Steps 4 to 7, 9 and 11); 6, knowledge graph (Step 10, Step 12 with `ontology-to-lpg`, and the `rdf-store` and `ontology-visualization` skills). A build runs in one of three input modes: internal documents only, with each gap named and filled from industry standards or by the owner; minimal internal documents, relying on industry standards; or a hybrid of the two. `references/stages.md` gives each stage's deliverable and gate, says how each input mode enters, and describes the end-to-end smoke test to run after any change to these skills.
+The steps take any domain through six stages. `references/stages.md` gives each stage's deliverable and gate, and the end-to-end smoke test to run after any change to these skills.
+
+1. Controlled vocabulary: Steps 0, 8, 1 and 2.
+2. Vocabulary metadata (definitions, scope notes, sources, owners by role, status, notations): Step 3, its metadata part.
+3. Taxonomy: Step 3, its hierarchy part.
+4. Thesaurus: Step 3, its alias and link part, and the mappings.
+5. Ontology, with rules and checks: Step 3, its class and property part, then Steps 4 to 7 and 9, and the competency questions written as queries.
+6. Knowledge graph: Steps 10 and 11; where policy 10 or the owner calls for it, Step 12 with `ontology-to-lpg`, and the `rdf-store` and `ontology-visualization` skills.
+
+The owner chooses one of three input modes at intake, recorded in `input_mode` in the requirements file: `internal` (internal documents only; each gap named and filled from industry standards or by the owner), `industry` (minimal internal documents, relying on industry standards) or `hybrid` (an industry reference built from one organization's own material plus industry evidence). The mode decides the evidence order; `references/stages.md`, "Input modes", says which.
 
 ## The steps
 

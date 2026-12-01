@@ -26,7 +26,7 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
 
 5. `scripts/build.py` writes the reasoner's input, the N-Triples files, the load script and the manifest; `scripts/in_graph_shapes.py` writes the shapes n10s can import without breaking; `scripts/load_verify.py` loads, reads back what n10s compiled, tests every compiled row, verifies and writes the report only when every check passed. Reason, load and verify run on a workstation with Java and Docker; `references/running.md` gives the jar checksums, the `docker run` line and what CI runs instead.
 
-The `ontology` skill builds the ontology and hands over to this one at its Step 12, which is part of stage 6, the knowledge graph, in that skill's `references/stages.md`. Each skill works without the other.
+The `ontology` skill builds the ontology and hands over to this one at its Step 12, which is an optional part of stage 6, the knowledge graph, taken where the build calls for a projection, in that skill's `references/stages.md`. Each skill works without the other.
 
 ## Files
 

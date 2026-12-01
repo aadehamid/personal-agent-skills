@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Mechanical checks for Steps 2 and 3 of the ontology skill.
 
-Run: uv run --with rdflib python3 check_taxonomy.py [--allow-namespace=<IRI>]... [--code-property=<IRI>]... <file.ttl>...
+Run: uv run --with rdflib python3 check_taxonomy.py [--allow-namespace=<IRI>]... [--code-property=<IRI>]...
+       [--only=<check>]... <file.ttl>...
+
+--only limits the result to the named checks, one name per option (for example --only=label
+--only=definition --only=notation for stage 2 of references/stages.md, before the hierarchy exists).
+The pass line then names the checks it covered. An unknown name is a usage error.
 
 Run it on data files only (each module's and code list's Turtle), never on shapes files:
 SHACL builds shapes from blank nodes (identity-taxonomy.md, Step 2, rule 5).
@@ -472,13 +477,21 @@ def qskos(g, concepts, short):
     return fails
 
 
+CHECK_NAMES = ("blank-node", "untagged", "label", "definition", "notation", "scheme", "parent", "collision",
+               "class-kind", "property-kind", "domain-range", "kind-range", "untyped", "lang-tag", "language",
+               "label-chars", "disjoint-labels", "related", "reciprocal", "transitive", "mapping", "skos-term",
+               "uri-scheme")
+
+
 def main(argv):
     allowed = [a.split("=", 1)[1] for a in argv if a.startswith("--allow-namespace=")]
     codes = [a.split("=", 1)[1] for a in argv if a.startswith("--code-property=")]
-    paths = [a for a in argv if not a.startswith(("--allow-namespace=", "--code-property="))]
-    if not paths or any(p.startswith("-") for p in paths) or any(not v for v in allowed + codes):
-        print("usage: check_taxonomy.py [--allow-namespace=<IRI>]... [--code-property=<IRI>]... <file.ttl>...",
-              file=sys.stderr)
+    only = [a.split("=", 1)[1] for a in argv if a.startswith("--only=")]
+    paths = [a for a in argv if not a.startswith(("--allow-namespace=", "--code-property=", "--only="))]
+    if (not paths or any(p.startswith("-") for p in paths) or any(not v for v in allowed + codes)
+            or any(name not in CHECK_NAMES for name in only)):
+        print("usage: check_taxonomy.py [--allow-namespace=<IRI>]... [--code-property=<IRI>]... "
+              "[--only=<check>]... <file.ttl>...", file=sys.stderr)
         return 2
     g = Graph()
     for path in paths:
@@ -488,12 +501,17 @@ def main(argv):
             print(f"ERROR cannot read {path}: {exc}", file=sys.stderr)
             return 2
     fails = check(g, allowed, codes)
+    if only:
+        fails = [(name, message) for name, message in fails if name in only]
     for name, message in fails:
         print(f"FAIL {name}: {message}")
     if fails:
         print(f"{len(fails)} check(s) failed", file=sys.stderr)
         return 1
-    print(f"all checks pass ({len(g)} triples)")
+    if only:
+        print(f"checks pass: {', '.join(only)} ({len(g)} triples)")
+    else:
+        print(f"all checks pass ({len(g)} triples)")
     return 0
 
 

@@ -3,7 +3,7 @@
 This method turns an ontology into a reference that people can navigate and
 understand. It applies to any business domain. The source ontology supplies the
 meaning; the viewer supplies reading paths, explanations and navigation. A
-viewer built from a release is part of stage 6, the knowledge graph, in the
+viewer built from a release is an optional part of stage 6, the knowledge graph, in the
 `ontology` skill's `references/stages.md`.
 
 Contents: 1. Reader tasks; 2. Source contract; 3. Views and layers;

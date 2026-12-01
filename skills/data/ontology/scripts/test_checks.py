@@ -11,6 +11,7 @@ import contextlib
 import copy
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -333,7 +334,27 @@ class TaxonomyChecks(OneBreak, unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("FAIL definition: lib:renewal has no skos:definition", out)
 
+    def test_cli_only_limits_the_result(self):
+        g = skeleton()
+        g.remove((lib("renewal"), SKOS.broader, None))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "no-parent.ttl")
+            g.serialize(path, format="turtle")
+            self.assertEqual(run_main(check_taxonomy.main, [path])[0], 1)
+            code, out = run_main(check_taxonomy.main, ["--only=label", "--only=definition", "--only=notation", path])
+            self.assertEqual(code, 0)
+            self.assertIn("checks pass: label, definition, notation", out)
+            code, out = run_main(check_taxonomy.main, ["--only=parent", path])
+            self.assertEqual(code, 1)
+            self.assertIn("FAIL parent:", out)
+
+    def test_cli_names_every_check(self):
+        with open(check_taxonomy.__file__, encoding="utf-8") as f:
+            used = set(re.findall(r'fails\.append\(\("([a-z-]+)"', f.read()))
+        self.assertEqual(used, set(check_taxonomy.CHECK_NAMES))
+
     def test_cli_bad_input_is_2(self):
+        self.assertEqual(run_main(check_taxonomy.main, ["--only=no-such-check", SKELETON])[0], 2)
         self.assertEqual(run_main(check_taxonomy.main, [])[0], 2)
         self.assertEqual(run_main(check_taxonomy.main, [REQUIREMENTS])[0], 2)
         self.assertEqual(run_main(check_taxonomy.main, ["--allow-namespace=", SKELETON])[0], 2)
@@ -702,6 +723,12 @@ class RequirementsChecks(OneBreak, unittest.TestCase):
 
     def test_empty_purpose(self):
         self.broken(lambda r: r.update(purpose=None), "schema", "'purpose' must be one non-empty sentence")
+
+    def test_missing_input_mode(self):
+        self.broken(lambda r: r.pop("input_mode"), "schema", "missing field 'input_mode'")
+
+    def test_unknown_input_mode(self):
+        self.broken(lambda r: r.update(input_mode="mixed"), "schema", "'input_mode' must be internal, industry or hybrid")
 
     def test_users_not_a_list(self):
         self.broken(lambda r: r.update(users="staff"), "schema", "'users' must be a non-empty list")
