@@ -2,7 +2,7 @@
 
 What the night-run skill was built from. Agents do not read this file.
 
-Last review: 2026-11-17.
+Last review: 2026-12-01.
 
 ## 1. The Engineering_Drawing_to_Graph night run (2026-10-13)
 
@@ -21,3 +21,9 @@ Last review: 2026-11-17.
 - **What we took:** done lines, after the close was refused twice because the goal's exceptions were kept outside the goal, and once more over a goal sentence stricter than the owner's talk about it. The proof kit, after test stores and rehearsal data were removed before the close was accepted and had to be rebuilt. The Target field and the tracer bullet, after faults of the target operating system appeared only after four builds. The hazards under "Long runs and proofs": the disk filled three times, a three-hour proof run looked idle behind a buffered log, a proof script's `python -m` command did nothing and ended 0, and a check nested in the document test hid a release-blocking fault.
 - **How to check:** the retro input lists each event with its log entry time and pull request.
 - **What we left out:** that project's names, data and client.
+
+## 4. An industry-reference ontology run (2026-11-27 onward)
+
+- **Where:** the owner's release repository for that ontology, and the run's project chat.
+- **What we took:** the rule in step 4 against going idle while a pull request waits. The agent sat idle from 13:37 to 19:00 UTC on 2026-11-28 while CI ran, and again for about 90 minutes on the night of 2026-11-30, because its wake-ups came only from pull-request events and a slow CI job sent none. The owner asked: "How can we prevent the stop and start so that we can continue to progress the work."
+- **What we left out:** that project's names, decisions and data.

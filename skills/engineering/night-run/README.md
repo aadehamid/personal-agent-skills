@@ -25,4 +25,4 @@ The skill relies on `way-of-working` for the pull-request loop and on `clear-wri
 
 ## Status
 
-- Built from two runs, so far: the 2026-10-13 run on Engineering_Drawing_to_Graph and a release-packaging run of 2026-11-11 to 2026-11-15 (see `SOURCES.md`). After the next run, check whether the hazards list still matches what went wrong.
+- Built from three runs, so far: the 2026-10-13 run on Engineering_Drawing_to_Graph, a release-packaging run of 2026-11-11 to 2026-11-15, and an industry-reference ontology run from 2026-11-27 (see `SOURCES.md`). After the next run, check whether the hazards list still matches what went wrong.
