@@ -4,7 +4,7 @@ An agent skill that takes a filled change form for a released ontology and drive
 
 It gives no command of its own. Every command comes from the release's guides: `HANDOUT.md`, and the sections of `HOW-TO-UPDATE.md` and `kpi-intake/README.md` that it or the skill names; the release's doc test runs or checks their command blocks. The skill adds the order, the yes before an apply, and plain-word answers to a refusal. A few words it relies on, such as a check's "Result: not complete" line, come from what the commands print, which the guides show only in part.
 
-It works on any released ontology, that is, one that has reached stage 6 in the `ontology` skill's `references/stages.md`.
+It works on any released ontology, that is, one that Step 10 of the `ontology` skill has published with its `HANDOUT.md`. Stage 6 of that skill's `references/stages.md` also needs Step 11's exam to pass on the release; this skill needs only the release and its guides.
 
 This README is for people. Agents read `SKILL.md`.
 
