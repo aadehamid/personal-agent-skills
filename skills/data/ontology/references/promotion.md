@@ -4,7 +4,7 @@ Serves Step 4. Read it before Step 4, and whenever rough source data (a workbook
 
 The usual pattern: capture the source first as provisional annotations in a staging namespace (for example `intake:`), then promote them. The staging layer may be the only copy of facts like "which process uses which input", so a careless promotion corrupts them without any visible error: the triples look fine but no longer say what the business said.
 
-When a build generalizes an existing release, the relationships the baseline asserted from its own internal material first leave the new ontology and come back one by one on public evidence: `generalization.md`, rules 12 to 18.
+When a build generalizes an existing release, the relationships the baseline asserted from its own internal material first leave the new ontology and come back one by one on public evidence: `generalization.md`, rules 12 to 18. For those facts, that file's rules 13 and 14 replace rule 5's evidence list below, and the evidence gate checks them instead; the baseline's own definitions and scope notes are not evidence.
 
 ## The eleven rules
 
