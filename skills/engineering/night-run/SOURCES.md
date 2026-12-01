@@ -25,5 +25,6 @@ Last review: 2026-12-01.
 ## 4. An industry-reference ontology run (2026-11-27 onward)
 
 - **Where:** the owner's release repository for that ontology, and the run's project chat.
-- **What we took:** the rule in step 4 against going idle while a pull request waits. The agent sat idle from 13:37 to 19:00 UTC on 2026-11-28 while CI ran, and again for about 90 minutes on the night of 2026-11-30, because its wake-ups came only from pull-request events and a slow CI job sent none. The owner asked: "How can we prevent the stop and start so that we can continue to progress the work."
+- **What we took:** the rule in step 4 against going idle while a pull request waits. On 2026-11-28 the agent sat idle from 13:37 to about 19:00 UTC: CI ran until 15:36, and the finished pull request then waited until it merged at 19:01. On the night of 2026-11-30 it sat idle from 23:57 UTC to 01:36 UTC the next day while a later pull request's CI ran (its Windows job was still running at 01:50). Its wake-ups came only from pull-request events, and a slow CI job sent none. The owner asked: "How can we prevent the stop and start so that we can continue to progress the work."
+- **How to check:** the check-run times on that repository's pull requests, and the times of the run's chat messages.
 - **What we left out:** that project's names, decisions and data.
