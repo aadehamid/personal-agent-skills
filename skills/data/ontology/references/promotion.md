@@ -4,6 +4,8 @@ Serves Step 4. Read it before Step 4, and whenever rough source data (a workbook
 
 The usual pattern: capture the source first as provisional annotations in a staging namespace (for example `intake:`), then promote them. The staging layer may be the only copy of facts like "which process uses which input", so a careless promotion corrupts them without any visible error: the triples look fine but no longer say what the business said.
 
+When a build generalizes an existing release, the relationships the baseline asserted from its own internal material first leave the new ontology and come back one by one on public evidence: `generalization.md`, rules 12 to 18. For those facts, and for a dropped trigger link added back as a new fact (that file's rule 12), its rules 13 and 14 replace rule 5's evidence list below, and the evidence gate checks them instead; the baseline's own definitions and scope notes are not evidence.
+
 ## The eleven rules
 
 1. **Pin all evidence to one commit.** Every evidence file records its commit and the hashes of its inputs; re-pin to the current approved commit before release. *Why:* a stale baseline approves different data: target labels can be renamed under approved rows between two package versions, and only the pin and a field diff show it.
@@ -40,7 +42,7 @@ Review one verb per pass. *Why:* a reviewer holding one definition applies it co
 
 Two citation rules hold for every verb. **Boundary wording is never a route:** "excludes X", "owned by" and "may be handled by" say where a boundary lies, not that a relationship holds. **A row verdict is not an architecture decision:** only a recorded architecture decision counts as decision evidence.
 
-**The evidence gate (Step 4).** A script run against the evidence files pinned to the current commit (rule 1) passes only when every APPROVE and STAND row cites at least one evidence item that rule 5 accepts for its verb, every cited source row exists in the pinned source, and no row's only citation is boundary wording or a row verdict (the two citation rules above). It fails on any other row and names it. *Why:* a verdict records that a reviewer agreed; the gate shows that the evidence the verdict rests on exists at the pinned commit.
+**The evidence gate (Step 4).** A script run against the evidence files pinned to the current commit (rule 1) passes only when every APPROVE and STAND row cites at least one evidence item that rule 5 accepts for its verb (for a fact restored from a generalized baseline, or a dropped trigger link added back as a new fact under `generalization.md` rule 12, the evidence that file's rules 13 and 14 accept instead), every cited source row exists in the pinned source, and no row's only citation is boundary wording or a row verdict (the two citation rules above). It fails on any other row and names it. *Why:* a verdict records that a reviewer agreed; the gate shows that the evidence the verdict rests on exists at the pinned commit.
 
 ## Reviewing relations mined from documents
 
@@ -49,7 +51,7 @@ A relation mined from documents (by a script, a model or a person reading a manu
 - **An `enables` link that restates an output dependency** (A enables B only because B uses what A produces) is merged into that dependency. It gives no evidence of its own.
 - **An `enables` link that hides a sequence** (A must finish before B starts) becomes `precedes`, and then needs the evidence a `precedes` link between non-siblings needs: the sequence stated in the source or a strict two-way pair (the `precedes` definition below; in an industry reference, `industry-reference.md`, rule 9).
 - **A link from a child to one of its ancestors** duplicates the hierarchy and is rejected.
-- **An explicit reference in the text** (the source's definition or scope note names the target) outranks structural nearness. It is the evidence rule 5 accepts.
+- **An explicit reference in the text** (the source's definition or scope note names the target) outranks structural nearness. It is the evidence rule 5 accepts, except for a fact a generalized baseline asserted, or a dropped trigger link added back as a new fact under `generalization.md` rule 12: there the baseline's own definitions and scope notes are not evidence, and `generalization.md` rules 13 and 14 apply.
 - **Sitting under the same parent is structural nearness,** so it is never evidence on its own for any of these links, `precedes` included: a mined candidate never takes rule 5's exception for siblings.
 
 *Why:* a mined link usually restates what the hierarchy or the data flow already says, and counting it as a new fact inflates the relationship count with guesses.
