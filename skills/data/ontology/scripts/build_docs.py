@@ -24,14 +24,13 @@ import subprocess
 import sys
 import tempfile
 
-from check_docs import packages, sha256
+from check_docs import packages, read_manifest, sha256
 
 
 def package_problems(package, module):
     """Why the package does not match its manifest: a missing or changed file, or no Turtle listed."""
     try:
-        with open(os.path.join(package, "manifest.json"), encoding="utf-8") as f:
-            files = json.load(f).get("files")
+        files = read_manifest(os.path.join(package, "manifest.json")).get("files")
     except (OSError, ValueError):
         return ["its manifest.json cannot be read"]
     if not isinstance(files, dict) or f"{module}.ttl" not in files:

@@ -75,21 +75,51 @@ class Docs(unittest.TestCase):
         self.assertEqual({n for n, _ in fails}, {name}, fails)
         self.assertTrue(any(fragment in m for _, m in fails), fails)
 
-    def test_candidate_package_is_ignored_and_candidate_pages_are_orphaned(self):
-        candidate = "1.0.0-rc.1"
-        folder = os.path.join(self.releases, "lending", candidate)
-        os.makedirs(folder)
-        with open(os.path.join(folder, "manifest.json"), "w") as f:
-            json.dump({"module": "lending", "version": candidate, "release_candidate": True}, f)
+    def test_candidate_packages_are_excluded_from_documentation(self):
+        candidates = {"1.0.0-rc.1": {}, "1.2.0": {"release_candidate": True}}
+        for version, markers in candidates.items():
+            folder = os.path.join(self.releases, "lending", version)
+            os.makedirs(folder)
+            with open(os.path.join(folder, "manifest.json"), "w") as f:
+                json.dump({"module": "lending", "version": version, **markers}, f)
 
-        self.assertEqual(check_docs.check(self.releases, self.docs), [])
-        code, output = self.build_with_fake_java("ok", f"lending/{candidate}")
-        self.assertEqual(code, 2, output)
-        self.assertIn("not a released package", output)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(check_docs.main(["--releases", self.releases, "--docs", self.docs]), 0)
+        self.assertIn("(2 package(s))", output.getvalue())
+        for version in candidates:
+            with self.subTest(version=version):
+                code, output = self.build_with_fake_java("ok", f"lending/{version}")
+                self.assertEqual(code, 2, output)
+                self.assertIn("not a released package", output)
         self.assertFalse(os.path.exists(self.java_log))
 
-        self.write_source("lending", candidate)
-        self.assertOnly("orphan", candidate)
+        code, output = self.build_with_fake_java("ok")
+        self.assertEqual(code, 0, output)
+        with open(self.java_log) as f:
+            self.assertEqual(len(f.readlines()), 2)
+        for version in candidates:
+            with self.subTest(version=version):
+                self.assertFalse(os.path.exists(os.path.join(self.docs, "lending", version)))
+                self.write_source("lending", version)
+                self.assertOnly("orphan", version)
+
+    def test_invalid_release_manifests_fail_the_check_and_both_build_modes(self):
+        version = "1.2.0"
+        folder = os.path.join(self.releases, "lending", version)
+        os.makedirs(folder)
+        for content in ("{invalid", "[]"):
+            with self.subTest(content=content):
+                with open(os.path.join(folder, "manifest.json"), "w") as f:
+                    f.write(content)
+                self.assertOnly("manifest", version)
+                self.write_source("lending", version)
+                self.assertOnly("manifest", version)
+                shutil.rmtree(os.path.join(self.docs, "lending", version))
+                for packages in ((), (f"lending/{version}",)):
+                    code, output = self.build_with_fake_java("ok", *packages)
+                    self.assertEqual(code, 1, output)
+                    self.assertIn("its manifest.json cannot be read", output)
 
     def test_current_docs_pass(self):
         self.assertEqual(check_docs.check(self.releases, self.docs), [])
