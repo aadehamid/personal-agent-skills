@@ -24,14 +24,13 @@ import subprocess
 import sys
 import tempfile
 
-from check_docs import packages, sha256
+from check_docs import packages, read_manifest, sha256
 
 
 def package_problems(package, module):
     """Why the package does not match its manifest: a missing or changed file, or no Turtle listed."""
     try:
-        with open(os.path.join(package, "manifest.json"), encoding="utf-8") as f:
-            files = json.load(f).get("files")
+        files = read_manifest(os.path.join(package, "manifest.json")).get("files")
     except (OSError, ValueError):
         return ["its manifest.json cannot be read"]
     if not isinstance(files, dict) or f"{module}.ttl" not in files:
@@ -107,8 +106,9 @@ def main(argv):
     if not os.path.isfile(args.jar) or not os.path.isdir(args.releases):
         print("ERROR give an existing --jar and --releases folder", file=sys.stderr)
         return 2
-    wanted = sorted(tuple(x.split("/", 1)) for x in args.package) if args.package else sorted(packages(args.releases))
-    missing = [w for w in wanted if len(w) != 2 or w not in packages(args.releases)]
+    released = packages(args.releases)
+    wanted = sorted(tuple(x.split("/", 1)) for x in args.package) if args.package else sorted(released)
+    missing = [package for package in wanted if package not in released]
     if missing:
         print(f"ERROR not a released package: {missing}", file=sys.stderr)
         return 2

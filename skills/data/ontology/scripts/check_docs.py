@@ -4,13 +4,13 @@
 
 Run: python3 check_docs.py --releases <releases folder> --docs <docs folder>
 
-A package is releases/<module>/<version>/ holding manifest.json, where <version> is X.Y.Z with an optional
-pre-release, as check_packages.py counts them; other folders are not packages, and only version folders under
-<docs>/<module>/ are documentation (build_docs.py's temporary folders start with a dot). Its
-documentation is <docs>/<module>/<version>/, built by build_docs.py, holding docs-source.json, which records the
-SHA-256 of the manifest the pages were built from.
+A released package is releases/<module>/<X.Y.Z>/ holding manifest.json. Pre-release version names and
+manifests marked release_candidate are excluded from that inventory. Version folders under <docs>/<module>/
+include pre-release names so the check can report documentation for a candidate as orphaned. Its documentation
+folder holds docs-source.json, which records the SHA-256 of the manifest used to build the pages.
 
 Checks:
+  manifest  every released package has a readable manifest.json object
   missing   every released package has a documentation folder
   source    every documentation folder has a readable docs-source.json naming its module, version and
             manifest_sha256
@@ -38,16 +38,34 @@ def sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def read_manifest(path):
+    with open(path, encoding="utf-8") as source:
+        manifest = json.load(source)
+    if not isinstance(manifest, dict):
+        raise ValueError("manifest.json must be a JSON object")
+    return manifest
+
+
 def packages(root):
-    """(module, version) of every releases/<module>/<version>/manifest.json under root."""
+    """(module, version) of released packages with a manifest under root."""
     found = set()
     for module in sorted(os.listdir(root)):
         mdir = os.path.join(root, module)
         if not os.path.isdir(mdir):
             continue
         for version in sorted(os.listdir(mdir)):
-            if VERSION.match(version) and os.path.isfile(os.path.join(mdir, version, "manifest.json")):
-                found.add((module, version))
+            if not VERSION.fullmatch(version) or "-" in version:
+                continue
+            manifest_path = os.path.join(mdir, version, "manifest.json")
+            if not os.path.isfile(manifest_path):
+                continue
+            try:
+                if read_manifest(manifest_path).get("release_candidate") is True:
+                    continue
+            except (OSError, ValueError):
+                # Keep an invalid stable-version manifest in the inventory so the caller can report it.
+                pass
+            found.add((module, version))
     return found
 
 
@@ -64,11 +82,19 @@ def documented(root):
 def check(releases, docs):
     fails = []
     released, docs_for = packages(releases), documented(docs)
-    for module, version in sorted(released - docs_for):
-        fails.append(("missing", f"{module} {version} has no documentation folder"))
     for module, version in sorted(docs_for - released):
         fails.append(("orphan", f"{module} {version} has documentation but no released package"))
-    for module, version in sorted(released & docs_for):
+    for module, version in sorted(released):
+        manifest_path = os.path.join(releases, module, version, "manifest.json")
+        try:
+            read_manifest(manifest_path)
+            today = sha256(manifest_path)
+        except (OSError, ValueError):
+            fails.append(("manifest", f"{module} {version} cannot read its manifest.json"))
+            continue
+        if (module, version) not in docs_for:
+            fails.append(("missing", f"{module} {version} has no documentation folder"))
+            continue
         source = os.path.join(docs, module, version, "docs-source.json")
         try:
             with open(source, encoding="utf-8") as f:
@@ -81,7 +107,6 @@ def check(releases, docs):
             fails.append(("source", f"{module} {version}: docs-source.json does not name module, version and "
                                     f"manifest_sha256"))
             continue
-        today = sha256(os.path.join(releases, module, version, "manifest.json"))
         if record["manifest_sha256"] != today:
             fails.append(("stale", f"{module} {version}: built from manifest {record['manifest_sha256'][:12]}, "
                                    f"the package's manifest is {today[:12]}"))
