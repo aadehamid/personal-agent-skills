@@ -39,14 +39,22 @@ def sha256(path):
 
 
 def packages(root):
-    """(module, version) of every releases/<module>/<version>/manifest.json under root."""
+    """(module, version) of released packages with a manifest under root."""
     found = set()
     for module in sorted(os.listdir(root)):
         mdir = os.path.join(root, module)
         if not os.path.isdir(mdir):
             continue
         for version in sorted(os.listdir(mdir)):
-            if VERSION.match(version) and os.path.isfile(os.path.join(mdir, version, "manifest.json")):
+            if not VERSION.fullmatch(version) or "-" in version:
+                continue
+            manifest_path = os.path.join(mdir, version, "manifest.json")
+            try:
+                with open(manifest_path, encoding="utf-8") as source:
+                    manifest = json.load(source)
+            except (OSError, ValueError):
+                continue
+            if isinstance(manifest, dict) and manifest.get("release_candidate") is not True:
                 found.add((module, version))
     return found
 

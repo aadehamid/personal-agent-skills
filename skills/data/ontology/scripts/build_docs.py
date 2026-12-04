@@ -107,8 +107,9 @@ def main(argv):
     if not os.path.isfile(args.jar) or not os.path.isdir(args.releases):
         print("ERROR give an existing --jar and --releases folder", file=sys.stderr)
         return 2
-    wanted = sorted(tuple(x.split("/", 1)) for x in args.package) if args.package else sorted(packages(args.releases))
-    missing = [w for w in wanted if len(w) != 2 or w not in packages(args.releases)]
+    released = packages(args.releases)
+    wanted = sorted(tuple(x.split("/", 1)) for x in args.package) if args.package else sorted(released)
+    missing = [package for package in wanted if package not in released]
     if missing:
         print(f"ERROR not a released package: {missing}", file=sys.stderr)
         return 2

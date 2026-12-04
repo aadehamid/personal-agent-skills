@@ -75,6 +75,22 @@ class Docs(unittest.TestCase):
         self.assertEqual({n for n, _ in fails}, {name}, fails)
         self.assertTrue(any(fragment in m for _, m in fails), fails)
 
+    def test_candidate_package_is_ignored_and_candidate_pages_are_orphaned(self):
+        candidate = "1.0.0-rc.1"
+        folder = os.path.join(self.releases, "lending", candidate)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "manifest.json"), "w") as f:
+            json.dump({"module": "lending", "version": candidate, "release_candidate": True}, f)
+
+        self.assertEqual(check_docs.check(self.releases, self.docs), [])
+        code, output = self.build_with_fake_java("ok", f"lending/{candidate}")
+        self.assertEqual(code, 2, output)
+        self.assertIn("not a released package", output)
+        self.assertFalse(os.path.exists(self.java_log))
+
+        self.write_source("lending", candidate)
+        self.assertOnly("orphan", candidate)
+
     def test_current_docs_pass(self):
         self.assertEqual(check_docs.check(self.releases, self.docs), [])
 
