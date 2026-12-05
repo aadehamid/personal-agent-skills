@@ -3,7 +3,7 @@
 # (identity-taxonomy.md, Step 2, rule 5). Rules: references/domain-model.md,
 # rule 7, and references/shacl.md (rules 4 and 5). One node shape per class that has
 # properties, one property shape per property, a cardinality on every one. Each property shape has its own IRI, so a negative test can
-# assert which shape fired (shacl.md, rule 8).
+# assert which shape and constraint fired (shacl.md, rule 8).
 
 @prefix lib:  <https://id.example.org/library/> .
 @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
