@@ -30,7 +30,7 @@ Checks (references/design-rules.md and references/inputs.md):
   rule-5     no two terms share a value of the configured lpg_name_property (when one is configured)
   refusal    no plain or xsd:string literal ends like a language tag, and every xsd:decimal survives
              as a double (references/pipeline.md, rule 3)
-  inputs     with --releases: each module's pin is an X.Y.Z release and its newest release folder
+  inputs     with --releases: each module's pin matches the newest eligible package folder
              (<folder>/<module>/<X.Y.Z>/)
   exceptions a rule-1, rule-2 or rule-5 failure whose exact message is a key of release_exceptions is
              allowed (a key may name terms by full IRI or by CURIE); a listed exception that no longer occurs, has an empty fix, or names a failure
@@ -73,6 +73,7 @@ PROPERTY_AXIOMS = (RDFS.domain, RDFS.range, RDFS.subPropertyOf)
 CLASS_OBJECTS = (RDFS.subClassOf, RDFS.domain, RDFS.range, OWL.equivalentClass, OWL.disjointWith)
 CLASS_KINDS = (OWL.Class, RDFS.Class)
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
+PRERELEASE = re.compile(r"^\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$")
 # A string that ends like a BCP 47 language tag: n10s's keepLangTag stores "text@en", so such a
 # source string cannot be told apart from a tagged one on the way back.
 LANG_TAG_SUFFIX = re.compile(r"@[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$")
@@ -400,16 +401,28 @@ def roundtrip_refusals(data, cfg):
     return fails
 
 
-def check_packages(releases, cfg):
-    """Each module's pin must be its newest X.Y.Z folder under releases/<module>/."""
+def package_version(version, candidate=False):
+    return bool(SEMVER.fullmatch(version) or (candidate and PRERELEASE.fullmatch(version)))
+
+
+def package_version_key(version):
+    core, _, pre = version.partition("-")
+    ids = tuple((0, int(part)) if part.isdigit() else (1, part) for part in pre.split(".")) if pre else ()
+    return tuple(map(int, core.split("."))), not pre, ids
+
+
+def check_packages(releases, cfg, candidate=False):
+    """Each pin must name its newest eligible folder in the selected package tree."""
     fails, newest = [], {}
+    if candidate and not any(PRERELEASE.fullmatch(pin) for pin in cfg.packages.values()):
+        fails.append(("inputs", "Inputs: candidate mode needs at least one pre-release package pin"))
     for module in sorted(os.listdir(releases)):
         folder = os.path.join(releases, module)
         if not os.path.isdir(folder):
             continue
-        versions = [v for v in os.listdir(folder) if SEMVER.match(v) and os.path.isdir(os.path.join(folder, v))]
+        versions = [v for v in os.listdir(folder) if package_version(v, candidate) and os.path.isdir(os.path.join(folder, v))]
         if versions:
-            newest[module] = max(versions, key=lambda v: tuple(map(int, v.split("."))))
+            newest[module] = max(versions, key=package_version_key)
     for module, version in sorted(newest.items()):
         pin = cfg.packages.get(module)
         if pin is None:
@@ -418,21 +431,37 @@ def check_packages(releases, cfg):
             if os.path.isdir(os.path.join(releases, module, pin)):
                 fails.append(("inputs", f"Inputs: {module} is pinned at {pin} but its newest release is {version}"))
     for module, pin in sorted(cfg.packages.items()):
-        if not SEMVER.match(pin):
-            fails.append(("inputs", f"Inputs: {module} is pinned at {pin}, which is not a release (X.Y.Z)"))
+        if not package_version(pin, candidate):
+            expected = "an eligible package version" if candidate else "a release (X.Y.Z)"
+            fails.append(("inputs", f"Inputs: {module} is pinned at {pin}, which is not {expected}"))
         elif not os.path.isdir(os.path.join(releases, module, pin)):
             fails.append(("inputs", f"Inputs: {module} is pinned at {pin}, which has no release folder"))
     return fails
 
 
-def check(data, shapes, cfg, releases=None):
+def check_candidate_inputs(releases, packages, data, shapes):
+    """The candidate must project exactly its pinned data and include all of its package shapes."""
+    folder = os.path.realpath(releases)
+    data_paths = {os.path.realpath(path) for path in data}
+    shape_paths = {os.path.realpath(path) for path in shapes}
+    pinned_data = {os.path.join(folder, module, version, f"{module}.ttl") for module, version in packages.items()}
+    pinned_shapes = {os.path.join(folder, module, version, "shapes.ttl") for module, version in packages.items()}
+    fails = []
+    if data_paths != pinned_data or len(data_paths) != len(data):
+        fails.append(("inputs", "Inputs: candidate data must be exactly one file per package pin"))
+    if not pinned_shapes <= shape_paths or len(shape_paths) != len(shapes):
+        fails.append(("inputs", "Inputs: candidate shapes must include each pinned package's shapes once"))
+    return fails
+
+
+def check(data, shapes, cfg, releases=None, candidate=False):
     """Return a list of (check name, message) pairs for every failure, after the release exceptions."""
     props = own_properties(data, cfg)
     found = (check_rule_1(data, cfg, props) + check_rule_2(shapes, cfg, used_own_properties(data, cfg))
              + check_rule_3(data, shapes, cfg)
              + check_rule_4a(data, shapes, cfg) + check_rule_5(data, cfg) + roundtrip_refusals(data, cfg))
     if releases is not None:
-        found += check_packages(releases, cfg)
+        found += check_packages(releases, cfg, candidate)
     names = {m: n for n, m in found}
     fails = [(n, m) for n, m in found if not (n in WAIVABLE and m in cfg.exceptions)]
     for message, fix in sorted(cfg.exceptions.items()):
@@ -454,11 +483,12 @@ def parse(paths):
 
 
 USAGE = ("usage: check_projection_rules.py --config <config.json> [--shapes <shapes.ttl>]... "
-         "[--releases <folder>] <data.ttl>...")
+         "[--releases <folder> [--candidate]] <data.ttl>...")
 
 
 def main(argv):
     config, shapes, releases, data = None, [], None, []
+    candidate = False
     args = list(argv)
     while args:
         a = args.pop(0)
@@ -473,12 +503,14 @@ def main(argv):
                 shapes.append(value)
             else:
                 releases = value
+        elif a == "--candidate":
+            candidate = True
         elif a.startswith("-"):
             print(q(USAGE), file=sys.stderr)
             return 2
         else:
             data.append(a)
-    if config is None or not data:
+    if config is None or not data or (candidate and releases is None):
         print(q(USAGE), file=sys.stderr)
         return 2
     try:
@@ -498,7 +530,7 @@ def main(argv):
     except Exception as exc:  # rdflib raises several parser types; any of them stops the check
         print(f"ERROR cannot read the RDF files: {q(exc)}", file=sys.stderr)
         return 2
-    fails = check(data_graph, shapes_graph, cfg, releases)
+    fails = check(data_graph, shapes_graph, cfg, releases, candidate)
     for name, message in fails:
         print(f"FAIL {q(name)}: {q(message)}")
     if fails:

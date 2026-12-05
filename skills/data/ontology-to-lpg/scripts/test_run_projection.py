@@ -208,8 +208,44 @@ class Config(Base):
         with self.assertRaises(rp.Refusal):
             self.run_config(files=["releases"])   # files belongs to files mode
 
+    def test_prerelease_tree_needs_explicit_candidate_mode(self):
+        self.write("candidate/a/1.0.0-rc.1/a.ttl", HEAD.format(m="a"))
+        with self.assertRaises(rp.Refusal):
+            self.run_config(releases="candidate")
+        self.assertTrue(self.run_config(releases="candidate", candidate=True)["candidate"])
+        with self.assertRaises(rp.Refusal):
+            self.run_config(releases="candidate", candidate="true")
+        with self.assertRaisesRegex(rp.Refusal, "candidate must be a boolean in releases mode"):
+            self.run_config(mode="files", candidate=True)
+
 
 class Steps(Base):
+    def test_candidate_mode_reaches_the_rule_check_and_run_record(self):
+        self.write("candidate/a/1.0.0-rc.1/a.ttl", HEAD.format(m="a"))
+        self.write("candidate/a/1.0.0-rc.1/shapes.ttl", "")
+        self.write("config.json", json.dumps({"packages": {"a": "1.0.0-rc.1"}}))
+        cfg = self.run_config(candidate=True, releases="candidate", data=["candidate/a/1.0.0-rc.1/a.ttl"],
+                              shapes=["candidate/a/1.0.0-rc.1/shapes.ttl"])
+        with self.assertRaisesRegex(rp.Failed, "candidate data must be exactly"):
+            self.driver({**cfg, "data": self.run_config()["data"]}, FakeRun())
+        fake = FakeRun()
+        d = self.driver(cfg, fake)
+        d.run_steps(["project"])
+        command = next(cmd for cmd, _, _ in fake.calls if any(part.endswith("check_projection_rules.py") for part in cmd))
+        self.assertIn("--candidate", command)
+        with open(os.path.join(d.out, "run-manifest.json"), encoding="utf-8") as stream:
+            self.assertIs(json.load(stream)["candidate"], True)
+        d.same_source()
+        self.write("out/loadable.nt", "changed since projection")
+        fake.calls.clear()
+        with self.assertRaisesRegex(rp.Failed, "candidate projection files differ"):
+            d.step_load()
+        self.assertEqual(fake.calls, [])
+        failed_run = self.driver(cfg, FakeRun(fail={"validate_data.py": 1}))
+        with self.assertRaises(rp.Failed):
+            failed_run.step_project()
+        self.assertFalse(os.path.exists(os.path.join(d.out, "run-manifest.json")))
+
     def test_a_full_run_calls_every_script_in_order_and_removes_the_containers(self):
         fake = FakeRun()
         d = self.driver(self.run_config(), fake)
