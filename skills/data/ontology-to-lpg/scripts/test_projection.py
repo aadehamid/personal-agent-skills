@@ -25,6 +25,7 @@ import build
 import check_projection_rules as cpr
 import in_graph_shapes as igs
 import load_verify as lv
+from package_selection import check_candidate_inputs
 import validate_data as vd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -316,10 +317,10 @@ class Packages(OneBreak, unittest.TestCase):
         cfg = config(lambda raw: raw["packages"].update(lending="1.1.0-rc.1"))
         version = os.path.join(folder, "lending", "1.1.0-rc.1")
         data, shape = (os.path.join(version, name) for name in ("lending.ttl", "shapes.ttl"))
-        self.assertEqual(cpr.check_candidate_inputs(folder, cfg.packages, [data], [shape, SHAPES]), [])
-        self.assertTrue(cpr.check_candidate_inputs(folder, cfg.packages, [MODULE], [shape]))
-        self.assertTrue(cpr.check_candidate_inputs(folder, cfg.packages, [data, data], [shape]))
-        self.assertTrue(cpr.check_candidate_inputs(folder, cfg.packages, [data], [SHAPES]))
+        self.assertEqual(check_candidate_inputs(folder, cfg.packages, [data], [shape, SHAPES]), [])
+        self.assertTrue(check_candidate_inputs(folder, cfg.packages, [MODULE], [shape]))
+        self.assertTrue(check_candidate_inputs(folder, cfg.packages, [data, data], [shape]))
+        self.assertTrue(check_candidate_inputs(folder, cfg.packages, [data], [SHAPES]))
 
     def test_candidate_mode_requires_a_prerelease_pin(self):
         folder = self.releases({"lending": ["1.1.0"]})

@@ -53,7 +53,7 @@ import urllib.parse
 import urllib.request
 
 from shell import Refusal, error_line, q
-from check_projection_rules import check_candidate_inputs, package_version
+from package_selection import check_candidate_inputs, package_version
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(HERE)
@@ -698,19 +698,17 @@ class Driver:
 
     # the steps
     def step_project(self):
+        o = self.out_file
+        candidate = self.cfg.get("candidate", False)
+        if candidate and os.path.isfile(o("run-manifest.json")):
+            os.remove(o("run-manifest.json"))
         jar = self.cfg["robot_jar"]
         with open(jar, "rb") as f:
             if hashlib.sha256(f.read()).hexdigest() != ROBOT_SHA256:
                 raise Failed("the ROBOT jar's SHA-256 is not the pinned one (references/running.md, rule 2)")
         os.makedirs(self.out, exist_ok=True)
         c, sh = self.cfg["projection_config"], self.shape_args()
-        o = self.out_file
-        candidate = self.cfg.get("candidate", False)
-        if candidate:
-            manifest = o("run-manifest.json")
-            if os.path.isfile(manifest):
-                os.remove(manifest)
-        else:
+        if not candidate:
             self.write_manifest()
         releases = [] if self.files else ["--releases", self.cfg["releases"]]
         if candidate:
@@ -965,9 +963,10 @@ class Driver:
         with open(path, encoding="utf-8") as f:
             manifest = json.load(f)
         if self.cfg.get("candidate"):
-            if manifest.get("candidate") is not True or manifest.get("projection_config_sha256") != sha256_file(
-                self.cfg["projection_config"]
-            ):
+            if manifest.get("candidate") is not True:
+                raise Failed("the run manifest does not record a completed candidate project run")
+            self.need(*PROJECTION_FILES)
+            if manifest.get("projection_config_sha256") != sha256_file(self.cfg["projection_config"]):
                 raise Failed("the candidate projection configuration differs from the completed project run")
             if manifest.get("projection_files") != {name: sha256_file(self.out_file(name)) for name in PROJECTION_FILES}:
                 raise Failed("the candidate projection files differ from the completed project run")

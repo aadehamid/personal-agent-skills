@@ -30,7 +30,8 @@ Checks (references/design-rules.md and references/inputs.md):
   rule-5     no two terms share a value of the configured lpg_name_property (when one is configured)
   refusal    no plain or xsd:string literal ends like a language tag, and every xsd:decimal survives
              as a double (references/pipeline.md, rule 3)
-  inputs     with --releases: each module's pin matches the newest eligible package folder
+  inputs     with --releases: each module's pin matches the newest eligible package folder.
+             With --candidate this includes pre-release versions. The driver checks file selection.
              (<folder>/<module>/<X.Y.Z>/)
   exceptions a rule-1, rule-2 or rule-5 failure whose exact message is a key of release_exceptions is
              allowed (a key may name terms by full IRI or by CURIE); a listed exception that no longer occurs, has an empty fix, or names a failure
@@ -58,6 +59,7 @@ from decimal import Decimal, InvalidOperation
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import OWL, RDF, RDFS, SH, XSD
 
+from package_selection import PRERELEASE, package_version, package_version_key
 from shell import q
 
 KINDS = (OWL.ObjectProperty, OWL.DatatypeProperty, OWL.AnnotationProperty)
@@ -72,8 +74,6 @@ RDF_DATATYPES = {RDF.langString, RDF.HTML, RDF.XMLLiteral, DIR_LANG_STRING}
 PROPERTY_AXIOMS = (RDFS.domain, RDFS.range, RDFS.subPropertyOf)
 CLASS_OBJECTS = (RDFS.subClassOf, RDFS.domain, RDFS.range, OWL.equivalentClass, OWL.disjointWith)
 CLASS_KINDS = (OWL.Class, RDFS.Class)
-SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
-PRERELEASE = re.compile(r"^\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$")
 # A string that ends like a BCP 47 language tag: n10s's keepLangTag stores "text@en", so such a
 # source string cannot be told apart from a tagged one on the way back.
 LANG_TAG_SUFFIX = re.compile(r"@[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$")
@@ -401,16 +401,6 @@ def roundtrip_refusals(data, cfg):
     return fails
 
 
-def package_version(version, candidate=False):
-    return bool(SEMVER.fullmatch(version) or (candidate and PRERELEASE.fullmatch(version)))
-
-
-def package_version_key(version):
-    core, _, pre = version.partition("-")
-    ids = tuple((0, int(part)) if part.isdigit() else (1, part) for part in pre.split(".")) if pre else ()
-    return tuple(map(int, core.split("."))), not pre, ids
-
-
 def check_packages(releases, cfg, candidate=False):
     """Each pin must name its newest eligible folder in the selected package tree."""
     fails, newest = [], {}
@@ -436,21 +426,6 @@ def check_packages(releases, cfg, candidate=False):
             fails.append(("inputs", f"Inputs: {module} is pinned at {pin}, which is not {expected}"))
         elif not os.path.isdir(os.path.join(releases, module, pin)):
             fails.append(("inputs", f"Inputs: {module} is pinned at {pin}, which has no release folder"))
-    return fails
-
-
-def check_candidate_inputs(releases, packages, data, shapes):
-    """The candidate must project exactly its pinned data and include all of its package shapes."""
-    folder = os.path.realpath(releases)
-    data_paths = {os.path.realpath(path) for path in data}
-    shape_paths = {os.path.realpath(path) for path in shapes}
-    pinned_data = {os.path.join(folder, module, version, f"{module}.ttl") for module, version in packages.items()}
-    pinned_shapes = {os.path.join(folder, module, version, "shapes.ttl") for module, version in packages.items()}
-    fails = []
-    if data_paths != pinned_data or len(data_paths) != len(data):
-        fails.append(("inputs", "Inputs: candidate data must be exactly one file per package pin"))
-    if not pinned_shapes <= shape_paths or len(shape_paths) != len(shapes):
-        fails.append(("inputs", "Inputs: candidate shapes must include each pinned package's shapes once"))
     return fails
 
 
