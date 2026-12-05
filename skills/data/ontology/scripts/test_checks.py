@@ -880,7 +880,7 @@ class ShapesSkeleton(unittest.TestCase):
         return conforms, found
 
     def assertViolations(self, data_ttl, focus, shape, components, shapes=None):
-        """Exactly one sh:Violation per named constraint component, all on focus from shape."""
+        """Match the expected sh:Violations, including repeated components."""
         conforms, found = self.results(data_ttl, shapes)
         self.assertFalse(conforms)
         path = lib(shape.rsplit("-", 1)[-1])
@@ -971,6 +971,14 @@ class ShapesSkeleton(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertViolations(f"lib:renewal lib:maintenanceNote {value} .",
                                       "renewal", "ConceptShape-maintenanceNote", ["DatatypeConstraintComponent"])
+
+    def test_multiple_invalid_values_produce_multiple_results_for_the_same_constraint(self):
+        components = ["MaxCountConstraintComponent", "DatatypeConstraintComponent", "DatatypeConstraintComponent"]
+        both_invalid = 'lib:renewal lib:maintenanceNote "First", "Second" .'
+        self.assertViolations(both_invalid, "renewal", "ConceptShape-maintenanceNote", components)
+        with self.assertRaises(AssertionError):
+            one_invalid = both_invalid.replace('"Second"', '"Second"@en')
+            self.assertViolations(one_invalid, "renewal", "ConceptShape-maintenanceNote", components)
 
     # Mutations named by earlier reviews: each must turn a test red.
     def test_dropping_due_date_max_count_is_caught(self):
