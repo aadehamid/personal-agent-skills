@@ -121,8 +121,9 @@ before="$(snapshot)"
 # TODO: uv run --no-project --with rdflib --with pyyaml --with pyshacl python3 scripts/ontology/build_package.py verify release/<module>-<version>.yaml --releases releases   # one per release (packaging-walkthrough.md)
 # TODO: uv run --no-project --with rdflib --with pyshacl python3 scripts/ontology/build_catalog.py verify --releases releases --title "<the catalog's title>" --description "<one sentence>"
 
-# 3b. Cross-module integration (new-module.md, rule 5, for projects with cross-module links).
-# TODO: run the project's citation, pin and integration-ledger checks against its selected packages.
+# 3b. Approved evidence and integration (shacl.md, rule 3, and new-module.md, rule 5).
+# TODO: run the project's approved evidence and required citation checks, plus its pin and integration-ledger
+# checks where modules supply links or source records to other modules.
 
 # 4. Shapes: every module's shapes, the whole-graph gate, a cardinality on every property, and the
 #    release-package test (shacl.md), against the pinned shape version only (governance rule 17). The
