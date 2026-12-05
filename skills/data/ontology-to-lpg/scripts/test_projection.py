@@ -25,6 +25,7 @@ import build
 import check_projection_rules as cpr
 import in_graph_shapes as igs
 import load_verify as lv
+from package_selection import check_candidate_inputs
 import validate_data as vd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -301,6 +302,30 @@ class Packages(OneBreak, unittest.TestCase):
         folder = self.releases({"lending": ["1.0.0"]})
         self.assertOnly(cpr.check(module(), shapes(), config(), folder), "inputs",
                         "Inputs: lending is pinned at 1.1.0, which has no release folder")
+
+    def test_candidate_pins_compare_prerelease_numbers_and_final_version(self):
+        folder = self.releases({"lending": ["1.1.0", "1.2.0-rc.2", "1.2.0-rc.10"]})
+        cfg = config(lambda raw: raw["packages"].update(lending="1.2.0-rc.10"))
+        self.assertEqual(cpr.check_packages(folder, cfg, candidate=True), [])
+        self.assertTrue(cpr.check_packages(folder, cfg))
+        os.mkdir(os.path.join(folder, "lending", "1.2.0"))
+        self.assertOnly(cpr.check_packages(folder, cfg, candidate=True), "inputs",
+                        "Inputs: lending is pinned at 1.2.0-rc.10 but its newest release is 1.2.0")
+
+    def test_candidate_inputs_match_the_pinned_data_and_shapes(self):
+        folder = self.releases({"lending": ["1.1.0-rc.1"]})
+        cfg = config(lambda raw: raw["packages"].update(lending="1.1.0-rc.1"))
+        version = os.path.join(folder, "lending", "1.1.0-rc.1")
+        data, shape = (os.path.join(version, name) for name in ("lending.ttl", "shapes.ttl"))
+        self.assertEqual(check_candidate_inputs(folder, cfg.packages, [data], [shape, SHAPES]), [])
+        self.assertTrue(check_candidate_inputs(folder, cfg.packages, [MODULE], [shape]))
+        self.assertTrue(check_candidate_inputs(folder, cfg.packages, [data, data], [shape]))
+        self.assertTrue(check_candidate_inputs(folder, cfg.packages, [data], [SHAPES]))
+
+    def test_candidate_mode_requires_a_prerelease_pin(self):
+        folder = self.releases({"lending": ["1.1.0"]})
+        self.assertOnly(cpr.check_packages(folder, config(), candidate=True), "inputs",
+                        "Inputs: candidate mode needs at least one pre-release package pin")
 
 
 class CommandLine(unittest.TestCase):

@@ -20,6 +20,8 @@ The run configuration's `mode` says what is projected. Without one, the driver p
 
 When the user picks releases and has none, the driver stops and points to the `ontology` skill's guided packaging walk-through (`skills/data/ontology/scripts/build_package.py`), which builds them. The walk-through is being built separately; until it lands, package with the `ontology` skill's Step 10 (release and publication), or choose files.
 
+To rehearse a release candidate, set `candidate` to `true` and point `releases` at the candidate's selected package tree. Run the ontology skill's package check on that tree first. The projection accepts stable dependencies and pre-release versions, requires at least one pre-release pin and checks the newest eligible package for each module. The data list must match the pinned packages, and the shapes list must include each package's shapes. A rebuild uses the original package paths or the verified store export. A successful project step records candidate mode and the hashes of its inputs and the files the load requires. The Neo4j load checks those hashes before starting a container.
+
 ## The run configuration
 
 A JSON object. Paths are relative to the configuration's own folder, so it can sit in the project repository, beside the projection configuration. Copy `templates/run-config.json`.
@@ -28,11 +30,12 @@ A JSON object. Paths are relative to the configuration's own folder, so it can s
 |---|---|---|
 | `projection_config` | every step | The projection configuration (`templates/projection-config.json`). |
 | `mode` | every step | `releases` or `files` (above). |
+| `candidate` | releases mode, optional | `true` enables the release-candidate checks. Leave it unset for a published package run. |
 | `data`, `shapes` | every step | Releases: the released package files, and the shape files (each release's and any whole-graph ones). Or give `inputs_script` instead. Files: `shapes` is optional. |
 | `files` | files mode | RDF files (`.ttl`, `.nt`) or folders; a folder gives every such file under it, in path order. |
 | `graphs` | files mode, optional | `{file: graph IRI}` for a file with no `owl:versionIRI`. |
 | `inputs_script` | instead of `data` and `shapes` | A Python script printing one absolute path per line for `<script> data` and `<script> shapes`, when the project keeps its list elsewhere. It runs with rdflib, pySHACL and the neo4j driver. |
-| `releases` | releases mode | The folder of released packages, `<module>/<X.Y.Z>/`, for the pin check. |
+| `releases` | releases mode | The package tree for the pin check. Use `<module>/<X.Y.Z>/` for a published package or `<module>/1.2.0-rc.1/` for a pre-release in candidate mode. |
 | `out` | every step | The output folder. It must be outside the repository that holds the configuration. |
 | `robot_jar` | `project` | ROBOT 1.9.10. Its SHA-256 is checked before any command runs (`running.md`, rule 2). |
 | `manual_cases` | `load`, optional | Passed to `load_verify.py --manual-cases`. |

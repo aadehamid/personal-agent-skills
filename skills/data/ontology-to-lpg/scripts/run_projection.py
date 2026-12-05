@@ -53,6 +53,7 @@ import urllib.parse
 import urllib.request
 
 from shell import Refusal, error_line, q
+from package_selection import check_candidate_inputs, package_version
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(HERE)
@@ -72,6 +73,7 @@ FILE_GRAPH = "urn:ontology-to-lpg:file:"
 # The graph hashes of the sorted and shuffled loads (load_verify.py's report); both reports must hold
 # exactly these hash fields, so a changed report cannot skip one.
 REPORT_HASHES = ("determinism_hash_sorted", "determinism_hash_shuffled")
+PROJECTION_FILES = ("merged.ttl", "loadable.nt", "inferred.nt", "projection-manifest.json")
 PY = ("uv", "run", "-q", "--no-project", "--with", "rdflib", "--with", "pyshacl", "--with", "neo4j", "python3")
 RS = ("uv", "run", "-q", "--no-project", "--with", "pyoxigraph", "--with", "databricks-sql-connector", "python3")
 DEFAULTS = {"neo4j": {"compose_project": "lpg-local", "bolt_port": 17711},
@@ -116,7 +118,7 @@ def read_config(path):
             raise Refusal("a path in the run configuration is not a non-empty string")
         return os.path.normpath(os.path.join(base, os.path.expanduser(value)))
 
-    known = {"mode", "projection_config", "data", "shapes", "releases", "inputs_script", "files", "graphs", "out",
+    known = {"mode", "candidate", "projection_config", "data", "shapes", "releases", "inputs_script", "files", "graphs", "out",
              "robot_jar", "manual_cases", "release_graphs", "queries", "target_env", "replace_target", "databricks",
              "rdf_store", "rebuild", "keep_neo4j", "keep_jena", "separator"} | set(DEFAULTS)
     unknown = sorted(set(cfg) - known)
@@ -124,6 +126,8 @@ def read_config(path):
         raise Refusal("the run configuration has a key it does not know; references/run-config.md lists them")
     if cfg.get("mode") not in MODES:
         raise NoMode("the run configuration needs \"mode\": \"releases\" or \"files\"")
+    if "candidate" in cfg and (cfg["mode"] != "releases" or type(cfg["candidate"]) is not bool):
+        raise Refusal("candidate must be a boolean in releases mode")
     for key in ("projection_config", "out"):
         if key not in cfg:
             raise Refusal(f"the run configuration lacks {key}")
@@ -142,8 +146,8 @@ def read_config(path):
             raise Refusal("files and graphs belong to files mode")
         if ("inputs_script" in cfg) == ("data" in cfg or "shapes" in cfg):
             raise Refusal("give either inputs_script or data and shapes")
-        if not has_releases(cfg.get("releases")):
-            raise Refusal("releases mode needs the folder of released packages (releases/<module>/<X.Y.Z>/), and "
+        if not has_releases(cfg.get("releases"), cfg.get("candidate", False)):
+            raise Refusal("releases mode needs a package tree (releases/<module>/<version>/), and "
                           f"none was found. Build them with the ontology skill's guided packaging walk-through "
                           f"({PACKAGING}), or set \"mode\": \"files\"")
     else:
@@ -251,14 +255,13 @@ def version_iri(path):
     return found.pop()
 
 
-def has_releases(folder):
-    """True when the folder holds at least one released package, <module>/<X.Y.Z>/."""
-    import re
+def has_releases(folder, candidate=False):
+    """True when the folder holds at least one package of an eligible version."""
     if not folder or not os.path.isdir(folder):
         return False
     for module in os.listdir(folder):
         path = os.path.join(folder, module)
-        if os.path.isdir(path) and any(re.fullmatch(r"\d+\.\d+\.\d+", v) and os.path.isdir(os.path.join(path, v))
+        if os.path.isdir(path) and any(package_version(v, candidate) and os.path.isdir(os.path.join(path, v))
                                        for v in os.listdir(path)):
             return True
     return False
@@ -511,6 +514,15 @@ class Driver:
         self.default_shapes = False
         # graphs: files mode's {data file: (graph IRI, where the name came from)}; empty for releases
         self.data, self.shapes, self.graphs = inputs if inputs else self.read_inputs()
+        if cfg.get("candidate") and inputs is None:
+            with open(cfg["projection_config"], encoding="utf-8") as stream:
+                raw = json.load(stream)
+            pins = raw.get("packages") if isinstance(raw, dict) else None
+            if not isinstance(pins, dict) or not pins or any(not isinstance(pin, str) for pin in pins.values()):
+                raise Failed("candidate packages need module and version pins in the projection configuration")
+            findings = check_candidate_inputs(cfg["releases"], pins, self.data, self.shapes)
+            if findings:
+                raise Failed("; ".join(message for _, message in findings))
         # The package files the release records read and the manifest that proves them; a rebuild keeps the original's,
         # with catalog.ttl and shapes.ttl beside them, because a store's export holds each graph as a file of its own.
         self.package_files = self.data
@@ -595,6 +607,10 @@ class Driver:
                     "shapes": [{"path": p, "sha256": sha256_file(p)} for p in self.shapes],
                     "catalogs": [{"path": c, "sha256": sha256_file(c)} for c in self.catalogs()],
                     "default_shapes": self.default_shapes, "notes": notes}
+        if self.cfg.get("candidate"):
+            manifest["candidate"] = True
+            manifest["projection_config_sha256"] = sha256_file(self.cfg["projection_config"])
+            manifest["projection_files"] = {name: sha256_file(self.out_file(name)) for name in PROJECTION_FILES}
         with open(self.out_file("run-manifest.json"), "w", encoding="utf-8") as f:
             json.dump(manifest, f, indent=2)
             f.write("\n")
@@ -682,15 +698,21 @@ class Driver:
 
     # the steps
     def step_project(self):
+        o = self.out_file
+        candidate = self.cfg.get("candidate", False)
+        if candidate and os.path.isfile(o("run-manifest.json")):
+            os.remove(o("run-manifest.json"))
         jar = self.cfg["robot_jar"]
         with open(jar, "rb") as f:
             if hashlib.sha256(f.read()).hexdigest() != ROBOT_SHA256:
                 raise Failed("the ROBOT jar's SHA-256 is not the pinned one (references/running.md, rule 2)")
         os.makedirs(self.out, exist_ok=True)
         c, sh = self.cfg["projection_config"], self.shape_args()
-        o = self.out_file
-        self.write_manifest()
+        if not candidate:
+            self.write_manifest()
         releases = [] if self.files else ["--releases", self.cfg["releases"]]
+        if candidate:
+            releases.append("--candidate")
         self.py("check_projection_rules.py", "check_projection_rules.py", "--config", c, *sh, *releases, *self.data)
         self.py("validate_data.py", "validate_data.py", "--config", c, *sh, *self.data)
         self.py("build.py merge", "build.py", "merge", "--output", o("merged.ttl"), *self.data)
@@ -706,9 +728,13 @@ class Driver:
         self.py("build.py manifest", "build.py", "manifest", "--config", c, *sh, "--loadable", o("loadable.nt"),
                 "--inferred", o("inferred.nt"), "--output", o("projection-manifest.json"), *self.data)
         self.py("in_graph_shapes.py", "in_graph_shapes.py", "--output", o("shapes-in-graph.ttl"), *self.shapes)
+        if candidate:
+            self.write_manifest()
 
     def step_load(self):
-        self.need("merged.ttl", "loadable.nt", "inferred.nt", "projection-manifest.json")
+        self.need(*PROJECTION_FILES)
+        if self.cfg.get("candidate"):
+            self.same_source()
         records = self.out_file(RECORDS)
         if os.path.isfile(records):   # the records describe the load they were written for
             os.remove(records)
@@ -936,6 +962,14 @@ class Driver:
             raise Failed("no run-manifest.json in out: run project first")
         with open(path, encoding="utf-8") as f:
             manifest = json.load(f)
+        if self.cfg.get("candidate"):
+            if manifest.get("candidate") is not True:
+                raise Failed("the run manifest does not record a completed candidate project run")
+            self.need(*PROJECTION_FILES)
+            if manifest.get("projection_config_sha256") != sha256_file(self.cfg["projection_config"]):
+                raise Failed("the candidate projection configuration differs from the completed project run")
+            if manifest.get("projection_files") != {name: sha256_file(self.out_file(name)) for name in PROJECTION_FILES}:
+                raise Failed("the candidate projection files differ from the completed project run")
         recorded = {e["path"]: e["sha256"] for e in manifest["data"] + manifest["shapes"]}
         now = {p: sha256_file(p) for p in self.data + self.shapes if os.path.isfile(p)}
         if recorded != now:
