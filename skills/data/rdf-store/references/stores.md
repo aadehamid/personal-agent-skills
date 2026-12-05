@@ -2,7 +2,7 @@
 
 ## Jena Fuseki, and any Graph Store Protocol store
 
-Jena Fuseki is the default store. From `docker/`, `docker compose -p <project> up -d --build` builds Fuseki 6.2.0 from the pinned, checksummed package and jar (the Dockerfile says how), with an in-memory dataset `/ds`; `docker compose -p <project> down -v` removes it. `RDF_FUSEKI_PORT` sets the port (default 13031). The endpoints:
+Use a running Fuseki server and a dedicated empty dataset with writes enabled. Provision the server outside the release workspace. For a local server with a dataset named `/ds`, these are the endpoints:
 
 - Graph Store Protocol: `http://127.0.0.1:<port>/ds/data`
 - SPARQL query: `http://127.0.0.1:<port>/ds/query`
@@ -14,9 +14,7 @@ Jena Fuseki is the default store. From `docker/`, `docker compose -p <project> u
 - **Blank nodes stay in one graph.** Each graph travels as its own document, so a blank node that occurs in two graphs cannot survive the trip; the run refuses such a dataset (exit 2) before any request. Skolemize it, or keep each blank node in one graph.
 - **Exporting.** The script lists the store's named graphs with a SPARQL query, reads each back with HTTP GET as N-Triples, and reads the default graph with `?default`. Each graph is a separate document, so its blank nodes are standardized apart from every other graph's.
 
-An in-memory dataset starts empty on every restart, which makes "nothing you have not loaded" (SKILL.md, step 3) a restart away.
-
-The `ontology-to-lpg` skill keeps a copy of `docker/fuseki/Dockerfile` for its own count checks. The two differ only in their opening comments; a test fails when their build steps differ, so update both together.
+An in-memory dataset starts empty on restart. A persistent dataset needs a fresh target for the rehearsal.
 
 ## Databricks: a Delta triple table
 

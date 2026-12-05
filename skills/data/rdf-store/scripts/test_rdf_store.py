@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for rdfstore.py. None needs Docker or Databricks: the Graph Store Protocol runs against a
+"""Tests for rdfstore.py. The offline Graph Store Protocol tests run against a
 small HTTP server in this process backed by a pyoxigraph Store that executes the SPARQL it receives,
 and the Delta table against a fake connection that decodes the SQL rdfstore.py sends and keeps one
 row list per table. Each planted fault must fail the round trip, with the diff in the right direction.
@@ -957,21 +957,6 @@ class CommandLine(unittest.TestCase):
         rebuilt = rs.pack([os.path.join(ttl, n) for n, _ in index],
                           rs.parse_graph_options([f"{os.path.join(ttl, n)}={g}" for n, g in index], [os.path.join(ttl, n) for n, _ in index]))
         self.assertEqual(rs.dataset_hash(rebuilt), rs.dataset_hash(rs.pack(files)))
-
-
-class FusekiImage(unittest.TestCase):
-    def test_the_fuseki_build_steps_match_ontology_to_lpg(self):
-        # Each skill installs on its own, so each keeps a copy; the build steps must not drift. The
-        # leading comment block differs, since each names its own skill and compose file.
-        other = os.path.join(SKILL, "..", "ontology-to-lpg", "docker", "fuseki", "Dockerfile")
-        if not os.path.exists(other):
-            self.skipTest("ontology-to-lpg is not beside this skill")
-
-        def steps(path):
-            with open(path) as f:
-                lines = f.read().splitlines()
-            return lines[next(i for i, line in enumerate(lines) if not line.startswith("#")):]
-        self.assertEqual(steps(os.path.join(SKILL, "docker", "fuseki", "Dockerfile")), steps(other))
 
 
 @unittest.skipUnless(os.environ.get("RDF_STORE_LIVE_FUSEKI"), "set RDF_STORE_LIVE_FUSEKI to a Fuseki dataset URL")

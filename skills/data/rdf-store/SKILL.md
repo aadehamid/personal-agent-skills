@@ -18,8 +18,8 @@ The script is `scripts/rdfstore.py`; run it with `uv run --no-project --with pyo
    Done when: `rdfstore.py pack --out <dataset.nq> [--graph FILE=IRI]... <file>...` exits 0, so every file has one graph name, no two files share one, and no quad sits in the default graph.
 2. **Skolemize, when a consumer needs stable IRIs for blank nodes** (a property graph, an index, a link from elsewhere). Read `references/no-loss.md`, "Skolemization". The hash proof works with blank nodes, so a store-only round trip may skip this step.
    Done when: `rdfstore.py skolemize --authority <https://your-host> --out <dir> <file>...` wrote every file, the output holds no `_:` label, and a second run writes byte-identical files.
-3. **Start the store.** Read `references/stores.md` for the store you use: Jena Fuseki from `docker/compose.yaml` by default, any store that speaks the SPARQL 1.1 Graph Store Protocol, or a Databricks Delta table (Free or Enterprise).
-   Done when: the store answers (Fuseki's `/$/ping`; for Databricks, a `SELECT 1` over the env file's warehouse), and the store holds nothing you have not loaded yourself: the round trip exports everything, so a leftover graph fails it.
+3. **Connect to the store.** Read `references/stores.md` for the supplied endpoint configuration. Use a dedicated dataset that supports the SPARQL 1.1 Graph Store Protocol or a dedicated Databricks Delta target.
+   Done when: the store answers (Fuseki's `/$/ping`; for Databricks, a `SELECT 1` over the env file's warehouse), and the target is ready for this release. The round trip exports the whole RDF dataset, so a leftover graph fails it.
 4. **Round trip.** `rdfstore.py roundtrip --store fuseki|databricks <store options> --report <report.json> <file>...` publishes the dataset, exports everything the store holds, and compares. With Fuseki, pass `--update` so the whole dataset goes in one request; with Databricks, the rows go through a staging table that replaces the live one only when its copy matches.
    Done when: it exits 0 and prints `PASS the store's copy has the same RDFC-1.0 hash`; the report's `hashes_equal` is true. Equal counts without equal hashes are a fail: counts miss a changed value.
 5. **Read a failure.** On exit 1 with a report, read its `diff` (quads missing from and extra in the store's copy, with their numbers in `missing` and `extra`) and `graph_counts`; read `references/no-loss.md`, "Reading a diff", before you change anything. Exit 1 with `FAIL a store request or write failed` leaves no report: read the message, and reload the store before trusting it.
@@ -37,7 +37,6 @@ The script is `scripts/rdfstore.py`; run it with `uv run --no-project --with pyo
 ## Files
 
 - `scripts/rdfstore.py`: `skolemize`, `pack`, `roundtrip`, `export` and `compare`; exit 0 on a pass, 1 on a failed check or request, 2 on bad input (found before any store is touched).
-- `scripts/test_rdf_store.py`: the tests (no Docker or Databricks needed), run by the repository's check script; live tests run when `RDF_STORE_LIVE_FUSEKI` or `RDF_STORE_LIVE_DATABRICKS` is set. `scripts/testdata/` holds W3C RDFC-1.0 test cases.
-- `docker/compose.yaml` and `docker/fuseki/Dockerfile`: Jena Fuseki 6.2.0 built from pinned, checksummed parts.
+- `scripts/test_rdf_store.py`: the offline tests and opt-in live checks, run by the repository's check script; live tests run when `RDF_STORE_LIVE_FUSEKI` or `RDF_STORE_LIVE_DATABRICKS` is set. `scripts/testdata/` holds W3C RDFC-1.0 test cases.
 - `references/no-loss.md`: graphs, skolemization, the proof and reading a diff.
 - `references/stores.md`: Fuseki and other Graph Store Protocol stores, and the Databricks Delta table.

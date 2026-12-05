@@ -8,7 +8,7 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
 
 ## How to use it
 
-1. Start Fuseki: from `docker/`, run `docker compose -p trial up -d --build`.
+1. Obtain the data, query and update URLs for an empty Fuseki dataset before the round trip. Use the example URLs below for a local server listening on port 13031.
 2. Round-trip your releases:
 
    ```sh
@@ -24,12 +24,11 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
 
 ## Tested on
 
-On 2026-10-24 and 25 the 33 graphs of an 11-module enterprise ontology's newest releases (36,575 quads, 1,995 of them with blank nodes) round-tripped with equal hashes through Fuseki 6.2.0 in Docker, published in one update request, and through a Delta table on a Databricks serverless SQL warehouse, by way of a staging table; the Databricks load took about 70 seconds. The Databricks copy exported back to N-Quads compared equal to the release. The skolemized copy round-tripped through Fuseki too.
+On 2026-10-24 and 25 the 33 graphs of an 11-module enterprise ontology's newest releases (36,575 quads, 1,995 of them with blank nodes) round-tripped with equal hashes through Fuseki 6.2.0, published in one update request, and through a Delta table on a Databricks serverless SQL warehouse, by way of a staging table; the Databricks load took about 70 seconds. The Databricks copy exported back to N-Quads compared equal to the release. The skolemized copy round-tripped through Fuseki too.
 
 ## Files
 
 - `SKILL.md`: the steps the agent follows.
 - `scripts/rdfstore.py` and `scripts/test_rdf_store.py`: the tool and its tests.
-- `docker/`: Jena Fuseki built from pinned parts.
 - `references/`: the proof and the stores.
 - `SOURCES.md`: every source, with its version and date.
