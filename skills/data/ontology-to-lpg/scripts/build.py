@@ -181,17 +181,22 @@ def shorten(iri, cfg, sep=SEPARATOR):
     raise ValueError(f"no prefix for {iri}")
 
 
-def cypher(cfg, data, shapes):
+def cypher(cfg, data, shapes, *, inline=False):
     multival = multivalued(data, shapes)
     lines = ["CREATE CONSTRAINT n10s_unique_uri IF NOT EXISTS FOR (r:Resource) REQUIRE r.uri IS UNIQUE;",
              "CALL n10s.graphconfig.init({handleVocabUris: 'SHORTEN', handleRDFTypes: 'LABELS_AND_NODES', "
              f"handleMultival: 'ARRAY', multivalPropList: {json.dumps(multival)}, "
              "keepLangTag: true, keepCustomDataTypes: true});"]
     lines += [f"CALL n10s.nsprefixes.add({json.dumps(p)}, {json.dumps(ns)});" for p, ns in cfg.prefixes.items()]
-    lines += ["CALL n10s.onto.import.fetch('file:///import/merged.ttl', 'Turtle');",
-              "CALL n10s.validation.shacl.import.fetch('file:///import/shapes-in-graph.ttl', 'Turtle');",
-              "CALL n10s.rdf.import.fetch('file:///import/loadable.nt', 'N-Triples');",
-              "CALL n10s.rdf.import.fetch('file:///import/inferred.nt', 'N-Triples');"]
+    imports = (
+        ("onto", "ontology", "merged.ttl", "Turtle"),
+        ("validation.shacl", "shapes", "shapes-in-graph.ttl", "Turtle"),
+        ("rdf", "loadable", "loadable.nt", "N-Triples"),
+        ("rdf", "inferred", "inferred.nt", "N-Triples"),
+    )
+    for procedure, parameter, filename, syntax in imports:
+        call = f"inline(${parameter}" if inline else f"fetch('file:///import/{filename}'"
+        lines.append(f"CALL n10s.{procedure}.import.{call}, '{syntax}');")
     for iri in multival:
         key = shorten(URIRef(iri), cfg)
         lines.append(f"MATCH (n:Resource) WHERE n.`{key}` IS NOT NULL SET n.`{key}` = apoc.coll.sort(n.`{key}`);")

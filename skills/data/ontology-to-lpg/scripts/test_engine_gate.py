@@ -323,6 +323,31 @@ class FailClosedReport(unittest.TestCase):
                 "relationships": 0, "determinism_hash_sorted": "h", "determinism_hash_shuffled": "h",
                 "fail_cases": [{"status": "passed" if passed else "no case"}], "not_compiled": [], "passed": passed}
 
+    def test_external_cli_pins_the_database_in_its_env_file(self):
+        env_path = os.path.join(self.tmp, "external.env")
+        with open(env_path, "w", encoding="utf-8") as f:
+            f.write("NEO4J_URI=bolt://127.0.0.1:1\nNEO4J_USERNAME=operator\nNEO4J_PASSWORD=fixture-secret\n")
+        args = ["--config", CONFIG, "--shapes", SHAPES, "--env", env_path, "--merged", MODULE,
+                "--loadable", MODULE, "--inferred", MODULE, "--report", self.path, MODULE]
+        neo4j = mock.MagicMock()
+        with mock.patch.dict(sys.modules, {"neo4j": neo4j}), mock.patch.object(lv, "run") as run:
+            code, out = run_main(lv.main, args)
+            self.assertEqual(code, 2, out)
+            self.assertIn("NEO4J_DATABASE", out)
+            neo4j.GraphDatabase.driver.assert_not_called()
+            run.assert_not_called()
+
+            with open(env_path, "a", encoding="utf-8") as f:
+                f.write("NEO4J_DATABASE=rehearsal\n")
+            run.return_value = self.report(True)
+            code, out = run_main(lv.main, args)
+            self.assertEqual(code, 0, out)
+            self.assertNotIn("fixture-secret", out)
+            neo4j.GraphDatabase.driver.assert_called_once_with(
+                "bolt://127.0.0.1:1", auth=("operator", "fixture-secret"))
+            self.assertEqual(run.call_args.kwargs["database"], "rehearsal")
+            self.assertIsNone(run.call_args.args[4])
+
     def test_a_bad_flag_leaves_no_report(self):
         # Review 8, #20: a flag value that is really bad (a missing manual-cases file), with valid data.
         code, out, _ = self.main(extra=["--manual-cases", os.path.join(self.tmp, "missing.json")])
@@ -867,6 +892,55 @@ class RunWiring(unittest.TestCase):
         self.assertEqual((report["separator"], report["renamed"], report["rename_lossless"]), (SEP, {}, True))
         self.assertFalse(any(s.startswith("CALL apoc.refactor") for s in engine.statements))
         self.assertEqual(engine.nodes[0]["labels"], ["Resource", "lib" + SEP + "Work"])
+
+    def test_external_run_pins_the_database_and_sends_inline_rdf(self):
+        class InlineEngine(FakeEngine):
+            def session(self, database):
+                self.database = database
+                return self
+
+            def run(self, query, **params):
+                result = super().run(query, **params)
+                if "n10s.rdf.import.inline" in getattr(query, "text", query):
+                    text, = params.values()
+                    self.rdf_payloads.append(text)
+                    return FakeResult([{"terminationStatus": "OK", "triplesLoaded": text.count("\n")}])
+                return result
+
+        engine = InlineEngine(self.rows, self.export)
+        engine.rdf_payloads = []
+        report = lv.run(engine, cfg(), [MODULE], [SHAPES], None, MODULE, self.loadable, self.inferred,
+                        database="rehearsal")
+        self.assertTrue(report["passed"])
+        self.assertEqual(engine.database, "rehearsal")
+        self.assertEqual(len(engine.rdf_payloads), 2)
+        self.assertEqual(sorted(engine.rdf_payloads[0].splitlines()), sorted(engine.rdf_payloads[1].splitlines()))
+        self.assertFalse(any("file://" in stmt for stmt in engine.statements))
+
+    def test_external_run_refuses_an_occupied_database_before_delete(self):
+        class OccupiedEngine(FakeEngine):
+            def session(self, database):
+                return self
+
+            def run(self, query, **params):
+                if "MATCH (n) RETURN count(n) AS n" in getattr(query, "text", query):
+                    return FakeResult([{"n": 1}])
+                return super().run(query, **params)
+
+        engine = OccupiedEngine(self.rows, self.export)
+        with self.assertRaisesRegex(lv.Failed, "must start empty"):
+            lv.run(engine, cfg(), [MODULE], [SHAPES], None, MODULE, self.loadable, self.inferred,
+                   database="rehearsal")
+        self.assertFalse(any("DETACH DELETE" in stmt for stmt in engine.statements))
+
+    def test_inline_batches_preserve_rdf_literal_lines_and_blank_node_scope(self):
+        text = '<urn:s> <urn:p> "one\u2028line" .\n<urn:s> <urn:p> "second line" .\n'
+        self.assertEqual(len(lv.batches(text, limit=1)), 2)
+        self.assertEqual("".join(lv.batches(text, limit=1)), text)
+        self.assertEqual(sorted(lv.nt_lines(lv.shuffled(text))), sorted(lv.nt_lines(text)))
+        blank = '_:shared <urn:p> <urn:object> .\n<urn:subject> <urn:p> _:shared .\n'
+        with mock.patch.object(lv, "BATCH_BYTES", 1):
+            self.assertEqual(lv.triple_requests(blank), [blank])
 
     def test_run_fails_when_a_case_does_not_fire(self):
         report = self.run_with(FakeEngine(self.rows, self.export, fire=False))
