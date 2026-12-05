@@ -30,20 +30,17 @@ The steps, in this order (references/run-config.md has the run configuration and
                project and load on them into another output folder, require loadable.nt and
                inferred.nt to hold this run's triples (RDF 1.1 terms) and the report's two graph hashes
                to equal this run's, then tag, write the release records, copy (when configured) and explore
-A step whose configuration is absent is skipped and says so; --only and --skip name steps by the
-names above. --plan prints the steps that would run and runs nothing. The local Neo4j is removed when
-the run ends, pass or fail, unless the configuration sets "keep_neo4j"; every Fuseki is removed, except
-that "keep_jena" leaves the jena step's Fuseki running, loaded, once its round trip has passed.
-
-Secrets: the local Neo4j password is generated, written only to <out>/neo4j-run/run.env (mode 600)
-and passed to the scripts in their environment; the target and Databricks env files are passed by
-path, never read here. Every printed value goes through shell.q.
+The default external mode uses supplied endpoints and leaves them running. Use --only to choose
+steps. An unavailable requested step fails before execution. Use --plan to inspect prerequisites
+without running commands. Select store_mode "managed" explicitly to use the maintained local recipes
+and their cleanup rules. The runner passes external credentials by file path.
 
 compare-triples and compare-reports are the rebuild's two checks, runnable on their own. Exit codes:
 0 every step passed, 1 a step or check failed, 2 bad configuration or arguments.
 """
 from contextlib import contextmanager
 import csv
+from http.client import HTTPException
 import hashlib
 import json
 import os
@@ -207,7 +204,7 @@ def read_config(path):
             raise Refusal("separator must be a non-empty string of underscores only, such as \"_\"") from None
     if external:
         if {"neo4j", "keep_neo4j", "keep_jena"} & cfg.keys():
-            raise Refusal("external mode does not take managed store lifecycle settings")
+            raise Refusal("set store_mode to managed to use container lifecycle settings, or supply external endpoints")
         if cfg.get("neo4j_env") and cfg["neo4j_env"] == cfg.get("target_env"):
             raise Refusal("the copy target must differ from the verification endpoint")
         for key in FUSEKI_KEYS:
@@ -237,14 +234,17 @@ def dataset_url(value):
         raise Refusal("each Fuseki dataset needs an HTTP or HTTPS URL")
     try:
         url = urllib.parse.urlsplit(value)
-        valid = (url.scheme in ("http", "https") and url.hostname and url.port != 0
-                 and url.path.strip("/") and not (url.username or url.password or url.query or url.fragment)
-                 and not any(character.isspace() for character in value))
+        host, port = url.hostname, url.port
     except ValueError:
-        valid = False
-    if not valid:
-        raise Refusal("each Fuseki dataset needs an HTTP or HTTPS dataset URL without credentials or a query")
-    return value.rstrip("/")
+        host, port = None, None
+    if (not host or url.scheme not in ("http", "https") or port == 0
+            or not url.path.strip("/") or url.username is not None or "?" in value or "#" in value
+            or any(character.isspace() or ord(character) < 32 for character in value)):
+        raise Refusal("each Fuseki dataset needs an HTTP or HTTPS dataset URL without credentials, a query or a fragment")
+    authority = f"[{host}]" if ":" in host else host
+    if port is not None and port != {"http": 80, "https": 443}[url.scheme]:
+        authority += f":{port}"
+    return urllib.parse.urlunsplit((url.scheme, authority, url.path.rstrip("/"), "", ""))
 
 
 # The variables Git sets for a hook. Inherited, they change which repository git answers for (with
@@ -276,7 +276,7 @@ def plan(cfg, only=None, skip=()):
              "rebuild": "rebuild"}
     extra_needs = {}
     if cfg["store_mode"] == "external":
-        for step in ("load", "review", "tags", "release-record", "copy", "explore", "rebuild"):
+        for step in ("load", "review", "tags", "release-record", "copy", "explore"):
             extra_needs[step] = "neo4j_env"
         extra_needs.update(jena="jena", triplestore="triplestore_fuseki")
     rows = []
@@ -559,7 +559,7 @@ def http_ready(url):
     try:
         with urllib.request.urlopen(url, timeout=5) as response:
             return response.status == 200
-    except OSError:
+    except (OSError, HTTPException):
         return False
 
 
@@ -573,7 +573,7 @@ def fuseki_is_empty(dataset):
         with urllib.request.urlopen(request, timeout=5) as response:
             result = json.load(response)
             return isinstance(result, dict) and result.get("boolean") is False
-    except (OSError, ValueError):
+    except (OSError, HTTPException, ValueError):
         return False
 
 
@@ -1195,16 +1195,31 @@ def main(argv):
             print(f"{q(step)}: skipped, {q(reason)}")
     if show_plan:
         return 0
+    steps = [step for step, reason in rows if reason is None]
+    if only is not None:
+        missing = [step for step, reason in rows if step in only - skip and reason is not None]
+        if missing:
+            print(f"ERROR requested steps are unavailable: {q(', '.join(missing))}", file=sys.stderr)
+            return 2
+    if not steps:
+        print("ERROR the run has no configured steps", file=sys.stderr)
+        return 2
+    if (only is None and cfg["store_mode"] == "external"
+            and not ({"neo4j_env", "rebuild", "databricks"} | set(FUSEKI_KEYS)) & cfg.keys()
+            and not set(STEPS).difference(("project", "graph-type")).issubset(skip)):
+        print("ERROR no store endpoints were supplied. Choose offline steps with --only, supply store "
+              "endpoints, or select managed mode in a checkout with the optional recipes.", file=sys.stderr)
+        return 2
     try:
         driver = Driver(cfg)
-        driver.run_steps([s for s, reason in rows if reason is None])
+        driver.run_steps(steps)
     except Failed as exc:
         print(f"FAIL {q(str(exc))}")
         return 1
     except (OSError, ValueError) as exc:
         print(f"ERROR {q(error_line('the run stopped', exc))}", file=sys.stderr)
         return 2
-    print(f"every step passed; outputs in {q(cfg['out'])}")
+    print(f"{q(len(steps))} configured steps passed; outputs in {q(cfg['out'])}")
     return 0
 
 

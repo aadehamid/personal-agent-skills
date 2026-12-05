@@ -9,7 +9,8 @@ Run: NEO4J_PASSWORD=<local password> uv run --no-project --with rdflib --with ne
          --source bolt://127.0.0.1:<port> --target-env <file> --report <projection-report.json> \
          [--batch 1000] [--replace] [--query-timeout <seconds>]
 
---target-env names a file of KEY=VALUE lines: NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD and
+Use --source-env <file> in place of --source to copy from a named source database. Its env file
+must include NEO4J_DATABASE. --target-env names a file of KEY=VALUE lines: NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD and
 optionally NEO4J_DATABASE (the format of an Aura credentials file). The password is never printed.
 
 What it copies: every :Resource node (labels and properties, the n10s schema nodes included,
@@ -61,6 +62,8 @@ def read_env_file(path):
             if not sep:
                 raise Refusal(f"the env file: line {number} is not KEY=VALUE")
             values[key.strip()] = value.strip().strip('"').strip("'")
+    if "NEO4J_DATABASE" in values:
+        values["NEO4J_DATABASE"] = values["NEO4J_DATABASE"].strip()
     missing = [k for k in ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD") if not values.get(k)]
     if missing:
         raise Refusal(f"the env file lacks {', '.join(missing)}")

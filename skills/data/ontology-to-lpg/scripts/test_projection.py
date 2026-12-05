@@ -1516,8 +1516,8 @@ class Separator(unittest.TestCase):
         self.assertTrue(g.wiped)
         self.assertEqual((g.wipe_attempts, g.sessions), (2, 1))
         g = graph(failed_batch="apoc.refactor.rename.type", wipe_fails=2)
-        with self.assertRaisesRegex(lv.Failed, "the graph was NOT emptied and holds an unverified, part-renamed load: "
-                                               "run MATCH \(n\) DETACH DELETE n on it, or rerun this command"):
+        with self.assertRaisesRegex(lv.Failed, "the graph was NOT emptied and holds an unverified, part-renamed load.*"
+                                               "Use a fresh dedicated database"):
             lv.rename_separator(g, "_", fresh_session=g.session, timeout=5)
         self.assertFalse(g.wiped)
         self.assertEqual((g.wipe_attempts, g.sessions), (2, 1))

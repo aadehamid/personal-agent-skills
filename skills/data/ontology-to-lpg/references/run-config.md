@@ -7,7 +7,7 @@ uv run --no-project --with rdflib python3 scripts/run_projection.py --config run
 uv run --no-project --with rdflib python3 scripts/run_projection.py --config run.json [--only a,b] [--skip a,b]
 ```
 
-`--plan` lists the steps that would run, and why any is skipped, and runs nothing. It needs uv, Docker, and Java 11 or later for ROBOT. It never prints a password: the local Neo4j's password is generated and kept in `<out>/neo4j-run/run.env` (mode 600). The target and Databricks env files are passed to the scripts by path, never read by the driver.
+`--plan` lists which steps can run. The projection step uses uv and Java 11 or later for ROBOT. Store steps use supplied endpoints by default. Pass credentials by env file path. If an older run used automatic local provisioning, explicitly set `"store_mode": "managed"` in a maintained checkout or update the configuration with the supplied endpoints. For work on RDF files alone, use `--only project,graph-type`.
 
 ## First, choose releases or files
 
@@ -55,7 +55,7 @@ A JSON object. Paths are relative to the configuration's own folder, so it can s
 | `keep_jena` | managed mode, optional | `true` leaves the `jena` step's Fuseki running, loaded, once its round trip has passed; otherwise it is removed. A failed round trip removes it either way. Its dataset is in memory, so a restart empties it: reload it with `--only jena`. A later run starts it afresh. |
 | `separator` | `load`, `review`, `tags`, `graph-type`, `copy`, `explore`, `rebuild`, optional | What sits between a prefix and a local name in the kept graph: underscores only, `"_"` for one. n10s writes two; with another value every check runs on n10s's names first, then every label, relationship type and property key is renamed, the rename is proven lossless on a dump of the whole graph or the load fails with no report (`pipeline.md`, rule 11; `rename_lossless` in the report), and the hashes are of the renamed graph. The value is passed as `--separator` to every script that reads or describes the graph (`load_verify.py`, `model_review.py` locally and on the copy, `module_tags.py`, `build.py graph-type`, `explore.py`, and the rebuild's run of each), so the review, the tags, the `GRAPH TYPE` and the walks read the renamed names. A value that is not a string of underscores is refused when the configuration is read, before `--plan` prints anything; under a separator other than n10s's, a prefix that holds the separator, or n10s's own two underscores, is refused by each of those scripts before it loads, queries or writes. `copy_graph.py` takes no separator: it copies the names as they are. |
 
-A step whose key is missing is skipped and says so: no `target_env`, no `copy`; no `databricks`, no Databricks round trip. A step that needs an earlier one's output or the local Neo4j stops with a message when it isn't there. Run `load` in the same run as the steps that read the local graph.
+A step with missing configuration is listed as skipped. If you name that step with `--only`, execution exits with an error. A step that needs an earlier one's output or the local Neo4j stops with a message when it isn't there. Run `load` in the same run as the steps that read the local graph.
 
 For each supplied Fuseki URL, configure `/query` to read the whole dataset. The `jena` and `explore` steps use `/data` and `/update`. The `triplestore` step uses read-write Graph Store Protocol at the dataset URL. Keep these endpoints on a trusted network and supply URLs without credentials or query parameters.
 
@@ -87,7 +87,7 @@ The `project` step writes `<out>/run-manifest.json`: the mode, each data and sha
 | `copy` | `copy_graph.py` to `target_env` (add-on I), then `module_tags.py check` and `modules`, `release_record.py write` and `check` when this load has records, and `model_review.py` there | the target's graph hash equals the source's and the report's, the tags check passes there, the records read back, and no ERROR finding |
 | `jena` | the configured release dataset and `rdfstore.py roundtrip` of the data files and their release graphs (files mode: each file under its graph name) | the store's export has the files' RDFC-1.0 hash |
 | `databricks` | `rdfstore.py roundtrip --store databricks` of the same dataset (add-on K) | the same, for the Delta table; the table is replaced only by a staging copy with that hash |
-| `explore` | a second Fuseki holding the data and `inferred.nt`, then `explore.py compare` against the local graph and, when this run copied, against the target | every saved walk and the module map give the same edges, nodes and tags in Neo4j and in Jena |
+| `explore` | the configured walks dataset holding the data and `inferred.nt`, then `explore.py compare` against the local graph and, when this run copied, against the target | every saved walk and the module map give the same edges, nodes and tags in Neo4j and in Jena |
 | `rebuild` | see below | the store's export hashes equal to the release, the rebuild's triples and graph hashes equal this run's, and its own load, tags, release records, copy and walks pass |
 
 ## The rebuild

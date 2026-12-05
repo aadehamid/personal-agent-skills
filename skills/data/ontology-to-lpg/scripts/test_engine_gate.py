@@ -338,6 +338,12 @@ class FailClosedReport(unittest.TestCase):
             run.assert_not_called()
 
             with open(env_path, "a", encoding="utf-8") as f:
+                f.write('NEO4J_DATABASE="   "\n')
+            code, out = run_main(lv.main, args)
+            self.assertEqual(code, 2, out)
+            neo4j.GraphDatabase.driver.assert_not_called()
+
+            with open(env_path, "a", encoding="utf-8") as f:
                 f.write("NEO4J_DATABASE=rehearsal\n")
             run.return_value = self.report(True)
             code, out = run_main(lv.main, args)
@@ -941,6 +947,7 @@ class RunWiring(unittest.TestCase):
         blank = '_:shared <urn:p> <urn:object> .\n<urn:subject> <urn:p> _:shared .\n'
         with mock.patch.object(lv, "BATCH_BYTES", 1):
             self.assertEqual(lv.triple_requests(blank), [blank])
+            self.assertEqual(lv.triple_requests(blank.rstrip("\n")), [blank])
 
     def test_run_fails_when_a_case_does_not_fire(self):
         report = self.run_with(FakeEngine(self.rows, self.export, fire=False))

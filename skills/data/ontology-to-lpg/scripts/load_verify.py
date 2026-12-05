@@ -8,7 +8,8 @@ Run: NEO4J_PASSWORD=... uv run --no-project --with rdflib --with neo4j python3 l
          [--manual-cases <cases.json>] [--container <name> | --compose-project <name>]
          [--query-timeout <seconds>] [--separator <underscores>] <data.ttl>...
 
-For an externally provisioned Neo4j, replace --bolt and --import-dir with --env <file>. The file
+For an externally provisioned Neo4j, pass --env <file>. Omit --bolt, --import-dir, --container
+and --compose-project. The file
 names NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD and NEO4J_DATABASE. Use a dedicated database that
 has no nodes or constraints. The client sends the RDF and SHACL inline, checks the load, then
 deliberately replaces only the graph it just loaded for the shuffled repeat.
@@ -28,9 +29,10 @@ else `docker rm -f -v` of --container, $LPG_CONTAINER or lpg-projection. Every v
 pasting is shell-quoted; a NOT COMPILED line is one quoted JSON object.
 
 The gate is what n10s says it compiled. What it does, in order (references/pipeline.md, rules 8 to 17):
-  1. Writes the import-safe shapes (in_graph_shapes.subset) and copies merged.ttl, loadable.nt and
-     inferred.nt into the import folder.
-  2. Empties the database: every node, then every constraint; checks both are gone.
+  1. Writes the import-safe shapes (in_graph_shapes.subset). For --env, sends the inputs as request
+     parameters. With the import-directory mode, copies the inputs to the import directory.
+  2. With --env, refuses a target that holds nodes or constraints. Import-directory mode clears its
+     dedicated database first. The second load replaces the first load for the hash comparison.
   3. Runs the load script build.py generates, one statement at a time. onto.import and both
      rdf.import calls must return terminationStatus OK; the shapes import must return as many rows as
      n10s.validation.shacl.listShapes() lists, and more than zero.
@@ -594,7 +596,7 @@ def triple_requests(text):
     if "_:" in text:
         graph = Graph().parse(data=text, format="nt")
         if any(isinstance(node, BNode) for node in graph.all_nodes()):
-            return whole(text, "the N-Triples file with blank nodes")
+            return whole("".join(nt_lines(text)), "the N-Triples file with blank nodes")
     return batches(text)
 
 
@@ -638,10 +640,11 @@ def load(session, statements, requests=None):
                     raise Failed(f"{stmt} returned terminationStatus {status!r}: {rows[:1]}")
                 loaded += rows[0].get("triplesLoaded") or 0
         if parameter and "n10s.rdf.import" in stmt:
-            expected = sum(text.count("\n") for text in payloads)
+            expected = sum(1 for text in payloads for line in nt_lines(text)
+                           if line.strip() and not line.lstrip().startswith("#"))
             if loaded != expected:
                 raise Failed(f"{name} loaded {loaded} triples across {len(payloads)} requests, but the file has "
-                             f"{expected} lines.")
+                             f"{expected} triple lines.")
     listed = session.run("CALL n10s.validation.shacl.listShapes() YIELD target RETURN count(*) AS n").single()["n"]
     if not shapes_rows or shapes_rows != listed:
         raise Failed(f"the shapes import returned {shapes_rows} rows but listShapes() lists {listed}")
@@ -806,7 +809,6 @@ def _rename(session, procedure, old, new):
         raise Failed(f"{procedure} failed {row['failedOperations']} operation(s): {list(row['errorMessages'] or {})[:3]}")
 
 
-EMPTY_BY_HAND = "MATCH (n) DETACH DELETE n"
 
 
 def emptied_after_failure(session, fresh_session=None, timeout=None):
@@ -857,8 +859,8 @@ def rename_separator(session, sep, expected=None, fresh_session=None, timeout=No
         if emptied_after_failure(session, fresh_session, timeout):
             where = "the graph was emptied"
         else:
-            where = (f"the graph was NOT emptied and holds an unverified, part-renamed load: run {EMPTY_BY_HAND} on "
-                     "it, or rerun this command, which empties the database before it loads")
+            where = ("the graph was NOT emptied and holds an unverified, part-renamed load. "
+                     "Verify the target before cleanup. Use a fresh dedicated database to retry an external verification")
         if isinstance(exc, Failed):
             raise Failed(f"{exc}; {where}") from exc
         raise Failed(f"the rename to the separator {sep!r} stopped part-way ({type(exc).__name__}); {where}") from exc

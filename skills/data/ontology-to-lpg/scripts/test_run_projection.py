@@ -2,7 +2,9 @@
 
 Run: uv run --no-project --with rdflib python3 -m unittest test_run_projection
 """
+import contextlib
 import hashlib
+from http.client import IncompleteRead
 import io
 import json
 import os
@@ -273,6 +275,29 @@ class ExternalStores(Base):
                 query = rp.urllib.parse.unquote_plus(request.call_args.args[0].full_url)
                 self.assertIn("GRAPH ?g", query)
                 self.assertIn("GRAPH <urn:x-arq:DefaultGraph>", query)
+
+    def test_an_incomplete_http_response_refuses_the_fuseki_probe(self):
+        with mock.patch.object(rp.urllib.request, "urlopen", side_effect=IncompleteRead(b"")):
+            self.assertFalse(rp.fuseki_is_empty(self.ENDPOINTS["jena"]))
+            self.assertFalse(rp.http_ready(self.ENDPOINTS["jena"]))
+
+    def test_dataset_urls_refuse_markers_and_normalize_host_and_default_port(self):
+        for value in ("http://local/ds?", "http://local/ds#", "http://@local/ds", "http://:80/ds"):
+            with self.subTest(value=value), self.assertRaises(rp.Refusal):
+                rp.dataset_url(value)
+        self.assertEqual(rp.dataset_url("HTTP://LOCAL:80/ds/"), "http://local/ds")
+        self.assertEqual(rp.dataset_url("https://[::1]:443/ds/"), "https://[::1]/ds")
+        with self.assertRaisesRegex(rp.Refusal, "own empty dataset"):
+            self.run_config(store_mode="external", jena="HTTP://LOCAL:80/ds/", triplestore_fuseki="http://local/ds")
+
+    def test_an_explicit_rebuild_uses_its_own_env_without_a_baseline_endpoint(self):
+        self.run_config(store_mode="external", rebuild={"source": "repo", "out": "rebuilt",
+                        "neo4j_env": "rebuilt.env", "explore_fuseki": self.ENDPOINTS["explore_fuseki"]})
+        path = os.path.join(self.tmp, "run.json")
+        with mock.patch.object(rp, "Driver") as driver, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rp.main(["--config", path, "--only", "rebuild"]), 0)
+            driver.return_value.run_steps.assert_called_once_with(["rebuild"])
+            self.assertNotIn("neo4j_env", driver.call_args.args[0])
 
     def test_external_plan_names_missing_endpoints_and_rejects_duplicate_roles(self):
         cfg = self.run_config(store_mode="external")
@@ -665,6 +690,19 @@ class Rebuild(Base):
 
 
 class Cli(Base):
+    def test_old_config_does_not_report_a_store_pass_without_endpoints(self):
+        path = self.write("run.json", json.dumps({"mode": "files", "projection_config": "config.json",
+                         "out": "out", "files": ["releases"], "robot_jar": "robot.jar"}))
+        with mock.patch.object(rp, "Driver") as driver, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(rp.main(["--config", path]), 2)
+            self.assertIn("no store endpoints", errors.getvalue())
+            self.assertEqual(rp.main(["--config", path, "--only", "load"]), 2)
+            self.assertIn("requested steps are unavailable", errors.getvalue())
+            driver.assert_not_called()
+            self.assertEqual(rp.main(["--config", path, "--only", "project,graph-type"]), 0)
+            driver.return_value.run_steps.assert_called_once_with(["project", "graph-type"])
+
     def test_plan_runs_nothing_and_bad_arguments_exit_2(self):
         path = self.write("run.json", json.dumps({"mode": "files", "projection_config": "config.json", "out": "out",
                                                    "files": ["releases"]}))

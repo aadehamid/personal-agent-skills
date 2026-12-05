@@ -131,4 +131,9 @@ The learning guide's reading list (`references/learning-path.md`) names further 
 
 ## Supplied Fuseki endpoints
 
-- [Apache Jena Fuseki endpoint configuration](https://jena.apache.org/documentation/fuseki2/fuseki-config-endpoint.html) and [Apache Jena TDB datasets](https://jena.apache.org/documentation/tdb/datasets.html), read 2026-12-05. The runner uses named query, update and data services and checks the stored default graph before loading. Recheck the endpoint table and the default graph behavior when changing the supported Jena version.
+- [Apache Jena Fuseki endpoint configuration](https://jena.apache.org/documentation/fuseki2/fuseki-config-endpoint.html) and [Apache Jena TDB datasets](https://jena.apache.org/documentation/tdb/datasets.html), read 2026-12-05. The counts check uses the dataset root for Graph Store Protocol. The release and walks steps use named query, update and data services. The runner checks the stored default graph before loading. Recheck the endpoint table and the default graph behavior when changing the supported Jena version.
+
+## Supplied Neo4j endpoints
+
+- [Neo4j Python driver database selection](https://neo4j.com/docs/python-manual/current/transactions/#_database_selection), current manual read 2026-12-05. Use a session scoped to the named database. Recheck the database-selection examples when changing the driver.
+- [n10s RDF and ontology import](https://neo4j.com/labs/neosemantics/4.3/import/) and [n10s SHACL import](https://neo4j.com/labs/neosemantics/4.3/validation/), version 4.3 manuals read 2026-12-05. Use the inline procedures with RDF text and serialization format. Verify the import response fields against the installed procedures when changing n10s.

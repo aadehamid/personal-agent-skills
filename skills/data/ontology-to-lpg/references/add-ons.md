@@ -61,6 +61,8 @@ Run it after `check-report` passed and before the local container is removed (`r
 
 rdflib-neo4j (https://neo4j.com/labs/rdflib-neo4j/) is the Neo4j Labs alternative: an RDFLib store backed by Neo4j, "a client-side alternative to Neosemantics for cloud-native Neo4j deployments". It loads RDF from the client but does not run the in-graph SHACL, the round trip or the hash of steps 5 and 6, so this skill copies a graph those steps verified instead.
 
+To copy from a supplied named database, use `--source-env <file>` in place of `--source`. Set `NEO4J_DATABASE` in the source env file. Use the report for that database.
+
 ## J. The same files in a triple store
 
 Loading a store and proving that nothing was lost (an export of everything the store holds, compared with the source by its RDFC-1.0 hash) is the `rdf-store` skill, split out of this one on 2026-10-24; use it for every triple store and for Databricks. What stays here is `triplestore.py`, the count check that ties a store to the projection: its three-way counts compare the files, the store and the n10s export.
