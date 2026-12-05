@@ -29,10 +29,11 @@ Commands:
 
 Store options:
   fuseki      --gsp <Graph Store URL> --query <SPARQL query URL> [--update <SPARQL update URL>]
-              With --update the whole dataset is published in one SPARQL Update request, which
-              SPARQL 1.1 Update says "SHOULD be treated atomically" (not a guarantee); without it
-              each graph is replaced by its own HTTP PUT. Either failure ends the run with exit 1;
-              reload the store then. A blank node in two graphs is refused before any request.
+              The URLs must address the same dedicated dataset. Keep exclusive write access.
+              The round trip checks for named and default graph triples before writing.
+              With --update one SPARQL Update request loads all graphs. Without it, one HTTP PUT
+              loads each graph. A failure exits 1. Verify the target and retry on a fresh dataset.
+              A blank node in two graphs is refused before any request.
   databricks  --env <file> [--table <name>]   the file holds DATABRICKS_HOST, DATABRICKS_TOKEN,
               DATABRICKS_HTTP_PATH, DATABRICKS_CATALOG, DATABRICKS_SCHEMA. --table defaults to
               rdf_quads. The rows go to a staging table of this run's own (<table>__staging_<random>),

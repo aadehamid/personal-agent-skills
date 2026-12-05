@@ -33,6 +33,8 @@ Last full review: 2026-10-24. Check the sources below every three months, and wh
 - **What the skill took:** Graph Store Protocol, SPARQL query and SPARQL update operations on the same supplied dataset.
 - **How to check for updates:** check the named endpoint syntax and the list of operations in the Apache Jena endpoint configuration reference above.
 
+For the optional files in the maintained checkout, see the [Fuseki recipe source pins](docker/README.md#source-pins).
+
 ## 5. The Databricks SQL connector and Delta
 
 - **What it is:** `databricks-sql-connector` on PyPI, the Python DB API driver for Databricks SQL warehouses. https://pypi.org/project/databricks-sql-connector/
