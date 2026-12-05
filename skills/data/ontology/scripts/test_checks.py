@@ -979,6 +979,10 @@ class ShapesSkeleton(unittest.TestCase):
         with self.assertRaises(AssertionError):
             one_invalid = both_invalid.replace('"Second"', '"Second"@en')
             self.assertViolations(one_invalid, "renewal", "ConceptShape-maintenanceNote", components)
+        with self.assertRaises(AssertionError):
+            self.assertViolations(both_invalid, "renewal", "ConceptShape-maintenanceNote", components[:2])
+        with self.assertRaises(AssertionError):
+            self.assertViolations(both_invalid, "renewal", "ConceptShape-maintenanceNote", components[1:])
 
     # Mutations named by earlier reviews: each must turn a test red.
     def test_dropping_due_date_max_count_is_caught(self):
