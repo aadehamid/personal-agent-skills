@@ -60,6 +60,17 @@ workspaces/       eval run outputs (not tracked)
 
 Category names are short and lowercase: `writing`, `coding`, `data`, `engineering`, `ops`, `research`. Add a new one when no existing category fits.
 
+## Stage portable ontology skills
+
+Use the reviewed source commit to copy the ontology skills into a release. The default selection is ontology, RDF store, ontology-to-LPG and ontology visualization. Repeat `--skill` to select a different set from the supported skills.
+
+```sh
+python3 scripts/stage_ontology_skills.py --commit "$reviewed_commit" --out "$release/skills"
+python3 scripts/stage_ontology_skills.py --commit "$reviewed_commit" --out "$release/skills" --check
+```
+
+The copy reads Git objects and preserves the file bytes and executable modes. The script lists the optional local-provisioning paths and marked sections that the portable copy omits. The check compares every file with the selected copy and refuses missing, extra or changed files. Windows checks the file bytes because its filesystem does not expose the Git executable bit.
+
 ## Install on a machine
 
 ```bash
