@@ -10,11 +10,13 @@ Use a running Fuseki server and a dedicated empty dataset with writes enabled. P
 
 `roundtrip --store fuseki --gsp <data URL> --query <query URL> --update <update URL>` works with any store that implements the SPARQL 1.1 Graph Store HTTP Protocol (indirect graph identification, `?graph=<IRI>`), the SPARQL 1.1 Protocol and SPARQL 1.1 Update.
 
-- **Publishing.** With `--update`, the whole dataset goes in one SPARQL Update request (`DROP SILENT GRAPH` then `INSERT DATA` per graph). SPARQL 1.1 Update says "Each request SHOULD be treated atomically": a SHOULD, not a guarantee. A store that applies it that way leaves itself as it was when the request fails; one that does not can be left with some graphs dropped. Without `--update`, each graph is replaced by its own HTTP PUT, and a failure part way leaves some graphs new and some old. Either failure stops the run with exit 1, never a pass; reload the store before you trust it. This skill has not tested a failure part way through a live Fuseki update.
+- **Publishing.** With `--update`, the whole dataset goes in one SPARQL Update request (`DROP SILENT GRAPH` then `INSERT DATA` per graph). SPARQL 1.1 Update says "Each request SHOULD be treated atomically": a SHOULD, not a guarantee. A store that applies it that way leaves itself as it was when the request fails; one that does not can be left with some graphs dropped. Without `--update`, each graph is replaced by its own HTTP PUT, and a failure part way leaves some graphs new and some old. Either failure stops the run with exit 1, never a pass; inspect the target and use a fresh, dedicated dataset for the next run. This skill has not tested a failure part way through a live Fuseki update.
 - **Blank nodes stay in one graph.** Each graph travels as its own document, so a blank node that occurs in two graphs cannot survive the trip; the run refuses such a dataset (exit 2) before any request. Skolemize it, or keep each blank node in one graph.
 - **Exporting.** The script lists the store's named graphs with a SPARQL query, reads each back with HTTP GET as N-Triples, and reads the default graph with `?default`. Each graph is a separate document, so its blank nodes are standardized apart from every other graph's.
 
-An in-memory dataset starts empty on restart. A persistent dataset needs a fresh target for the rehearsal.
+Before every load, check the dataset's identity and use a fresh dedicated target with exclusive write access. Check the stored default graph with `?default` and query the full dataset for any triples in named graphs. Check the endpoint configuration when a proxy or query view can hide stored graphs. The loader checks for named graph triples over SPARQL and reads the stored default graph before writing. Keep the target exclusive for the duration of the load because the check and write are separate requests.
+
+The Fuseki client sends unauthenticated requests and refuses `--env`. Use a trusted connection and credential-free endpoint URLs.
 
 ## Databricks: a Delta triple table
 

@@ -30,7 +30,7 @@ RDFC-1.0's worst case is exponential in the number of blank nodes that cannot be
 
 On a failed comparison the report's `diff` lists quads missing from the store's copy (`-`) and extra in it (`+`), first twenty of each, with the totals in `missing` and `extra`, and `graph_counts` gives each graph's count on both sides. Match the pattern to its cause:
 
-- **Extra quads in graphs you did not load, or in `(default graph)`:** stale content from an earlier load. Empty the store (an in-memory Fuseki: restart it), then run again.
+- **Extra quads in graphs you did not load, or in `(default graph)`:** the target may hold data from an earlier load or the URL may point to another dataset. Check the target identity and use a fresh dedicated dataset for the next run.
 - **One quad missing and one extra with the same subject and predicate:** the store rewrote a value: a literal's lexical form, its datatype, its language tag, or an IRI turned into a literal. Find what the store does to that term.
 - **Quads missing with no extras:** the store refused part of a load, or the export dropped a term kind. Check the store's log.
 - **Blank-node lines on both sides that look alike:** each side is canonicalized on its own, so a changed neighbourhood of a blank node shows as one line out and one in. Skolemize, and the diff becomes exact.

@@ -123,7 +123,7 @@ FAULTS = [(lose_a_triple, 1, 0), (add_a_triple, 0, 1), (change_a_literal, 1, 1),
 
 class GspHandler(http.server.BaseHTTPRequestHandler):
     store = None       # pyoxigraph.Store, set per server
-    fault = None       # applied to what GET and the graph query see, to plant a store's mistake
+    fault = None       # applied to the export view after a load, to plant a store's mistake
     fail_put = None    # the PUT number (1-based) that answers 500
     fail_update = False
     fail_update_after_first = False   # applies the first operation, then answers 500
@@ -145,7 +145,7 @@ class GspHandler(http.server.BaseHTTPRequestHandler):
 
     def _view(self):
         whole = ox.Dataset(self.store)
-        if self.fault:
+        if self.fault and any(method in ("PUT", "UPDATE") for method, _ in self.requests):
             self.fault(whole)
         return whole
 
@@ -530,10 +530,9 @@ class GraphStoreProtocol(unittest.TestCase):
         finally:
             close(server)
 
-    def test_a_clean_round_trip_replaces_each_graph_with_one_put(self):
+    def test_a_clean_round_trip_loads_each_graph_with_one_put(self):
         server, store = gsp_server()
         try:
-            server.handler.store.add(ox.Quad(ox.NamedNode("http://old"), ox.NamedNode("http://p"), ox.Literal("old"), G_LIB))
             passed, report = rs.roundtrip(store, release_dataset())
             handler = server.handler
         finally:
@@ -551,10 +550,10 @@ class GraphStoreProtocol(unittest.TestCase):
     def test_a_failed_update_leaves_the_store_unchanged(self):
         server, store = gsp_server(update=True, fail_update=True)
         try:
-            server.handler.store.add(ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), G_LIB))
-            with self.assertRaises(Exception):
+            with self.assertRaises(urllib.error.HTTPError):
                 rs.roundtrip(store, release_dataset())
-            self.assertEqual([q.object.value for q in server.handler.store], ["old"])
+            self.assertIn(("UPDATE", ""), server.handler.requests)
+            self.assertEqual(len(server.handler.store), 0)
         finally:
             close(server)
 
@@ -609,25 +608,31 @@ class GraphStoreProtocol(unittest.TestCase):
             close(server)
         self.assertEqual(len({q.subject for q in out}), 2)
 
-    def test_a_graph_left_from_an_earlier_load_shows_as_extra(self):
-        server, store = gsp_server()
-        try:
-            server.handler.store.add(ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), ox.NamedNode("http://stale")))
-            passed, report = rs.roundtrip(store, release_dataset())
-        finally:
-            close(server)
-        self.assertFalse(passed)
-        self.assertEqual(report["graph_counts"]["http://stale"], [0, 1])
+    def test_preflight_refuses_populated_graphs_before_writes(self):
+        for update in (False, True):
+            for graph in (G_LIB, ox.NamedNode("http://stale"), ox.DefaultGraph()):
+                with self.subTest(update=update, graph=graph):
+                    server, store = gsp_server(update=update)
+                    old = ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), graph)
+                    try:
+                        server.handler.store.add(old)
+                        with self.assertRaisesRegex(RuntimeError, "already contains"):
+                            rs.roundtrip(store, release_dataset())
+                        self.assertEqual(list(server.handler.store), [old])
+                        self.assertTrue(all(method in ("QUERY", "GET") for method, _ in server.handler.requests))
+                    finally:
+                        close(server)
 
-    def test_stale_default_graph_content_fails(self):
-        server, store = gsp_server()
-        try:
-            server.handler.store.add(ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), ox.DefaultGraph()))
-            passed, report = rs.roundtrip(store, release_dataset())
-        finally:
-            close(server)
-        self.assertFalse(passed)
-        self.assertEqual(report["graph_counts"]["(default graph)"], [0, 1])
+    def test_export_detects_extra_graph_data_appearing_after_preflight(self):
+        for graph, label in ((ox.NamedNode("http://stale"), "http://stale"),
+                             (ox.DefaultGraph(), "(default graph)")):
+            with self.subTest(graph=graph):
+                def extra(dataset):
+                    dataset.add(ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), graph))
+
+                passed, report, _ = self.roundtrip(fault=extra)
+                self.assertFalse(passed)
+                self.assertEqual(report["graph_counts"][label], [0, 1])
 
 
 class FakeDatabricks:

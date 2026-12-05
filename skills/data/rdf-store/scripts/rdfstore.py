@@ -302,7 +302,12 @@ class FusekiStore:
         return sorted(b["g"]["value"] for b in json.loads(data)["results"]["bindings"])
 
     def publish(self, dataset):
-        """Replace each of the dataset's graphs. With an update endpoint, one request does all of them."""
+        """Check the target before loading. With an update endpoint, one request loads all graphs."""
+        if self.graphs():
+            raise RuntimeError("the supplied RDF dataset already contains named graph data")
+        _, data = self._request(self._graph_url(), headers={"Accept": "application/n-triples"})
+        if next(iter(ox.parse(data, format=ox.RdfFormat.N_TRIPLES)), None) is not None:
+            raise RuntimeError("the supplied RDF dataset already contains default graph data")
         if self.update_url:
             ops = []
             for g in named_graphs(dataset):

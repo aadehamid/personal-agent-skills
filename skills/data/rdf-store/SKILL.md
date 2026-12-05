@@ -19,10 +19,10 @@ The script is `scripts/rdfstore.py`; run it with `uv run --no-project --with pyo
 2. **Skolemize, when a consumer needs stable IRIs for blank nodes** (a property graph, an index, a link from elsewhere). Read `references/no-loss.md`, "Skolemization". The hash proof works with blank nodes, so a store-only round trip may skip this step.
    Done when: `rdfstore.py skolemize --authority <https://your-host> --out <dir> <file>...` wrote every file, the output holds no `_:` label, and a second run writes byte-identical files.
 3. **Connect to the store.** Read `references/stores.md` for the supplied endpoint configuration. Use a dedicated dataset that supports the SPARQL 1.1 Graph Store Protocol or a dedicated Databricks Delta target.
-   Done when: the store answers (Fuseki's `/$/ping`; for Databricks, a `SELECT 1` over the env file's warehouse), and the target is ready for this release. The round trip exports the whole RDF dataset, so a leftover graph fails it.
+   Done when: you have confirmed the exact target is dedicated to this load and the run has exclusive write access. For Fuseki, verify that both the stored default graph and every named graph contain zero triples. For Databricks, verify that the warehouse answers `SELECT 1` and the target table is new or approved for replacement. A connectivity check alone cannot establish either condition.
 4. **Round trip.** `rdfstore.py roundtrip --store fuseki|databricks <store options> --report <report.json> <file>...` publishes the dataset, exports everything the store holds, and compares. With Fuseki, pass `--update` so the whole dataset goes in one request; with Databricks, the rows go through a staging table that replaces the live one only when its copy matches.
    Done when: it exits 0 and prints `PASS the store's copy has the same RDFC-1.0 hash`; the report's `hashes_equal` is true. Equal counts without equal hashes are a fail: counts miss a changed value.
-5. **Read a failure.** On exit 1 with a report, read its `diff` (quads missing from and extra in the store's copy, with their numbers in `missing` and `extra`) and `graph_counts`; read `references/no-loss.md`, "Reading a diff", before you change anything. Exit 1 with `FAIL a store request or write failed` leaves no report: read the message, and reload the store before trusting it.
+5. **Read a failure.** On exit 1 with a report, read its `diff` (quads missing from and extra in the store's copy, with their numbers in `missing` and `extra`) and `graph_counts`; read `references/no-loss.md`, "Reading a diff", before you change anything. Exit 1 with `FAIL a store request or write failed` leaves no report: read the message and verify the target before repeating the load.
    Done when: you can name the cause of every missing and extra quad, fixed it in the load or the store, and step 4 passes.
 6. **Export a copy, when a consumer needs one** (a rebuild of another store, a Turtle file per graph). `rdfstore.py export --store ... --out <dataset.nq> [--ttl-dir <dir>]`. `--out` must be a new file and `--ttl-dir` an empty or new folder; the outputs are written all together or not at all.
    Done when: `rdfstore.py compare <packed release.nq> <dataset.nq>` exits 0.
@@ -31,7 +31,7 @@ The script is `scripts/rdfstore.py`; run it with `uv run --no-project --with pyo
 
 - **The hash is the proof; counts are a quick look.** `references/no-loss.md`, "The proof".
 - **Export everything the store holds,** never only what you loaded, so a leftover graph shows as extra.
-- **Never print a credential.** Store credentials live in an env file outside the repository; the script reads them and removes them from every message it prints.
+- **Keep credentials out of arguments and logs.** Put the Databricks token in its env file outside the repository. The script redacts that token from messages and reports. Use credential-free URLs for the Fuseki requests.
 - **A store's copy is disposable.** Rebuild it from the release files; never fix a release by editing its copy in a store.
 
 ## Files
