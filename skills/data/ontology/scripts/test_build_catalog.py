@@ -17,6 +17,8 @@ import sys
 import tempfile
 import unittest
 
+from rdflib import Graph, Literal, URIRef
+from rdflib.namespace import DCAT, RDF
 import yaml
 
 import build_catalog
@@ -171,70 +173,107 @@ class Catalog(unittest.TestCase):
                       "lending 1.0.0); https://id.example.org/party/catalog (party 1.0.0)", out)
         self.assertFalse(os.path.exists(self.catalog))
 
-    def edit_record(self, module, transform):
-        path = os.path.join(self.releases, module, "1.0.0", "catalog.ttl")
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(transform(text))
+    def core_record(self):
+        return os.path.join(self.releases, "core", "1.0.0", "catalog.ttl")
+
+    def edit_record(self, *, remove=(), add=()):
+        path = self.core_record()
+        graph = Graph().parse(path)
+        for triple in remove:
+            self.assertIn(triple, graph)
+            graph.remove(triple)
+        for triple in add:
+            self.assertNotIn(triple, graph)
+            graph.add(triple)
+        graph.serialize(path, format="turtle")
+        return Graph().parse(path)
 
     def test_a_distribution_naming_no_file_fails(self):
-        self.edit_record("core", lambda t: t.replace("releases/1.0.0/shapes.ttl", "releases/1.0.0/extra.ttl"))
+        old = URIRef("https://id.example.org/library/core/releases/1.0.0/shapes.ttl")
+        extra = URIRef("https://id.example.org/library/core/releases/1.0.0/extra.ttl")
+        graph = Graph().parse(self.core_record())
+        self.assertIn((old, DCAT.downloadURL, old), graph)
+        rename = {triple for triple in graph if old in triple}
+        self.edit_record(remove=rename, add=[tuple(extra if term == old else term for term in triple)
+                                             for triple in rename])
         code, out = self.build()
         self.assertEqual(code, 1)
         self.assertIn("FAIL core 1.0.0: distribution https://id.example.org/library/core/releases/1.0.0/extra.ttl downloads extra.ttl, "
                       "which the manifest does not list", out)
 
     def test_a_download_url_naming_no_file_fails(self):
-        # The distribution IRI still ends in shapes.ttl; only the URL a consumer follows points at a missing file.
-        self.edit_record("core", lambda t: t.replace(
-            "dcat:downloadURL <https://id.example.org/library/core/releases/1.0.0/shapes.ttl>",
-            "dcat:downloadURL <https://id.example.org/library/core/releases/1.0.0/missing.ttl>"))
+        distribution = URIRef("https://id.example.org/library/core/releases/1.0.0/shapes.ttl")
+        self.edit_record(
+            remove=[(distribution, DCAT.downloadURL, distribution)],
+            add=[(distribution, DCAT.downloadURL,
+                  URIRef("https://id.example.org/library/core/releases/1.0.0/missing.ttl"))],
+        )
         code, out = self.build()
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL core 1.0.0: distribution https://id.example.org/library/core/releases/1.0.0/shapes.ttl downloads missing.ttl, "
                       "which the manifest does not list", out)
 
     def test_every_download_url_of_a_distribution_is_checked(self):
-        # A second URL beside the good one, so the result cannot depend on which one the graph hands back.
-        good = "dcat:downloadURL <https://id.example.org/library/core/releases/1.0.0/shapes.ttl>"
-        record = os.path.join(self.releases, "core", "1.0.0", "catalog.ttl")
-        with open(record, encoding="utf-8") as f:
-            original = f.read()
-        for extra, message in ((", <https://id.example.org/library/core/releases/1.0.0/missing.ttl>", "downloads missing.ttl"),
-                               (', "https://id.example.org/library/core/releases/1.0.0/core.ttl"', "is not described")):
+        distribution = URIRef("https://id.example.org/library/core/releases/1.0.0/shapes.ttl")
+        for extra, message in (
+            (URIRef("https://id.example.org/library/core/releases/1.0.0/unknown.ttl"), "downloads unknown.ttl"),
+            (Literal("https://id.example.org/library/core/releases/1.0.0/wrong.ttl"), "is not described"),
+        ):
             with self.subTest(extra=extra):
-                self.edit_record("core", lambda _: original.replace(good, good + extra))
-                code, out = self.build()
-                self.assertEqual(code, 1, out)
-                self.assertIn(message, out)
+                triple = (distribution, DCAT.downloadURL, extra)
+                graph = self.edit_record(add=[triple])
+                try:
+                    urls = sorted(graph.objects(distribution, DCAT.downloadURL), key=str)
+                    self.assertEqual(urls, [distribution, extra])
+                    code, out = self.build()
+                    self.assertEqual(code, 1, out)
+                    failures = [line for line in out.splitlines() if line.startswith("FAIL ")]
+                    self.assertEqual(len(failures), 1, out)
+                    self.assertIn(message, failures[0])
+                finally:
+                    self.edit_record(remove=[triple])
 
     def test_a_distribution_not_described_fails(self):
-        self.edit_record("core", lambda t: t.replace(
-            "<https://id.example.org/library/core/releases/1.0.0/shapes.ttl> a dcat:Distribution ;\n"
-            "    dcat:downloadURL <https://id.example.org/library/core/releases/1.0.0/shapes.ttl> ;",
-            "<https://id.example.org/library/core/releases/1.0.0/shapes.ttl> a dcat:Distribution ;"))
+        distribution = URIRef("https://id.example.org/library/core/releases/1.0.0/shapes.ttl")
+        dataset = URIRef("https://id.example.org/library/core/1.0.0")
+        graph = self.edit_record(remove=[(distribution, DCAT.downloadURL, distribution)])
+        self.assertIn((dataset, DCAT.distribution, distribution), graph)
+        self.assertIn((distribution, RDF.type, DCAT.Distribution), graph)
+        self.assertEqual(list(graph.objects(distribution, DCAT.downloadURL)), [])
+        code, out = self.build()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL core 1.0.0: distribution https://id.example.org/library/core/releases/1.0.0/shapes.ttl is not described", out)
+
+    def test_a_linked_distribution_without_its_type_fails(self):
+        distribution = URIRef("https://id.example.org/library/core/releases/1.0.0/shapes.ttl")
+        dataset = URIRef("https://id.example.org/library/core/1.0.0")
+        graph = self.edit_record(remove=[(distribution, RDF.type, DCAT.Distribution)])
+        self.assertIn((dataset, DCAT.distribution, distribution), graph)
+        self.assertIn((distribution, DCAT.downloadURL, distribution), graph)
         code, out = self.build()
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL core 1.0.0: distribution https://id.example.org/library/core/releases/1.0.0/shapes.ttl is not described", out)
 
     def test_a_download_url_that_is_a_literal_fails(self):
-        self.edit_record("core", lambda t: t.replace(
-            "dcat:downloadURL <https://id.example.org/library/core/releases/1.0.0/shapes.ttl>",
-            'dcat:downloadURL "https://id.example.org/library/core/releases/1.0.0/shapes.ttl"'))
+        distribution = URIRef("https://id.example.org/library/core/releases/1.0.0/shapes.ttl")
+        self.edit_record(remove=[(distribution, DCAT.downloadURL, distribution)],
+                         add=[(distribution, DCAT.downloadURL, Literal(str(distribution)))])
         code, out = self.build()
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL core 1.0.0: distribution https://id.example.org/library/core/releases/1.0.0/shapes.ttl is not described", out)
 
     def test_two_datasets_in_one_record_fail(self):
-        self.edit_record("core", lambda t: t + "\n<https://id.example.org/library/core/2.0.0> a dcat:Dataset .\n")
+        self.edit_record(add=[(URIRef("https://id.example.org/library/core/2.0.0"), RDF.type, DCAT.Dataset)])
         code, out = self.build()
         self.assertEqual(code, 1)
         self.assertIn("FAIL core 1.0.0: catalog.ttl holds 2 dcat:Dataset, not one", out)
 
     def test_a_dataset_the_catalog_does_not_list_fails(self):
-        self.edit_record("core", lambda t: t.replace("    dcat:dataset <https://id.example.org/library/core/1.0.0> .",
-                                                     "    dcterms:title \"x\"@en ."))
+        catalog = URIRef("https://id.example.org/library/catalog")
+        dataset = URIRef("https://id.example.org/library/core/1.0.0")
+        graph = self.edit_record(remove=[(catalog, DCAT.dataset, dataset)])
+        self.assertIn((catalog, RDF.type, DCAT.Catalog), graph)
+        self.assertIn((dataset, RDF.type, DCAT.Dataset), graph)
         code, out = self.build()
         self.assertEqual(code, 1)
         self.assertIn("FAIL core 1.0.0: https://id.example.org/library/catalog does not list https://id.example.org/library/core/1.0.0", out)
