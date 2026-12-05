@@ -17,6 +17,8 @@ import sys
 import tempfile
 import unittest
 
+from rdflib import Graph, URIRef
+from rdflib.namespace import DCAT
 import yaml
 
 import build_catalog
@@ -210,10 +212,16 @@ class Catalog(unittest.TestCase):
                 self.assertIn(message, out)
 
     def test_a_distribution_not_described_fails(self):
-        self.edit_record("core", lambda t: t.replace(
-            "<https://id.example.org/library/core/releases/1.0.0/shapes.ttl> a dcat:Distribution ;\n"
-            "    dcat:downloadURL <https://id.example.org/library/core/releases/1.0.0/shapes.ttl> ;",
-            "<https://id.example.org/library/core/releases/1.0.0/shapes.ttl> a dcat:Distribution ;"))
+        distribution = URIRef("https://id.example.org/library/core/releases/1.0.0/shapes.ttl")
+        download = (distribution, DCAT.downloadURL, distribution)
+
+        def remove_download(text):
+            graph = Graph().parse(data=text, format="turtle")
+            self.assertIn(download, graph)
+            graph.remove(download)
+            return graph.serialize(format="turtle")
+
+        self.edit_record("core", remove_download)
         code, out = self.build()
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL core 1.0.0: distribution https://id.example.org/library/core/releases/1.0.0/shapes.ttl is not described", out)
