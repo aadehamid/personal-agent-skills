@@ -122,9 +122,9 @@ before="$(snapshot)"
 # TODO: uv run --no-project --with rdflib --with pyshacl python3 scripts/ontology/build_catalog.py verify --releases releases --title "<the catalog's title>" --description "<one sentence>"
 
 # 3b. Approved evidence and integration (shacl.md, rule 3, and new-module.md, rule 5).
-# TODO: run the project's approved evidence and required citation checks.
+# TODO: run the project's approved evidence and required citation checks, including each cross-module citation's direct supplier pin and selected closure.
 # TODO: validate every integration-ledger row, including parked-only ledgers and links due for release that are missing from the graph.
-# TODO: verify direct owning-supplier pins and exact linked triples and answers, where the approved ledger requires them.
+# TODO: verify direct owning-supplier pins, supplier declarations, and exact triples and answers for linked ledger rows.
 
 # 4. Shapes: every module's shapes, the whole-graph gate, a cardinality on every property, and the
 #    release-package test (shacl.md), against the pinned shape version only (governance rule 17). The
