@@ -186,7 +186,7 @@ class Catalog(unittest.TestCase):
             self.assertNotIn(triple, graph)
             graph.add(triple)
         graph.serialize(path, format="turtle")
-        return graph
+        return Graph().parse(path)
 
     def test_a_distribution_naming_no_file_fails(self):
         old = URIRef("https://id.example.org/library/core/releases/1.0.0/shapes.ttl")
@@ -216,17 +216,22 @@ class Catalog(unittest.TestCase):
     def test_every_download_url_of_a_distribution_is_checked(self):
         distribution = URIRef("https://id.example.org/library/core/releases/1.0.0/shapes.ttl")
         for extra, message in (
-            (URIRef("https://id.example.org/library/core/releases/1.0.0/missing.ttl"), "downloads missing.ttl"),
-            (Literal("https://id.example.org/library/core/releases/1.0.0/core.ttl"), "is not described"),
+            (URIRef("https://id.example.org/library/core/releases/1.0.0/unknown.ttl"), "downloads unknown.ttl"),
+            (Literal("https://id.example.org/library/core/releases/1.0.0/wrong.ttl"), "is not described"),
         ):
             with self.subTest(extra=extra):
                 triple = (distribution, DCAT.downloadURL, extra)
                 graph = self.edit_record(add=[triple])
-                self.assertIn((distribution, DCAT.downloadURL, distribution), graph)
-                code, out = self.build()
-                self.assertEqual(code, 1, out)
-                self.assertIn(message, out)
-                self.edit_record(remove=[triple])
+                try:
+                    urls = sorted(graph.objects(distribution, DCAT.downloadURL), key=str)
+                    self.assertEqual(urls, [distribution, extra])
+                    code, out = self.build()
+                    self.assertEqual(code, 1, out)
+                    failures = [line for line in out.splitlines() if line.startswith("FAIL ")]
+                    self.assertEqual(len(failures), 1, out)
+                    self.assertIn(message, failures[0])
+                finally:
+                    self.edit_record(remove=[triple])
 
     def test_a_distribution_not_described_fails(self):
         distribution = URIRef("https://id.example.org/library/core/releases/1.0.0/shapes.ttl")
