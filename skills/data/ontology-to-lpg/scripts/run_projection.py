@@ -11,8 +11,8 @@ The steps, in this order (references/run-config.md has the run configuration and
   project      check the rules and pins, validate, reason with ELK through ROBOT (its SHA-256 checked
                first), serialise, check and validate the serialised files, write the manifest, and the
                advisory in-graph shapes (steps 2 to 4, checks V1 to V5)
-  load         start Neo4j with n10s from docker/compose.yaml, run load_verify.py, then build.py
-               check-report (steps 5 and 6, V6 to V12); a failure removes the container
+  load         verify the projection against a supplied empty Neo4j database with n10s, then run
+               build.py check-report (steps 5 and 6, V6 to V12)
   review       model_review.py on the local Neo4j
   tags         module_tags.py tag, check and modules on the local Neo4j (add-on F)
   release-record  release_record.py records, write and check: one :ModuleRelease node per module on the
@@ -42,6 +42,7 @@ path, never read here. Every printed value goes through shell.q.
 compare-triples and compare-reports are the rebuild's two checks, runnable on their own. Exit codes:
 0 every step passed, 1 a step or check failed, 2 bad configuration or arguments.
 """
+from contextlib import contextmanager
 import csv
 import hashlib
 import json
@@ -82,6 +83,9 @@ DEFAULTS = {"neo4j": {"compose_project": "lpg-local", "bolt_port": 17711},
             "triplestore_fuseki": {"compose_project": "lpg-triplestore", "port": 13030}}
 
 
+FUSEKI_KEYS = ("jena", "explore_fuseki", "triplestore_fuseki")
+
+
 class Failed(Exception):
     """A step or check failed; the message says which."""
 
@@ -120,7 +124,8 @@ def read_config(path):
 
     known = {"mode", "candidate", "projection_config", "data", "shapes", "releases", "inputs_script", "files", "graphs", "out",
              "robot_jar", "manual_cases", "release_graphs", "queries", "target_env", "replace_target", "databricks",
-             "rdf_store", "rebuild", "keep_neo4j", "keep_jena", "separator"} | set(DEFAULTS)
+             "rdf_store", "rebuild", "keep_neo4j", "keep_jena", "separator", "store_mode",
+             "neo4j_env", "plugins_dir"} | set(DEFAULTS)
     unknown = sorted(set(cfg) - known)
     if unknown:
         raise Refusal("the run configuration has a key it does not know; references/run-config.md lists them")
@@ -132,8 +137,12 @@ def read_config(path):
         if key not in cfg:
             raise Refusal(f"the run configuration lacks {key}")
     cfg["base"] = base
+    cfg.setdefault("store_mode", "external")
+    if cfg["store_mode"] not in ("external", "managed"):
+        raise Refusal("store_mode must be external or managed")
+    external = cfg["store_mode"] == "external"
     for key in ("projection_config", "out", "releases", "inputs_script", "robot_jar", "manual_cases",
-                "queries", "target_env", "rdf_store"):
+                "queries", "target_env", "rdf_store", "neo4j_env", "plugins_dir"):
         if key in cfg:
             cfg[key] = path_of(cfg[key])
     for key in ("data", "shapes", "files"):
@@ -167,9 +176,21 @@ def read_config(path):
         cfg["databricks"] = {"env": path_of(d["env"]), "table": str(d["table"])}
     if "rebuild" in cfg:
         r = cfg["rebuild"]
-        if not isinstance(r, dict) or set(r) != {"source", "out"} or r["source"] not in ("repo", "jena", "databricks"):
-            raise Refusal("rebuild takes exactly source (repo, jena or databricks) and out")
-        cfg["rebuild"] = {"source": r["source"], "out": path_of(r["out"])}
+        required = {"source", "out", "neo4j_env"} if external else {"source", "out"}
+        if external and "queries" in cfg:
+            required.add("explore_fuseki")
+        if not isinstance(r, dict) or set(r) != required or r["source"] not in ("repo", "jena", "databricks"):
+            raise Refusal("rebuild needs source and out. In external mode also supply its own neo4j_env "
+                          "and, when queries are configured, its own explore_fuseki dataset URL.")
+        cfg["rebuild"] = {**r, "out": path_of(r["out"])}
+        if external:
+            cfg["rebuild"]["neo4j_env"] = path_of(r["neo4j_env"])
+            if cfg["rebuild"]["neo4j_env"] in (cfg.get("neo4j_env"), cfg.get("target_env")):
+                raise Refusal("the rebuild needs a separate dedicated Neo4j")
+            if "explore_fuseki" in r:
+                cfg["rebuild"]["explore_fuseki"] = dataset_url(r["explore_fuseki"])
+            if r["source"] == "jena" and "jena" not in cfg:
+                raise Refusal("a rebuild from jena needs the jena dataset URL")
         if r["source"] == "databricks" and "databricks" not in cfg:
             raise Refusal("a rebuild from databricks needs the databricks key")
         if cfg["rebuild"]["out"] == cfg["out"]:
@@ -184,13 +205,46 @@ def read_config(path):
             build.separator({"--separator": cfg["separator"]})
         except Refusal:
             raise Refusal("separator must be a non-empty string of underscores only, such as \"_\"") from None
-    for key, default in DEFAULTS.items():
-        cfg[key] = {**default, **cfg.get(key, {})}
+    if external:
+        if {"neo4j", "keep_neo4j", "keep_jena"} & cfg.keys():
+            raise Refusal("external mode does not take managed store lifecycle settings")
+        if cfg.get("neo4j_env") and cfg["neo4j_env"] == cfg.get("target_env"):
+            raise Refusal("the copy target must differ from the verification endpoint")
+        for key in FUSEKI_KEYS:
+            if key in cfg:
+                cfg[key] = dataset_url(cfg[key])
+        urls = [cfg[key] for key in FUSEKI_KEYS if key in cfg]
+        if "explore_fuseki" in cfg.get("rebuild", {}):
+            urls.append(cfg["rebuild"]["explore_fuseki"])
+        if len(set(urls)) != len(urls):
+            raise Refusal("each configured Fuseki role needs its own empty dataset")
+    else:
+        if {"neo4j_env", "plugins_dir"} & cfg.keys():
+            raise Refusal("neo4j_env and plugins_dir are for external mode")
+        for key, default in DEFAULTS.items():
+            if not isinstance(cfg.get(key, {}), dict):
+                raise Refusal(f"{key} needs a provisioning configuration in managed mode")
+            cfg[key] = {**default, **cfg.get(key, {})}
     cfg.setdefault("rdf_store", os.path.join(os.path.dirname(SKILL), "rdf-store"))
     for out in (cfg["out"], cfg.get("rebuild", {}).get("out")):
         if out and inside_repository(out, base):
             raise Refusal("out and rebuild.out must be outside the repository that holds the configuration")
     return cfg
+
+
+def dataset_url(value):
+    if not isinstance(value, str):
+        raise Refusal("each Fuseki dataset needs an HTTP or HTTPS URL")
+    try:
+        url = urllib.parse.urlsplit(value)
+        valid = (url.scheme in ("http", "https") and url.hostname and url.port != 0
+                 and url.path.strip("/") and not (url.username or url.password or url.query or url.fragment)
+                 and not any(character.isspace() for character in value))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise Refusal("each Fuseki dataset needs an HTTP or HTTPS dataset URL without credentials or a query")
+    return value.rstrip("/")
 
 
 # The variables Git sets for a hook. Inherited, they change which repository git answers for (with
@@ -220,6 +274,11 @@ def plan(cfg, only=None, skip=()):
     """(step, reason) pairs: reason None means the step runs."""
     needs = {"project": "robot_jar", "copy": "target_env", "databricks": "databricks", "explore": "queries",
              "rebuild": "rebuild"}
+    extra_needs = {}
+    if cfg["store_mode"] == "external":
+        for step in ("load", "review", "tags", "release-record", "copy", "explore", "rebuild"):
+            extra_needs[step] = "neo4j_env"
+        extra_needs.update(jena="jena", triplestore="triplestore_fuseki")
     rows = []
     for step in STEPS:
         if only is not None and step not in only:
@@ -230,6 +289,10 @@ def plan(cfg, only=None, skip=()):
             rows.append((step, f"no {needs[step]} in the run configuration"))
         elif step == "release-record" and cfg["mode"] == "files":
             rows.append((step, "files mode has no catalog.ttl to read"))
+        elif step in extra_needs and extra_needs[step] not in cfg:
+            rows.append((step, f"no {extra_needs[step]} in the run configuration"))
+        elif cfg["store_mode"] == "external" and step == "explore" and "explore_fuseki" not in cfg:
+            rows.append((step, "no explore_fuseki in the run configuration"))
         else:
             rows.append((step, None))
     return rows
@@ -500,12 +563,29 @@ def http_ready(url):
         return False
 
 
+def fuseki_is_empty(dataset):
+    # Jena can expose a union as the active default graph. Also check the stored default.
+    query = ("ASK { { ?s ?p ?o } UNION { GRAPH ?g { ?s ?p ?o } } "
+             "UNION { GRAPH <urn:x-arq:DefaultGraph> { ?s ?p ?o } } }")
+    url = dataset + "/query?" + urllib.parse.urlencode({"query": query})
+    request = urllib.request.Request(url, headers={"Accept": "application/sparql-results+json"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            result = json.load(response)
+            return isinstance(result, dict) and result.get("boolean") is False
+    except (OSError, ValueError):
+        return False
+
+
 class Driver:
     """One run. run(cmd, cwd, env, capture) and ready(url) are replaceable, so the tests drive every
     step without Docker, a database or a store."""
 
-    def __init__(self, cfg, run=run_command, ready=http_ready, sleep=time.sleep, log=print, inputs=None):
+    def __init__(self, cfg, run=run_command, ready=http_ready, sleep=time.sleep, log=print, inputs=None,
+                 empty=fuseki_is_empty):
         self.cfg, self.run, self.ready, self.sleep, self.log = cfg, run, ready, sleep, log
+        self.external = cfg["store_mode"] == "external"
+        self.empty = empty
         self.out = cfg["out"]
         self.sk = HERE
         self.compose = os.path.join(SKILL, "docker", "compose.yaml")
@@ -667,6 +747,8 @@ class Driver:
         """(arguments naming the local Neo4j, environment holding its password)."""
         if not self.local_up:
             raise Failed("the local Neo4j is not up: run the load step in this run")
+        if self.external:
+            return ["--env", self.cfg["neo4j_env"]], None
         return ["--uri", f"bolt://127.0.0.1:{self.cfg['neo4j']['bolt_port']}"], {**os.environ, "NEO4J_PASSWORD": self.password()}
 
     # Fuseki
@@ -695,6 +777,31 @@ class Driver:
         c = self.cfg[key]
         return self.fuseki_up(os.path.join(self.cfg["rdf_store"], "docker", "compose.yaml"), c["compose_project"],
                               c["port"], "RDF_FUSEKI_PORT")
+
+    def external_dataset(self, key):
+        dataset = self.cfg.get(key)
+        if not dataset:
+            raise Failed(f"{key} needs a dedicated Fuseki dataset URL")
+        if not self.empty(dataset):
+            raise Failed(f"could not verify an empty Fuseki dataset for {key}")
+        return dataset
+
+    @contextmanager
+    def temporary_dataset(self, key):
+        if self.external:
+            yield self.external_dataset(key)
+            return
+        if key == "triplestore_fuseki":
+            config = self.cfg[key]
+            dataset = self.fuseki_up(self.compose, config["compose_project"], config["port"], "LPG_FUSEKI_PORT",
+                                     profile="fuseki")
+        else:
+            dataset = self.rdf_store_fuseki(key)
+        handle = self.fusekis[-1]
+        try:
+            yield dataset
+        finally:
+            self.remove(lambda: self.fuseki_down(handle))
 
     # the steps
     def step_project(self):
@@ -738,6 +845,9 @@ class Driver:
         records = self.out_file(RECORDS)
         if os.path.isfile(records):   # the records describe the load they were written for
             os.remove(records)
+        if self.external:
+            self.verify_external_projection()
+            return
         run = self.run_dir()
         self.neo4j_down()
         if os.path.isdir(run):
@@ -774,6 +884,20 @@ class Driver:
                 "--report", o("projection-report.json"), *manual, *self.data, env={**os.environ, "NEO4J_PASSWORD": password})
         self.py("build.py check-report", "build.py", "check-report", "--manifest", o("projection-manifest.json"),
                 "--report", o("projection-report.json"))
+
+    def verify_external_projection(self):
+        self.local_up = False
+        o = self.out_file
+        extra = ["--manual-cases", self.cfg["manual_cases"]] if "manual_cases" in self.cfg else []
+        if "plugins_dir" in self.cfg:
+            extra += ["--plugins-dir", self.cfg["plugins_dir"]]
+        self.py("load_verify.py", "load_verify.py", "--config", self.cfg["projection_config"], *self.shape_args(),
+                "--env", self.cfg["neo4j_env"], "--merged", o("merged.ttl"), "--loadable", o("loadable.nt"),
+                "--inferred", o("inferred.nt"), "--report", o("projection-report.json"),
+                *extra, *self.sep_args(), *self.data)
+        self.py("build.py check-report", "build.py", "check-report", "--manifest", o("projection-manifest.json"),
+                "--report", o("projection-report.json"))
+        self.local_up = True
 
     def sep_args(self):
         """--separator for every script that reads or describes the kept graph's names (load, review, tags,
@@ -820,21 +944,18 @@ class Driver:
 
     def step_triplestore(self):
         self.need("inferred.nt", "projection-report.json")
-        c = self.cfg["triplestore_fuseki"]
-        ds = self.fuseki_up(self.compose, c["compose_project"], c["port"], "LPG_FUSEKI_PORT", profile="fuseki")
-        try:
+        with self.temporary_dataset("triplestore_fuseki") as ds:
             self.py("triplestore.py", "triplestore.py", "--gsp", ds, "--query", ds + "/query",
                     "--inferred", self.out_file("inferred.nt"), "--projection-report", self.out_file("projection-report.json"),
                     "--report", self.out_file("triplestore-report.json"), *self.data)
-        finally:
-            self.remove(lambda b=self.fusekis[-1]: self.fuseki_down(b))
 
     def step_copy(self):
         self.need("projection-report.json", "inferred.nt")
         source, env = self.local()
         target_env = self.cfg["target_env"]
         replace = ["--replace"] if self.cfg.get("replace_target") else []
-        self.py("copy_graph.py", "copy_graph.py", "--source", source[1], "--target-env", target_env,
+        source_option = "--source-env" if self.external else "--source"
+        self.py("copy_graph.py", "copy_graph.py", source_option, source[1], "--target-env", target_env,
                 "--report", self.out_file("projection-report.json"), *replace, env=env)
         self.copied = True
         target = ["--env", target_env]
@@ -846,6 +967,8 @@ class Driver:
 
     def step_jena(self):
         os.makedirs(self.out, exist_ok=True)   # rdfstore.py needs its report's folder, and --only jena may be first
+        if self.external:
+            self.jena = self.external_dataset("jena")
         ds = self.jena_ds()
         self.rdfstore("rdfstore.py roundtrip (Jena)", "roundtrip", "--store", "fuseki", "--gsp", ds + "/data",
                       "--query", ds + "/query", "--update", ds + "/update", "--report", self.out_file("jena-roundtrip.json"),
@@ -856,6 +979,8 @@ class Driver:
 
     def jena_ds(self):
         if not self.jena:
+            if self.external:
+                raise Failed("run jena before reading the supplied Jena dataset")
             self.jena = self.rdf_store_fuseki("jena")
             self.jena_handle = self.fusekis[-1]
         return self.jena
@@ -869,31 +994,28 @@ class Driver:
     def step_explore(self):
         self.need("inferred.nt")
         inferred = self.out_file("inferred.nt")
-        ds = self.rdf_store_fuseki("explore_fuseki")
-        try:
+        sides = []
+        if self.local_up:
+            sides.append(("local", *self.local()))
+        if self.copied:
+            sides.append(("target", ["--env", self.cfg["target_env"]], None))
+        if not sides:
+            raise Failed("explore needs the local Neo4j (load) or a copy in this run")
+        with self.temporary_dataset("explore_fuseki") as ds:
             self.rdfstore("rdfstore.py roundtrip (explore)", "roundtrip", "--store", "fuseki", "--gsp", ds + "/data",
                           "--query", ds + "/query", "--update", ds + "/update", "--report", self.out_file("explore-roundtrip.json"),
                           "--graph", f"{inferred}={INFERRED_GRAPH}", *self.store_args(release_graphs=False), inferred)
-            sides = []
-            if self.local_up:
-                sides.append(("local", *self.local()))
-            if self.copied:
-                sides.append(("target", ["--env", self.cfg["target_env"]], None))
-            if not sides:
-                raise Failed("explore needs the local Neo4j (load) or a copy in this run")
             for name, target, env in sides:
                 report = self.out_file("explore-report.json" if name == "local" else "explore-report-target.json")
                 self.py(f"explore.py compare ({name})", "explore.py", "compare", "--config", self.cfg["projection_config"],
                         *target, "--sparql", ds + "/query", "--queries", self.cfg["queries"], "--report", report,
                         *(["--files"] if self.files else []), *self.sep_args(), env=env)
-        finally:
-            self.remove(lambda b=self.fusekis[-1]: self.fuseki_down(b))
 
     def step_rebuild(self):
         r = self.cfg["rebuild"]
         self.need("loadable.nt", "inferred.nt", "projection-report.json")
-        if self.local_up:
-            self.neo4j_down()   # the rebuild loads its own Neo4j on the same port
+        if self.local_up and not self.external:
+            self.neo4j_down()   # the managed rebuild uses the same port
         os.makedirs(r["out"], exist_ok=True)
         self.same_source()
         if r["source"] == "repo":
@@ -927,8 +1049,11 @@ class Driver:
             for kind, p, repo in rows:
                 if repo:
                     self.log(f"  {q(os.path.basename(p))} was not in the store, so it comes from the repository")
-        child = Driver({**self.cfg, "out": r["out"]}, run=self.run, ready=self.ready, sleep=self.sleep, log=self.log,
-                       inputs=(data, shapes, graphs))
+        child_cfg = {**self.cfg, "out": r["out"]}
+        if self.external:
+            child_cfg.update({key: r[key] for key in ("neo4j_env", "explore_fuseki") if key in r})
+        child = Driver(child_cfg, run=self.run, ready=self.ready, sleep=self.sleep, log=self.log,
+                       inputs=(data, shapes, graphs), empty=self.empty)
         child.default_shapes = self.default_shapes
         child.package_files = self.package_files
         child.package_manifest = self.package_manifest
@@ -951,8 +1076,9 @@ class Driver:
             child.finish()
             # what the child could not remove becomes this run's to retry: its Fuseki handles, and its
             # Neo4j, which shares this run's compose project
-            self.fusekis += child.fusekis
-            self.local_up = self.local_up or child.local_up
+            if not self.external:
+                self.fusekis += child.fusekis
+                self.local_up = self.local_up or child.local_up
 
     def same_source(self):
         """The rebuild compares with out's run, so the inputs must be the ones that run read: every SHA-256
@@ -981,6 +1107,8 @@ class Driver:
     def finish(self):
         """Removes every container this run started, each attempt independent of the others, so one
         failed removal leaves no other running; a failure is said and does not hide the step's own."""
+        if self.external:
+            return
         teardowns = [lambda b=base_env: self.fuseki_down(b) for base_env in list(self.fusekis)]
         if self.local_up and not self.cfg.get("keep_neo4j"):
             teardowns.append(self.neo4j_down)

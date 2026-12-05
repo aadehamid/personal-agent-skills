@@ -3,6 +3,7 @@
 Run: uv run --no-project --with rdflib python3 -m unittest test_run_projection
 """
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -108,7 +109,7 @@ class Base(unittest.TestCase):
         return path
 
     def run_config(self, **extra):
-        cfg = {"mode": "releases", "projection_config": "config.json", "out": "out", "releases": "releases", "robot_jar": "robot.jar",
+        cfg = {"mode": "releases", "store_mode": "managed", "projection_config": "config.json", "out": "out", "releases": "releases", "robot_jar": "robot.jar",
                "data": ["releases/a/1.0.0/a.ttl", "releases/b/1.0.0/b.ttl"],
                "shapes": ["releases/a/1.0.0/shapes.ttl", "releases/b/1.0.0/shapes.ttl", "whole/shapes.ttl"],
                "release_graphs": ["shapes"], "queries": "queries.json", "target_env": "target.env", **extra}
@@ -217,6 +218,73 @@ class Config(Base):
             self.run_config(releases="candidate", candidate="true")
         with self.assertRaisesRegex(rp.Refusal, "candidate must be a boolean in releases mode"):
             self.run_config(mode="files", candidate=True)
+
+
+class ExternalStores(Base):
+    ENDPOINTS = {
+        "jena": "http://127.0.0.1:3030/release",
+        "triplestore_fuseki": "http://127.0.0.1:3030/counts",
+        "explore_fuseki": "http://127.0.0.1:3030/walks",
+    }
+
+    def test_supplied_endpoints_run_without_provisioning_or_cleanup(self):
+        fake = FakeRun()
+        baseline = self.write("verify.env", "")
+        rebuild = self.write("rebuild.env", "")
+        rebuild_walks = "http://127.0.0.1:3030/rebuild-walks"
+        cfg = self.run_config(store_mode="external", neo4j_env=baseline, replace_target=True, **self.ENDPOINTS,
+                              rebuild={"source": "repo", "out": "re", "neo4j_env": rebuild,
+                                       "explore_fuseki": rebuild_walks})
+        empty = mock.Mock(return_value=True)
+        driver = rp.Driver(cfg, run=fake, ready=mock.Mock(side_effect=AssertionError), empty=empty, log=mock.Mock())
+        driver.run_steps(["project", "load", "review", "tags", "release-record", "triplestore", "copy",
+                          "jena", "explore", "rebuild"])
+        self.assertTrue(all(cmd[0] != "docker" for cmd, _, _ in fake.calls))
+        self.assertEqual(empty.call_args_list, [mock.call(self.ENDPOINTS[key])
+                          for key in ("triplestore_fuseki", "jena", "explore_fuseki")] + [mock.call(rebuild_walks)])
+
+        def commands(name):
+            return [cmd for cmd, _, _ in fake.calls if any(os.path.basename(c) == name + ".py" for c in cmd)]
+
+        self.assertEqual([cmd[cmd.index("--env") + 1] for cmd in commands("load_verify")], [baseline, rebuild])
+        self.assertEqual([cmd[cmd.index("--source-env") + 1] for cmd in commands("copy_graph")], [baseline, rebuild])
+        self.assertIn(self.ENDPOINTS["jena"] + "/data", commands("rdfstore")[0])
+        self.assertIn(self.ENDPOINTS["triplestore_fuseki"], commands("triplestore")[0])
+        self.assertIn(self.ENDPOINTS["explore_fuseki"] + "/query", commands("explore")[0])
+        self.assertIn(rebuild_walks + "/query", commands("explore")[-1])
+
+    def test_an_occupied_or_unverifiable_dataset_gets_no_store_command(self):
+        for key, step in (("jena", "jena"), ("triplestore_fuseki", "triplestore"), ("explore_fuseki", "explore")):
+            with self.subTest(key=key):
+                fake = FakeRun()
+                cfg = self.run_config(store_mode="external", neo4j_env="verify.env", **self.ENDPOINTS)
+                driver = rp.Driver(cfg, run=fake, empty=mock.Mock(return_value=False), log=mock.Mock())
+                driver.run_steps(["project", "load"])
+                fake.calls.clear()
+                with self.assertRaisesRegex(rp.Failed, "could not verify an empty Fuseki dataset"):
+                    getattr(driver, "step_" + step)()
+                self.assertEqual(fake.calls, [])
+
+    def test_probe_requires_a_literal_false_result(self):
+        for body in ('{"boolean": false}', '{"boolean": true}', '{"boolean": 0}', '{"boolean": "false"}', '{}', 'bad'):
+            with self.subTest(body=body), mock.patch.object(rp.urllib.request, "urlopen") as request:
+                request.return_value.__enter__.return_value = io.StringIO(body)
+                self.assertEqual(rp.fuseki_is_empty(self.ENDPOINTS["jena"]), body == '{"boolean": false}')
+                query = rp.urllib.parse.unquote_plus(request.call_args.args[0].full_url)
+                self.assertIn("GRAPH ?g", query)
+                self.assertIn("GRAPH <urn:x-arq:DefaultGraph>", query)
+
+    def test_external_plan_names_missing_endpoints_and_rejects_duplicate_roles(self):
+        cfg = self.run_config(store_mode="external")
+        rows = dict(rp.plan(cfg))
+        self.assertIn("neo4j_env", rows["load"])
+        self.assertIn("triplestore_fuseki", rows["triplestore"])
+        with self.assertRaisesRegex(rp.Refusal, "own empty dataset"):
+            self.run_config(store_mode="external", jena=self.ENDPOINTS["jena"],
+                            triplestore_fuseki=self.ENDPOINTS["jena"] + "/")
+        with self.assertRaisesRegex(rp.Refusal, "separate dedicated Neo4j"):
+            self.run_config(store_mode="external", rebuild={"source": "repo", "out": "r",
+                            "neo4j_env": "target.env", "explore_fuseki": self.ENDPOINTS["explore_fuseki"]})
 
 
 class Steps(Base):
@@ -630,7 +698,7 @@ class FilesMode(Base):
         self.write("named.ttl", '<https://x.org/s> <https://x.org/p> <https://x.org/o> .\n')
 
     def files_config(self, **extra):
-        cfg = {"mode": "files", "projection_config": "config.json", "out": "out", "robot_jar": "robot.jar",
+        cfg = {"mode": "files", "store_mode": "managed", "projection_config": "config.json", "out": "out", "robot_jar": "robot.jar",
                "files": ["plain", "named.ttl", "releases/a/1.0.0/a.ttl"], "graphs": {"named.ttl": "https://x.org/named"},
                "queries": "queries.json", **extra}
         path = self.write("run.json", json.dumps(cfg))

@@ -128,3 +128,7 @@ Last full review: 2026-10-23. Check the sources below every three months, and wh
 **How to check for updates:** `curl -s https://raw.githubusercontent.com/neo4j-contrib/mcp-neo4j/main/servers/mcp-neo4j-data-modeling/pyproject.toml | grep ^version`, and the `version:` line of `neo4j-modeling-skill/SKILL.md`.
 
 The learning guide's reading list (`references/learning-path.md`) names further books, courses and W3C documents; the skill takes no fact from them.
+
+## Supplied Fuseki endpoints
+
+- [Apache Jena Fuseki endpoint configuration](https://jena.apache.org/documentation/fuseki2/fuseki-config-endpoint.html) and [Apache Jena TDB datasets](https://jena.apache.org/documentation/tdb/datasets.html), read 2026-12-05. The runner uses named query, update and data services and checks the stored default graph before loading. Recheck the endpoint table and the default graph behavior when changing the supported Jena version.
