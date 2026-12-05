@@ -44,7 +44,7 @@ Ask these in order. Each answer goes into a copy of `templates/package-answers.y
 
 **Q6. Shapes.** "Do you have SHACL shapes that check this module's data? If not, that's fine for now." Example: `shapes-skeleton.ttl`. Why: the package is checked against its shapes before it is written, and projections use them to decide properties versus relationships. Default: none (an empty `shapes.ttl` is written; Step 9's rules say when to add shapes).
 
-**Q7. What it builds on.** "Does this module use terms from another module you have released? Which one, and which version?" Example: "lending 1.0.0 requires core 1.0.0", written `requires: {core: 1.0.0}`. Why: the version is pinned on the header and in the manifest, so the package always loads the same dependency (`release.md`, rules 11 and 12); the build stops if that version is not released yet. Default: none. A dependency that is not released yet gets packaged first.
+**Q7. What it builds on.** "Which released modules supply terms or bibliographic records that this module uses? Which version of each?" Example: "lending 1.0.0 requires core 1.0.0", written `requires: {core: 1.0.0}`. Why: the header and manifest record the direct pin, and the loader resolves all dependency paths under `release.md`, rule 12. If several paths require different versions of a module, the loader uses the highest. The build stops if a pinned version is missing. Default: none. A dependency that is not released yet gets packaged first.
 
 **Q8. Release date.** "What date should this release carry?" Example: `2026-10-25`. Why: it goes into `dcterms:issued`, and the build never reads the clock, so rebuilding gives the same files. Default: today. A candidate has no date.
 
