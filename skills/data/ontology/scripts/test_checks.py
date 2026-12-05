@@ -866,24 +866,27 @@ class ShapesSkeleton(unittest.TestCase):
     def results(self, data_ttl, shapes=None):
         """Validate the skeleton plus data_ttl.
 
-        Return (conforms, {(focus, source shape, severity, constraint component)}) read from the
-        validation report graph.
+        Return conformance and a list of (focus, source shape, severity, constraint component, path) results.
         """
         from pyshacl import validate
         data = Graph().parse(SKELETON, format="turtle")
         data.parse(data=self.PREFIXES + data_ttl, format="turtle")
         shapes = shapes if shapes is not None else Graph().parse(SHAPES, format="turtle")
         conforms, report, _ = validate(data, shacl_graph=shapes)
-        found = {(report.value(r, SH.focusNode), report.value(r, SH.sourceShape),
-                  report.value(r, SH.resultSeverity), report.value(r, SH.sourceConstraintComponent))
-                 for r in report.subjects(RDF.type, SH.ValidationResult)}
+        found = [(report.value(result, SH.focusNode), report.value(result, SH.sourceShape),
+                  report.value(result, SH.resultSeverity), report.value(result, SH.sourceConstraintComponent),
+                  report.value(result, SH.resultPath))
+                 for result in report.subjects(RDF.type, SH.ValidationResult)]
         return conforms, found
 
     def assertViolations(self, data_ttl, focus, shape, components, shapes=None):
-        """Exactly one sh:Violation per named constraint component, all on focus from shape."""
+        """Match the expected sh:Violations, including repeated components."""
         conforms, found = self.results(data_ttl, shapes)
         self.assertFalse(conforms)
-        self.assertEqual(found, {(lib(focus), lib(shape), SH.Violation, getattr(SH, c)) for c in components})
+        path = lib(shape.rsplit("-", 1)[-1])
+        expected = [(lib(focus), lib(shape), SH.Violation, getattr(SH, component), path)
+                    for component in components]
+        self.assertCountEqual(found, expected)
 
     TWO_DATES = '"2026-11-01"^^xsd:date, "2026-11-15"^^xsd:date'
 
@@ -923,6 +926,34 @@ class ShapesSkeleton(unittest.TestCase):
         self.assertViolations(self.VALID_LOAN.replace("lib:on-loan", "lib:m1"),
                               "loan1", "LoanShape-loanState", ["ClassConstraintComponent", "InConstraintComponent"])
 
+    def test_loan_state_class_constraint_in_isolation(self):
+        shapes = Graph().parse(SHAPES, format="turtle")
+        shapes.remove((lib("LoanShape-loanState"), SH["in"], None))
+        data = self.VALID_LOAN.replace("lib:on-loan", "lib:m1")
+        self.assertViolations(data, "loan1", "LoanShape-loanState", ["ClassConstraintComponent"], shapes)
+        shapes.remove((lib("LoanShape-loanState"), SH["class"], None))
+        with self.assertRaises(AssertionError):
+            self.assertViolations(data, "loan1", "LoanShape-loanState", ["ClassConstraintComponent"], shapes)
+
+    def test_missing_required_loan_fields(self):
+        for field, clause in (
+            ("loanOf", " lib:loanOf lib:c1 ;"),
+            ("dueDate", ' lib:dueDate "2026-11-01"^^xsd:date ;'),
+            ("loanState", " ; lib:loanState lib:on-loan"),
+        ):
+            with self.subTest(field=field):
+                self.assertViolations(self.VALID_LOAN.replace(clause, ""),
+                                      "loan1", f"LoanShape-{field}", ["MinCountConstraintComponent"])
+
+    def test_loan_fields_require_their_declared_type(self):
+        for field, good, bad, component in (
+            ("borrower", "lib:borrower lib:m1", "lib:borrower lib:c1", "ClassConstraintComponent"),
+            ("loanOf", "lib:loanOf lib:c1", "lib:loanOf lib:m1", "ClassConstraintComponent"),
+            ("dueDate", '"2026-11-01"^^xsd:date', '"2026-11-01"', "DatatypeConstraintComponent"),
+        ):
+            with self.subTest(field=field):
+                self.assertViolations(self.VALID_LOAN.replace(good, bad), "loan1", f"LoanShape-{field}", [component])
+
     def test_loan_with_two_borrowers(self):
         self.assertViolations(self.VALID_LOAN.replace("lib:borrower lib:m1", "lib:borrower lib:m1, lib:m2"),
                               "loan1", "LoanShape-borrower", ["MaxCountConstraintComponent"])
@@ -940,6 +971,18 @@ class ShapesSkeleton(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertViolations(f"lib:renewal lib:maintenanceNote {value} .",
                                       "renewal", "ConceptShape-maintenanceNote", ["DatatypeConstraintComponent"])
+
+    def test_multiple_invalid_values_produce_multiple_results_for_the_same_constraint(self):
+        components = ["MaxCountConstraintComponent", "DatatypeConstraintComponent", "DatatypeConstraintComponent"]
+        both_invalid = 'lib:renewal lib:maintenanceNote "First", "Second" .'
+        self.assertViolations(both_invalid, "renewal", "ConceptShape-maintenanceNote", components)
+        with self.assertRaises(AssertionError):
+            one_invalid = both_invalid.replace('"Second"', '"Second"@en')
+            self.assertViolations(one_invalid, "renewal", "ConceptShape-maintenanceNote", components)
+        with self.assertRaises(AssertionError):
+            self.assertViolations(both_invalid, "renewal", "ConceptShape-maintenanceNote", components[:2])
+        with self.assertRaises(AssertionError):
+            self.assertViolations(both_invalid, "renewal", "ConceptShape-maintenanceNote", components[1:])
 
     # Mutations named by earlier reviews: each must turn a test red.
     def test_dropping_due_date_max_count_is_caught(self):
