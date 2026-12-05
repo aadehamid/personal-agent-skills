@@ -62,8 +62,8 @@ Before you hand a change to the owner, run these checks on what changed, then th
 **Evidence.**
 - Every verdict records what was checked, what passed, who decided (by role), and when.
 - Take match types from the evidence file, never from memory or a neighbouring row.
-- When sources describe different populations, conditions or exclusions for the same term, attach each boundary to its own source. Ask a competency question that returns the boundary and its source together. Test two sources with different boundaries so the query cannot combine their statements into one answer.
-- Record which passage supports the modelling method and which supports the term's claim. Check both in context. A standard can support recording a boundary. The publication that describes the population supplies that particular boundary.
+- Keep a population, condition or exclusion in one evidence row with the term or fact it qualifies and its governing source. Follow `foundations.md`, conceptual modelling rule 8, when the graph needs these associations. Reuse the bibliographic record for the source. If a query returns these boundaries, assert its exact answer rows for two terms sharing a source and one term with two sources. Preserve the approved competency questions (`regression.md`, rule 3).
+- Record which passage supports the modelling method and which establishes each claim under the applicable evidence order. Read both in context. Count a source as claim evidence only when it establishes that claim. Keep method-only citations in the model documentation.
 - Held rows carry their reason and reopen condition in the source record.
 - A supersession is explicit and keeps the earlier reason; append a dated note, never rewrite history.
 - If the evidence does not establish something, the cell stays empty and the row stays held. No evidence, no fact.
@@ -78,7 +78,7 @@ Before you hand a change to the owner, run these checks on what changed, then th
 **Changes.**
 - When a change adds, edits or republishes a statement about scope, search for the claim in the artifacts being handed off. Check each occurrence, including other wording and other terms, for the applicable conditions and exclusions. Inspect generated documentation and visualizations at their own handoff, when their output exists. For a regression fix, follow `promotion.md`, "Failing check first", and pin the corrected statements under `release.md`, rule 29. When generated documentation or a visualization drops a condition or exclusion, run the failing check against that output.
 - Name the one safety fact a change depends on and prove it by running code against the real artifacts. Mark anything unproven as unproven.
-- For a new validation constraint, make a case that changes one fact in a conforming graph. Check the focus node, path and expected violation. If the change triggers another rule too, add an isolated case that would pass if the intended rule were absent.
+- Test an added or changed shape against an isolated counterexample (`shacl.md`, rule 8).
 - A migration proves replacement, not deletion: a per-predicate ledger, a held-items report reconciled row by row, and a dry-run count reviewed before emission.
 - Turn ordering dependencies into assertions that fail fast on known stale state. A rerun on unchanged input reproduces identical output.
 
