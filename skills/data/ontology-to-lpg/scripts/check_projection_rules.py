@@ -32,7 +32,6 @@ Checks (references/design-rules.md and references/inputs.md):
              as a double (references/pipeline.md, rule 3)
   inputs     with --releases: each module's pin matches the newest eligible package folder.
              With --candidate this includes pre-release versions. The driver checks file selection.
-             (<folder>/<module>/<X.Y.Z>/)
   exceptions a rule-1, rule-2 or rule-5 failure whose exact message is a key of release_exceptions is
              allowed (a key may name terms by full IRI or by CURIE); a listed exception that no longer occurs, has an empty fix, or names a failure
              of any other check, fails

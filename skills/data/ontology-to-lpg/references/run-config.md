@@ -35,7 +35,7 @@ A JSON object. Paths are relative to the configuration's own folder, so it can s
 | `files` | files mode | RDF files (`.ttl`, `.nt`) or folders; a folder gives every such file under it, in path order. |
 | `graphs` | files mode, optional | `{file: graph IRI}` for a file with no `owl:versionIRI`. |
 | `inputs_script` | instead of `data` and `shapes` | A Python script printing one absolute path per line for `<script> data` and `<script> shapes`, when the project keeps its list elsewhere. It runs with rdflib, pySHACL and the neo4j driver. |
-| `releases` | releases mode | The folder of released packages, `<module>/<X.Y.Z>/`, for the pin check. |
+| `releases` | releases mode | The package tree for the pin check. Use `<module>/<X.Y.Z>/` for a published package or `<module>/1.2.0-rc.1/` for a pre-release in candidate mode. |
 | `out` | every step | The output folder. It must be outside the repository that holds the configuration. |
 | `robot_jar` | `project` | ROBOT 1.9.10. Its SHA-256 is checked before any command runs (`running.md`, rule 2). |
 | `manual_cases` | `load`, optional | Passed to `load_verify.py --manual-cases`. |
