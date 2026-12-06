@@ -17,7 +17,7 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
      --update http://127.0.0.1:13031/ds/update --report report.json <release>.ttl ...
    ```
 
-   The command exits 0 when the store's copy has the same hash. A mismatch produces a diff and exit 1. The command checks for existing triples before it writes. If a write fails, verify the target and use a fresh dedicated dataset for the next run.
+   The command exits 0 when the store's copy has the same hash. A mismatch produces a diff and exit 1. If the target already contains triples, the command exits 1 before any write and produces no report. Follow step 1 with a fresh dataset before any retry.
 
 3. For Databricks, put the workspace address, token, warehouse path, catalog and schema in an env file outside any repository, and run the same command with `--store databricks --env <file>` (and `--with databricks-sql-connector`). The rows go to a staging table first; the live table is replaced only when the staging copy matches.
 4. To get a store's copy back as files, run `rdfstore.py export --store ... --out copy.nq --ttl-dir ttl/`.
@@ -32,7 +32,3 @@ On 2026-10-24 and 25 the 33 graphs of an 11-module enterprise ontology's newest 
 - `scripts/rdfstore.py` and `scripts/test_rdf_store.py`: the tool and its tests.
 - `references/`: the proof and the stores.
 - `SOURCES.md`: every source, with its version and date.
-
-### Optional files in the maintained checkout
-
-- `docker/`: the local Fuseki recipe, its source pins and its parity test.

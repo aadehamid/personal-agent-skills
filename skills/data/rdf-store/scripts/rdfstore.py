@@ -29,10 +29,11 @@ Commands:
 
 Store options:
   fuseki      --gsp <Graph Store URL> --query <SPARQL query URL> [--update <SPARQL update URL>]
-              The URLs must address the same dedicated dataset. Keep exclusive write access.
-              The round trip checks for named and default graph triples before writing.
+              Address one empty, dedicated dataset and keep exclusive write access. Existing
+              named or default graph triples stop the load before writing (exit 1, no report).
               With --update one SPARQL Update request loads all graphs. Without it, one HTTP PUT
-              loads each graph. A failure exits 1. Verify the target and retry on a fresh dataset.
+              loads each graph. For any retry, apply the same endpoint and access checks to a
+              fresh, empty, dedicated dataset.
               A blank node in two graphs is refused before any request.
   databricks  --env <file> [--table <name>]   the file holds DATABRICKS_HOST, DATABRICKS_TOKEN,
               DATABRICKS_HTTP_PATH, DATABRICKS_CATALOG, DATABRICKS_SCHEMA. --table defaults to
