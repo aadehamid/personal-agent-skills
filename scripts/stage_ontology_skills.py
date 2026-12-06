@@ -15,10 +15,10 @@ DEFAULT_SKILLS = ("ontology", "rdf-store", "ontology-to-lpg", "ontology-visualiz
 SKILL_PATHS = {name: f"skills/data/{name}" for name in (*DEFAULT_SKILLS, "ontology-change")}
 SKILL_PATHS["clear-writing"] = "skills/writing/clear-writing"
 
-# The optional instructions live with their recipes, outside the portable tree.
+# Omit the optional provisioning subtrees from this file selection.
 OMIT_TREES = ("skills/data/rdf-store/docker/", "skills/data/ontology-to-lpg/docker/")
 WINDOWS_ILLEGAL = re.compile(r'[\x00-\x1f<>:"\\|?*]')
-WINDOWS_RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.I)
+WINDOWS_RESERVED = re.compile(r"(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", re.I)
 
 
 def git(source, *args):
@@ -29,10 +29,11 @@ def git(source, *args):
 def check_source_path(path, seen):
     for part in path.parts:
         if (part in {".", ".."} or part.endswith((".", " ")) or WINDOWS_ILLEGAL.search(part)
-                or WINDOWS_RESERVED.match(part)):
+                or WINDOWS_RESERVED.fullmatch(part.partition(".")[0].rstrip(" "))):
             raise ValueError(f"Unsafe path in the source skill: {path}")
     for prefix in (path, *path.parents):
-        normalized = unicodedata.normalize("NFC", prefix.as_posix()).casefold()
+        folded = unicodedata.normalize("NFD", prefix.as_posix()).casefold()
+        normalized = unicodedata.normalize("NFC", folded)
         previous = seen.setdefault(normalized, prefix)
         if previous != prefix:
             raise ValueError(f"Paths collide on a case-insensitive filesystem: {previous} and {prefix}")
@@ -41,8 +42,12 @@ def check_source_path(path, seen):
 def selection(source, commit, names):
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("Pass the full source commit SHA.")
-    if git(source, "cat-file", "-t", commit).strip() != b"commit":
-        raise ValueError("The source SHA must identify a commit.")
+    try:
+        resolved = git(source, "rev-parse", "--verify", "--end-of-options", f"{commit}^{{commit}}")
+    except subprocess.CalledProcessError:
+        raise ValueError("The source SHA must identify a commit.") from None
+    if resolved.strip() != commit.encode("ascii"):
+        raise ValueError("The source SHA must identify the commit itself.")
     files, seen = {}, {}
     if not names:
         raise ValueError("Select at least one skill.")
@@ -64,11 +69,26 @@ def selection(source, commit, names):
     return files
 
 
+def local_mode(path):
+    """Return the entry type without following links or Windows reparse points."""
+    info = path.lstat()
+    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return 0
+    return info.st_mode
+
+
+def require_absent(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError(f"The destination already exists: {path}")
+
+
 def copy(files, destination):
     if ".." in destination.parts:
         raise ValueError("Use a destination path without a parent-directory component.")
-    if destination.exists() or destination.is_symlink():
-        raise ValueError(f"The destination already exists: {destination}")
+    require_absent(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as scratch:
         staged = Path(scratch) / "skills"
@@ -77,13 +97,16 @@ def copy(files, destination):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(contents)
             file.chmod(0o755 if mode == "100755" else 0o644)
-        if destination.exists() or destination.is_symlink():
-            raise ValueError(f"The destination already exists: {destination}")
+        require_absent(destination)
         staged.rename(destination)
 
 
 def check(files, destination):
-    if not destination.is_dir() or destination.is_symlink():
+    try:
+        mode = local_mode(destination)
+    except FileNotFoundError:
+        mode = 0
+    if not stat.S_ISDIR(mode):
         raise ValueError(f"Expected an existing skills directory: {destination}")
     actual = set()
     expected_dirs = {parent.as_posix() for name in files for parent in PurePosixPath(name).parents}
@@ -91,14 +114,15 @@ def check(files, destination):
     while pending:
         for item in pending.pop().iterdir():
             name = item.relative_to(destination).as_posix()
-            if item.is_symlink() or not (item.is_dir() or item.is_file()):
-                raise ValueError(f"Unexpected file type: {name}")
-            if item.is_dir():
+            mode = local_mode(item)
+            if stat.S_ISDIR(mode):
                 if name not in expected_dirs:
                     raise ValueError(f"Extra directory: {name}")
                 pending.append(item)
-            else:
+            elif stat.S_ISREG(mode):
                 actual.add(name)
+            else:
+                raise ValueError(f"Unexpected file type: {name}")
     missing, extra = files.keys() - actual, actual - files.keys()
     if missing or extra:
         raise ValueError(f"Missing files: {', '.join(sorted(missing)) or 'none'}. "

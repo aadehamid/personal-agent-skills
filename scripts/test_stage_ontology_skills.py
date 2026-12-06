@@ -1,9 +1,11 @@
 """Exercise portable copying and drift checking against committed Git objects."""
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import os
+import stat
 import subprocess
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import sys
 import unittest
 from unittest import mock
@@ -133,6 +135,56 @@ class PortableSkills(unittest.TestCase):
                   f"100644,{blob},skills/data/ontology/AUX.txt")
         with self.assertRaisesRegex(ValueError, "Unsafe path"):
             self.selected(self.commit_all())
+
+    def test_windows_device_names_and_unicode_aliases_are_refused(self):
+        for name in ("CONIN$", "CONOUT$.txt", "AUX .txt", "COM².yaml"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "Unsafe path"):
+                    stage.check_source_path(PurePosixPath("ontology", name), {})
+        seen = {}
+        stage.check_source_path(PurePosixPath("ontology/\u0130\u0316.md"), seen)
+        with self.assertRaisesRegex(ValueError, "case-insensitive"):
+            stage.check_source_path(PurePosixPath("ontology/i\u0316\u0307.md"), seen)
+
+    def test_windows_reparse_entries_are_rejected_before_traversal(self):
+        files = self.selected()
+        stage.copy(files, self.out)
+        original = Path.lstat
+        for junction, error in ((self.out, "existing skills directory"),
+                                (self.out / "ontology", "Unexpected file type: ontology")):
+            with self.subTest(junction=junction):
+                def lstat(path):
+                    if path == junction:
+                        return SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                    return original(path)
+
+                with mock.patch.object(Path, "lstat", lstat):
+                    with self.assertRaisesRegex(ValueError, error):
+                        stage.check(files, self.out)
+
+    @unittest.skipUnless(os.name == "nt", "Requires an NTFS junction")
+    def test_real_windows_junction_is_refused_as_copy_and_check_root(self):
+        import _winapi
+
+        target = self.root / "actual"
+        files = self.selected()
+        stage.copy(files, target)
+        self.out.parent.mkdir()
+        _winapi.CreateJunction(str(target), str(self.out))
+        try:
+            with self.assertRaisesRegex(ValueError, "existing skills directory"):
+                stage.check(files, self.out)
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                stage.copy(files, self.out)
+        finally:
+            self.out.rmdir()
+        stage.check(files, target)
+
+    def test_a_hex_named_ref_does_not_count_as_the_pinned_commit(self):
+        name = "a" * 40
+        stage.git(self.source, "update-ref", "refs/heads/" + name, self.commit)
+        with self.assertRaisesRegex(ValueError, "must identify (a|the) commit"):
+            self.selected(name)
 
     def test_selection_rejects_non_commit_objects_and_symlinks(self):
         tree = stage.git(self.source, "rev-parse", self.commit + "^{tree}").decode().strip()
