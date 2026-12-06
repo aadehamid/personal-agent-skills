@@ -16,7 +16,7 @@ The marker sits in the query file itself: a query whose first non-blank line is 
 "(must be none)" must return no rows (rule 5); every other query must return at least one row. An ASK
 query counts as one row when it answers true and none when it answers false.
 The runner merges the inputs into one graph and uses no reasoner. Project tests
-cover exact bindings, named graphs and counterexamples (regression.md, rule 7).
+cover exact bindings, named graphs, runtime inference and counterexamples (regression.md, rule 7).
 
 Prints one line of coverage, then one FAIL line per failure. Exit 0 when nothing fails, 1 when anything
 fails, 2 when a file cannot be read or parsed, or the arguments are wrong.
