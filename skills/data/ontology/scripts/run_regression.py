@@ -7,7 +7,7 @@ Run: uv run --no-project --with rdflib python3 run_regression.py --expected <exp
 working tree), plus the example graph of any module under new-module.md, rule 9. <expected.csv> has the columns question, status, queries, waits_for; one row per locked
 question. queries is a ";"-separated list of file names in <dir>. Each status (regression.md, rules 10
 and 11) is one of:
-  answerable          every listed query must run and give its expected result; waits_for is empty
+  answerable          every listed query must satisfy its presence or absence check; waits_for is empty
   partial             the graph part's queries must pass; waits_for names the rest
   waiting:<what>      no query yet; <what> names the step, module or decision it waits for
   parked:<decision>   parked by a recorded decision, which counts as passing; no query
@@ -15,6 +15,8 @@ and 11) is one of:
 The marker sits in the query file itself: a query whose first non-blank line is a comment containing
 "(must be none)" must return no rows (rule 5); every other query must return at least one row. An ASK
 query counts as one row when it answers true and none when it answers false.
+The runner merges the inputs into one graph and uses no reasoner. Project tests
+cover exact bindings, named graphs and counterexamples (regression.md, rule 7).
 
 Prints one line of coverage, then one FAIL line per failure. Exit 0 when nothing fails, 1 when anything
 fails, 2 when a file cannot be read or parsed, or the arguments are wrong.

@@ -150,6 +150,7 @@ before="$(snapshot)"
 # TODO: uv run --no-project --with rdflib python3 scripts/ontology/run_regression.py --expected regression/expected.csv --queries regression/queries <the newest release of each module's Turtle> <each new-module.md rule 9 example graph>
 
 # 6. Every test file (governance rule 15).
+# Include exact-result and counterexample tests from regression.md, rule 7.
 # TODO: python3 -m pytest -q -p no:cacheprovider tests/
 
 # 7. Records and privacy: quotes match the saved answers files (governance rule 7); no tracked file
