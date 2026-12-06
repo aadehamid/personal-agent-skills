@@ -8,37 +8,34 @@ import re
 import stat
 import subprocess
 from tempfile import TemporaryDirectory
+import unicodedata
 
 
 DEFAULT_SKILLS = ("ontology", "rdf-store", "ontology-to-lpg", "ontology-visualization")
 SKILL_PATHS = {name: f"skills/data/{name}" for name in (*DEFAULT_SKILLS, "ontology-change")}
 SKILL_PATHS["clear-writing"] = "skills/writing/clear-writing"
 
-# These are the only maintained files or sections omitted from a portable copy.
+# The optional instructions live with their recipes, outside the portable tree.
 OMIT_TREES = ("skills/data/rdf-store/docker/", "skills/data/ontology-to-lpg/docker/")
-OMIT_SECTIONS = frozenset((
-    "skills/data/rdf-store/README.md",
-    "skills/data/ontology-to-lpg/references/run-config.md",
-))
-SECTION_START = b"<!-- maintained-provisioning:start -->"
-SECTION_END = b"<!-- maintained-provisioning:end -->"
+WINDOWS_ILLEGAL = re.compile(r'[\x00-\x1f<>:"\\|?*]')
+WINDOWS_RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.I)
 
 
 def git(source, *args):
-    return subprocess.check_output(["git", "--no-replace-objects", "-C", str(source), *args])
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    return subprocess.check_output(["git", "--no-replace-objects", "-C", str(source), *args], env=env)
 
 
-def portable_bytes(path, contents):
-    if path not in OMIT_SECTIONS:
-        return contents
-    lines = contents.splitlines(keepends=True)
-    starts = [index for index, line in enumerate(lines) if line.rstrip(b"\r\n") == SECTION_START]
-    ends = [index for index, line in enumerate(lines) if line.rstrip(b"\r\n") == SECTION_END]
-    if not starts and not ends:
-        return contents
-    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
-        raise ValueError(f"Expected one complete provisioning section in {path}.")
-    return b"".join(lines[:starts[0]] + lines[ends[0] + 1:])
+def check_source_path(path, seen):
+    for part in path.parts:
+        if (part in {".", ".."} or part.endswith((".", " ")) or WINDOWS_ILLEGAL.search(part)
+                or WINDOWS_RESERVED.match(part)):
+            raise ValueError(f"Unsafe path in the source skill: {path}")
+    for prefix in (path, *path.parents):
+        normalized = unicodedata.normalize("NFC", prefix.as_posix()).casefold()
+        previous = seen.setdefault(normalized, prefix)
+        if previous != prefix:
+            raise ValueError(f"Paths collide on a case-insensitive filesystem: {previous} and {prefix}")
 
 
 def selection(source, commit, names):
@@ -46,7 +43,9 @@ def selection(source, commit, names):
         raise ValueError("Pass the full source commit SHA.")
     if git(source, "cat-file", "-t", commit).strip() != b"commit":
         raise ValueError("The source SHA must identify a commit.")
-    files = {}
+    files, seen = {}, {}
+    if not names:
+        raise ValueError("Select at least one skill.")
     for name in names:
         origin = SKILL_PATHS[name]
         entries = git(source, "ls-tree", "-rz", commit, "--", origin).split(b"\0")
@@ -57,17 +56,17 @@ def selection(source, commit, names):
             mode, kind, blob = details.split()
             if kind != "blob" or mode not in {"100644", "100755"}:
                 raise ValueError(f"Expected a regular tracked skill file: {path}")
-            local = PurePosixPath(path).relative_to(origin)
-            if ".." in local.parts or "\\" in path or ":" in path:
-                raise ValueError(f"Unsafe path in the source skill: {path}")
-            contents = portable_bytes(path, git(source, "cat-file", "blob", blob))
-            files[(PurePosixPath(name) / local).as_posix()] = (mode, contents)
+            local = PurePosixPath(name) / PurePosixPath(path).relative_to(origin)
+            check_source_path(local, seen)
+            files[local.as_posix()] = (mode, git(source, "cat-file", "blob", blob))
         if f"{name}/SKILL.md" not in files:
             raise ValueError(f"Missing skill entry point at {commit}: {origin}/SKILL.md")
     return files
 
 
 def copy(files, destination):
+    if ".." in destination.parts:
+        raise ValueError("Use a destination path without a parent-directory component.")
     if destination.exists() or destination.is_symlink():
         raise ValueError(f"The destination already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -87,12 +86,19 @@ def check(files, destination):
     if not destination.is_dir() or destination.is_symlink():
         raise ValueError(f"Expected an existing skills directory: {destination}")
     actual = set()
-    for item in destination.rglob("*"):
-        name = item.relative_to(destination).as_posix()
-        if item.is_symlink() or not (item.is_dir() or item.is_file()):
-            raise ValueError(f"Unexpected file type: {name}")
-        if item.is_file():
-            actual.add(name)
+    expected_dirs = {parent.as_posix() for name in files for parent in PurePosixPath(name).parents}
+    pending = [destination]
+    while pending:
+        for item in pending.pop().iterdir():
+            name = item.relative_to(destination).as_posix()
+            if item.is_symlink() or not (item.is_dir() or item.is_file()):
+                raise ValueError(f"Unexpected file type: {name}")
+            if item.is_dir():
+                if name not in expected_dirs:
+                    raise ValueError(f"Extra directory: {name}")
+                pending.append(item)
+            else:
+                actual.add(name)
     missing, extra = files.keys() - actual, actual - files.keys()
     if missing or extra:
         raise ValueError(f"Missing files: {', '.join(sorted(missing)) or 'none'}. "

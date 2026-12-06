@@ -4,7 +4,9 @@ from pathlib import Path
 import os
 import subprocess
 from tempfile import TemporaryDirectory
+import sys
 import unittest
+from unittest import mock
 
 import stage_ontology_skills as stage
 
@@ -16,16 +18,16 @@ class PortableSkills(unittest.TestCase):
         self.root = Path(scratch.name)
         self.source = self.root / "source"
         self.out = self.root / "release" / "skills"
-        subprocess.run(["git", "init", "-q", str(self.source)], check=True)
+        self.source.mkdir()
+        stage.git(self.source, "init", "-q")
         stage.git(self.source, "config", "core.autocrlf", "false")
         for skill in stage.DEFAULT_SKILLS:
             self.write(f"skills/data/{skill}/SKILL.md", b"# Skill\n")
         self.write("skills/data/rdf-store/docker/private.md", b"Optional file\n")
         self.write("skills/data/ontology-to-lpg/docker/compose.yaml", b"Optional recipe\n")
         self.write("skills/data/rdf-store/scripts/dockerish.py", b"# Still included\n")
-        self.write("skills/data/rdf-store/README.md", b"Main text\r\n"
-                   + stage.SECTION_START + b"\r\nOptional reference\r\n"
-                   + stage.SECTION_END + b"\r\nMore text\r\n")
+        self.write("skills/data/rdf-store/README.md", b"Main text\r\nMore text\r\n")
+        self.write("skills/writing/clear-writing/SKILL.md", b"# Writing\n")
         self.write("skills/data/ontology/scripts/check.py", b"#!/usr/bin/env python3\n")
         stage.git(self.source, "add", "--", "skills")
         stage.git(self.source, "update-index", "--chmod=+x", "skills/data/ontology/scripts/check.py")
@@ -89,12 +91,73 @@ class PortableSkills(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected file type: ref"):
             stage.check(files, self.out)
 
-    def test_rejects_an_incomplete_provisioning_section(self):
-        path = "skills/data/ontology-to-lpg/references/run-config.md"
-        self.write(path, b"Text\n" + stage.SECTION_START + b"\nTruncated section\n")
-        stage.git(self.source, "add", "--", path)
-        with self.assertRaisesRegex(ValueError, "one complete provisioning section"):
+    def test_cli_copies_the_named_skill_then_checks_for_drift(self):
+        command = [sys.executable, str(Path(stage.__file__)), "--source", str(self.source),
+                   "--out", str(self.out), "--commit", self.commit, "--skill", "clear-writing"]
+        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.assertEqual((self.out / "clear-writing/SKILL.md").read_bytes(), b"# Writing\n")
+        self.assertEqual(subprocess.run(command + ["--check"], capture_output=True).returncode, 0)
+        (self.out / "clear-writing" / "spare").mkdir()
+        failed = subprocess.run(command + ["--check"], capture_output=True, text=True)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("Extra directory: clear-writing/spare", failed.stderr)
+
+    def test_directory_errors_do_not_pass_the_check(self):
+        files = self.selected()
+        stage.copy(files, self.out)
+        with mock.patch.object(Path, "iterdir", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                stage.check(files, self.out)
+
+    def test_git_repository_environment_cannot_override_selected_source(self):
+        decoy = self.root / "decoy"
+        decoy.mkdir()
+        stage.git(decoy, "init", "-q")
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(decoy / ".git"), "GIT_WORK_TREE": str(decoy)}):
+            self.assertIn("ontology/SKILL.md", self.selected())
+            stage.git(self.source, "config", "fixture.only", "selected")
+        self.assertEqual(stage.git(self.source, "config", "fixture.only").strip(), b"selected")
+        self.assertNotIn(b"fixture", (decoy / ".git/config").read_bytes())
+
+    def test_case_collision_and_windows_unsafe_path_are_refused(self):
+        blob = stage.git(self.source, "rev-parse", f"{self.commit}:skills/data/ontology/SKILL.md").decode().strip()
+        for path, message in (("Notes.md", None), ("notes.md", "case-insensitive")):
+            stage.git(self.source, "update-index", "--add", "--cacheinfo",
+                      f"100644,{blob},skills/data/ontology/{path}")
+            commit = self.commit_all()
+            if message:
+                with self.assertRaisesRegex(ValueError, message):
+                    self.selected(commit)
+        stage.git(self.source, "update-index", "--force-remove", "skills/data/ontology/notes.md")
+        stage.git(self.source, "update-index", "--add", "--cacheinfo",
+                  f"100644,{blob},skills/data/ontology/AUX.txt")
+        with self.assertRaisesRegex(ValueError, "Unsafe path"):
             self.selected(self.commit_all())
+
+    def test_selection_rejects_non_commit_objects_and_symlinks(self):
+        tree = stage.git(self.source, "rev-parse", self.commit + "^{tree}").decode().strip()
+        with self.assertRaisesRegex(ValueError, "must identify a commit"):
+            self.selected(tree)
+        if os.name == "nt":
+            return
+        path = self.source / "skills/data/ontology/link"
+        path.symlink_to("SKILL.md")
+        stage.git(self.source, "add", "--", str(path))
+        with self.assertRaisesRegex(ValueError, "regular tracked skill file"):
+            self.selected(self.commit_all())
+
+    def test_invalid_destinations_fail_without_writing(self):
+        files = self.selected()
+        existing = self.root / "existing.txt"
+        existing.write_bytes(b"keep")
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            stage.copy(files, existing)
+        self.assertEqual(existing.read_bytes(), b"keep")
+        with self.assertRaisesRegex(ValueError, "existing skills directory"):
+            stage.check(files, existing)
+        with self.assertRaisesRegex(ValueError, "parent-directory"):
+            stage.copy(files, self.root / "bad/../other")
+        self.assertFalse((self.root / "bad").exists())
 
     def test_rejects_short_revisions_and_missing_skill_entry_points(self):
         with self.assertRaisesRegex(ValueError, "full source commit SHA"):
