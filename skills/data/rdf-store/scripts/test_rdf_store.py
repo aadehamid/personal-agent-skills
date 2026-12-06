@@ -750,6 +750,27 @@ class CommandLine(unittest.TestCase):
         self.assertFalse(os.path.exists(report))
         self.assertEqual([f for f in os.listdir(folder) if f.startswith(".rdfstore.")], [])
 
+    def test_cli_refuses_an_occupied_dataset_before_write_but_can_export_it(self):
+        folder, files = release_files()
+        report = os.path.join(folder, "report.json")
+        write(folder, "report.json", '{"hashes_equal": true}')
+        server, store = gsp_server(update=True)
+        old = ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), G_LIB)
+        args = ("--store", "fuseki", "--gsp", store.gsp, "--query", store.query_url)
+        try:
+            server.handler.store.add(old)
+            refused = self.run_cli("roundtrip", *args, "--update", store.update_url, "--report", report, *files)
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("already contains", refused.stdout + refused.stderr)
+            self.assertFalse(os.path.exists(report))
+            exported = os.path.join(folder, "copy.nq")
+            self.assertEqual(self.run_cli("export", *args, "--out", exported).returncode, 0)
+            self.assertEqual(list(ox.parse(path=exported, format=ox.RdfFormat.N_QUADS)), [old])
+            self.assertEqual(list(server.handler.store), [old])
+            self.assertTrue(all(method in ("QUERY", "GET") for method, _ in server.handler.requests))
+        finally:
+            close(server)
+
     def test_an_option_error_also_removes_the_earlier_report(self):
         folder, files = release_files()
         report = os.path.join(folder, "report.json")

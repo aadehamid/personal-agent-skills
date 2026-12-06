@@ -28,13 +28,14 @@ Commands:
       Exit 0 when the two datasets have the same RDFC-1.0 hash, 1 with a readable diff otherwise.
 
 Store options:
-  fuseki      --gsp <Graph Store URL> --query <SPARQL query URL> [--update <SPARQL update URL>]
-              Address one empty, dedicated dataset and keep exclusive write access. Existing
-              named or default graph triples stop the load before writing (exit 1, no report).
-              With --update one SPARQL Update request loads all graphs. Without it, one HTTP PUT
-              loads each graph. For any retry, apply the same endpoint and access checks to a
-              fresh, empty, dedicated dataset.
-              A blank node in two graphs is refused before any request.
+  fuseki      --gsp <Graph Store URL> --query <SPARQL query URL>
+              Use data and query URLs for the same dataset. Export reads that dataset.
+              Roundtrip requires a fresh, empty, dedicated dataset and exclusive write access.
+              Existing triples stop the load before writing (exit 1, no report).
+              For roundtrip only, optional --update <SPARQL update URL> must address the same
+              dataset and loads all graphs in one request. Without it, one HTTP PUT loads each
+              graph. For any retry, repeat the checks on a fresh dataset.
+              Roundtrip refuses a blank node in two graphs before any request.
   databricks  --env <file> [--table <name>]   the file holds DATABRICKS_HOST, DATABRICKS_TOKEN,
               DATABRICKS_HTTP_PATH, DATABRICKS_CATALOG, DATABRICKS_SCHEMA. --table defaults to
               rdf_quads. The rows go to a staging table of this run's own (<table>__staging_<random>),
@@ -304,7 +305,7 @@ class FusekiStore:
         return sorted(b["g"]["value"] for b in json.loads(data)["results"]["bindings"])
 
     def publish(self, dataset):
-        """Check the target before loading. With an update endpoint, one request loads all graphs."""
+        """Refuse an occupied dataset before writing. Use one request when an update URL is supplied."""
         if self.graphs():
             raise RuntimeError("the supplied RDF dataset already contains named graph data")
         _, data = self._request(self._graph_url(), headers={"Accept": "application/n-triples"})

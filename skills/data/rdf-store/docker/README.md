@@ -2,7 +2,7 @@
 
 Use this recipe in a maintained skill checkout when you need a fresh test dataset. From this directory, run `docker compose -p <project> up -d --build`. This builds Fuseki 6.2.0 from the checked package and server jar in the recipe. It sets up an in-memory dataset at `/ds`. Set `RDF_FUSEKI_PORT` to change the default port of 13031.
 
-After the rehearsal, run `docker compose -p <project> down -v` with the same project name. The tests compare this recipe's build steps with the copy used by ontology-to-lpg. Update both recipes if you change a pin.
+After the rehearsal, run `docker compose -p <project> down -v` with the same project name. The tests compare this recipe's build steps with the copy used by ontology-to-lpg. Update both recipes if you change a pin. Check the companion projection documentation and run the full repository check after a pin change.
 
 The [October 24 and 25, 2026 round-trip tests](../README.md) used Fuseki 6.2.0 under Docker 29.8.2.
 
