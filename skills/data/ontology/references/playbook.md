@@ -279,9 +279,8 @@ the released definitions.
 capabilities, systems, measures and data products. Overlays come back from
 the parked list one at a time and reference process nodes rather than
 duplicate them, because a value stream cuts across the hierarchy and cannot
-be a parent. Measures are definitions, never values, and most of them are
-operational metrics: a KPI is a designation with a target and an owner, not
-a kind of measure. The mappings assigned to this step in Step 0 are applied
+be a parent. A measure defines what is measured. Classifications, scoped uses
+and formal KPI designations answer different questions. The mappings assigned to this step in Step 0 are applied
 here, kept as data with their justification. Each gap earlier steps exposed
 gets a recorded decision; "unowned, parked" beats an invented owner.
 
@@ -327,21 +326,17 @@ rule 28).
 #### Identifiers on measures
 
 When a consumer already refers to measures by code, give each measure a
-stable identifier in the ontology, as `dcterms:identifier`, and let its kind
-decide its prefix: one prefix for measures designated as KPIs, another for
-operational metrics, none for trackers, reports and things that are not
-measures. Fix the width (four digits keeps codes sorting as text) and number
-each prefix in one recorded order. A measure promoted to KPI later takes a
-new KPI identifier; its old one is kept and never reused. Where an asset
-already uses a code for a measure, keep that code as a recorded exception
-rather than renumber the asset.
+stable identifier in the ontology, as `dcterms:identifier`. Decide the
+pattern, scope and allocation order before numbering. Retain an existing
+consumer's identifier or record a successor with a migration reason. A
+change in where or how the measure is used leaves its identifier in place
+while its definition stays the same. An organization that records a formal
+KPI designation can give the designation its own identifier.
 
-The skill ships no identifier check, so write one in the module's build,
-and make it check the rule, not a list of values: every identifier follows
-its kind or a recorded exception, is used once, and sits in its prefix's run
-in the recorded order with no gap. Add SHACL shapes that say the same for
-consumers: the identifier's pattern, none on the kinds that take none, one on
-every other measure. A real multi-module ontology built both in its own module (2026-10-28).
+Test the identifier format, uniqueness and retention across the release
+boundary. When your profile requires identifiers, specify the required
+cardinality for definitions in its SHACL shapes. Check any approved
+exceptions in the release tests.
 
 Carry the identifiers into a BI semantic layer through the fields consumers
 search, not the field they query by. In a real multi-module ontology
@@ -547,7 +542,7 @@ version, which filing, which license.
 **What:** classes, properties, subclass and subproperty, domain and range,
 equivalence, disjointness, inverses.
 **Why:** you need some real classes (process definition, responsibility
-assignment, named KPI) and precise property kinds.
+assignment, measure definition) and precise property kinds.
 **Constrained:** RDFS and OWL infer. They do not validate. Domain and range
 create new triples; they do not check data. Assert disjointness or
 cardinality only where the business guarantees it. Keep to the OWL 2 EL
@@ -762,9 +757,10 @@ runs.
 
 **Step 7.** "Loans per member" and "loans per active member" have
 different denominators, so they are two measures, and each definition
-names its basis. Loan turnover is an operational metric until the library
-names it as one of the few measures of a stated objective, with a target
-and an accountable owner.
+names its basis. A library can use the same loan turnover definition
+for monitoring or benchmarking. Record each evidenced use in its scope.
+If the library designates turnover as key to an objective, record the
+designation separately.
 
 **Steps 9 to 11.** A shape takes each loan state from the loan-state list,
 so a cadence value used as a loan state fails. Each competency question
