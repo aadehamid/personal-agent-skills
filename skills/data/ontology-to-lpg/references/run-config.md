@@ -7,7 +7,7 @@ uv run --no-project --with rdflib python3 scripts/run_projection.py --config run
 uv run --no-project --with rdflib python3 scripts/run_projection.py --config run.json [--only a,b] [--skip a,b]
 ```
 
-`--plan` lists which steps can run. The projection step uses uv and Java 11 or later for ROBOT. Store steps use supplied endpoints by default. Pass credentials by env file path. If an older run used automatic local provisioning, explicitly set `"store_mode": "managed"` in a maintained checkout or update the configuration with the supplied endpoints. For work on RDF files alone, use `--only project,graph-type`.
+`--plan` lists which steps can run. The projection step uses uv and Java 11 or later for ROBOT. Store steps use supplied endpoints by default. Pass credentials by env file path. For work on RDF files alone, use `--only project,graph-type`.
 
 ## First, choose releases or files
 
@@ -29,7 +29,7 @@ A JSON object. Paths are relative to the configuration's own folder, so it can s
 | Key | Needed by | What it holds |
 |---|---|---|
 | `projection_config` | every step | The projection configuration (`templates/projection-config.json`). |
-| `store_mode` | optional | `external` (default) uses supplied endpoints. The maintained checkout also supports `managed` for the optional local provisioning files. |
+| `store_mode` | optional | `external` (default) uses supplied endpoints. |
 | `mode` | every step | `releases` or `files` (above). |
 | `candidate` | releases mode, optional | `true` enables the release-candidate checks. Leave it unset for a published package run. |
 | `data`, `shapes` | every step | Releases: the released package files, and the shape files (each release's and any whole-graph ones). Or give `inputs_script` instead. Files: `shapes` is optional. |
@@ -50,9 +50,6 @@ A JSON object. Paths are relative to the configuration's own folder, so it can s
 | `rebuild` | `rebuild` | `{"source": "repo" or "jena" or "databricks", "out": <folder>}`. External mode also requires its own `neo4j_env` and, when queries are configured, its own `explore_fuseki`. |
 | `rdf_store` | `jena`, `databricks`, `explore`, `rebuild` | The `rdf-store` skill folder; by default `../rdf-store` beside this skill. |
 | `jena`, `explore_fuseki`, `triplestore_fuseki` | each corresponding Fuseki step in external mode | Separate dedicated dataset URLs, such as `http://127.0.0.1:3030/release`. See endpoint requirements below. |
-| `neo4j`, `jena`, `explore_fuseki`, `triplestore_fuseki` | managed mode, optional | `{"compose_project", "bolt_port"}` or `{"compose_project", "port"}` for each container. The defaults are `lpg-local` on Bolt 17711, `lpg-jena` on 13031, `lpg-explore` on 13032 and `lpg-triplestore` on 13030. |
-| `keep_neo4j` | managed mode, optional | `true` leaves the local Neo4j running at the end; otherwise it is removed. |
-| `keep_jena` | managed mode, optional | `true` leaves the `jena` step's Fuseki running, loaded, once its round trip has passed; otherwise it is removed. A failed round trip removes it either way. Its dataset is in memory, so a restart empties it: reload it with `--only jena`. A later run starts it afresh. |
 | `separator` | `load`, `review`, `tags`, `graph-type`, `copy`, `explore`, `rebuild`, optional | What sits between a prefix and a local name in the kept graph: underscores only, `"_"` for one. n10s writes two; with another value every check runs on n10s's names first, then every label, relationship type and property key is renamed, the rename is proven lossless on a dump of the whole graph or the load fails with no report (`pipeline.md`, rule 11; `rename_lossless` in the report), and the hashes are of the renamed graph. The value is passed as `--separator` to every script that reads or describes the graph (`load_verify.py`, `model_review.py` locally and on the copy, `module_tags.py`, `build.py graph-type`, `explore.py`, and the rebuild's run of each), so the review, the tags, the `GRAPH TYPE` and the walks read the renamed names. A value that is not a string of underscores is refused when the configuration is read, before `--plan` prints anything; under a separator other than n10s's, a prefix that holds the separator, or n10s's own two underscores, is refused by each of those scripts before it loads, queries or writes. `copy_graph.py` takes no separator: it copies the names as they are. |
 
 A step with missing configuration is listed as skipped. If you name that step with `--only`, execution exits with an error. A step that needs an earlier one's output or the local Neo4j stops with a message when it isn't there. Run `load` in the same run as the steps that read the local graph.
@@ -92,7 +89,7 @@ The `project` step writes `<out>/run-manifest.json`: the mode, each data and sha
 
 ## The rebuild
 
-`rebuild` proves the graph can be rebuilt from a store's copy alone. It needs `project` and `load` to have run into `out` (in this run or an earlier one), with the inputs `run-manifest.json` records, and loads a separate dedicated Neo4j database in external mode. Managed mode stops its first Neo4j so the rebuild can use the port.
+`rebuild` proves the graph can be rebuilt from a store's copy alone. It needs `project` and `load` to have run into `out` (in this run or an earlier one), with the inputs `run-manifest.json` records, and loads a separate dedicated Neo4j database in external mode.
 
 1. With `source` `jena` or `databricks`, it exports everything the store holds (`rdfstore.py export --ttl-dir`), packs the release files the same way the round trip did, and requires equal RDFC-1.0 hashes (`rdfstore.py compare`). A rebuild from Jena loads Jena first when this run hasn't. With `repo`, it takes the repository files.
 2. It maps the exported graphs to the inputs. A data file maps to the graph named by its `owl:versionIRI` (in files mode, by its graph name), and a release graph's shapes file to `<version IRI>/<name>`. A shape file that is no release graph, such as a whole-graph shapes file, was never in the store, so it comes from the repository, and the run says which.
@@ -104,5 +101,3 @@ The `project` step writes `<out>/run-manifest.json`: the mode, each data and sha
 ## What it leaves behind
 
 In external mode the stores stay available, including any data written before a failure. Use a fresh dedicated target for a new run.
-
-In managed mode every Fuseki is removed when the run ends, pass or fail, except a `jena` Fuseki that `keep_jena` keeps, and the local Neo4j too unless `keep_neo4j` is set. Each removal runs even when another fails. A removal that fails fails the run, even when every step passed, and the run says which; a step's own failure is still the one reported. A copy stays on the target, and a Databricks round trip leaves the table holding the release. To empty them, delete only what the run loaded.

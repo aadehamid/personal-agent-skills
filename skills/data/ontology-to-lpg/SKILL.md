@@ -47,7 +47,7 @@ Neo4j publishes agent skills in `neo4j-contrib/neo4j-skills` (plugin 1.0.1, comm
 - `neo4j-ontology-skill`: Neo4j's own Ontology Graph Specification, a different thing from a W3C ontology;
 - `neo4j-cypher-skill`, `references/graph-type.md`: the Cypher 25 `GRAPH TYPE` syntax that add-on H emits;
 - `neo4j-modeling-skill`: graph data-modelling advice, background for design rules 1 and 2; `model_review.py` checks its anti-patterns, and `references/design-rules.md` says where this skill departs from it;
-- `neo4j-cli-tools-skill`: `cypher-shell`, `neo4j-admin` and running Neo4j in Docker;
+- `neo4j-cli-tools-skill`: `cypher-shell` and `neo4j-admin`;
 - `neo4j-import-skill`: bulk import with `neo4j-admin database import` at the sizes of `references/running.md`, rule 6, and its post-import checks.
 
 ## Rules that apply at every step
@@ -75,7 +75,6 @@ Copy from `templates/`: `projection-config.json` (the configuration), `run-confi
 - `run_projection.py`: one run configuration drives every step, store and check, and the rebuild from a store with its two comparisons (`references/run-config.md`);
 - `model_review.py`: reviews a loaded graph against the anti-patterns of Neo4j's `neo4j-modeling-skill` that a projection keeps (`references/add-ons.md`, "Reviewing the loaded graph");
 - `triplestore.py`: add-on J, loads the same files into a SPARQL 1.1 store and checks per-graph and per-predicate counts, and with `--projection-report` the three-way counts against the n10s export (the no-loss round trip itself is the `rdf-store` skill);
-- `docker/compose.yaml` and `docker/fuseki/Dockerfile` (beside `scripts/`): the default way to start Neo4j with the pinned n10s, and Fuseki for add-on J (`references/running.md`, rule 5);
 - `test_projection.py`, `test_engine_gate.py`, `test_modeling.py`, `test_explore.py`, `test_release_record.py` and `test_run_projection.py`: the tests of all of them (the parts that need no database or store), run by the repository's check script, once without the neo4j driver and once with it (`--with neo4j`, the driver the scripts run with; the fakes then read `neo4j.Query` objects) (`uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python3 -m unittest test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection`; the pinned package is what `test_modeling` checks the data-model validator against).
 
 Exit codes: 2 means bad input for every script. `check_projection_rules.py`, `validate_data.py` and `build.py` exit 0 on a pass and 1 with one line per failure. `load_verify.py` prints a quoted JSON summary and every constraint n10s did not compile, then exits 0 and writes the report only when every check passed, and 1 otherwise; `build.py check-report` passing means steps 5 and 6 are done.

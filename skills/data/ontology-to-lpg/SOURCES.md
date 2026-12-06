@@ -48,7 +48,7 @@ Last full review: 2026-10-23. Check the sources below every three months, and wh
 
 | Source | Version and date | Used in | What the skill took |
 |---|---|---|---|
-| Neo4j 2025.06.2, https://github.com/neo4j/neo4j (tag `2025.06.2`, "Release 2025.06.2") | tagged 2025-07-11 | `pipeline.md`; `running.md` | The tested database version; the Docker image installs APOC through `NEO4J_PLUGINS`. |
+| Neo4j 2025.06.2, https://github.com/neo4j/neo4j (tag `2025.06.2`, "Release 2025.06.2") | tagged 2025-07-11 | `pipeline.md`; `running.md` | The tested database version. |
 | Cypher Manual, "String operators", https://neo4j.com/docs/cypher-manual/current/expressions/predicates/string-operators/ | Cypher 25 manual, read 2026-10-23 | `pipeline.md`, rule 13 | `=~` takes a Java regular expression; the manual's examples prefix `.*` to match the end of a string (`n.email =~ '.*\\.se'`), because `=~` matches the whole string. |
 | Cypher Manual, "Set graph types" and "Syntax", https://neo4j.com/docs/cypher-manual/current/schema/graph-types/set-graph-types/ and https://neo4j.com/docs/cypher-manual/current/schema/syntax/ | Cypher 25 manual, read 2026-10-23 | `add-ons.md`, add-on H; `scripts/build.py graph-type` | `ALTER CURRENT GRAPH TYPE SET`: Cypher 25 only, Enterprise Edition, introduced in Neo4j 2026.02; node element types `(:Label => {p :: TYPE NOT NULL})` and relationship element types `(:A)-[:TYPE =>]->(:B)`. |
 | Runs on Aura Free, 2026-10-23 | server `5.27-aura`, Enterprise, Cypher 5 and 25 | `add-ons.md`, add-ons H and I | `copy_graph.py` copied a verified multi-module graph (3,925 nodes, 20,015 relationships) with equal hashes; a first `GRAPH TYPE` statement was rejected twice, for an empty node element type (`SyntaxError`, `=> {}` too) and for a property typed `STRING` that the load stores as a list (`ConstraintCreationFailed`); with both fixed in `build.py graph-type` it held 35 node and 46 relationship element types, was accepted, enforced (`ConstraintValidationFailed` on a wrong type) and cleared. A relationship endpoint may name a label with no node element type. All test data was then deleted. |
@@ -113,9 +113,7 @@ Last full review: 2026-10-23. Check the sources below every three months, and wh
 |---|---|---|---|
 | SPARQL 1.1 Graph Store HTTP Protocol, https://www.w3.org/TR/sparql11-http-rdf-update/ | W3C Recommendation, 21 March 2013 | `add-ons.md`, add-on J; `scripts/triplestore.py` | `PUT` replaces a named graph, identified indirectly with `?graph=<IRI>`. |
 | SPARQL 1.1 Protocol, https://www.w3.org/TR/sparql11-protocol/ | W3C Recommendation, 21 March 2013 | `scripts/triplestore.py` | Queries by `POST`; `default-graph-uri` parameters make the default graph the merge of the named graphs. |
-| Fuseki Docker tools, https://jena.apache.org/documentation/fuseki2/fuseki-docker.html, and `jena-fuseki-docker` 6.2.0 on Maven Central | read 2026-10-23; 6.2.0 published 2026-07-31 | `add-ons.md`, add-on J | Jena publishes the Dockerfile, not an image; `docker/fuseki/Dockerfile` fetches the package and checks its SHA-256 (in add-on J), fetches `jena-fuseki-server-6.2.0.jar` and checks its SHA-256 (`2c92c598e65ab69d99820052e05f4277ed1d77980a8845f87545ad35b71a76ee`, computed 2026-10-23 from the jar whose SHA-1 matched Maven Central's `d3490295a2b95677c1227d25bca8564d40f993a7`), and builds as Jena's Dockerfile does, on `eclipse-temurin:21-alpine` and `alpine:3.21.2`, both pinned by digest. Fuseki 6.2.0 refused a `urn:x-` graph name as relative. |
 
-**How to check for updates:** `curl -s https://repo1.maven.org/maven2/org/apache/jena/jena-fuseki-docker/maven-metadata.xml | grep release`.
 
 ## 10. Neo4j modelling tools
 

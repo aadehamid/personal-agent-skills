@@ -74,12 +74,6 @@ REPORT_HASHES = ("determinism_hash_sorted", "determinism_hash_shuffled")
 PROJECTION_FILES = ("merged.ttl", "loadable.nt", "inferred.nt", "projection-manifest.json")
 PY = ("uv", "run", "-q", "--no-project", "--with", "rdflib", "--with", "pyshacl", "--with", "neo4j", "python3")
 RS = ("uv", "run", "-q", "--no-project", "--with", "pyoxigraph", "--with", "databricks-sql-connector", "python3")
-DEFAULTS = {"neo4j": {"compose_project": "lpg-local", "bolt_port": 17711},
-            "jena": {"compose_project": "lpg-jena", "port": 13031},
-            "explore_fuseki": {"compose_project": "lpg-explore", "port": 13032},
-            "triplestore_fuseki": {"compose_project": "lpg-triplestore", "port": 13030}}
-
-
 FUSEKI_KEYS = ("jena", "explore_fuseki", "triplestore_fuseki")
 
 
@@ -106,7 +100,7 @@ def print_choice():
 
 # The run configuration --------------------------------------------------------------------------
 
-def read_config(path):
+def read_config(path, managed_defaults=None):
     """The run configuration with every path made absolute against the configuration's own folder."""
     with open(path, encoding="utf-8") as f:
         cfg = json.load(f)
@@ -122,7 +116,7 @@ def read_config(path):
     known = {"mode", "candidate", "projection_config", "data", "shapes", "releases", "inputs_script", "files", "graphs", "out",
              "robot_jar", "manual_cases", "release_graphs", "queries", "target_env", "replace_target", "databricks",
              "rdf_store", "rebuild", "keep_neo4j", "keep_jena", "separator", "store_mode",
-             "neo4j_env", "plugins_dir"} | set(DEFAULTS)
+             "neo4j_env", "plugins_dir"} | {"neo4j", *FUSEKI_KEYS}
     unknown = sorted(set(cfg) - known)
     if unknown:
         raise Refusal("the run configuration has a key it does not know; references/run-config.md lists them")
@@ -134,10 +128,12 @@ def read_config(path):
         if key not in cfg:
             raise Refusal(f"the run configuration lacks {key}")
     cfg["base"] = base
-    cfg.setdefault("store_mode", "external")
+    cfg.setdefault("store_mode", "managed" if managed_defaults is not None else "external")
     if cfg["store_mode"] not in ("external", "managed"):
         raise Refusal("store_mode must be external or managed")
     external = cfg["store_mode"] == "external"
+    if not external and managed_defaults is None:
+        raise Refusal("managed mode needs the optional runner from the maintained checkout")
     for key in ("projection_config", "out", "releases", "inputs_script", "robot_jar", "manual_cases",
                 "queries", "target_env", "rdf_store", "neo4j_env", "plugins_dir"):
         if key in cfg:
@@ -218,7 +214,7 @@ def read_config(path):
     else:
         if {"neo4j_env", "plugins_dir"} & cfg.keys():
             raise Refusal("neo4j_env and plugins_dir are for external mode")
-        for key, default in DEFAULTS.items():
+        for key, default in managed_defaults.items():
             if not isinstance(cfg.get(key, {}), dict):
                 raise Refusal(f"{key} needs a provisioning configuration in managed mode")
             cfg[key] = {**default, **cfg.get(key, {})}
@@ -578,8 +574,9 @@ def fuseki_is_empty(dataset):
 
 
 class Driver:
-    """One run. run(cmd, cwd, env, capture) and ready(url) are replaceable, so the tests drive every
-    step without Docker, a database or a store."""
+    """One projection run using supplied endpoints, with replaceable IO for offline tests."""
+
+    source_option = "--source-env"
 
     def __init__(self, cfg, run=run_command, ready=http_ready, sleep=time.sleep, log=print, inputs=None,
                  empty=fuseki_is_empty):
@@ -588,7 +585,6 @@ class Driver:
         self.empty = empty
         self.out = cfg["out"]
         self.sk = HERE
-        self.compose = os.path.join(SKILL, "docker", "compose.yaml")
         self.rs_dir = os.path.join(cfg["rdf_store"], "scripts")
         self.files = cfg["mode"] == "files"
         self.default_shapes = False
@@ -609,9 +605,7 @@ class Driver:
         self.package_manifest = self.out_file("run-manifest.json")
         self.local_up = False
         self.copied = False
-        self.fusekis = []
         self.jena = None
-        self.jena_handle = None
         self.passed = []
         self.not_removed = 0
 
@@ -717,66 +711,11 @@ class Driver:
         if missing:
             raise Failed(f"no {', '.join(missing)} in out: run the earlier steps first")
 
-    # the local Neo4j
-    def run_dir(self):
-        return self.out_file("neo4j-run")
-
-    def neo4j_env(self, password="unused"):
-        return {**os.environ, "LPG_RUN": self.run_dir(), "NEO4J_PASSWORD": password,
-                "LPG_BOLT_PORT": str(self.cfg["neo4j"]["bolt_port"])}
-
-    def neo4j_compose(self):
-        return ["docker", "compose", "-f", self.compose, "-p", self.cfg["neo4j"]["compose_project"]]
-
-    def neo4j_down(self):
-        code, _ = self.run(self.neo4j_compose() + ["--profile", "neo4j", "--profile", "fuseki", "down", "-v"],
-                           env=self.neo4j_env(), capture=True)
-        if code != 0:
-            raise Failed(f"docker compose down (Neo4j) exited {code}")
-        self.local_up = False
-
-    def password(self):
-        values = {}
-        with open(os.path.join(self.run_dir(), "run.env"), encoding="utf-8") as f:
-            for line in f:
-                key, _, value = line.strip().partition("=")
-                values[key] = value
-        return values["PASSWORD"]
-
     def local(self):
         """(arguments naming the local Neo4j, environment holding its password)."""
         if not self.local_up:
             raise Failed("the local Neo4j is not up: run the load step in this run")
-        if self.external:
-            return ["--env", self.cfg["neo4j_env"]], None
-        return ["--uri", f"bolt://127.0.0.1:{self.cfg['neo4j']['bolt_port']}"], {**os.environ, "NEO4J_PASSWORD": self.password()}
-
-    # Fuseki
-    def fuseki_up(self, compose, project, port, port_var, profile=None):
-        env = {**os.environ, port_var: str(port)}
-        base = ["docker", "compose", "-f", compose, "-p", project] + (["--profile", profile] if profile else [])
-        self.run(base + ["down", "-v"], env=env, capture=True)
-        self.fusekis.append((base, env))
-        self.call("docker compose up (Fuseki)", base + ["up", "-d", "--build"], env=env)
-        ask = f"http://127.0.0.1:{port}/ds/query?" + urllib.parse.urlencode({"query": "ASK {}"})
-        for _ in range(60):
-            if self.ready(ask):
-                return f"http://127.0.0.1:{port}/ds"
-            self.sleep(2)
-        raise Failed("Fuseki did not start")
-
-    def fuseki_down(self, base_env):
-        base, env = base_env
-        code, _ = self.run(base + ["down", "-v"], env=env, capture=True)
-        if code != 0:
-            raise Failed(f"docker compose down (Fuseki) exited {code}")
-        if base_env in self.fusekis:   # tracked until removed, so finish() retries a failed removal
-            self.fusekis.remove(base_env)
-
-    def rdf_store_fuseki(self, key):
-        c = self.cfg[key]
-        return self.fuseki_up(os.path.join(self.cfg["rdf_store"], "docker", "compose.yaml"), c["compose_project"],
-                              c["port"], "RDF_FUSEKI_PORT")
+        return ["--env", self.cfg["neo4j_env"]], None
 
     def external_dataset(self, key):
         dataset = self.cfg.get(key)
@@ -788,20 +727,7 @@ class Driver:
 
     @contextmanager
     def temporary_dataset(self, key):
-        if self.external:
-            yield self.external_dataset(key)
-            return
-        if key == "triplestore_fuseki":
-            config = self.cfg[key]
-            dataset = self.fuseki_up(self.compose, config["compose_project"], config["port"], "LPG_FUSEKI_PORT",
-                                     profile="fuseki")
-        else:
-            dataset = self.rdf_store_fuseki(key)
-        handle = self.fusekis[-1]
-        try:
-            yield dataset
-        finally:
-            self.remove(lambda: self.fuseki_down(handle))
+        yield self.external_dataset(key)
 
     # the steps
     def step_project(self):
@@ -845,47 +771,9 @@ class Driver:
         records = self.out_file(RECORDS)
         if os.path.isfile(records):   # the records describe the load they were written for
             os.remove(records)
-        if self.external:
-            self.verify_external_projection()
-            return
-        run = self.run_dir()
-        self.neo4j_down()
-        if os.path.isdir(run):
-            import shutil
-            shutil.rmtree(run)
-        os.makedirs(run)
-        os.chmod(run, 0o711)
-        for sub in ("plugins", "import"):
-            os.makedirs(os.path.join(run, sub))
-            os.chmod(os.path.join(run, sub), 0o755)
-        password = os.urandom(12).hex()
-        fd = os.open(os.path.join(run, "run.env"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(f"PROJECT={self.cfg['neo4j']['compose_project']}\nPORT={self.cfg['neo4j']['bolt_port']}\n"
-                    f"PASSWORD={password}\n")
-        env = self.neo4j_env(password)
-        self.local_up = True   # from here on, the end of the run removes it
-        self.call("docker compose up (Neo4j)", self.neo4j_compose() + ["--profile", "neo4j", "up", "-d"], env=env)
-        for _ in range(100):
-            _, logs = self.run(self.neo4j_compose() + ["logs", "neo4j"], env=env, capture=True)
-            if "Started." in (logs or ""):
-                break
-            self.sleep(3)
-        else:
-            raise Failed("Neo4j did not start")
-        self.sleep(5)
-        o = self.out_file
-        manual = ["--manual-cases", self.cfg["manual_cases"]] if "manual_cases" in self.cfg else []
-        manual += self.sep_args()
-        self.py("load_verify.py", "load_verify.py", "--config", self.cfg["projection_config"], *self.shape_args(),
-                "--bolt", f"bolt://127.0.0.1:{self.cfg['neo4j']['bolt_port']}", "--import-dir", os.path.join(run, "import"),
-                "--plugins-dir", os.path.join(run, "plugins"), "--compose-project", self.cfg["neo4j"]["compose_project"],
-                "--merged", o("merged.ttl"), "--loadable", o("loadable.nt"), "--inferred", o("inferred.nt"),
-                "--report", o("projection-report.json"), *manual, *self.data, env={**os.environ, "NEO4J_PASSWORD": password})
-        self.py("build.py check-report", "build.py", "check-report", "--manifest", o("projection-manifest.json"),
-                "--report", o("projection-report.json"))
+        self.verify_projection()
 
-    def verify_external_projection(self):
+    def verify_projection(self):
         self.local_up = False
         o = self.out_file
         extra = ["--manual-cases", self.cfg["manual_cases"]] if "manual_cases" in self.cfg else []
@@ -954,8 +842,7 @@ class Driver:
         source, env = self.local()
         target_env = self.cfg["target_env"]
         replace = ["--replace"] if self.cfg.get("replace_target") else []
-        source_option = "--source-env" if self.external else "--source"
-        self.py("copy_graph.py", "copy_graph.py", source_option, source[1], "--target-env", target_env,
+        self.py("copy_graph.py", "copy_graph.py", self.source_option, source[1], "--target-env", target_env,
                 "--report", self.out_file("projection-report.json"), *replace, env=env)
         self.copied = True
         target = ["--env", target_env]
@@ -967,22 +854,22 @@ class Driver:
 
     def step_jena(self):
         os.makedirs(self.out, exist_ok=True)   # rdfstore.py needs its report's folder, and --only jena may be first
-        if self.external:
-            self.jena = self.external_dataset("jena")
+        self.start_jena()
         ds = self.jena_ds()
         self.rdfstore("rdfstore.py roundtrip (Jena)", "roundtrip", "--store", "fuseki", "--gsp", ds + "/data",
                       "--query", ds + "/query", "--update", ds + "/update", "--report", self.out_file("jena-roundtrip.json"),
                       *self.store_args())
-        if self.cfg.get("keep_jena") and self.jena_handle in self.fusekis:
-            self.fusekis.remove(self.jena_handle)   # no longer this run's to remove: it holds the proven copy
-            self.log(f"Jena left standing, loaded, on port {q(self.cfg['jena']['port'])}: its dataset is in memory, so a restart empties it")
+        self.finish_jena()
+
+    def start_jena(self):
+        self.jena = self.external_dataset("jena")
+
+    def finish_jena(self):
+        """The endpoint remains available for export."""
 
     def jena_ds(self):
         if not self.jena:
-            if self.external:
-                raise Failed("run jena before reading the supplied Jena dataset")
-            self.jena = self.rdf_store_fuseki("jena")
-            self.jena_handle = self.fusekis[-1]
+            raise Failed("run jena before reading the supplied Jena dataset")
         return self.jena
 
     def step_databricks(self):
@@ -1014,8 +901,7 @@ class Driver:
     def step_rebuild(self):
         r = self.cfg["rebuild"]
         self.need("loadable.nt", "inferred.nt", "projection-report.json")
-        if self.local_up and not self.external:
-            self.neo4j_down()   # the managed rebuild uses the same port
+        self.prepare_rebuild()
         os.makedirs(r["out"], exist_ok=True)
         self.same_source()
         if r["source"] == "repo":
@@ -1052,7 +938,7 @@ class Driver:
         child_cfg = {**self.cfg, "out": r["out"]}
         if self.external:
             child_cfg.update({key: r[key] for key in ("neo4j_env", "explore_fuseki") if key in r})
-        child = Driver(child_cfg, run=self.run, ready=self.ready, sleep=self.sleep, log=self.log,
+        child = type(self)(child_cfg, run=self.run, ready=self.ready, sleep=self.sleep, log=self.log,
                        inputs=(data, shapes, graphs), empty=self.empty)
         child.default_shapes = self.default_shapes
         child.package_files = self.package_files
@@ -1074,11 +960,13 @@ class Driver:
                     getattr(child, "step_" + step.replace("-", "_"))()
         finally:
             child.finish()
-            # what the child could not remove becomes this run's to retry: its Fuseki handles, and its
-            # Neo4j, which shares this run's compose project
-            if not self.external:
-                self.fusekis += child.fusekis
-                self.local_up = self.local_up or child.local_up
+            self.adopt_child_cleanup(child)
+
+    def prepare_rebuild(self):
+        """External rehearsals use a separate named database."""
+
+    def adopt_child_cleanup(self, child):
+        """Externally supplied stores stay available after a rebuild."""
 
     def same_source(self):
         """The rebuild compares with out's run, so the inputs must be the ones that run read: every SHA-256
@@ -1105,26 +993,7 @@ class Driver:
             raise Failed("the catalogs differ from the ones out/run-manifest.json records: run project again first")
 
     def finish(self):
-        """Removes every container this run started, each attempt independent of the others, so one
-        failed removal leaves no other running; a failure is said and does not hide the step's own."""
-        if self.external:
-            return
-        teardowns = [lambda b=base_env: self.fuseki_down(b) for base_env in list(self.fusekis)]
-        if self.local_up and not self.cfg.get("keep_neo4j"):
-            teardowns.append(self.neo4j_down)
-        for teardown in teardowns:
-            self.remove(teardown)
-
-    def remove(self, teardown):
-        """Runs one container removal; a failure is said, never raised, so it cannot hide a step's own."""
-        try:
-            teardown()
-        except Failed as exc:
-            self.not_removed += 1
-            self.log(f"WARNING {q(str(exc))}")
-        except Exception as exc:  # noqa: BLE001 (any failure; the next removal still runs)
-            self.not_removed += 1
-            self.log(f"WARNING {q(error_line('a container could not be removed', exc))}")
+        """Supplied endpoints have no local lifecycle to stop."""
 
     def run_steps(self, steps):
         """Runs the steps, then removes the containers. A step's failure propagates; with every step
@@ -1138,7 +1007,7 @@ class Driver:
         finally:
             self.finish()
         if self.not_removed:
-            raise Failed(f"{self.not_removed} container removal(s) failed; remove them with docker compose down -v")
+            raise Failed(f"{self.not_removed} container removal(s) failed; see the maintained runner instructions for cleanup")
 
 
 def compare_main(argv):
@@ -1157,7 +1026,7 @@ def compare_main(argv):
     return 1 if problems else 0
 
 
-def main(argv):
+def main(argv, *, managed_driver=None):
     if argv and argv[0] in ("compare-triples", "compare-reports"):
         return compare_main(argv)
     usage = "usage: run_projection.py --config <run.json> [--only a,b] [--skip a,b] [--plan]"
@@ -1174,7 +1043,7 @@ def main(argv):
         print(q(usage), file=sys.stderr)
         return 2
     try:
-        cfg = read_config(opts["--config"])
+        cfg = read_config(opts["--config"], managed_driver.managed_defaults if managed_driver else None)
     except NoMode:
         print_choice()
         return 2
@@ -1208,10 +1077,10 @@ def main(argv):
             and not ({"neo4j_env", "rebuild", "databricks"} | set(FUSEKI_KEYS)) & cfg.keys()
             and not set(STEPS).difference(("project", "graph-type")).issubset(skip)):
         print("ERROR no store endpoints were supplied. Choose offline steps with --only, supply store "
-              "endpoints, or select managed mode in a checkout with the optional recipes.", file=sys.stderr)
+              "endpoints, or use the optional runner from the maintained checkout.", file=sys.stderr)
         return 2
     try:
-        driver = Driver(cfg)
+        driver = Driver(cfg) if cfg["store_mode"] == "external" else managed_driver(cfg)
         driver.run_steps(steps)
     except Failed as exc:
         print(f"FAIL {q(str(exc))}")

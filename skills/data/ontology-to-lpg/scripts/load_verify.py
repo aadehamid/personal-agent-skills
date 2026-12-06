@@ -5,11 +5,10 @@ Run: NEO4J_PASSWORD=... uv run --no-project --with rdflib --with neo4j python3 l
          --config <config.json> --shapes <shapes.ttl>... --bolt bolt://127.0.0.1:<port> \
          --import-dir <folder mounted at /import> --merged merged.ttl --loadable loadable.nt \
          --inferred inferred.nt --report projection-report.json [--plugins-dir <folder>]
-         [--manual-cases <cases.json>] [--container <name> | --compose-project <name>]
+         [--manual-cases <cases.json>]
          [--query-timeout <seconds>] [--separator <underscores>] <data.ttl>...
 
-For an externally provisioned Neo4j, pass --env <file>. Omit --bolt, --import-dir, --container
-and --compose-project. The file
+For an externally provisioned Neo4j, pass --env <file>. Omit --bolt and --import-dir. The file
 names NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD and NEO4J_DATABASE. Use a dedicated database that
 has no nodes or constraints. The client sends the RDF and SHACL inline, checks the load, then
 deliberately replaces only the graph it just loaded for the shuffled repeat.
@@ -23,10 +22,7 @@ relationship type and property key is renamed with APOC and the rename proven lo
 pipeline.md, rule 11); the two hashes are of the renamed graph. A prefix that holds the separator is
 refused before the load (exit 2): a renamed name could not be split back into prefix and local name.
 
-The container name only goes into the printed clean-up line: with --compose-project (the -p name the
-services were started under from docker/compose.yaml) it is `docker compose -p <name> ... down -v`;
-else `docker rm -f -v` of --container, $LPG_CONTAINER or lpg-projection. Every value printed for
-pasting is shell-quoted; a NOT COMPILED line is one quoted JSON object.
+Every value printed for pasting is shell-quoted. A NOT COMPILED line is one quoted JSON object.
 
 The gate is what n10s says it compiled. What it does, in order (references/pipeline.md, rules 8 to 17):
   1. Writes the import-safe shapes (in_graph_shapes.subset). For --env, sends the inputs as request
@@ -1038,27 +1034,11 @@ def check_report_command(report_path):
     return f"build.py check-report --manifest projection-manifest.json --report {q(report_path)}"
 
 
-DEFAULT_CONTAINER = "lpg-projection"
-
-
 def separator(opts):
     """--separator: what sits between a prefix and a local name in the kept graph. n10s writes two underscores;
     another value, such as one underscore, renames every label, type and key after the checks (rename_separator).
     build.separator holds the rule, so every script reads the option alike."""
     return build.separator(opts)
-
-
-def container_name(opts):
-    """The container the printed next steps name: --container, else $LPG_CONTAINER, else lpg-projection."""
-    return opts.get("--container") or os.environ.get("LPG_CONTAINER") or DEFAULT_CONTAINER
-
-
-def remove_command(opts):
-    """The clean-up line: `docker compose -p <project> ... down -v` when --compose-project names the
-    project the services were started under (docker/compose.yaml), else `docker rm -f -v`."""
-    if opts.get("--compose-project"):
-        return f"docker compose -p {q(opts['--compose-project'])} --profile neo4j --profile fuseki down -v"
-    return f"docker rm -f -v {q(container_name(opts))}"
 
 
 def write_atomically(path, report):
@@ -1105,7 +1085,7 @@ def target_connection(opts):
     return opts["--bolt"], ("neo4j", password), None
 
 
-def main(argv):
+def main(argv, *, cleanup=None):
     opts = {}
     # Delete the report first, before the flags are checked: a run that stops on a bad flag must not
     # leave an earlier report standing (--report PATH and --report=PATH both name one).
@@ -1154,12 +1134,9 @@ def main(argv):
             print(f"FAIL {q(scrub(exc, [password]))}")
         else:
             print(f"FAIL {q(error_line('the run stopped on a driver or file error', exc))}")
-        if database:
-            print(f"Stop: no report was written at {q(report_path)}. Use a fresh dedicated database for the next run.")
-            return 1
-        print(f"Stop: no report was written at {q(report_path)}. "
-              "Fix the cause and rerun this command while the container is up: it empties the database itself. "
-              f"If you stop instead, remove the container ({remove_command(opts)}).")
+        print(f"Stop: no report was written at {q(report_path)}. Use a fresh dedicated database for the next run.")
+        if cleanup and not database:
+            cleanup(opts)
         return 1
     summary = {k: report[k] for k in ("shapes_import_rows", "in_graph_shape_constraints", "shacl_violations_in_graph",
                                       "in_graph_mutant_violations", "roundtrip_lost", "roundtrip_added", "nodes",
@@ -1177,17 +1154,14 @@ def main(argv):
         write_atomically(failed_path, report)
         print(f"FAIL the verify step did not pass. No report was written at {q(report_path)}; the details are in "
               f"{q(failed_path)}. A row with status 'no case' needs a case in --manual-cases.")
-        if database:
-            print("Use a fresh dedicated database for the next run.")
-        else:
-            print(f"If you stop, remove the container ({remove_command(opts)}).")
+        print("Use a fresh dedicated database for the next run.")
+        if cleanup and not database:
+            cleanup(opts)
         return 1
     write_atomically(report_path, report)
-    if database:
-        print(f"wrote {q(report_path)}: every check passed. Next: run {check_report_command(report_path)}.")
-    else:
-        print(f"wrote {q(report_path)}: every check passed. Next: run {check_report_command(report_path)}, "
-              f"then remove the container ({remove_command(opts)}) (running.md, rule 5).")
+    print(f"wrote {q(report_path)}: every check passed. Next: run {check_report_command(report_path)}.")
+    if cleanup and not database:
+        cleanup(opts)
     return 0
 
 

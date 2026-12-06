@@ -597,47 +597,6 @@ class TripleStore(unittest.TestCase):
         self.assertNotIn("s3cret", out)
 
 
-class DockerPins(unittest.TestCase):
-    """docker/compose.yaml and docker/fuseki/Dockerfile use the pins the references give."""
-
-    def read(self, *parts):
-        with open(os.path.join(HERE, "..", *parts), encoding="utf-8") as f:
-            return f.read()
-
-    def test_neo4j_and_n10s_pins_match_running_md(self):
-        import re
-        running, compose = self.read("references", "running.md"), self.read("docker", "compose.yaml")
-        digest = re.search(r"it was `(sha256:[0-9a-f]{64})`", running).group(1)
-        self.assertIn(f"neo4j:2025.06.2@{digest}", compose)
-        row = next(line for line in running.splitlines() if line.startswith("   | n10s 2025.06.1 |"))
-        url, sha = re.findall(r"(https://\S+\.jar)", row)[0], re.findall(r"`([0-9a-f]{64})`", row)[0]
-        self.assertIn(f"N10S_URL: {url}", compose)
-        self.assertIn(f"N10S_SHA256: {sha}", compose)
-
-    def test_fuseki_pin_matches_add_on_j(self):
-        import re
-        sha = re.search(r"SHA-256 `([0-9a-f]{64})`", self.read("references", "add-ons.md")).group(1)
-        self.assertIn(f"PACKAGE_SHA256={sha}", self.read("docker", "fuseki", "Dockerfile"))
-
-    def test_every_download_and_base_image_is_pinned(self):
-        # Review 8, #12: the JDK layer, the server jar and the manual Neo4j recipe are pinned too.
-        docker = self.read("docker", "fuseki", "Dockerfile")
-        self.assertRegex(docker, r"TEMURIN_IMAGE=eclipse-temurin:21-alpine@sha256:[0-9a-f]{64}")
-        self.assertRegex(docker, r"FUSEKI_JAR_SHA256=[0-9a-f]{64}")
-        self.assertEqual(docker.count("sha256sum -c"), 2)
-        self.assertNotIn("download.sh", docker)
-        self.assertTrue(all("@sha256:" in line for line in docker.splitlines() if line.startswith("FROM ") and "$" not in line))
-        self.assertIn("sha256sum -c", self.read("docker", "compose.yaml"))
-        running = self.read("references", "running.md")
-        self.assertRegex(running, r"neo4j:2025\.06\.2@sha256:[0-9a-f]{64}\n")
-
-    def test_ports_are_local_and_no_password_is_written(self):
-        compose = self.read("docker", "compose.yaml")
-        ports = [line.strip() for line in compose.splitlines() if line.strip().startswith('- "') and ":" in line]
-        self.assertTrue(ports and all(p.startswith('- "127.0.0.1:') for p in ports))
-        self.assertIn("NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-}", compose)
-
-
 GOOD_REPORT = {"shacl_violations_in_graph": 0, "in_graph_mutant_violations": 1,
                "mutant": {"focus": "u", "removed": "k", "violations": 1, "after_restore": 0},
                "roundtrip_lost": 0, "roundtrip_added": 0, "determinism_hash_sorted": "h",
@@ -1172,11 +1131,6 @@ class RoundEight(unittest.TestCase):
         strs = lv.file_constraints(shape_graph((lib("S-p"), SH.datatype, XSD.string)), cfg())
         self.assertIn('"xxxx"', lv.case_for(row("lib__Copy", "lib__barcode", "sh:minLength", 5), strs, set(), cfg())[2])
 
-    # 31: the clean-up line matches a compose start
-    def test_compose_project_cleanup(self):
-        self.assertEqual(lv.remove_command({"--compose-project": "p q"}),
-                         "docker compose -p 'p q' --profile neo4j --profile fuseki down -v")
-
     # 15 and the two Aura findings: GRAPH TYPE
     def test_graph_type_omits_empty_node_types_and_keeps_endpoints(self):
         g = shape_graph()
@@ -1221,7 +1175,7 @@ class PrintedValues(unittest.TestCase):
     print's file= may only name sys.stdout or sys.stderr."""
 
     # Helpers that build a printed line; each one's return values are checked by the same rule.
-    HELPERS = ("describe_target", "remove_command", "check_report_command")
+    HELPERS = ("describe_target", "check_report_command")
 
     @staticmethod
     def safe(node, helpers=()):
@@ -1311,9 +1265,6 @@ class PrintedValues(unittest.TestCase):
         hostile = "a b;$(touch x)`y`<z>\n"
         self.assertEqual(shell.q("a b"), "'a b'")
         self.assertEqual(len(shlex.split(shell.comment("x\n`y` $(z) <w>")[3:])), 1)
-        self.assertEqual(shlex.split(lv.remove_command({"--compose-project": hostile})),
-                         ["docker", "compose", "-p", hostile, "--profile", "neo4j", "--profile", "fuseki", "down", "-v"])
-        self.assertEqual(shlex.split(lv.remove_command({"--container": hostile})), ["docker", "rm", "-f", "-v", hostile])
         self.assertEqual(shlex.split(lv.check_report_command(hostile))[-1], hostile)
         described = cg.describe_target({"NEO4J_URI": hostile, "NEO4J_USERNAME": hostile, "NEO4J_DATABASE": hostile,
                                         "NEO4J_PASSWORD": "s3cret"})
