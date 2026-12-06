@@ -67,7 +67,7 @@ Serves the load step (rule 5, the named Neo4j endpoint) and the running step. Re
 
    | Size | Loader | What changes |
    |---|---|---|
-   | Up to about 10M triples | n10s `rdf.import.fetch` | Nothing |
+   | Up to about 10M triples | n10s `rdf.import.inline` | Nothing |
    | About 10M to 1B+ triples | Generate node and relationship CSVs from `loadable.nt` and `inferred.nt` with the same mapping, then `neo4j-admin database import` | Only the load step |
    | Incremental updates | Load each delta with n10s (MERGE by `uri`); delete with `n10s.rdf.delete` | Add a periodic full rebuild and compare hashes |
 

@@ -918,7 +918,7 @@ def run(driver, cfg, data_paths, shape_paths, import_dir, merged, loadable, infe
         timeout=DEFAULT_QUERY_TIMEOUT, sep=N10S_SEP, database=None):
     sep = build.separator({"--separator": sep})
     inline = import_dir is None
-    if inline and not database:
+    if inline and (not isinstance(database, str) or not database.strip()):
         raise Refusal("an inline load needs a dedicated named database")
     data, shapes = build.parse(data_paths), build.parse(shape_paths)
     safe, left_out = igs.subset(shapes)
@@ -978,7 +978,7 @@ def run(driver, cfg, data_paths, shape_paths, import_dir, merged, loadable, infe
         report["in_graph_mutant_violations"] = m["violations"]
         exported_rows = session.run(EXPORT).data()
         exported, skipped = rows_to_graph(exported_rows)
-        source = Graph().parse(data=loadable_text + inferred_text, format="nt")
+        source = Graph().parse(data=loadable_text, format="nt").parse(data=inferred_text, format="nt")
         lost, added = diff(source, exported)
         report.update({"export_rows": len(exported_rows), "schema_rows_skipped": skipped,
                        "roundtrip_lost": len(lost), "roundtrip_added": len(added),
@@ -1068,9 +1068,12 @@ def remove_report(path):
                 pass
 
 
-def target_connection(opts):
+def target_connection(opts, *, managed_cleanup=False):
+    provisioning = {"--container", "--compose-project"} & opts.keys()
+    if provisioning and (not managed_cleanup or "--env" in opts):
+        raise Refusal("local cleanup options need the maintained loader and its --bolt mode")
     if "--env" in opts:
-        if {"--bolt", "--import-dir", "--container", "--compose-project"} & opts.keys():
+        if {"--bolt", "--import-dir"} & opts.keys():
             raise Refusal("use --env for an external endpoint without local provisioning options")
         from copy_graph import read_env_file
         values = read_env_file(opts["--env"])
@@ -1100,7 +1103,7 @@ def main(argv, *, cleanup=None):
         build.need(opts, "--config", "--merged", "--loadable", "--inferred", "--report")
         if not data or not opts.get("--shapes"):
             raise Refusal("give the data files and at least one --shapes file")
-        uri, auth, database = target_connection(opts)
+        uri, auth, database = target_connection(opts, managed_cleanup=cleanup is not None)
         password = auth[1]
         cfg = build.load_config(opts["--config"])
         manual = read_manual_cases(opts.get("--manual-cases"))
@@ -1134,7 +1137,9 @@ def main(argv, *, cleanup=None):
             print(f"FAIL {q(scrub(exc, [password]))}")
         else:
             print(f"FAIL {q(error_line('the run stopped on a driver or file error', exc))}")
-        print(f"Stop: no report was written at {q(report_path)}. Use a fresh dedicated database for the next run.")
+        print(f"Stop: no report was written at {q(report_path)}.")
+        if not cleanup or database:
+            print("Use a fresh dedicated database for the next run.")
         if cleanup and not database:
             cleanup(opts)
         return 1
@@ -1154,9 +1159,10 @@ def main(argv, *, cleanup=None):
         write_atomically(failed_path, report)
         print(f"FAIL the verify step did not pass. No report was written at {q(report_path)}; the details are in "
               f"{q(failed_path)}. A row with status 'no case' needs a case in --manual-cases.")
-        print("Use a fresh dedicated database for the next run.")
         if cleanup and not database:
             cleanup(opts)
+        else:
+            print("Use a fresh dedicated database for the next run.")
         return 1
     write_atomically(report_path, report)
     print(f"wrote {q(report_path)}: every check passed. Next: run {check_report_command(report_path)}.")

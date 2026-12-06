@@ -323,6 +323,17 @@ class FailClosedReport(unittest.TestCase):
                 "relationships": 0, "determinism_hash_sorted": "h", "determinism_hash_shuffled": "h",
                 "fail_cases": [{"status": "passed" if passed else "no case"}], "not_compiled": [], "passed": passed}
 
+    def test_local_cleanup_flags_need_the_maintained_loader(self):
+        for flag in ("--container", "--compose-project"):
+            with self.subTest(flag=flag):
+                args = {"--bolt": "bolt://127.0.0.1:1", "--import-dir": self.tmp, flag: "example"}
+                with self.assertRaisesRegex(lv.Refusal, "maintained loader"):
+                    lv.target_connection(args)
+                with mock.patch.dict(os.environ, {"NEO4J_PASSWORD": "fixture-only"}):
+                    uri, _, database = lv.target_connection(args, managed_cleanup=True)
+                self.assertEqual(uri, args["--bolt"])
+                self.assertIsNone(database)
+
     def test_external_cli_pins_the_database_in_its_env_file(self):
         env_path = os.path.join(self.tmp, "external.env")
         with open(env_path, "w", encoding="utf-8") as f:
@@ -881,6 +892,25 @@ class RunWiring(unittest.TestCase):
         self.assertEqual(len(engine.rdf_payloads), 2)
         self.assertEqual(sorted(engine.rdf_payloads[0].splitlines()), sorted(engine.rdf_payloads[1].splitlines()))
         self.assertFalse(any("file://" in stmt for stmt in engine.statements))
+
+    def test_roundtrip_reads_both_files_when_the_first_has_no_final_newline(self):
+        with open(self.loadable, encoding="utf-8") as stream:
+            asserted = stream.read()
+        with open(self.loadable, "w", encoding="utf-8") as stream:
+            stream.write(asserted.rstrip("\n"))
+        inferred = {"subject": "urn:example:subject", "predicate": "urn:example:predicate",
+                    "object": "urn:example:object", "isLiteral": False}
+        with open(self.inferred, "w", encoding="utf-8") as stream:
+            stream.write("<urn:example:subject> <urn:example:predicate> <urn:example:object> .")
+        report = self.run_with(FakeEngine(self.rows, [*self.export, inferred]))
+        self.assertEqual((report["roundtrip_lost"], report["roundtrip_added"]), (0, 0))
+        self.assertTrue(report["passed"])
+
+    def test_inline_run_refuses_a_blank_database_before_contact(self):
+        engine = mock.Mock()
+        with self.assertRaisesRegex(lv.Refusal, "dedicated named database"):
+            lv.run(engine, cfg(), [], [], None, MODULE, self.loadable, self.inferred, database="  ")
+        engine.session.assert_not_called()
 
     def test_external_run_refuses_an_occupied_database_before_delete(self):
         class OccupiedEngine(FakeEngine):

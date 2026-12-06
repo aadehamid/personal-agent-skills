@@ -64,6 +64,8 @@ def read_env_file(path):
             values[key.strip()] = value.strip().strip('"').strip("'")
     if "NEO4J_DATABASE" in values:
         values["NEO4J_DATABASE"] = values["NEO4J_DATABASE"].strip()
+        if not values["NEO4J_DATABASE"]:
+            raise Refusal("NEO4J_DATABASE is present but empty in the env file")
     missing = [k for k in ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD") if not values.get(k)]
     if missing:
         raise Refusal(f"the env file lacks {', '.join(missing)}")

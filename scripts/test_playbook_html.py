@@ -39,6 +39,14 @@ class Fresh(unittest.TestCase):
     def test_check_passes_on_the_committed_pages(self):
         self.assertEqual(quiet(b.main, ["--check"]), 0)
 
+    def test_every_local_fragment_has_a_destination(self):
+        for spec in b.PAGES:
+            with self.subTest(page=spec["out"]):
+                page = read(spec["out"])
+                fragments = set(re.findall(r'href="#([^"]+)"', page))
+                anchors = set(re.findall(r' id="([^"]+)"', page))
+                self.assertEqual(fragments - anchors, set())
+
     def test_check_fails_on_a_stale_or_missing_page(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(quiet(b.main, [], out_root=tmp), 0)
