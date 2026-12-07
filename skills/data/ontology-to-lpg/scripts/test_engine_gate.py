@@ -328,6 +328,7 @@ class FailClosedReport(unittest.TestCase):
             (("--unknown", "fixture-only"), "unknown load option"),
             (("--separator=_", "fixture-only"), "unknown load option"),
             (("--import-dir", ""), "--import-dir must be nonempty"),
+            (("--bolt", "   "), "--bolt and --import-dir must be nonempty"),
         ):
             with self.subTest(extra=extra):
                 code, out, run = self.main(extra=extra)
@@ -337,6 +338,17 @@ class FailClosedReport(unittest.TestCase):
                 self.neo4j.GraphDatabase.driver.assert_not_called()
                 run.assert_not_called()
                 self.assertFalse(os.path.exists(self.path))
+
+    def test_supplied_endpoint_refuses_blank_connection_values(self):
+        values = {"NEO4J_URI": "bolt://127.0.0.1:1", "NEO4J_USERNAME": "neo4j",
+                  "NEO4J_PASSWORD": "sample-credential", "NEO4J_DATABASE": "rehearsal"}
+        env = os.path.join(self.tmp, "target.env")
+        for key in ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD"):
+            with self.subTest(key=key):
+                with open(env, "w", encoding="utf-8") as stream:
+                    stream.writelines(f"{name}={value}\n" for name, value in (values | {key: '"   "'}).items())
+                with self.assertRaisesRegex(lv.Refusal, f"the env file lacks {key}"):
+                    lv.target_connection({"--env": env})
 
     def test_local_cleanup_flags_need_the_maintained_loader(self):
         for flag in ("--container", "--compose-project"):
@@ -955,21 +967,50 @@ class RunWiring(unittest.TestCase):
             lv.run(engine, cfg(), [], [], None, MODULE, self.loadable, self.inferred, database="  ")
         engine.session.assert_not_called()
 
-    def test_external_run_refuses_an_occupied_database_before_delete(self):
+    def test_external_run_refuses_nodes_or_constraints_before_writes(self):
         class OccupiedEngine(FakeEngine):
             def session(self, database):
                 return self
 
             def run(self, query, **params):
-                if "MATCH (n) RETURN count(n) AS n" in getattr(query, "text", query):
-                    return FakeResult([{"n": 1}])
-                return super().run(query, **params)
+                statement = getattr(query, "text", query)
+                self.statements.append(statement)
+                return FakeResult([{"n": self.counts[statement]}])
 
-        engine = OccupiedEngine(self.rows, self.export)
-        with self.assertRaisesRegex(lv.Failed, "must start empty"):
-            lv.run(engine, cfg(), [MODULE], [SHAPES], None, MODULE, self.loadable, self.inferred,
-                   database="rehearsal")
-        self.assertFalse(any("DETACH DELETE" in stmt for stmt in engine.statements))
+        nodes = "MATCH (n) RETURN count(n) AS n"
+        constraints = "SHOW CONSTRAINTS YIELD name RETURN count(*) AS n"
+        for occupied in (nodes, constraints):
+            with self.subTest(occupied=occupied):
+                engine = OccupiedEngine(self.rows, self.export)
+                engine.counts = dict.fromkeys((nodes, constraints), 0)
+                engine.counts[occupied] = 1
+                with self.assertRaisesRegex(lv.Failed, "must start empty"):
+                    lv.run(engine, cfg(), [MODULE], [SHAPES], None, MODULE, self.loadable, self.inferred,
+                           database="rehearsal")
+                self.assertEqual(engine.statements, [nodes, constraints])
+
+    def test_inline_load_refuses_an_ok_response_with_a_missing_triple(self):
+        statement = "CALL n10s.rdf.import.inline($loadable, 'N-Triples')"
+        requests = {"loadable": ["<urn:s> <urn:p> <urn:o> .\n", "<urn:t> <urn:p> <urn:o> .\n"]}
+        session = mock.Mock()
+        session.run.side_effect = [
+            FakeResult([{"terminationStatus": "OK", "triplesLoaded": 1}]),
+            FakeResult([{"terminationStatus": "OK", "triplesLoaded": 0}]),
+        ]
+        with self.assertRaisesRegex(lv.Failed, "loaded 1 triples across 2 requests, but the file has 2"):
+            lv.load(session, [statement], requests)
+        self.assertEqual(session.run.call_args_list, [
+            mock.call(statement, loadable=piece) for piece in requests["loadable"]
+        ])
+
+    def test_inline_single_request_limit_is_measured_in_utf8_bytes(self):
+        with mock.patch.object(lv, "WHOLE_BYTES", 4):
+            self.assertEqual(lv.payloads("éé", "éé", "", ""),
+                             {"ontology": ["éé"], "shapes": ["éé"], "loadable": [], "inferred": []})
+            with self.assertRaisesRegex(lv.Failed, "ontology .* larger than 4 bytes"):
+                lv.payloads("ééx", "", "", "")
+            with self.assertRaisesRegex(lv.Failed, "import-safe shapes .* larger than 4 bytes"):
+                lv.payloads("", "ééx", "", "")
 
     def test_inline_batches_preserve_rdf_literal_lines_and_blank_node_scope(self):
         text = '<urn:s> <urn:p> "one\u2028line" .\n<urn:s> <urn:p> "second line" .\n'

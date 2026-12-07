@@ -25,8 +25,9 @@ refused before the load (exit 2): a renamed name could not be split back into pr
 Every value printed for pasting is shell-quoted. A NOT COMPILED line is one quoted JSON object.
 
 The gate is what n10s says it compiled. What it does, in order (references/pipeline.md, rules 8 to 17):
-  1. Writes the import-safe shapes (in_graph_shapes.subset). For --env, sends the inputs as request
-     parameters. With the import-directory mode, copies the inputs to the import directory.
+  1. Prepares the import-safe shapes with in_graph_shapes.subset. With --env, sends the inputs as
+     request parameters. With the import-directory mode, writes the safe shapes and copies the other
+     inputs to the import directory.
   2. With --env, refuses a target that holds nodes or constraints. Import-directory mode clears its
      dedicated database first. The second load replaces the first load for the hash comparison.
   3. Runs the load script build.py generates, one statement at a time. onto.import and both
@@ -52,9 +53,11 @@ The gate is what n10s says it compiled. What it does, in order (references/pipel
   9. With a --separator other than n10s's, renames every label, relationship type and property key
      (rename_separator: a dump of every node and relationship before, with the planned renames applied,
      must equal the dump after, property types included; a collision, a failed APOC batch or an unequal
-     dump stops the run without a passing report. It attempts to empty the graph and reports the outcome). Hashes the graph, empties it, overwrites
-     the import copy of loadable.nt with its lines shuffled (random.Random(12)), loads again, renames
-     again the same way, hashes again, and puts the sorted file back.
+     dump stops the run without a passing report. It attempts to empty the graph and reports the outcome).
+     Hashes the graph, empties it, and loads again with loadable.nt shuffled using random.Random(12).
+     The supplied-endpoint loader sends the shuffled lines in request parameters. The local rehearsal
+     replaces the import copy and restores its sorted contents after the second load. The loader also
+     repeats the rename, when configured, and compares the two hashes.
  10. Writes the report. It deletes any report at --report when it starts, writes a temporary file,
      and renames it to --report only when every check passed (exit 0). It deletes <report>.failed
      at the start too. Any other outcome leaves no report at --report: a failed check writes its

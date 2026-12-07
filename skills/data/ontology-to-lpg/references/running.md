@@ -33,7 +33,7 @@ Serves the load step (rule 5, the named Neo4j endpoint) and the running step. Re
    | Field | Meaning |
    |---|---|
    | `input_fingerprint`, `shapes_fingerprint` | As in the manifest. |
-   | `import_requests` | Requests sent per input by the inline loader. |
+   | `import_requests` | Inline mode only. The number of requests for each input on the first load. The keys are `ontology`, `shapes`, `loadable` and `inferred`. |
    | `left_out_before_import` | One object per term the import-safe shapes leave out: `{"shape": <IRI or blank-node id>, "constraint": <predicate IRI>, "reason": <text>}` (`pipeline.md`, rule 13). |
    | `compiled`, `not_compiled`, `prediction_differences` | The `listShapes()` rows as read from the engine; each constraint of the shapes file with no matching row (target, path, param and value); and where the `in_graph_shapes.py` prediction and the engine differ, for information (`pipeline.md`, rule 13). |
    | `shapes_import_rows`, `in_graph_shape_constraints` | The rows the shapes import returned, and the `listShapes()` count (`pipeline.md`, rule 11). |
