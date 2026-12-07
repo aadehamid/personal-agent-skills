@@ -62,6 +62,7 @@ suites=(
   scripts/test_tree_state.py
   scripts/test_pre_push_hook.py
   scripts/test_link_skills.py
+  scripts/test_stage_ontology_skills.py
   scripts/test_playbook_html.py
   scripts/test_playbook_guide.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py
