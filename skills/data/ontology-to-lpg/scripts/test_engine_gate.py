@@ -323,6 +323,21 @@ class FailClosedReport(unittest.TestCase):
                 "relationships": 0, "determinism_hash_sorted": "h", "determinism_hash_shuffled": "h",
                 "fail_cases": [{"status": "passed" if passed else "no case"}], "not_compiled": [], "passed": passed}
 
+    def test_bad_load_options_refuse_before_contact(self):
+        for extra, expected in (
+            (("--unknown", "fixture-only"), "unknown load option"),
+            (("--separator=_", "fixture-only"), "unknown load option"),
+            (("--import-dir", ""), "--import-dir must be nonempty"),
+        ):
+            with self.subTest(extra=extra):
+                code, out, run = self.main(extra=extra)
+                self.assertEqual(code, 2, out)
+                self.assertIn(expected, out)
+                self.assertNotIn("fixture-only", out)
+                self.neo4j.GraphDatabase.driver.assert_not_called()
+                run.assert_not_called()
+                self.assertFalse(os.path.exists(self.path))
+
     def test_local_cleanup_flags_need_the_maintained_loader(self):
         for flag in ("--container", "--compose-project"):
             with self.subTest(flag=flag):
@@ -886,7 +901,7 @@ class RunWiring(unittest.TestCase):
         engine = InlineEngine(self.rows, self.export)
         engine.rdf_payloads = []
         report = lv.run(engine, cfg(), [MODULE], [SHAPES], None, MODULE, self.loadable, self.inferred,
-                        database="rehearsal")
+                        database="  rehearsal  ")
         self.assertTrue(report["passed"])
         self.assertEqual(engine.database, "rehearsal")
         self.assertEqual(len(engine.rdf_payloads), 2)
@@ -905,6 +920,34 @@ class RunWiring(unittest.TestCase):
         report = self.run_with(FakeEngine(self.rows, [*self.export, inferred]))
         self.assertEqual((report["roundtrip_lost"], report["roundtrip_added"]), (0, 0))
         self.assertTrue(report["passed"])
+
+    def test_independent_ntriples_files_keep_blank_node_labels_apart(self):
+        files = [os.path.join(self.tmp, name) for name in ("first.nt", "second.nt")]
+        text = '_:b0 <urn:example:p> "same" .\n'
+        for path in files:
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(text)
+
+        self.assertEqual(len(set(build.parse(files).subjects())), 2)
+        self.assertEqual(len(set(lv.cpr.parse(files).subjects())), 2)
+        graphs = [Graph().parse(path, format="nt") for path in files]
+        self.assertEqual(ts.predicate_counts(graphs), {"urn:example:p": 2})
+        roundtrip_source = Graph().parse(data=text, format="nt").parse(data=text, format="nt")
+        self.assertEqual(len(set(roundtrip_source.subjects())), 2)
+        self.assertEqual(len(set(Graph().parse(data=text + text, format="nt").subjects())), 1)
+
+    def test_public_cypher_command_emits_only_parameterized_imports(self):
+        out = os.path.join(self.tmp, "load.cypher")
+        options = ["cypher", "--config", CONFIG, "--shapes", SHAPES, "--output", out, MODULE]
+        code, diagnostics = run_main(build.main, options)
+        self.assertEqual(code, 0, diagnostics)
+        with open(out, encoding="utf-8") as stream:
+            cypher = stream.read()
+        self.assertNotIn("file:///import/", cypher)
+        self.assertIn("n10s.onto.import.inline($ontology", cypher)
+        self.assertIn("n10s.validation.shacl.import.inline($shapes", cypher)
+        self.assertIn("n10s.rdf.import.inline($loadable", cypher)
+        self.assertIn("n10s.rdf.import.inline($inferred", cypher)
 
     def test_inline_run_refuses_a_blank_database_before_contact(self):
         engine = mock.Mock()

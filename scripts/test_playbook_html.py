@@ -33,6 +33,29 @@ def quiet(fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
 
+class LocalLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.fragments = set()
+        self.anchors = set()
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        href = values.get("href")
+        anchor = values.get("id")
+        if tag in {"a", "area"} and href and href.startswith("#") and len(href) > 1:
+            self.fragments.add(href[1:])
+        if anchor:
+            self.anchors.add(anchor)
+
+
+def unresolved_fragments(html):
+    page = LocalLinks()
+    page.feed(html)
+    page.close()
+    return page.fragments - page.anchors
+
+
 class Fresh(unittest.TestCase):
     """The public command, `build_playbook_html.py --check`, is what check.sh relies on."""
 
@@ -42,10 +65,13 @@ class Fresh(unittest.TestCase):
     def test_every_local_fragment_has_a_destination(self):
         for spec in b.PAGES:
             with self.subTest(page=spec["out"]):
-                page = read(spec["out"])
-                fragments = set(re.findall(r'href="#([^"]+)"', page))
-                anchors = set(re.findall(r' id="([^"]+)"', page))
-                self.assertEqual(fragments - anchors, set())
+                self.assertEqual(unresolved_fragments(read(spec["out"])), set())
+
+    def test_fragment_check_uses_elements_and_ignores_examples_and_comments(self):
+        text = """<a href='#ok'>Go</a><h2 id=ok>Target</h2>
+                  <a href=#missing>Broken</a><!-- <h2 id="missing">Not an element</h2> -->
+                  <code>&lt;a href="#example"&gt;</code>"""
+        self.assertEqual(unresolved_fragments(text), {"missing"})
 
     def test_check_fails_on_a_stale_or_missing_page(self):
         with tempfile.TemporaryDirectory() as tmp:

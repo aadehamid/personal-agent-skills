@@ -67,10 +67,10 @@ Serves the load step (rule 5, the named Neo4j endpoint) and the running step. Re
 
    | Size | Loader | What changes |
    |---|---|---|
-   | Up to about 10M triples | n10s `rdf.import.inline` | Nothing |
-   | About 10M to 1B+ triples | Generate node and relationship CSVs from `loadable.nt` and `inferred.nt` with the same mapping, then `neo4j-admin database import` | Only the load step |
+   | Inputs within the request limits | n10s `rdf.import.inline` | Each ontology or shape document sent in one request must fit in 32 MiB of UTF-8. The same limit applies to an N-Triples document with blank nodes. The loader batches other N-Triples by complete lines. |
+   | Bulk loads outside the inline limits | Generate node and relationship CSVs from `loadable.nt` and `inferred.nt` with the same mapping, then `neo4j-admin database import` | Only the load step |
    | Incremental updates | Load each delta with n10s (MERGE by `uri`); delete with `n10s.rdf.delete` | Add a periodic full rebuild and compare hashes |
 
-   *Why:* the mapping rules do not depend on size, so the checks and the verify step stay valid.
+   Measure the byte sizes and check server limits before selecting the loader. The mapping rules apply to each load method. Run the same content and shape checks after loading.
 
 7. **Explore a graph read-only through the official Neo4j MCP server.** Neo4j's MCP server (https://github.com/neo4j/mcp, README at commit `1210b0e8f0`, read 2026-10-24) gives an agent `get-schema`, `read-cypher`, `write-cypher` and `list-gds-procedures` on a running Neo4j. Point it at the verified local graph or its Aura copy with `NEO4J_MCP_READ_ONLY=true`, which disables `write-cypher`. That is a guard, not a boundary: the README warns that `read-cypher` relies on Neo4j classifying each query as read-only, and "custom procedures or functions incorrectly classified as read-only by Neo4j may bypass this check". For a hard boundary, give the server a database user with read-only privileges (on Aura, a read-only role), and do not install custom procedures you have not reviewed. *Why:* the graph is a projection of the Turtle release; a fix made through the server would be lost at the next rebuild and would break the hash that proves the copy (`add-ons.md`, add-on I).

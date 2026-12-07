@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """The load and verify steps against a running Neo4j with n10s and APOC, ending in the report.
 
-Run: NEO4J_PASSWORD=... uv run --no-project --with rdflib --with neo4j python3 load_verify.py \
-         --config <config.json> --shapes <shapes.ttl>... --bolt bolt://127.0.0.1:<port> \
-         --import-dir <folder mounted at /import> --merged merged.ttl --loadable loadable.nt \
-         --inferred inferred.nt --report projection-report.json [--plugins-dir <folder>]
-         [--manual-cases <cases.json>]
+Run: uv run --no-project --with rdflib --with neo4j python3 load_verify.py \
+         --config <config.json> --shapes <shapes.ttl>... --env <connection.env> \
+         --merged merged.ttl --loadable loadable.nt --inferred inferred.nt \
+         --report projection-report.json [--plugins-dir <folder>] [--manual-cases <cases.json>] \
          [--query-timeout <seconds>] [--separator <underscores>] <data.ttl>...
 
-For an externally provisioned Neo4j, pass --env <file>. Omit --bolt and --import-dir. The file
-names NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD and NEO4J_DATABASE. Use a dedicated database that
-has no nodes or constraints. The client sends the RDF and SHACL inline, checks the load, then
-deliberately replaces only the graph it just loaded for the shuffled repeat.
+The connection file names NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD and NEO4J_DATABASE. Use a
+dedicated database that has no nodes or constraints. The client sends the RDF and SHACL inline,
+checks the load, then deliberately replaces only the graph it just loaded for the shuffled repeat.
+In the maintained file-import workflow, --bolt and --import-dir replace --env. That workflow needs
+a server-visible import folder and NEO4J_PASSWORD in the operator's environment.
 
 Every statement runs with a server-side timeout, --query-timeout seconds (default 120); raise it for
 a graph whose import takes longer.
@@ -52,7 +52,7 @@ The gate is what n10s says it compiled. What it does, in order (references/pipel
   9. With a --separator other than n10s's, renames every label, relationship type and property key
      (rename_separator: a dump of every node and relationship before, with the planned renames applied,
      must equal the dump after, property types included; a collision, a failed APOC batch or an unequal
-     dump stops the run with no report and empties the graph). Hashes the graph, empties it, overwrites
+     dump stops the run without a passing report. It attempts to empty the graph and reports the outcome). Hashes the graph, empties it, overwrites
      the import copy of loadable.nt with its lines shuffled (random.Random(12)), loads again, renames
      again the same way, hashes again, and puts the sorted file back.
  10. Writes the report. It deletes any report at --report when it starts, writes a temporary file,
@@ -873,6 +873,11 @@ def plugin_checksums(folder):
 # ---------- the run ----------
 
 DEFAULT_QUERY_TIMEOUT = 120   # seconds; --query-timeout changes it
+LOAD_OPTIONS = {
+    "--bolt", "--config", "--container", "--compose-project", "--env", "--import-dir", "--inferred",
+    "--loadable", "--manual-cases", "--merged", "--plugins-dir", "--query-timeout", "--report",
+    "--separator", "--shapes",
+}
 
 
 class Timed:
@@ -918,8 +923,10 @@ def run(driver, cfg, data_paths, shape_paths, import_dir, merged, loadable, infe
         timeout=DEFAULT_QUERY_TIMEOUT, sep=N10S_SEP, database=None):
     sep = build.separator({"--separator": sep})
     inline = import_dir is None
-    if inline and (not isinstance(database, str) or not database.strip()):
-        raise Refusal("an inline load needs a dedicated named database")
+    if inline:
+        if not isinstance(database, str) or not database.strip():
+            raise Refusal("an inline load needs a dedicated named database")
+        database = database.strip()
     data, shapes = build.parse(data_paths), build.parse(shape_paths)
     safe, left_out = igs.subset(shapes)
     loadable_text = Path(loadable).read_text(encoding="utf-8")
@@ -1082,6 +1089,8 @@ def target_connection(opts, *, managed_cleanup=False):
             raise Refusal("the external endpoint needs NEO4J_DATABASE in its env file")
         return values["NEO4J_URI"], (values["NEO4J_USERNAME"], values["NEO4J_PASSWORD"]), database
     build.need(opts, "--bolt", "--import-dir")
+    if not opts["--bolt"].strip() or not opts["--import-dir"].strip():
+        raise Refusal("--bolt and --import-dir must be nonempty in import-directory mode")
     password = os.environ.get("NEO4J_PASSWORD")
     if not password:
         raise Refusal("set NEO4J_PASSWORD")
@@ -1100,6 +1109,9 @@ def main(argv, *, cleanup=None):
         return 2
     try:
         opts, data = build.options(argv)
+        # Never echo unknown options, since the caller may have put a credential in one.
+        if opts.keys() - LOAD_OPTIONS:
+            raise Refusal("unknown load option; use a separate value after each supported option")
         build.need(opts, "--config", "--merged", "--loadable", "--inferred", "--report")
         if not data or not opts.get("--shapes"):
             raise Refusal("give the data files and at least one --shapes file")

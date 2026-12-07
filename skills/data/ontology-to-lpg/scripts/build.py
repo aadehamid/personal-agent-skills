@@ -655,7 +655,7 @@ def main(argv):
             if cfg.rule4 == "4b":
                 print(q(cpr.RULE_4B_STOP.format(script="build.py cypher")), file=sys.stderr)
                 return 2
-            text = cypher(cfg, parse(data), parse(opts.get("--shapes", [])))
+            text = cypher(cfg, parse(data), parse(opts.get("--shapes", [])), inline=True)
             write(opts["--output"], text)
             print(f"wrote {q(opts['--output'])}: {q(text.count(chr(10)))} statements")
         elif command == "manifest":
