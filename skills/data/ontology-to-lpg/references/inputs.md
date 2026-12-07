@@ -18,7 +18,7 @@ The configuration's keys:
 
 Data files and shape files are not in the configuration: pass them to each script on its command line (`--shapes` for shapes), in the same order every time, because the shapes fingerprint depends on the order.
 
-For a configured object target, pass the released SHACL file that declares the named node shape. The node shape must target all subjects of the property through `sh:targetSubjectsOf`. Exactly one active property shape on that node shape must give the direct path, `sh:nodeKind sh:IRI` and the configured `sh:class`. The checker verifies each data object against its asserted type and subclass links. It applies no range inference and adds no RDF statements. A missing, inactive or conflicting constraint fails even when the selected data has no values for the property. Release exceptions cannot waive these checks.
+For a configured object target, pass the released SHACL file that declares the named node shape. The node shape must target all subjects of the property through `sh:targetSubjectsOf`. The node shape must have exactly one property shape with that direct path. That property shape must be active and declare `sh:nodeKind sh:IRI` and the configured `sh:class`. The checker verifies each data object against its asserted type and subclass links. It applies no range inference and adds no RDF statements. A missing, inactive or conflicting constraint fails even when the selected data has no values for the property. Release exceptions cannot waive these checks.
 
 ## Rules
 
