@@ -11,7 +11,7 @@ uv run --no-project --with rdflib python3 scripts/run_projection.py --config run
 
 ## Prepare the run environments
 
-Give uv access to the Python package registry during setup. If the run must work without registry access, warm uv's cache for the Python interpreter and each environment that the selected configuration uses.
+Install Python in the run environment. Use a system interpreter or install a uv-managed interpreter during setup. Give uv access to the Python package registry during setup. If the run must work without registry access, cache the packages for the selected interpreter and each environment below. Use `uv python dir` to find a managed interpreter. Use `uv cache dir` to find the package cache.
 
 | Invocation | Python packages to cache |
 | --- | --- |
@@ -21,7 +21,7 @@ Give uv access to the Python package registry during setup. If the run must work
 
 The `project` and `graph-type` steps use the projection child environment and open no store connection. Use a file-only `inputs_script` when rehearsing those steps offline. `triplestore` uses that same environment and connects to its supplied Fuseki dataset. The RDF Store environment includes the Databricks connector when the child runs a Fuseki command.
 
-Set `UV_OFFLINE=1` in the environment before running the command so that each child uv process also uses the cache. To verify a file-only rehearsal, use a fresh environment with the prepared cache, set `UV_OFFLINE=1` and run the documented command with `--only project,graph-type` and network access disabled. For store steps, keep access to the supplied endpoints. [uv command reference](https://docs.astral.sh/uv/reference/cli/#uv-run)
+Set `UV_OFFLINE=1` in the environment before running the command so that each child uv process also uses the cache. To verify a file-only rehearsal, prepare a fresh environment with the interpreter, package cache, Java and the checked ROBOT jar. Set `UV_OFFLINE=1` and run the documented command with `--only project,graph-type` and network access disabled. For store steps, keep access to the supplied endpoints. [uv command reference](https://docs.astral.sh/uv/reference/cli/#uv-run)
 
 ## First, choose releases or files
 
