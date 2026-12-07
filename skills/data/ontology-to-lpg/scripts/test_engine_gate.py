@@ -306,9 +306,10 @@ class FailClosedReport(unittest.TestCase):
             with open(name, "w", encoding="utf-8") as f:
                 f.write('{"passed": true, "manual_cases": [{"cypher": "old"}]}')
 
-    def main(self, run_result=None, run_error=None, extra=()):
-        args = ["--config", CONFIG, "--shapes", SHAPES, "--bolt", "bolt://127.0.0.1:1", "--import-dir", self.tmp,
-                "--merged", MODULE, "--loadable", MODULE, "--inferred", MODULE, "--report", self.path, *extra, MODULE]
+    def main(self, run_result=None, run_error=None, extra=(), connection=None):
+        connection = connection or ["--bolt", "bolt://127.0.0.1:1", "--import-dir", self.tmp]
+        args = ["--config", CONFIG, "--shapes", SHAPES, *connection, "--merged", MODULE,
+                "--loadable", MODULE, "--inferred", MODULE, "--report", self.path, *extra, MODULE]
         patch = mock.patch.object(lv, "run", side_effect=run_error) if run_error else \
             mock.patch.object(lv, "run", return_value=run_result)
         self.neo4j = mock.MagicMock()
@@ -403,6 +404,21 @@ class FailClosedReport(unittest.TestCase):
         code, out, _ = self.main(run_error=OSError("connection refused"))
         self.assertEqual(code, 1, out)
         self.assertFalse(os.path.exists(self.path))
+
+    def test_retry_guidance_matches_the_transport_on_both_failure_paths(self):
+        env = os.path.join(self.tmp, "target.env")
+        with open(env, "w", encoding="utf-8") as stream:
+            stream.write("NEO4J_URI=bolt://127.0.0.1:1\nNEO4J_USERNAME=operator\n"
+                         "NEO4J_PASSWORD=sample-password\nNEO4J_DATABASE=rehearsal\n")
+        clear = "The next file-import run clears its target."
+        fresh = "Use a fresh dedicated database for the next run."
+        for error in (None, OSError("connection failed")):
+            for connection, expected, other in ((None, clear, fresh), (["--env", env], fresh, clear)):
+                with self.subTest(error=error, connection=connection):
+                    code, out, _ = self.main(self.report(False), error, connection=connection)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(expected, out)
+                    self.assertNotIn(other, out)
 
     def test_a_bad_separator_is_bad_input_before_any_driver(self):
         code, out, run = self.main(run_result=self.report(True), extra=["--separator", "x"])

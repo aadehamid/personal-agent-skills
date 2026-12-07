@@ -1100,6 +1100,15 @@ def target_connection(opts, *, managed_cleanup=False):
     return opts["--bolt"], ("neo4j", password), None
 
 
+def failed_target_guidance(opts, database, cleanup):
+    if database:
+        print("Use a fresh dedicated database for the next run.")
+    elif cleanup:
+        cleanup(opts)
+    else:
+        print("The next file-import run clears its target. Confirm it is the dedicated rehearsal database before retrying.")
+
+
 def main(argv, *, cleanup=None):
     opts = {}
     # Delete the report first, before the flags are checked: a run that stops on a bad flag must not
@@ -1153,10 +1162,7 @@ def main(argv, *, cleanup=None):
         else:
             print(f"FAIL {q(error_line('the run stopped on a driver or file error', exc))}")
         print(f"Stop: no report was written at {q(report_path)}.")
-        if not cleanup or database:
-            print("Use a fresh dedicated database for the next run.")
-        if cleanup and not database:
-            cleanup(opts)
+        failed_target_guidance(opts, database, cleanup)
         return 1
     summary = {k: report[k] for k in ("shapes_import_rows", "in_graph_shape_constraints", "shacl_violations_in_graph",
                                       "in_graph_mutant_violations", "roundtrip_lost", "roundtrip_added", "nodes",
@@ -1174,10 +1180,7 @@ def main(argv, *, cleanup=None):
         write_atomically(failed_path, report)
         print(f"FAIL the verify step did not pass. No report was written at {q(report_path)}; the details are in "
               f"{q(failed_path)}. A row with status 'no case' needs a case in --manual-cases.")
-        if cleanup and not database:
-            cleanup(opts)
-        else:
-            print("Use a fresh dedicated database for the next run.")
+        failed_target_guidance(opts, database, cleanup)
         return 1
     write_atomically(report_path, report)
     print(f"wrote {q(report_path)}: every check passed. Next: run {check_report_command(report_path)}.")
