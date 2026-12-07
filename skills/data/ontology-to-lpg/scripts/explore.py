@@ -26,13 +26,14 @@ other graph that is not a package is kept with no tag, so it shows as a differen
 (run_projection.py's files mode) every other graph is a package named by its graph, as module_tags.py
 --graph names a plain file. Both answers become one sorted
 list of [subject, predicate, object, tag] and one of [node, tag]; `walk` prints both stores' counts
-and whether they are equal, and the modules reached.
+and the modules reached. A walk passes when its lists match and both stores verify the start.
 
 `compare` runs each entry of a queries file ({"queries": [{"name", "iri", "hops"}...]}) as a walk and
 also compares the module map (module_tags.py modules in Neo4j against the CONSTRUCT's pattern in the
-store); it exits 1 when any answer differs. The paste-able forms are in ../queries/.
+store). The paste-able forms are in ../queries/.
 
-Exit 0 when every answer agrees, 1 when one differs, 2 on bad input or a failed query. An error prints a
+Exit 0 when each walk passes and any module map matches.
+Exit 1 when a start is unverified, a walk differs, or a module map differs. Exit 2 on bad input or a failed query. An error prints a
 fixed context and the exception's type, never its text. Every printed value is quoted.
 """
 import json
