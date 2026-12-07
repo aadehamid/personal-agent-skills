@@ -9,7 +9,8 @@ Run: NEO4J_PASSWORD=<local password> uv run --no-project --with rdflib --with ne
          --source bolt://127.0.0.1:<port> --target-env <file> --report <projection-report.json> \
          [--batch 1000] [--replace] [--query-timeout <seconds>]
 
---target-env names a file of KEY=VALUE lines: NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD and
+Use --source-env <file> in place of --source to copy from a named source database. Its env file
+must include NEO4J_DATABASE. --target-env names a file of KEY=VALUE lines: NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD and
 optionally NEO4J_DATABASE (the format of an Aura credentials file). The password is never printed.
 
 What it copies: every :Resource node (labels and properties, the n10s schema nodes included,
@@ -61,7 +62,11 @@ def read_env_file(path):
             if not sep:
                 raise Refusal(f"the env file: line {number} is not KEY=VALUE")
             values[key.strip()] = value.strip().strip('"').strip("'")
-    missing = [k for k in ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD") if not values.get(k)]
+    if "NEO4J_DATABASE" in values:
+        values["NEO4J_DATABASE"] = values["NEO4J_DATABASE"].strip()
+        if not values["NEO4J_DATABASE"]:
+            raise Refusal("NEO4J_DATABASE is present but empty in the env file")
+    missing = [k for k in ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD") if not values.get(k, "").strip()]
     if missing:
         raise Refusal(f"the env file lacks {', '.join(missing)}")
     return values
@@ -131,20 +136,32 @@ def copy(source, target, size):
 def main(argv):
     try:
         opts, rest = build.options(argv, flags=("--replace",))
-        build.need(opts, "--source", "--target-env", "--report")
-        unknown = sorted(set(opts) - {"--source", "--target-env", "--report", "--replace", "--batch", "--query-timeout"})
+        build.need(opts, "--target-env", "--report")
+        if ("--source" in opts) == ("--source-env" in opts):
+            raise Refusal("give exactly one of --source or --source-env")
+        unknown = sorted(set(opts) - {"--source", "--source-env", "--target-env", "--report", "--replace", "--batch", "--query-timeout"})
         if rest or unknown:
             # Counted, never shown: an unknown option or a stray value is text the user supplied.
-            raise Refusal(f"unknown option(s) or argument(s): {len(rest) + len(unknown)}; the flags are --source, "
+            raise Refusal(f"unknown option(s) or argument(s): {len(rest) + len(unknown)}; the flags are --source, --source-env, "
                           "--target-env, --report, --replace, --batch, --query-timeout")
         try:
             size = int(opts.get("--batch", 1000))
         except ValueError:
             raise Refusal("--batch needs a whole number") from None
         timeout = lv.query_timeout(opts)
-        password = os.environ.get("NEO4J_PASSWORD")
-        if not password:
-            raise Refusal("set NEO4J_PASSWORD to the local (source) password")
+        source_database = None
+        if "--source-env" in opts:
+            values = read_env_file(opts["--source-env"])
+            source_uri = values["NEO4J_URI"]
+            source_auth = (values["NEO4J_USERNAME"], values["NEO4J_PASSWORD"])
+            source_database = values.get("NEO4J_DATABASE")
+            if not source_database:
+                raise Refusal("the source credentials must name NEO4J_DATABASE")
+        else:
+            password = os.environ.get("NEO4J_PASSWORD")
+            if not password:
+                raise Refusal("set NEO4J_PASSWORD to the local (source) password")
+            source_uri, source_auth = opts["--source"], ("neo4j", password)
         target_values = read_env_file(opts["--target-env"])
         expected = verified_hash(opts["--report"])
     except (OSError, ValueError) as exc:
@@ -153,11 +170,12 @@ def main(argv):
         return 2
     from neo4j import GraphDatabase
     try:
-        with GraphDatabase.driver(opts["--source"], auth=("neo4j", password)) as src_driver, \
+        with GraphDatabase.driver(source_uri, auth=source_auth) as src_driver, \
                 GraphDatabase.driver(target_values["NEO4J_URI"],
                                      auth=(target_values["NEO4J_USERNAME"], target_values["NEO4J_PASSWORD"])) as dst_driver:
             database = target_values.get("NEO4J_DATABASE") or None
-            with src_driver.session() as raw_source, dst_driver.session(database=database) as raw_target:
+            source_session = src_driver.session(database=source_database) if source_database else src_driver.session()
+            with source_session as raw_source, dst_driver.session(database=database) as raw_target:
                 # Every statement on either side carries the server-side timeout (load_verify.Timed).
                 source, target = lv.Timed(raw_source, timeout), lv.Timed(raw_target, timeout)
                 # Compared by the server's own database id, before anything is written or deleted:

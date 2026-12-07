@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """The load and verify steps against a running Neo4j with n10s and APOC, ending in the report.
 
-Run: NEO4J_PASSWORD=... uv run --no-project --with rdflib --with neo4j python3 load_verify.py \
-         --config <config.json> --shapes <shapes.ttl>... --bolt bolt://127.0.0.1:<port> \
-         --import-dir <folder mounted at /import> --merged merged.ttl --loadable loadable.nt \
-         --inferred inferred.nt --report projection-report.json [--plugins-dir <folder>]
-         [--manual-cases <cases.json>] [--container <name> | --compose-project <name>]
+Run: uv run --no-project --with rdflib --with neo4j python3 load_verify.py \
+         --config <config.json> --shapes <shapes.ttl>... --env <connection.env> \
+         --merged merged.ttl --loadable loadable.nt --inferred inferred.nt \
+         --report projection-report.json [--plugins-dir <folder>] [--manual-cases <cases.json>] \
          [--query-timeout <seconds>] [--separator <underscores>] <data.ttl>...
+
+The connection file names NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD and NEO4J_DATABASE. Use a
+dedicated database that has no nodes or constraints. The client sends the RDF and SHACL inline,
+checks the load, then deliberately replaces only the graph it just loaded for the shuffled repeat.
+In the maintained file-import workflow, --bolt and --import-dir replace --env. That workflow needs
+a server-visible import folder and NEO4J_PASSWORD in the operator's environment.
 
 Every statement runs with a server-side timeout, --query-timeout seconds (default 120); raise it for
 a graph whose import takes longer.
@@ -17,15 +22,14 @@ relationship type and property key is renamed with APOC and the rename proven lo
 pipeline.md, rule 11); the two hashes are of the renamed graph. A prefix that holds the separator is
 refused before the load (exit 2): a renamed name could not be split back into prefix and local name.
 
-The container name only goes into the printed clean-up line: with --compose-project (the -p name the
-services were started under from docker/compose.yaml) it is `docker compose -p <name> ... down -v`;
-else `docker rm -f -v` of --container, $LPG_CONTAINER or lpg-projection. Every value printed for
-pasting is shell-quoted; a NOT COMPILED line is one quoted JSON object.
+Every value printed for pasting is shell-quoted. A NOT COMPILED line is one quoted JSON object.
 
 The gate is what n10s says it compiled. What it does, in order (references/pipeline.md, rules 8 to 17):
-  1. Writes the import-safe shapes (in_graph_shapes.subset) and copies merged.ttl, loadable.nt and
-     inferred.nt into the import folder.
-  2. Empties the database: every node, then every constraint; checks both are gone.
+  1. Prepares the import-safe shapes with in_graph_shapes.subset. With --env, sends the inputs as
+     request parameters. With the import-directory mode, writes the safe shapes and copies the other
+     inputs to the import directory.
+  2. With --env, refuses a target that holds nodes or constraints. Import-directory mode clears its
+     dedicated database first. The second load replaces the first load for the hash comparison.
   3. Runs the load script build.py generates, one statement at a time. onto.import and both
      rdf.import calls must return terminationStatus OK; the shapes import must return as many rows as
      n10s.validation.shacl.listShapes() lists, and more than zero.
@@ -49,9 +53,11 @@ The gate is what n10s says it compiled. What it does, in order (references/pipel
   9. With a --separator other than n10s's, renames every label, relationship type and property key
      (rename_separator: a dump of every node and relationship before, with the planned renames applied,
      must equal the dump after, property types included; a collision, a failed APOC batch or an unequal
-     dump stops the run with no report and empties the graph). Hashes the graph, empties it, overwrites
-     the import copy of loadable.nt with its lines shuffled (random.Random(12)), loads again, renames
-     again the same way, hashes again, and puts the sorted file back.
+     dump stops the run without a passing report. It attempts to empty the graph and reports the outcome).
+     Hashes the graph, empties it, and loads again with loadable.nt shuffled using random.Random(12).
+     The supplied-endpoint loader sends the shuffled lines in request parameters. The local rehearsal
+     replaces the import copy and restores its sorted contents after the second load. The loader also
+     repeats the rename, when configured, and compares the two hashes.
  10. Writes the report. It deletes any report at --report when it starts, writes a temporary file,
      and renames it to --report only when every check passed (exit 0). It deletes <report>.failed
      at the start too. Any other outcome leaves no report at --report: a failed check writes its
@@ -72,6 +78,7 @@ report's hash and a copy still compares equal.
 """
 import json
 import os
+from pathlib import Path
 import random
 import re
 import shutil
@@ -188,10 +195,19 @@ def graph_hash(nodes, edges):
     return build.sha_bytes(text.encode("utf-8"))
 
 
+def nt_lines(text):
+    """The lines of N-Triples text, each with its newline. Only a line feed ends a triple: str.splitlines
+    would also cut at characters a literal may hold unescaped, such as U+2028 or U+0085."""
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return [line + "\n" for line in lines]
+
+
 def shuffled(text, seed=12):
-    lines = text.splitlines()
+    lines = nt_lines(text)
     random.Random(seed).shuffle(lines)
-    return "".join(line + "\n" for line in lines)
+    return "".join(lines)
 
 
 # Each listShapes param's components; a case passes on any one of them. n10s 2025.06.1 names the
@@ -536,6 +552,53 @@ def read_manual_cases(path):
     return cases
 
 
+# A request holds at most this much N-Triples text. The driver and the server set no small limit on a
+# request, so the size is chosen to keep one request's parse and transaction small beside a default heap.
+BATCH_BYTES = 1_000_000
+# The ontology and the shapes each go in one request (see the module docstring); larger text is refused.
+WHOLE_BYTES = 32 * 1024 * 1024
+
+
+def batches(text, limit=None):
+    """N-Triples text as a list of requests: whole lines, in order, each request at most limit bytes of
+    UTF-8 (BATCH_BYTES when none is given). A single line longer than the limit is a request of its own,
+    never cut. Joined, the requests are the text, so every line travels exactly once."""
+    limit = BATCH_BYTES if limit is None else limit
+    out, current, size = [], [], 0
+    for line in nt_lines(text):
+        n = len(line.encode("utf-8"))
+        if current and size + n > limit:
+            out.append("".join(current))
+            current, size = [], 0
+        current.append(line)
+        size += n
+    if current:
+        out.append("".join(current))
+    return out
+
+
+def whole(text, what):
+    """Text that must travel in one request, refused above WHOLE_BYTES."""
+    if len(text.encode("utf-8")) > WHOLE_BYTES:
+        raise Failed(f"{what} is larger than {WHOLE_BYTES} bytes and cannot be split; it must go in one request")
+    return [text]
+
+
+def payloads(ontology, shapes, loadable, inferred):
+    """{parameter name of the load script: the requests that carry it}."""
+    return {"ontology": whole(ontology, "the ontology (merged.ttl)"), "shapes": whole(shapes, "the import-safe shapes"),
+            "loadable": triple_requests(loadable), "inferred": triple_requests(inferred)}
+
+
+def triple_requests(text):
+    # Blank-node identifiers are scoped to an RDF document. Keep a file with such nodes in one request.
+    if "_:" in text:
+        graph = Graph().parse(data=text, format="nt")
+        if any(isinstance(node, BNode) for node in graph.all_nodes()):
+            return whole("".join(nt_lines(text)), "the N-Triples file with blank nodes")
+    return batches(text)
+
+
 # ---------- the database ----------
 
 def wipe(session):
@@ -548,18 +611,39 @@ def wipe(session):
         raise Failed(f"the database is not empty after the wipe: {left} nodes, {constraints} constraints")
 
 
-def load(session, statements):
-    """Run the load script; check each import. Returns (shapes import rows, listShapes count)."""
+# Parameter names generated by build.cypher(..., inline=True).
+IMPORT_PARAMETER = re.compile(r"\.import\.inline\(\$([A-Za-z_]+)")
+
+
+def load(session, statements, requests=None):
+    """Run the import plan and check each result, regardless of the transport."""
     shapes_rows = None
     for stmt in statements:
-        result = session.run(stmt)
-        rows = result.data()
-        if "n10s.validation.shacl.import" in stmt:
-            shapes_rows = len(rows)
-        elif "n10s.rdf.import" in stmt or "n10s.onto.import" in stmt:
-            status = rows[0].get("terminationStatus") if rows else None
-            if status != "OK":
-                raise Failed(f"{stmt} returned terminationStatus {status!r}: {rows[:1]}")
+        parameter = IMPORT_PARAMETER.search(stmt)
+        if parameter:
+            name = parameter.group(1)
+            if requests is None or name not in requests:
+                raise Failed(f"No RDF input was supplied for {name}.")
+            payloads = requests[name]
+            arguments = ({name: text} for text in payloads)
+        else:
+            arguments = ({},)
+        loaded = 0
+        for arg in arguments:
+            rows = session.run(stmt, **arg).data()
+            if "n10s.validation.shacl.import" in stmt:
+                shapes_rows = (shapes_rows or 0) + len(rows)
+            elif "n10s.rdf.import" in stmt or "n10s.onto.import" in stmt:
+                status = rows[0].get("terminationStatus") if rows else None
+                if status != "OK":
+                    raise Failed(f"{stmt} returned terminationStatus {status!r}: {rows[:1]}")
+                loaded += rows[0].get("triplesLoaded") or 0
+        if parameter and "n10s.rdf.import" in stmt:
+            expected = sum(1 for text in payloads for line in nt_lines(text)
+                           if line.strip() and not line.lstrip().startswith("#"))
+            if loaded != expected:
+                raise Failed(f"{name} loaded {loaded} triples across {len(payloads)} requests, but the file has "
+                             f"{expected} triple lines.")
     listed = session.run("CALL n10s.validation.shacl.listShapes() YIELD target RETURN count(*) AS n").single()["n"]
     if not shapes_rows or shapes_rows != listed:
         raise Failed(f"the shapes import returned {shapes_rows} rows but listShapes() lists {listed}")
@@ -724,7 +808,6 @@ def _rename(session, procedure, old, new):
         raise Failed(f"{procedure} failed {row['failedOperations']} operation(s): {list(row['errorMessages'] or {})[:3]}")
 
 
-EMPTY_BY_HAND = "MATCH (n) DETACH DELETE n"
 
 
 def emptied_after_failure(session, fresh_session=None, timeout=None):
@@ -775,8 +858,8 @@ def rename_separator(session, sep, expected=None, fresh_session=None, timeout=No
         if emptied_after_failure(session, fresh_session, timeout):
             where = "the graph was emptied"
         else:
-            where = (f"the graph was NOT emptied and holds an unverified, part-renamed load: run {EMPTY_BY_HAND} on "
-                     "it, or rerun this command, which empties the database before it loads")
+            where = ("the graph was NOT emptied and holds an unverified, part-renamed load. "
+                     "Verify the target before cleanup. Use a fresh dedicated database to retry an external verification")
         if isinstance(exc, Failed):
             raise Failed(f"{exc}; {where}") from exc
         raise Failed(f"the rename to the separator {sep!r} stopped part-way ({type(exc).__name__}); {where}") from exc
@@ -793,6 +876,11 @@ def plugin_checksums(folder):
 # ---------- the run ----------
 
 DEFAULT_QUERY_TIMEOUT = 120   # seconds; --query-timeout changes it
+LOAD_OPTIONS = {
+    "--bolt", "--config", "--container", "--compose-project", "--env", "--import-dir", "--inferred",
+    "--loadable", "--manual-cases", "--merged", "--plugins-dir", "--query-timeout", "--report",
+    "--separator", "--shapes",
+}
 
 
 class Timed:
@@ -835,16 +923,29 @@ def query_timeout(opts):
 
 
 def run(driver, cfg, data_paths, shape_paths, import_dir, merged, loadable, inferred, plugins_dir=None, manual=(),
-        timeout=DEFAULT_QUERY_TIMEOUT, sep=N10S_SEP):
-    sep = build.separator({"--separator": sep})   # the one rule, for a caller that skips main()
+        timeout=DEFAULT_QUERY_TIMEOUT, sep=N10S_SEP, database=None):
+    sep = build.separator({"--separator": sep})
+    inline = import_dir is None
+    if inline:
+        if not isinstance(database, str) or not database.strip():
+            raise Refusal("an inline load needs a dedicated named database")
+        database = database.strip()
     data, shapes = build.parse(data_paths), build.parse(shape_paths)
     safe, left_out = igs.subset(shapes)
-    safe.serialize(os.path.join(import_dir, "shapes-in-graph.ttl"), format="turtle")
-    for src, name in ((merged, "merged.ttl"), (loadable, "loadable.nt"), (inferred, "inferred.nt")):
-        shutil.copyfile(src, os.path.join(import_dir, name))
-    statements = [line for line in build.cypher(cfg, data, shapes).splitlines() if line.strip()]
-    loadable_text = open(loadable, encoding="utf-8").read()
-    inferred_text = open(inferred, encoding="utf-8").read()
+    loadable_text = Path(loadable).read_text(encoding="utf-8")
+    inferred_text = Path(inferred).read_text(encoding="utf-8")
+    if inline:
+        requests = payloads(Path(merged).read_text(encoding="utf-8"), safe.serialize(format="turtle"),
+                            loadable_text, inferred_text)
+    else:
+        requests = None
+        safe.serialize(os.path.join(import_dir, "shapes-in-graph.ttl"), format="turtle")
+        for src, name in ((merged, "merged.ttl"), (loadable, "loadable.nt"), (inferred, "inferred.nt")):
+            shutil.copyfile(src, os.path.join(import_dir, name))
+    statements = [line for line in build.cypher(cfg, data, shapes, inline=inline).splitlines() if line.strip()]
+
+    def open_session():
+        return driver.session(database=database) if database else driver.session()
     literal_preds = {p for _, p, o in data if isinstance(o, Literal)} | set(data.subjects(RDF.type, OWL.DatatypeProperty))
     constraints = file_constraints(safe, cfg)
     report = {
@@ -854,10 +955,17 @@ def run(driver, cfg, data_paths, shape_paths, import_dir, merged, loadable, infe
         "versions": cfg.versions,
         "plugin_jars_sha256": plugin_checksums(plugins_dir),
     }
-    with driver.session() as raw_session:
+    with open_session() as raw_session:
         session = Timed(raw_session, timeout)
-        wipe(session)
-        report["shapes_import_rows"], report["in_graph_shape_constraints"] = load(session, statements)
+        if inline:
+            nodes = session.run("MATCH (n) RETURN count(n) AS n").single()["n"]
+            existing_constraints = session.run("SHOW CONSTRAINTS YIELD name RETURN count(*) AS n").single()["n"]
+            if nodes or existing_constraints:
+                raise Failed("the external verification target must start empty, including constraints")
+            report["import_requests"] = {name: len(pieces) for name, pieces in sorted(requests.items())}
+        else:
+            wipe(session)
+        report["shapes_import_rows"], report["in_graph_shape_constraints"] = load(session, statements, requests)
         rows = listed_rows(session)
         report["compiled"] = rows
         report["not_compiled"] = not_compiled(constraints, rows)
@@ -880,7 +988,7 @@ def run(driver, cfg, data_paths, shape_paths, import_dir, merged, loadable, infe
         report["in_graph_mutant_violations"] = m["violations"]
         exported_rows = session.run(EXPORT).data()
         exported, skipped = rows_to_graph(exported_rows)
-        source = Graph().parse(data=loadable_text + inferred_text, format="nt")
+        source = Graph().parse(data=loadable_text, format="nt").parse(data=inferred_text, format="nt")
         lost, added = diff(source, exported)
         report.update({"export_rows": len(exported_rows), "schema_rows_skipped": skipped,
                        "roundtrip_lost": len(lost), "roundtrip_added": len(added),
@@ -889,22 +997,24 @@ def run(driver, cfg, data_paths, shape_paths, import_dir, merged, loadable, infe
         # case every check above ran on n10s's names and the kept graph, hashed here, carries the renamed
         # ones. rename_separator raises on anything short of a proven lossless rename, so rename_lossless
         # is true in every report this run writes; passed() and build.report_earned still require it.
-        renamed = {} if sep == N10S_SEP else rename_separator(session, sep, fresh_session=driver.session, timeout=timeout)
+        renamed = {} if sep == N10S_SEP else rename_separator(session, sep, fresh_session=open_session, timeout=timeout)
         report.update({"separator": sep, "renamed": renamed, "rename_lossless": True})
         sorted_hash, nodes, rels, schema = hash_graph(session, sep)
         report.update({"determinism_hash_sorted": sorted_hash, "nodes": nodes, "relationships": rels,
                        "schema_relationships": schema})
         wipe(session)
-        target_file = os.path.join(import_dir, "loadable.nt")
-        try:
-            with open(target_file, "w", encoding="utf-8") as f:
-                f.write(shuffled(loadable_text))
-            load(session, statements)
-            if sep != N10S_SEP:   # the same data renames the same names, or the stage fails and empties the graph
-                rename_separator(session, sep, expected=renamed, fresh_session=driver.session, timeout=timeout)
-            report["determinism_hash_shuffled"] = hash_graph(session, sep)[0]
-        finally:
-            shutil.copyfile(loadable, target_file)
+        if inline:
+            load(session, statements, dict(requests, loadable=triple_requests(shuffled(loadable_text))))
+        else:
+            target_file = os.path.join(import_dir, "loadable.nt")
+            try:
+                Path(target_file).write_text(shuffled(loadable_text), encoding="utf-8")
+                load(session, statements)
+            finally:
+                shutil.copyfile(loadable, target_file)
+        if sep != N10S_SEP:
+            rename_separator(session, sep, expected=renamed, fresh_session=open_session, timeout=timeout)
+        report["determinism_hash_shuffled"] = hash_graph(session, sep)[0]
     report["samples"] = {"violations": found[:5], "lost": lost[:10], "added": added[:10],
                          "failed_cases": [c for c in report["fail_cases"] if c["status"] in ("failed", "no case")][:10]}
     report["passed"] = passed(report)
@@ -934,27 +1044,11 @@ def check_report_command(report_path):
     return f"build.py check-report --manifest projection-manifest.json --report {q(report_path)}"
 
 
-DEFAULT_CONTAINER = "lpg-projection"
-
-
 def separator(opts):
     """--separator: what sits between a prefix and a local name in the kept graph. n10s writes two underscores;
     another value, such as one underscore, renames every label, type and key after the checks (rename_separator).
     build.separator holds the rule, so every script reads the option alike."""
     return build.separator(opts)
-
-
-def container_name(opts):
-    """The container the printed next steps name: --container, else $LPG_CONTAINER, else lpg-projection."""
-    return opts.get("--container") or os.environ.get("LPG_CONTAINER") or DEFAULT_CONTAINER
-
-
-def remove_command(opts):
-    """The clean-up line: `docker compose -p <project> ... down -v` when --compose-project names the
-    project the services were started under (docker/compose.yaml), else `docker rm -f -v`."""
-    if opts.get("--compose-project"):
-        return f"docker compose -p {q(opts['--compose-project'])} --profile neo4j --profile fuseki down -v"
-    return f"docker rm -f -v {q(container_name(opts))}"
 
 
 def write_atomically(path, report):
@@ -984,7 +1078,38 @@ def remove_report(path):
                 pass
 
 
-def main(argv):
+def target_connection(opts, *, managed_cleanup=False):
+    provisioning = {"--container", "--compose-project"} & opts.keys()
+    if provisioning and (not managed_cleanup or "--env" in opts):
+        raise Refusal("local cleanup options need the maintained loader and its --bolt mode")
+    if "--env" in opts:
+        if {"--bolt", "--import-dir"} & opts.keys():
+            raise Refusal("use --env for an external endpoint without local provisioning options")
+        from copy_graph import read_env_file
+        values = read_env_file(opts["--env"])
+        database = values.get("NEO4J_DATABASE")
+        if not database:
+            raise Refusal("the external endpoint needs NEO4J_DATABASE in its env file")
+        return values["NEO4J_URI"], (values["NEO4J_USERNAME"], values["NEO4J_PASSWORD"]), database
+    build.need(opts, "--bolt", "--import-dir")
+    if not opts["--bolt"].strip() or not opts["--import-dir"].strip():
+        raise Refusal("--bolt and --import-dir must be nonempty in import-directory mode")
+    password = os.environ.get("NEO4J_PASSWORD")
+    if not password:
+        raise Refusal("set NEO4J_PASSWORD")
+    return opts["--bolt"], ("neo4j", password), None
+
+
+def failed_target_guidance(opts, database, cleanup):
+    if database:
+        print("Use a fresh dedicated database for the next run.")
+    elif cleanup:
+        cleanup(opts)
+    else:
+        print("The next file-import run clears its target. Confirm it is the dedicated rehearsal database before retrying.")
+
+
+def main(argv, *, cleanup=None):
     opts = {}
     # Delete the report first, before the flags are checked: a run that stops on a bad flag must not
     # leave an earlier report standing (--report PATH and --report=PATH both name one).
@@ -996,12 +1121,14 @@ def main(argv):
         return 2
     try:
         opts, data = build.options(argv)
-        build.need(opts, "--config", "--bolt", "--import-dir", "--merged", "--loadable", "--inferred", "--report")
+        # Never echo unknown options, since the caller may have put a credential in one.
+        if opts.keys() - LOAD_OPTIONS:
+            raise Refusal("unknown load option; use a separate value after each supported option")
+        build.need(opts, "--config", "--merged", "--loadable", "--inferred", "--report")
         if not data or not opts.get("--shapes"):
             raise Refusal("give the data files and at least one --shapes file")
-        password = os.environ.get("NEO4J_PASSWORD")
-        if not password:
-            raise Refusal("set NEO4J_PASSWORD")
+        uri, auth, database = target_connection(opts, managed_cleanup=cleanup is not None)
+        password = auth[1]
         cfg = build.load_config(opts["--config"])
         manual = read_manual_cases(opts.get("--manual-cases"))
         timeout = query_timeout(opts)
@@ -1019,11 +1146,11 @@ def main(argv):
     report_path = opts["--report"]
     try:
         from neo4j import GraphDatabase
-        driver = GraphDatabase.driver(opts["--bolt"], auth=("neo4j", password))
+        driver = GraphDatabase.driver(uri, auth=auth)
         try:
-            report = run(driver, cfg, data, opts["--shapes"], opts["--import-dir"], opts["--merged"],
+            report = run(driver, cfg, data, opts["--shapes"], opts.get("--import-dir"), opts["--merged"],
                          opts["--loadable"], opts["--inferred"], opts.get("--plugins-dir"), manual, timeout,
-                         sep=sep)
+                         sep=sep, database=database)
         finally:
             driver.close()
     except Exception as exc:  # Failed, a driver error or a file error: no report
@@ -1034,9 +1161,8 @@ def main(argv):
             print(f"FAIL {q(scrub(exc, [password]))}")
         else:
             print(f"FAIL {q(error_line('the run stopped on a driver or file error', exc))}")
-        print(f"Stop: no report was written at {q(report_path)}. "
-              "Fix the cause and rerun this command while the container is up: it empties the database itself. "
-              f"If you stop instead, remove the container ({remove_command(opts)}).")
+        print(f"Stop: no report was written at {q(report_path)}.")
+        failed_target_guidance(opts, database, cleanup)
         return 1
     summary = {k: report[k] for k in ("shapes_import_rows", "in_graph_shape_constraints", "shacl_violations_in_graph",
                                       "in_graph_mutant_violations", "roundtrip_lost", "roundtrip_added", "nodes",
@@ -1053,13 +1179,13 @@ def main(argv):
         failed_path = report_path + ".failed"
         write_atomically(failed_path, report)
         print(f"FAIL the verify step did not pass. No report was written at {q(report_path)}; the details are in "
-              f"{q(failed_path)}. A row with status 'no case' needs a case in --manual-cases. "
-              "Fix the cause and rerun this command while the container is up: it empties the database itself. "
-              f"If you stop instead, remove the container ({remove_command(opts)}).")
+              f"{q(failed_path)}. A row with status 'no case' needs a case in --manual-cases.")
+        failed_target_guidance(opts, database, cleanup)
         return 1
     write_atomically(report_path, report)
-    print(f"wrote {q(report_path)}: every check passed. Next: run {check_report_command(report_path)}, "
-          f"then remove the container ({remove_command(opts)}) (running.md, rule 5).")
+    print(f"wrote {q(report_path)}: every check passed. Next: run {check_report_command(report_path)}.")
+    if cleanup and not database:
+        cleanup(opts)
     return 0
 
 

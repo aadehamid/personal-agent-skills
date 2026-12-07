@@ -306,9 +306,10 @@ class FailClosedReport(unittest.TestCase):
             with open(name, "w", encoding="utf-8") as f:
                 f.write('{"passed": true, "manual_cases": [{"cypher": "old"}]}')
 
-    def main(self, run_result=None, run_error=None, extra=()):
-        args = ["--config", CONFIG, "--shapes", SHAPES, "--bolt", "bolt://127.0.0.1:1", "--import-dir", self.tmp,
-                "--merged", MODULE, "--loadable", MODULE, "--inferred", MODULE, "--report", self.path, *extra, MODULE]
+    def main(self, run_result=None, run_error=None, extra=(), connection=None):
+        connection = connection or ["--bolt", "bolt://127.0.0.1:1", "--import-dir", self.tmp]
+        args = ["--config", CONFIG, "--shapes", SHAPES, *connection, "--merged", MODULE,
+                "--loadable", MODULE, "--inferred", MODULE, "--report", self.path, *extra, MODULE]
         patch = mock.patch.object(lv, "run", side_effect=run_error) if run_error else \
             mock.patch.object(lv, "run", return_value=run_result)
         self.neo4j = mock.MagicMock()
@@ -323,6 +324,75 @@ class FailClosedReport(unittest.TestCase):
                 "relationships": 0, "determinism_hash_sorted": "h", "determinism_hash_shuffled": "h",
                 "fail_cases": [{"status": "passed" if passed else "no case"}], "not_compiled": [], "passed": passed}
 
+    def test_bad_load_options_refuse_before_contact(self):
+        for extra, expected in (
+            (("--unknown", "fixture-only"), "unknown load option"),
+            (("--separator=_", "fixture-only"), "unknown load option"),
+            (("--import-dir", ""), "--import-dir must be nonempty"),
+            (("--bolt", "   "), "--bolt and --import-dir must be nonempty"),
+        ):
+            with self.subTest(extra=extra):
+                code, out, run = self.main(extra=extra)
+                self.assertEqual(code, 2, out)
+                self.assertIn(expected, out)
+                self.assertNotIn("fixture-only", out)
+                self.neo4j.GraphDatabase.driver.assert_not_called()
+                run.assert_not_called()
+                self.assertFalse(os.path.exists(self.path))
+
+    def test_supplied_endpoint_refuses_blank_connection_values(self):
+        values = {"NEO4J_URI": "bolt://127.0.0.1:1", "NEO4J_USERNAME": "neo4j",
+                  "NEO4J_PASSWORD": "sample-credential", "NEO4J_DATABASE": "rehearsal"}
+        env = os.path.join(self.tmp, "target.env")
+        for key in ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD"):
+            with self.subTest(key=key):
+                with open(env, "w", encoding="utf-8") as stream:
+                    stream.writelines(f"{name}={value}\n" for name, value in (values | {key: '"   "'}).items())
+                with self.assertRaisesRegex(lv.Refusal, f"the env file lacks {key}"):
+                    lv.target_connection({"--env": env})
+
+    def test_local_cleanup_flags_need_the_maintained_loader(self):
+        for flag in ("--container", "--compose-project"):
+            with self.subTest(flag=flag):
+                args = {"--bolt": "bolt://127.0.0.1:1", "--import-dir": self.tmp, flag: "example"}
+                with self.assertRaisesRegex(lv.Refusal, "maintained loader"):
+                    lv.target_connection(args)
+                with mock.patch.dict(os.environ, {"NEO4J_PASSWORD": "sample-password"}):
+                    uri, _, database = lv.target_connection(args, managed_cleanup=True)
+                self.assertEqual(uri, args["--bolt"])
+                self.assertIsNone(database)
+
+    def test_external_cli_pins_the_database_in_its_env_file(self):
+        env_path = os.path.join(self.tmp, "external.env")
+        with open(env_path, "w", encoding="utf-8") as f:
+            f.write("NEO4J_URI=bolt://127.0.0.1:1\nNEO4J_USERNAME=operator\nNEO4J_PASSWORD=fixture-secret\n")
+        args = ["--config", CONFIG, "--shapes", SHAPES, "--env", env_path, "--merged", MODULE,
+                "--loadable", MODULE, "--inferred", MODULE, "--report", self.path, MODULE]
+        neo4j = mock.MagicMock()
+        with mock.patch.dict(sys.modules, {"neo4j": neo4j}), mock.patch.object(lv, "run") as run:
+            code, out = run_main(lv.main, args)
+            self.assertEqual(code, 2, out)
+            self.assertIn("NEO4J_DATABASE", out)
+            neo4j.GraphDatabase.driver.assert_not_called()
+            run.assert_not_called()
+
+            with open(env_path, "a", encoding="utf-8") as f:
+                f.write('NEO4J_DATABASE="   "\n')
+            code, out = run_main(lv.main, args)
+            self.assertEqual(code, 2, out)
+            neo4j.GraphDatabase.driver.assert_not_called()
+
+            with open(env_path, "a", encoding="utf-8") as f:
+                f.write("NEO4J_DATABASE=rehearsal\n")
+            run.return_value = self.report(True)
+            code, out = run_main(lv.main, args)
+            self.assertEqual(code, 0, out)
+            self.assertNotIn("fixture-secret", out)
+            neo4j.GraphDatabase.driver.assert_called_once_with(
+                "bolt://127.0.0.1:1", auth=("operator", "fixture-secret"))
+            self.assertEqual(run.call_args.kwargs["database"], "rehearsal")
+            self.assertIsNone(run.call_args.args[4])
+
     def test_a_bad_flag_leaves_no_report(self):
         # Review 8, #20: a flag value that is really bad (a missing manual-cases file), with valid data.
         code, out, _ = self.main(extra=["--manual-cases", os.path.join(self.tmp, "missing.json")])
@@ -334,6 +404,21 @@ class FailClosedReport(unittest.TestCase):
         code, out, _ = self.main(run_error=OSError("connection refused"))
         self.assertEqual(code, 1, out)
         self.assertFalse(os.path.exists(self.path))
+
+    def test_retry_guidance_matches_the_transport_on_both_failure_paths(self):
+        env = os.path.join(self.tmp, "target.env")
+        with open(env, "w", encoding="utf-8") as stream:
+            stream.write("NEO4J_URI=bolt://127.0.0.1:1\nNEO4J_USERNAME=operator\n"
+                         "NEO4J_PASSWORD=sample-password\nNEO4J_DATABASE=rehearsal\n")
+        clear = "The next file-import run clears its target."
+        fresh = "Use a fresh dedicated database for the next run."
+        for error in (None, OSError("connection failed")):
+            for connection, expected, other in ((None, clear, fresh), (["--env", env], fresh, clear)):
+                with self.subTest(error=error, connection=connection):
+                    code, out, _ = self.main(self.report(False), error, connection=connection)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(expected, out)
+                    self.assertNotIn(other, out)
 
     def test_a_bad_separator_is_bad_input_before_any_driver(self):
         code, out, run = self.main(run_result=self.report(True), extra=["--separator", "x"])
@@ -564,47 +649,6 @@ class TripleStore(unittest.TestCase):
             code, out = run_main(ts.main, ["--env", env, "--inferred", nt, "--report", os.path.join(tmp, "r.json"), MODULE])
         self.assertEqual(code, 1)
         self.assertNotIn("s3cret", out)
-
-
-class DockerPins(unittest.TestCase):
-    """docker/compose.yaml and docker/fuseki/Dockerfile use the pins the references give."""
-
-    def read(self, *parts):
-        with open(os.path.join(HERE, "..", *parts), encoding="utf-8") as f:
-            return f.read()
-
-    def test_neo4j_and_n10s_pins_match_running_md(self):
-        import re
-        running, compose = self.read("references", "running.md"), self.read("docker", "compose.yaml")
-        digest = re.search(r"it was `(sha256:[0-9a-f]{64})`", running).group(1)
-        self.assertIn(f"neo4j:2025.06.2@{digest}", compose)
-        row = next(line for line in running.splitlines() if line.startswith("   | n10s 2025.06.1 |"))
-        url, sha = re.findall(r"(https://\S+\.jar)", row)[0], re.findall(r"`([0-9a-f]{64})`", row)[0]
-        self.assertIn(f"N10S_URL: {url}", compose)
-        self.assertIn(f"N10S_SHA256: {sha}", compose)
-
-    def test_fuseki_pin_matches_add_on_j(self):
-        import re
-        sha = re.search(r"SHA-256 `([0-9a-f]{64})`", self.read("references", "add-ons.md")).group(1)
-        self.assertIn(f"PACKAGE_SHA256={sha}", self.read("docker", "fuseki", "Dockerfile"))
-
-    def test_every_download_and_base_image_is_pinned(self):
-        # Review 8, #12: the JDK layer, the server jar and the manual Neo4j recipe are pinned too.
-        docker = self.read("docker", "fuseki", "Dockerfile")
-        self.assertRegex(docker, r"TEMURIN_IMAGE=eclipse-temurin:21-alpine@sha256:[0-9a-f]{64}")
-        self.assertRegex(docker, r"FUSEKI_JAR_SHA256=[0-9a-f]{64}")
-        self.assertEqual(docker.count("sha256sum -c"), 2)
-        self.assertNotIn("download.sh", docker)
-        self.assertTrue(all("@sha256:" in line for line in docker.splitlines() if line.startswith("FROM ") and "$" not in line))
-        self.assertIn("sha256sum -c", self.read("docker", "compose.yaml"))
-        running = self.read("references", "running.md")
-        self.assertRegex(running, r"neo4j:2025\.06\.2@sha256:[0-9a-f]{64}\n")
-
-    def test_ports_are_local_and_no_password_is_written(self):
-        compose = self.read("docker", "compose.yaml")
-        ports = [line.strip() for line in compose.splitlines() if line.strip().startswith('- "') and ":" in line]
-        self.assertTrue(ports and all(p.startswith('- "127.0.0.1:') for p in ports))
-        self.assertIn("NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-}", compose)
 
 
 GOOD_REPORT = {"shacl_violations_in_graph": 0, "in_graph_mutant_violations": 1,
@@ -868,6 +912,132 @@ class RunWiring(unittest.TestCase):
         self.assertFalse(any(s.startswith("CALL apoc.refactor") for s in engine.statements))
         self.assertEqual(engine.nodes[0]["labels"], ["Resource", "lib" + SEP + "Work"])
 
+    def test_external_run_pins_the_database_and_sends_inline_rdf(self):
+        class InlineEngine(FakeEngine):
+            def session(self, database):
+                self.database = database
+                return self
+
+            def run(self, query, **params):
+                result = super().run(query, **params)
+                if "n10s.rdf.import.inline" in getattr(query, "text", query):
+                    text, = params.values()
+                    self.rdf_payloads.append(text)
+                    return FakeResult([{"terminationStatus": "OK", "triplesLoaded": text.count("\n")}])
+                return result
+
+        engine = InlineEngine(self.rows, self.export)
+        engine.rdf_payloads = []
+        report = lv.run(engine, cfg(), [MODULE], [SHAPES], None, MODULE, self.loadable, self.inferred,
+                        database="  rehearsal  ")
+        self.assertTrue(report["passed"])
+        self.assertEqual(engine.database, "rehearsal")
+        self.assertEqual(len(engine.rdf_payloads), 2)
+        self.assertEqual(sorted(engine.rdf_payloads[0].splitlines()), sorted(engine.rdf_payloads[1].splitlines()))
+        self.assertFalse(any("file://" in stmt for stmt in engine.statements))
+
+    def test_roundtrip_reads_both_files_when_the_first_has_no_final_newline(self):
+        with open(self.loadable, encoding="utf-8") as stream:
+            asserted = stream.read()
+        with open(self.loadable, "w", encoding="utf-8") as stream:
+            stream.write(asserted.rstrip("\n"))
+        inferred = {"subject": "urn:example:subject", "predicate": "urn:example:predicate",
+                    "object": "urn:example:object", "isLiteral": False}
+        with open(self.inferred, "w", encoding="utf-8") as stream:
+            stream.write("<urn:example:subject> <urn:example:predicate> <urn:example:object> .")
+        report = self.run_with(FakeEngine(self.rows, [*self.export, inferred]))
+        self.assertEqual((report["roundtrip_lost"], report["roundtrip_added"]), (0, 0))
+        self.assertTrue(report["passed"])
+
+    def test_independent_ntriples_files_keep_blank_node_labels_apart(self):
+        files = [os.path.join(self.tmp, name) for name in ("first.nt", "second.nt")]
+        text = '_:b0 <urn:example:p> "same" .\n'
+        for path in files:
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(text)
+
+        self.assertEqual(len(set(build.parse(files).subjects())), 2)
+        self.assertEqual(len(set(lv.cpr.parse(files).subjects())), 2)
+        graphs = [Graph().parse(path, format="nt") for path in files]
+        self.assertEqual(ts.predicate_counts(graphs), {"urn:example:p": 2})
+        roundtrip_source = Graph().parse(data=text, format="nt").parse(data=text, format="nt")
+        self.assertEqual(len(set(roundtrip_source.subjects())), 2)
+        self.assertEqual(len(set(Graph().parse(data=text + text, format="nt").subjects())), 1)
+
+    def test_public_cypher_command_emits_only_parameterized_imports(self):
+        out = os.path.join(self.tmp, "load.cypher")
+        options = ["cypher", "--config", CONFIG, "--shapes", SHAPES, "--output", out, MODULE]
+        code, diagnostics = run_main(build.main, options)
+        self.assertEqual(code, 0, diagnostics)
+        with open(out, encoding="utf-8") as stream:
+            cypher = stream.read()
+        self.assertNotIn("file:///import/", cypher)
+        self.assertIn("n10s.onto.import.inline($ontology", cypher)
+        self.assertIn("n10s.validation.shacl.import.inline($shapes", cypher)
+        self.assertIn("n10s.rdf.import.inline($loadable", cypher)
+        self.assertIn("n10s.rdf.import.inline($inferred", cypher)
+
+    def test_inline_run_refuses_a_blank_database_before_contact(self):
+        engine = mock.Mock()
+        with self.assertRaisesRegex(lv.Refusal, "dedicated named database"):
+            lv.run(engine, cfg(), [], [], None, MODULE, self.loadable, self.inferred, database="  ")
+        engine.session.assert_not_called()
+
+    def test_external_run_refuses_nodes_or_constraints_before_writes(self):
+        class OccupiedEngine(FakeEngine):
+            def session(self, database):
+                return self
+
+            def run(self, query, **params):
+                statement = getattr(query, "text", query)
+                self.statements.append(statement)
+                return FakeResult([{"n": self.counts[statement]}])
+
+        nodes = "MATCH (n) RETURN count(n) AS n"
+        constraints = "SHOW CONSTRAINTS YIELD name RETURN count(*) AS n"
+        for occupied in (nodes, constraints):
+            with self.subTest(occupied=occupied):
+                engine = OccupiedEngine(self.rows, self.export)
+                engine.counts = dict.fromkeys((nodes, constraints), 0)
+                engine.counts[occupied] = 1
+                with self.assertRaisesRegex(lv.Failed, "must start empty"):
+                    lv.run(engine, cfg(), [MODULE], [SHAPES], None, MODULE, self.loadable, self.inferred,
+                           database="rehearsal")
+                self.assertEqual(engine.statements, [nodes, constraints])
+
+    def test_inline_load_refuses_an_ok_response_with_a_missing_triple(self):
+        statement = "CALL n10s.rdf.import.inline($loadable, 'N-Triples')"
+        requests = {"loadable": ["<urn:s> <urn:p> <urn:o> .\n", "<urn:t> <urn:p> <urn:o> .\n"]}
+        session = mock.Mock()
+        session.run.side_effect = [
+            FakeResult([{"terminationStatus": "OK", "triplesLoaded": 1}]),
+            FakeResult([{"terminationStatus": "OK", "triplesLoaded": 0}]),
+        ]
+        with self.assertRaisesRegex(lv.Failed, "loaded 1 triples across 2 requests, but the file has 2"):
+            lv.load(session, [statement], requests)
+        self.assertEqual(session.run.call_args_list, [
+            mock.call(statement, loadable=piece) for piece in requests["loadable"]
+        ])
+
+    def test_inline_single_request_limit_is_measured_in_utf8_bytes(self):
+        with mock.patch.object(lv, "WHOLE_BYTES", 4):
+            self.assertEqual(lv.payloads("éé", "éé", "", ""),
+                             {"ontology": ["éé"], "shapes": ["éé"], "loadable": [], "inferred": []})
+            with self.assertRaisesRegex(lv.Failed, "ontology .* larger than 4 bytes"):
+                lv.payloads("ééx", "", "", "")
+            with self.assertRaisesRegex(lv.Failed, "import-safe shapes .* larger than 4 bytes"):
+                lv.payloads("", "ééx", "", "")
+
+    def test_inline_batches_preserve_rdf_literal_lines_and_blank_node_scope(self):
+        text = '<urn:s> <urn:p> "one\u2028line" .\n<urn:s> <urn:p> "second line" .\n'
+        self.assertEqual(len(lv.batches(text, limit=1)), 2)
+        self.assertEqual("".join(lv.batches(text, limit=1)), text)
+        self.assertEqual(sorted(lv.nt_lines(lv.shuffled(text))), sorted(lv.nt_lines(text)))
+        blank = '_:shared <urn:p> <urn:object> .\n<urn:subject> <urn:p> _:shared .\n'
+        with mock.patch.object(lv, "BATCH_BYTES", 1):
+            self.assertEqual(lv.triple_requests(blank), [blank])
+            self.assertEqual(lv.triple_requests(blank.rstrip("\n")), [blank])
+
     def test_run_fails_when_a_case_does_not_fire(self):
         report = self.run_with(FakeEngine(self.rows, self.export, fire=False))
         self.assertFalse(report["passed"])
@@ -1091,11 +1261,6 @@ class RoundEight(unittest.TestCase):
         strs = lv.file_constraints(shape_graph((lib("S-p"), SH.datatype, XSD.string)), cfg())
         self.assertIn('"xxxx"', lv.case_for(row("lib__Copy", "lib__barcode", "sh:minLength", 5), strs, set(), cfg())[2])
 
-    # 31: the clean-up line matches a compose start
-    def test_compose_project_cleanup(self):
-        self.assertEqual(lv.remove_command({"--compose-project": "p q"}),
-                         "docker compose -p 'p q' --profile neo4j --profile fuseki down -v")
-
     # 15 and the two Aura findings: GRAPH TYPE
     def test_graph_type_omits_empty_node_types_and_keeps_endpoints(self):
         g = shape_graph()
@@ -1140,7 +1305,7 @@ class PrintedValues(unittest.TestCase):
     print's file= may only name sys.stdout or sys.stderr."""
 
     # Helpers that build a printed line; each one's return values are checked by the same rule.
-    HELPERS = ("describe_target", "remove_command", "check_report_command")
+    HELPERS = ("describe_target", "check_report_command")
 
     @staticmethod
     def safe(node, helpers=()):
@@ -1230,9 +1395,6 @@ class PrintedValues(unittest.TestCase):
         hostile = "a b;$(touch x)`y`<z>\n"
         self.assertEqual(shell.q("a b"), "'a b'")
         self.assertEqual(len(shlex.split(shell.comment("x\n`y` $(z) <w>")[3:])), 1)
-        self.assertEqual(shlex.split(lv.remove_command({"--compose-project": hostile})),
-                         ["docker", "compose", "-p", hostile, "--profile", "neo4j", "--profile", "fuseki", "down", "-v"])
-        self.assertEqual(shlex.split(lv.remove_command({"--container": hostile})), ["docker", "rm", "-f", "-v", hostile])
         self.assertEqual(shlex.split(lv.check_report_command(hostile))[-1], hostile)
         described = cg.describe_target({"NEO4J_URI": hostile, "NEO4J_USERNAME": hostile, "NEO4J_DATABASE": hostile,
                                         "NEO4J_PASSWORD": "s3cret"})

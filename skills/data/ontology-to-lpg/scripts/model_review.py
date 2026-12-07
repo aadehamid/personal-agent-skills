@@ -167,7 +167,7 @@ def connection(opts):
     if "--env" in opts:
         from copy_graph import read_env_file
         values = read_env_file(opts["--env"])
-        return values["NEO4J_URI"], (values["NEO4J_USERNAME"], values["NEO4J_PASSWORD"]), values.get("NEO4J_DATABASE")
+        return values["NEO4J_URI"], (values["NEO4J_USERNAME"], values["NEO4J_PASSWORD"]), (values.get("NEO4J_DATABASE") or None)
     password = os.environ.get("NEO4J_PASSWORD")
     if not password:
         raise Refusal("set NEO4J_PASSWORD for --uri")
