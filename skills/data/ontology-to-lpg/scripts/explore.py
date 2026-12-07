@@ -220,8 +220,15 @@ def compare_walk(neo, store, iri, hops):
     b_edges, b_nodes = walk(store, iri, hops)
     only_neo = [e for e in a_edges if e not in b_edges][:3]
     only_store = [e for e in b_edges if e not in a_edges][:3]
+    # walk() includes the requested IRI even when the store has no record of it.
+    start_verified = [
+        bool(edges) or dict(nodes).get(iri) is not None
+        for edges, nodes in ((a_edges, a_nodes), (b_edges, b_nodes))
+    ]
     return {"iri": iri, "hops": hops, "edges": [len(a_edges), len(b_edges)], "nodes": [len(a_nodes), len(b_nodes)],
-            "equal": a_edges == b_edges and a_nodes == b_nodes, "modules": modules_reached(a_edges, a_nodes),
+            "start_verified": start_verified,
+            "equal": all(start_verified) and a_edges == b_edges and a_nodes == b_nodes,
+            "modules": modules_reached(a_edges, a_nodes),
             "only_in_neo4j": only_neo, "only_in_store": only_store}
 
 
@@ -314,6 +321,9 @@ def main(argv):
         print(f"{q(r.get('name', 'walk'))} from {q(r['iri'])}, {q(r['hops'])} hop(s): edges neo4j {q(r['edges'][0])} "
               f"store {q(r['edges'][1])}, nodes neo4j {q(r['nodes'][0])} store {q(r['nodes'][1])}, "
               f"{q('equal' if r['equal'] else 'DIFFERENT')}; modules reached {q(len(r['modules']))}")
+        unverified = [side for side, found in zip(("Neo4j", "SPARQL store"), r["start_verified"]) if not found]
+        if unverified:
+            print(f"  Start unverified in {', '.join(unverified)}")
     if module_map is not None:
         print(f"module map: neo4j {q(module_map['rows'][0])} row(s), store {q(module_map['rows'][1])}, "
               f"{q('equal' if module_map['equal'] else 'DIFFERENT')}")
