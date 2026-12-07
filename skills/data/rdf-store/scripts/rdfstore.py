@@ -624,13 +624,14 @@ def refuse_aliases(outputs, protected):
         raise BadInput(f"an output would overwrite an input or the credential file: {sorted(clash)[0]}")
 
 
-def store_from(opts, secrets):
+def store_from(command, opts, secrets):
     """The store kind and a factory for it. A Databricks token joins `secrets` as soon as the env file
     is read, before anything that could print a message."""
     kind = opts.get("--store")
     if kind == "fuseki":
         if "--gsp" not in opts or "--query" not in opts or "--env" in opts or "--table" in opts:
-            raise BadInput("--store fuseki takes --gsp, --query and optionally --update")
+            update = " and optionally --update" if command == "roundtrip" else ""
+            raise BadInput(f"{command} --store fuseki takes --gsp and --query{update}")
         return kind, lambda: FusekiStore(opts["--gsp"], opts["--query"], opts.get("--update"))
     if kind == "databricks":
         if "--env" not in opts or any(k in opts for k in ("--gsp", "--query", "--update")):
@@ -680,7 +681,7 @@ def main(argv):
             if os.path.lexists(opts["--out"]):
                 # A failed export removes what it wrote, so it must never have replaced an older file.
                 raise BadInput(f"{opts['--out']} already exists; export writes only a new file")
-            kind, make = store_from(opts, secrets)
+            kind, make = store_from(command, opts, secrets)
             ttl = opts.get("--ttl-dir")
             if ttl and os.path.exists(ttl) and (not os.path.isdir(ttl) or os.listdir(ttl)):
                 raise BadInput("--ttl-dir must be an empty folder or not exist yet, so no old graph file stays beside the new ones")
@@ -715,7 +716,7 @@ def main(argv):
             print(f"wrote {opts['--out']}: {len(dataset)} quads in {len(counts(dataset)[0])} graphs")
             return 0
         if command == "roundtrip":
-            kind, make = store_from(opts, secrets)
+            kind, make = store_from(command, opts, secrets)
             dataset = pack(files, named)
             if kind == "databricks":
                 to_rows(dataset)

@@ -20,7 +20,7 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
    The command exits 0 when the store's copy has the same hash. A mismatch produces a diff and exit 1. If the target already contains triples, the command exits 1 before any write and produces no report. Follow step 1 with a fresh dataset before any retry.
 
 3. For Databricks, put the workspace address, token, warehouse path, catalog and schema in an env file outside any repository, and run the same command with `--store databricks --env <file>` (and `--with databricks-sql-connector`). The rows go to a staging table first; the live table is replaced only when the staging copy matches.
-4. To get a store's copy back as files, run `rdfstore.py export --store ... --out copy.nq --ttl-dir ttl/`.
+4. To get a store's copy back as files, run `rdfstore.py export --store ... --out copy.nq --ttl-dir ttl/`. For Fuseki, supply the existing dataset's `--gsp` and `--query` URLs. The export reads the dataset without writing to it.
 
 ## Tested on
 

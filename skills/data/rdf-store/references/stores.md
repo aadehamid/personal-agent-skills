@@ -2,7 +2,7 @@
 
 ## Jena Fuseki, and any Graph Store Protocol store
 
-Use a running Fuseki server and a dedicated empty dataset with writes enabled. Provision the server outside the release workspace. For a local server with a dataset named `/ds`, these are the endpoints:
+Use a running Fuseki server outside the release workspace. For a round trip, use a dedicated, empty dataset with writes enabled. For a local server with a dataset named `/ds`, these are the endpoints:
 
 - Graph Store Protocol: `http://127.0.0.1:<port>/ds/data`
 - SPARQL query: `http://127.0.0.1:<port>/ds/query`
@@ -12,7 +12,7 @@ Use a running Fuseki server and a dedicated empty dataset with writes enabled. P
 
 - **Publishing.** With `--update`, the whole dataset goes in one request. SPARQL 1.1 Update says a store should apply a request atomically. A store that applies only part of a failed request can leave some graphs loaded. Without `--update`, each HTTP PUT loads one graph. If a PUT fails after earlier requests succeeded, the earlier graphs remain. A failed write exits 1 and produces no report. A hash mismatch exits 1 with a diff after the write. This skill has not tested a partial write failure against a live Fuseki dataset.
 - **Blank nodes stay in one graph.** Each graph travels as its own document, so a blank node that occurs in two graphs cannot survive the trip; the run refuses such a dataset (exit 2) before any request. Skolemize it, or keep each blank node in one graph.
-- **Exporting.** The script lists the store's named graphs with a SPARQL query, reads each back with HTTP GET as N-Triples, and reads the default graph with `?default`. Each graph is a separate document, so its blank nodes are standardized apart from every other graph's.
+- **Exporting.** Use `export --store fuseki --gsp <data URL> --query <query URL> --out <new file>` against a readable dataset. Export uses its existing graphs and needs only the data and query endpoints. The script lists the store's named graphs with a SPARQL query, reads each back with HTTP GET as N-Triples, and reads the default graph with `?default`. Each graph is a separate document, so its blank nodes are standardized apart from every other graph's.
 
 Before every load or retry, verify that the data, query and supplied update URLs address the same fresh, empty and dedicated dataset. Keep exclusive write access. Check the stored default graph with `?default` and query the full dataset for any triples in named graphs. Check the endpoint configuration when a proxy or query view can hide stored graphs. The loader checks for named graph triples over SPARQL and reads the stored default graph before writing. If either check finds triples, the loader exits 1 before writing and produces no report. Keep the target exclusive for the duration of the load because the check and write are separate requests.
 

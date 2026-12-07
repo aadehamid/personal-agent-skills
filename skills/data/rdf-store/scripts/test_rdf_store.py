@@ -750,6 +750,14 @@ class CommandLine(unittest.TestCase):
         self.assertFalse(os.path.exists(report))
         self.assertEqual([f for f in os.listdir(folder) if f.startswith(".rdfstore.")], [])
 
+    def test_fuseki_export_endpoint_error_describes_only_its_read_options(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.run_cli("export", "--store", "fuseki", "--out", os.path.join(folder, "copy.nq"))
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("takes --gsp and --query", result.stderr)
+            self.assertNotIn("--update", result.stderr)
+            self.assertEqual(os.listdir(folder), [])
+
     def test_cli_refuses_an_occupied_dataset_before_write_but_can_export_it(self):
         folder, files = release_files()
         report = os.path.join(folder, "report.json")
