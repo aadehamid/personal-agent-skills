@@ -1,4 +1,4 @@
-# Apache Jena Fuseki 6.2.0 for the rdf-store skill (references/stores.md). Jena publishes a Dockerfile in
+# Apache Jena Fuseki 6.2.0 for the rdf-store skill (docker/README.md). Jena publishes a Dockerfile in
 # its jena-fuseki-docker package, not an image. This file fetches that package and the server jar,
 # checks each against a pinned SHA-256, and builds as Jena's Dockerfile does, on base images pinned
 # by digest. ontology-to-lpg keeps the same build steps under its own header; a test keeps them equal.

@@ -28,11 +28,14 @@ Commands:
       Exit 0 when the two datasets have the same RDFC-1.0 hash, 1 with a readable diff otherwise.
 
 Store options:
-  fuseki      --gsp <Graph Store URL> --query <SPARQL query URL> [--update <SPARQL update URL>]
-              With --update the whole dataset is published in one SPARQL Update request, which
-              SPARQL 1.1 Update says "SHOULD be treated atomically" (not a guarantee); without it
-              each graph is replaced by its own HTTP PUT. Either failure ends the run with exit 1;
-              reload the store then. A blank node in two graphs is refused before any request.
+  fuseki      --gsp <Graph Store URL> --query <SPARQL query URL>
+              Use data and query URLs for the same dataset. Export reads that dataset.
+              Roundtrip requires a fresh, empty, dedicated dataset and exclusive write access.
+              Existing triples stop the load before writing (exit 1, no report).
+              For roundtrip only, optional --update <SPARQL update URL> must address the same
+              dataset and loads all graphs in one request. Without it, one HTTP PUT loads each
+              graph. For any retry, repeat the checks on a fresh dataset.
+              Roundtrip refuses a blank node in two graphs before any request.
   databricks  --env <file> [--table <name>]   the file holds DATABRICKS_HOST, DATABRICKS_TOKEN,
               DATABRICKS_HTTP_PATH, DATABRICKS_CATALOG, DATABRICKS_SCHEMA. --table defaults to
               rdf_quads. The rows go to a staging table of this run's own (<table>__staging_<random>),
@@ -302,7 +305,12 @@ class FusekiStore:
         return sorted(b["g"]["value"] for b in json.loads(data)["results"]["bindings"])
 
     def publish(self, dataset):
-        """Replace each of the dataset's graphs. With an update endpoint, one request does all of them."""
+        """Refuse an occupied dataset before writing. Use one request when an update URL is supplied."""
+        if self.graphs():
+            raise RuntimeError("the supplied RDF dataset already contains named graph data")
+        _, data = self._request(self._graph_url(), headers={"Accept": "application/n-triples"})
+        if next(iter(ox.parse(data, format=ox.RdfFormat.N_TRIPLES)), None) is not None:
+            raise RuntimeError("the supplied RDF dataset already contains default graph data")
         if self.update_url:
             ops = []
             for g in named_graphs(dataset):
@@ -616,13 +624,14 @@ def refuse_aliases(outputs, protected):
         raise BadInput(f"an output would overwrite an input or the credential file: {sorted(clash)[0]}")
 
 
-def store_from(opts, secrets):
+def store_from(command, opts, secrets):
     """The store kind and a factory for it. A Databricks token joins `secrets` as soon as the env file
     is read, before anything that could print a message."""
     kind = opts.get("--store")
     if kind == "fuseki":
         if "--gsp" not in opts or "--query" not in opts or "--env" in opts or "--table" in opts:
-            raise BadInput("--store fuseki takes --gsp, --query and optionally --update")
+            update = " and optionally --update" if command == "roundtrip" else ""
+            raise BadInput(f"{command} --store fuseki takes --gsp and --query{update}")
         return kind, lambda: FusekiStore(opts["--gsp"], opts["--query"], opts.get("--update"))
     if kind == "databricks":
         if "--env" not in opts or any(k in opts for k in ("--gsp", "--query", "--update")):
@@ -672,7 +681,7 @@ def main(argv):
             if os.path.lexists(opts["--out"]):
                 # A failed export removes what it wrote, so it must never have replaced an older file.
                 raise BadInput(f"{opts['--out']} already exists; export writes only a new file")
-            kind, make = store_from(opts, secrets)
+            kind, make = store_from(command, opts, secrets)
             ttl = opts.get("--ttl-dir")
             if ttl and os.path.exists(ttl) and (not os.path.isdir(ttl) or os.listdir(ttl)):
                 raise BadInput("--ttl-dir must be an empty folder or not exist yet, so no old graph file stays beside the new ones")
@@ -707,7 +716,7 @@ def main(argv):
             print(f"wrote {opts['--out']}: {len(dataset)} quads in {len(counts(dataset)[0])} graphs")
             return 0
         if command == "roundtrip":
-            kind, make = store_from(opts, secrets)
+            kind, make = store_from(command, opts, secrets)
             dataset = pack(files, named)
             if kind == "databricks":
                 to_rows(dataset)
