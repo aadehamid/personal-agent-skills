@@ -49,6 +49,8 @@ Each rule can be checked by a script; `scripts/check_projection_rules.py` checks
    lib:shelfNote a owl:AnnotationProperty .                         # literal values here: a node property
    ```
 
+   An object property whose target is scoped to a projection profile may use the approved SHACL object class as its concrete projection target. Declare it in `shape_object_targets` as described in [inputs](inputs.md). Keep the property’s global RDFS range absent in that case. The checker compares the configured class against the applied shape and checks the asserted data types before projection.
+
 2. **State a cardinality for every property you own in SHACL:** `sh:maxCount 1` for a single value; `sh:minCount` with no `sh:maxCount` for a list (write `sh:minCount 0` for an optional list, so the choice is stated). Annotation properties too. The cardinality counts only on a property shape that an applied shape uses: one with any target (`sh:targetClass`, `sh:targetNode`, `sh:targetSubjectsOf`, `sh:targetObjectsOf`, a SHACL-SPARQL `sh:target`), one that is itself a class, or one reached from those through `sh:node`, `sh:and`, `sh:or` or `sh:xone`. A loose shape with the same `sh:path`, or a deactivated one (`sh:deactivated true`), states nothing. The check covers the properties the data uses; a property declared but not yet used loads nothing, so it needs its cardinality only once data uses it (the `ontology` skill's shape rules still ask for it at release). *Why:* `sh:maxCount 1` loads one value and anything else loads a sorted array; the loader's list of multi-valued properties is generated from the shapes, so an unstated cardinality is a guess.
 
    ```turtle

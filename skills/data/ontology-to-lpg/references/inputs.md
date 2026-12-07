@@ -9,6 +9,7 @@ The configuration's keys:
 | `rule4`, `rule4_reason` | The Rule 4 option (`4a` or `4b`) and why, copied from the projection policy (`design-rules.md`, "Where the Rule 4 choice is recorded"). |
 | `own_namespaces` | Every namespace you own whose terms appear as predicates or classes (rule 3). A namespace that holds only individuals may be left out. |
 | `prefixes` | One prefix per namespace, in the order the loader adds them (rules 3 and 4). |
+| `shape_object_targets` | Optional. Map an object property with no RDFS range to its approved `shape` and object `class`, each an IRI or configured CURIE. |
 | `qualified_relations` | Each qualified-relation class with its `ends` and `inverse_ends` (rule 3). |
 | `packages` | Each released module's pinned version (rule 1). |
 | `release_exceptions` | Each listed rule gap and its fix (rule 5). |
@@ -16,6 +17,8 @@ The configuration's keys:
 | `lpg_name_property` | Optional: the annotation property that carries Rule 5 names. |
 
 Data files and shape files are not in the configuration: pass them to each script on its command line (`--shapes` for shapes), in the same order every time, because the shapes fingerprint depends on the order.
+
+For a configured object target, pass the released SHACL file that declares the named node shape. The node shape must target all subjects of the property through `sh:targetSubjectsOf`. Exactly one active property shape on that node shape must give the direct path, `sh:nodeKind sh:IRI` and the configured `sh:class`. The checker verifies each data object against its asserted type and subclass links. It applies no range inference and adds no RDF statements. A missing, inactive or conflicting constraint fails even when the selected data has no values for the property. Release exceptions cannot waive these checks.
 
 ## Rules
 
