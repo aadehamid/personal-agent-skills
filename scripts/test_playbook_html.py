@@ -294,7 +294,7 @@ ALLOWED_PHRASES = [re.compile(r"this repository's check script", re.I)]
 def neutrality(text, allowed=()):
     for phrase in allowed:
         text = phrase.sub("", text)
-    return guide.problems(text)
+    return guide.playbook_problems(text)
 
 
 class Secrets(unittest.TestCase):
@@ -376,9 +376,12 @@ class Neutral(unittest.TestCase):
         self.assertNotEqual(neutrality("the worked example's build", ALLOWED_PHRASES), [])
 
     def test_a_name_split_by_markup_is_found(self):
-        page = "<p>Mar<strong>athon</strong> plans</p>"
-        self.assertEqual(neutrality(page), [])
-        self.assertNotEqual(neutrality(visible_text(page)), [])
+        for page in ("<p>Mar<strong>athon</strong> plans</p>",
+                     "<p>Pear<strong>land</strong></p>",
+                     "<p>oil <strong>&amp;</strong> gas</p>"):
+            with self.subTest(page=page):
+                self.assertEqual(neutrality(page), [])
+                self.assertNotEqual(neutrality(visible_text(page)), [])
 
 
 class Renderer(unittest.TestCase):
