@@ -19,7 +19,7 @@ Serves the load step (rule 5, the named Neo4j endpoint) and the running step. Re
 
    Run ROBOT with Java 11 or later, then use `load_verify.py` with a provisioned Neo4j database. The report carries the result into the file-only CI check.
 
-   When running `run_projection.py` offline, prepare uv's cache with the Python environment used by each selected step. The runner starts separate uv processes. Its file-only projection step uses RDFLib, PySHACL and the Neo4j Python driver. This step reads files and opens no database connection. Run the documented command in a fresh environment with the prepared cache and network disabled to verify the offline prerequisites.
+   For the combined runner's Python environments and offline rehearsal, use [Prepare the run environments](run-config.md#prepare-the-run-environments).
 
 2. **Pin every tool by version, and every downloaded jar by its SHA-256, and check the checksums before each run.** Record the versions in the configuration's `versions`, which the manifest copies. For the tested versions:
 
