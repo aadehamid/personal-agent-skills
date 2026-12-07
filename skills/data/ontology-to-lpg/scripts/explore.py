@@ -323,7 +323,7 @@ def main(argv):
               f"{q('equal' if r['equal'] else 'DIFFERENT')}; modules reached {q(len(r['modules']))}")
         unverified = [side for side, found in zip(("Neo4j", "SPARQL store"), r["start_verified"]) if not found]
         if unverified:
-            print(f"  Start unverified in {', '.join(unverified)}")
+            print(f"  Start unverified in {q(', '.join(unverified))}")
     if module_map is not None:
         print(f"module map: neo4j {q(module_map['rows'][0])} row(s), store {q(module_map['rows'][1])}, "
               f"{q('equal' if module_map['equal'] else 'DIFFERENT')}")
