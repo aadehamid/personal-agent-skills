@@ -3,16 +3,17 @@ industry of the project that proved the method. Every file of the data skills al
 industry's terms and one company's names, so the skills work for an ontology in any industry. Moved here from that project's own check when the
 guide moved into this skill (2026-10-25). The method's evidence lives in each project's worklog.
 
-Run: python3 -m unittest test_playbook_guide
+Run from the repository root: python3 -m unittest discover -s scripts -p test_playbook_guide.py
 """
 import os
 import re
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-GUIDE = os.path.join(HERE, "..", "references", "playbook.md")
-# The guide's HTML page, built from playbook.md (scripts/build_playbook_html.py at the repository root).
-GUIDE_HTML = os.path.join(HERE, "..", "references", "ontology-build-playbook.html")
+DATA_SKILLS = os.path.join(os.path.dirname(HERE), "skills", "data")
+REFERENCES = os.path.join(DATA_SKILLS, "ontology", "references")
+GUIDE = os.path.join(REFERENCES, "playbook.md")
+GUIDE_HTML = os.path.join(REFERENCES, "ontology-build-playbook.html")
 
 # Each pattern names one kind of build-specific text. \s+ inside a pattern also matches a line break,
 # so a term wrapped across two lines is still found.
@@ -67,13 +68,6 @@ class Guide(unittest.TestCase):
         self.assertEqual(problems("one\ntwo crack\nspread three"), [(2, "a refining or oil and gas term", "crack\nspread")])
 
 
-# The data skills: the ontology skill and the skills beside it that project or draw its output. In this
-# repository they sit together under skills/data. Where the ontology skill is shipped on its own (copied
-# into an ontology release, or installed under another folder), only its own folder is scanned.
-SKILL_ROOT = os.path.normpath(os.path.join(HERE, ".."))
-_PARENT = os.path.dirname(SKILL_ROOT)
-DATA_SKILLS = (_PARENT if os.path.basename(_PARENT) == "data"
-               and os.path.basename(os.path.dirname(_PARENT)) == "skills" else SKILL_ROOT)
 # The kinds that name one company, industry or project. The framework kind is left out, since a neutral
 # skill may still cite a cross-industry framework such as APQC's; so is "this repository", which in a
 # skill means the skills repository, and the generic file names its templates share with projects.
@@ -101,19 +95,15 @@ def industry_problems(text):
 
 
 def data_skill_files():
-    """Every file of the data skills, except this test, caches and the vendored upstream copies."""
-    this_file = os.path.abspath(__file__)
+    """Yield data-skill files outside caches and vendored upstream copies."""
     for root, dirs, files in os.walk(DATA_SKILLS):
         # Vendored copies sit at skills/<area>/<skill>/upstream/, as .gitignore says.
-        if DATA_SKILLS == SKILL_ROOT:
-            at_skill_root = os.path.abspath(root) == os.path.abspath(SKILL_ROOT)
-        else:
-            at_skill_root = os.path.dirname(os.path.abspath(root)) == os.path.abspath(DATA_SKILLS)
+        at_skill_root = os.path.dirname(root) == DATA_SKILLS
         dirs[:] = [d for d in dirs if d not in ("__pycache__", ".git")
                    and not (d == "upstream" and at_skill_root)]
         for name in files:
             path = os.path.join(root, name)
-            if os.path.abspath(path) != this_file and not name.endswith(".pyc") and name != ".DS_Store":
+            if not name.endswith(".pyc") and name != ".DS_Store":
                 yield path
 
 

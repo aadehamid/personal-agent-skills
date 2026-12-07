@@ -60,8 +60,8 @@ new rule goes in the reference that holds its step, and this guide gains a
 sentence only when the narrative needs it. A decision about one project (an
 IRI, a scope call, a ruling on one row) does not belong here; it goes in the
 project's records (`governance.md`, rule 8).
-`scripts/test_playbook_guide.py` fails when this guide names a project's
-records, companies or paths.
+The maintained skills repository checks this guide for project-specific
+records, company names and paths.
 
 **Where the rest of the skill is.** `SKILL.md` runs this method as a gated
 procedure for an agent; `templates/` holds the files each step fills in, and

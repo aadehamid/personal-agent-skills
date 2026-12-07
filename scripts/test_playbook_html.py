@@ -16,7 +16,6 @@ from html.parser import HTMLParser
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "skills", "data", "ontology", "scripts"))
 import build_playbook_html as b  # noqa: E402
 import test_playbook_guide as guide  # noqa: E402
 
