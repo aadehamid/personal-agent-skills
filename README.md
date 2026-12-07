@@ -71,7 +71,7 @@ python3 scripts/stage_ontology_skills.py --commit "$reviewed_commit" --out "$rel
 python3 scripts/stage_ontology_skills.py --commit "$reviewed_commit" --out "$release/skills" --check
 ```
 
-The copy reads Git objects and preserves the file bytes and executable modes. The copy omits the two configured local-provisioning subtrees. Rehearse the copied skills in the release environment to verify their runtime and documentation dependencies. The file check refuses missing or changed files, links, and extra files or directories. Windows checks the file bytes because its filesystem does not expose the Git executable bit.
+The copy reads Git objects and preserves the file bytes and executable modes. The portable RDF Store and ontology-to-LPG skills use supplied endpoints. Local Docker provisioning and its tests stay in the maintained checkout. Rehearse the copied skills in the release environment to verify their runtime and documentation dependencies. The file check refuses missing or changed files, links, and extra files or directories. Windows checks the file bytes because its filesystem does not expose the Git executable bit.
 
 ## Install on a machine
 
