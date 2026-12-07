@@ -123,13 +123,11 @@ class PortableSkills(unittest.TestCase):
 
     def test_case_collision_and_windows_unsafe_path_are_refused(self):
         blob = stage.git(self.source, "rev-parse", f"{self.commit}:skills/data/ontology/SKILL.md").decode().strip()
-        for path, message in (("Notes.md", None), ("notes.md", "case-insensitive")):
+        for path in ("Notes.md", "notes.md"):
             stage.git(self.source, "update-index", "--add", "--cacheinfo",
                       f"100644,{blob},skills/data/ontology/{path}")
-            commit = self.commit_all()
-            if message:
-                with self.assertRaisesRegex(ValueError, message):
-                    self.selected(commit)
+        with self.assertRaisesRegex(ValueError, "case-insensitive"):
+            self.selected(self.commit_all())
         stage.git(self.source, "update-index", "--force-remove", "skills/data/ontology/notes.md")
         stage.git(self.source, "update-index", "--add", "--cacheinfo",
                   f"100644,{blob},skills/data/ontology/AUX.txt")
