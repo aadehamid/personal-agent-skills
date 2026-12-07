@@ -318,6 +318,37 @@ class Walk(Fixture):
                                       "https://example.org/app/sys", 2)
         self.assertTrue(result["equal"], result)
 
+    def test_two_missing_starts_do_not_pass_as_equal(self):
+        result = explore.compare_walk(
+            explore.Neo4jSide(FakeNeo4j(self.packages), PREFIXES),
+            store(self.packages),
+            "https://example.org/app/missing",
+            2,
+        )
+        self.assertFalse(result["equal"], result)
+        self.assertEqual(result["start_verified"], [False, False])
+
+    def test_an_isolated_tagged_start_can_pass(self):
+        class Side:
+            def __init__(self, tag):
+                self.tag = tag
+
+            def edges(self, frontier):
+                return set()
+
+            def node_tags(self, uris):
+                return {iri: self.tag for iri in uris}
+
+        start = "https://example.org/app/isolated"
+        known = Side("https://example.org/app/2.0.0")
+        missing = Side(None)
+        equal = explore.compare_walk(known, known, start, 2)
+        self.assertTrue(equal["equal"], equal)
+        self.assertEqual(equal["start_verified"], [True, True])
+        unequal = explore.compare_walk(known, missing, start, 2)
+        self.assertFalse(unequal["equal"], unequal)
+        self.assertEqual(unequal["start_verified"], [True, False])
+
     def test_the_walk_rows_are_the_expected_ones(self):
         edges, nodes = explore.walk(store(self.packages), "https://example.org/app/sys", 1)
         sk, app, base = PREFIXES["skos"], "https://example.org/app/", "https://example.org/base/"
