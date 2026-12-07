@@ -28,9 +28,10 @@ Last full review: 2026-10-24. Check the sources below every three months, and wh
 
 ## 4. Apache Jena Fuseki
 
-- **What it is:** Jena's SPARQL server. `docker/fuseki/Dockerfile` builds 6.2.0 from Jena's `jena-fuseki-docker` package and server jar on Maven Central, each checked against a pinned SHA-256; its build steps match `ontology-to-lpg`'s copy (the opening comments differ), which records the pins' sources in its `SOURCES.md`.
-- **Version used:** 6.2.0; run 2026-10-24 in Docker 29.8.2.
-- **What the skill took:** the default store, with an in-memory dataset `/ds` and its `/data` and `/query` endpoints.
+- **What it is:** Jena's SPARQL server. [Apache Jena Fuseki endpoint configuration](https://jena.apache.org/documentation/fuseki2/fuseki-config-endpoint.html), read 2026-12-05.
+- **Version used:** 6.2.0, tested 2026-10-24 and 2026-10-25.
+- **What the skill took:** Graph Store Protocol, SPARQL query and SPARQL update operations on the same supplied dataset.
+- **How to check for updates:** check the named endpoint syntax and the list of operations in the Apache Jena endpoint configuration reference above.
 
 ## 5. The Databricks SQL connector and Delta
 
