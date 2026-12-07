@@ -26,13 +26,14 @@ other graph that is not a package is kept with no tag, so it shows as a differen
 (run_projection.py's files mode) every other graph is a package named by its graph, as module_tags.py
 --graph names a plain file. Both answers become one sorted
 list of [subject, predicate, object, tag] and one of [node, tag]; `walk` prints both stores' counts
-and whether they are equal, and the modules reached.
+and the modules reached. A walk passes when its lists match and both stores verify the start.
 
 `compare` runs each entry of a queries file ({"queries": [{"name", "iri", "hops"}...]}) as a walk and
 also compares the module map (module_tags.py modules in Neo4j against the CONSTRUCT's pattern in the
-store); it exits 1 when any answer differs. The paste-able forms are in ../queries/.
+store). The paste-able forms are in ../queries/.
 
-Exit 0 when every answer agrees, 1 when one differs, 2 on bad input or a failed query. An error prints a
+Exit 0 when each walk passes and any module map matches.
+Exit 1 when a start is unverified, a walk differs, or a module map differs. Exit 2 on bad input or a failed query. An error prints a
 fixed context and the exception's type, never its text. Every printed value is quoted.
 """
 import json
@@ -220,8 +221,15 @@ def compare_walk(neo, store, iri, hops):
     b_edges, b_nodes = walk(store, iri, hops)
     only_neo = [e for e in a_edges if e not in b_edges][:3]
     only_store = [e for e in b_edges if e not in a_edges][:3]
+    # walk() includes the requested IRI even when the store has no record of it.
+    start_verified = [
+        bool(edges) or dict(nodes).get(iri) is not None
+        for edges, nodes in ((a_edges, a_nodes), (b_edges, b_nodes))
+    ]
     return {"iri": iri, "hops": hops, "edges": [len(a_edges), len(b_edges)], "nodes": [len(a_nodes), len(b_nodes)],
-            "equal": a_edges == b_edges and a_nodes == b_nodes, "modules": modules_reached(a_edges, a_nodes),
+            "start_verified": start_verified,
+            "equal": all(start_verified) and a_edges == b_edges and a_nodes == b_nodes,
+            "modules": modules_reached(a_edges, a_nodes),
             "only_in_neo4j": only_neo, "only_in_store": only_store}
 
 
@@ -314,6 +322,9 @@ def main(argv):
         print(f"{q(r.get('name', 'walk'))} from {q(r['iri'])}, {q(r['hops'])} hop(s): edges neo4j {q(r['edges'][0])} "
               f"store {q(r['edges'][1])}, nodes neo4j {q(r['nodes'][0])} store {q(r['nodes'][1])}, "
               f"{q('equal' if r['equal'] else 'DIFFERENT')}; modules reached {q(len(r['modules']))}")
+        unverified = [side for side, found in zip(("Neo4j", "SPARQL store"), r["start_verified"]) if not found]
+        if unverified:
+            print(f"  Start unverified in {q(', '.join(unverified))}")
     if module_map is not None:
         print(f"module map: neo4j {q(module_map['rows'][0])} row(s), store {q(module_map['rows'][1])}, "
               f"{q('equal' if module_map['equal'] else 'DIFFERENT')}")

@@ -84,7 +84,7 @@ The `project` step writes `<out>/run-manifest.json`: the mode, each data and sha
 | `copy` | `copy_graph.py` to `target_env` (add-on I), then `module_tags.py check` and `modules`, `release_record.py write` and `check` when this load has records, and `model_review.py` there | the target's graph hash equals the source's and the report's, the tags check passes there, the records read back, and no ERROR finding |
 | `jena` | the configured release dataset and `rdfstore.py roundtrip` of the data files and their release graphs (files mode: each file under its graph name) | the store's export has the files' RDFC-1.0 hash |
 | `databricks` | `rdfstore.py roundtrip --store databricks` of the same dataset (add-on K) | the same, for the Delta table; the table is replaced only by a staging copy with that hash |
-| `explore` | the configured walks dataset holding the data and `inferred.nt`, then `explore.py compare` against the local graph and, when this run copied, against the target | every saved walk and the module map give the same edges, nodes and tags in Neo4j and in Jena |
+| `explore` | the configured walks dataset holding the data and `inferred.nt`, then `explore.py compare` against the local graph and, when this run copied, against the target | both stores verify each starting node, the walks match in edges, nodes and tags, and the module maps match |
 | `rebuild` | see below | the store's export hashes equal to the release, the rebuild's triples and graph hashes equal this run's, and its own load, tags, release records, copy and walks pass |
 
 ## The rebuild
