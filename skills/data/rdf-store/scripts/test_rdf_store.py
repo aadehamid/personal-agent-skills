@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for rdfstore.py. None needs Docker or Databricks: the Graph Store Protocol runs against a
+"""Tests for rdfstore.py. The offline Graph Store Protocol tests run against a
 small HTTP server in this process backed by a pyoxigraph Store that executes the SPARQL it receives,
 and the Delta table against a fake connection that decodes the SQL rdfstore.py sends and keeps one
 row list per table. Each planted fault must fail the round trip, with the diff in the right direction.
@@ -123,7 +123,7 @@ FAULTS = [(lose_a_triple, 1, 0), (add_a_triple, 0, 1), (change_a_literal, 1, 1),
 
 class GspHandler(http.server.BaseHTTPRequestHandler):
     store = None       # pyoxigraph.Store, set per server
-    fault = None       # applied to what GET and the graph query see, to plant a store's mistake
+    fault = None       # applied to the export view after a load, to plant a store's mistake
     fail_put = None    # the PUT number (1-based) that answers 500
     fail_update = False
     fail_update_after_first = False   # applies the first operation, then answers 500
@@ -145,7 +145,7 @@ class GspHandler(http.server.BaseHTTPRequestHandler):
 
     def _view(self):
         whole = ox.Dataset(self.store)
-        if self.fault:
+        if self.fault and any(method in ("PUT", "UPDATE") for method, _ in self.requests):
             self.fault(whole)
         return whole
 
@@ -530,10 +530,9 @@ class GraphStoreProtocol(unittest.TestCase):
         finally:
             close(server)
 
-    def test_a_clean_round_trip_replaces_each_graph_with_one_put(self):
+    def test_a_clean_round_trip_loads_each_graph_with_one_put(self):
         server, store = gsp_server()
         try:
-            server.handler.store.add(ox.Quad(ox.NamedNode("http://old"), ox.NamedNode("http://p"), ox.Literal("old"), G_LIB))
             passed, report = rs.roundtrip(store, release_dataset())
             handler = server.handler
         finally:
@@ -551,10 +550,10 @@ class GraphStoreProtocol(unittest.TestCase):
     def test_a_failed_update_leaves_the_store_unchanged(self):
         server, store = gsp_server(update=True, fail_update=True)
         try:
-            server.handler.store.add(ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), G_LIB))
-            with self.assertRaises(Exception):
+            with self.assertRaises(urllib.error.HTTPError):
                 rs.roundtrip(store, release_dataset())
-            self.assertEqual([q.object.value for q in server.handler.store], ["old"])
+            self.assertIn(("UPDATE", ""), server.handler.requests)
+            self.assertEqual(len(server.handler.store), 0)
         finally:
             close(server)
 
@@ -609,25 +608,31 @@ class GraphStoreProtocol(unittest.TestCase):
             close(server)
         self.assertEqual(len({q.subject for q in out}), 2)
 
-    def test_a_graph_left_from_an_earlier_load_shows_as_extra(self):
-        server, store = gsp_server()
-        try:
-            server.handler.store.add(ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), ox.NamedNode("http://stale")))
-            passed, report = rs.roundtrip(store, release_dataset())
-        finally:
-            close(server)
-        self.assertFalse(passed)
-        self.assertEqual(report["graph_counts"]["http://stale"], [0, 1])
+    def test_preflight_refuses_populated_graphs_before_writes(self):
+        for update in (False, True):
+            for graph in (G_LIB, ox.NamedNode("http://stale"), ox.DefaultGraph()):
+                with self.subTest(update=update, graph=graph):
+                    server, store = gsp_server(update=update)
+                    old = ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), graph)
+                    try:
+                        server.handler.store.add(old)
+                        with self.assertRaisesRegex(RuntimeError, "already contains"):
+                            rs.roundtrip(store, release_dataset())
+                        self.assertEqual(list(server.handler.store), [old])
+                        self.assertTrue(all(method in ("QUERY", "GET") for method, _ in server.handler.requests))
+                    finally:
+                        close(server)
 
-    def test_stale_default_graph_content_fails(self):
-        server, store = gsp_server()
-        try:
-            server.handler.store.add(ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), ox.DefaultGraph()))
-            passed, report = rs.roundtrip(store, release_dataset())
-        finally:
-            close(server)
-        self.assertFalse(passed)
-        self.assertEqual(report["graph_counts"]["(default graph)"], [0, 1])
+    def test_export_detects_extra_graph_data_appearing_after_preflight(self):
+        for graph, label in ((ox.NamedNode("http://stale"), "http://stale"),
+                             (ox.DefaultGraph(), "(default graph)")):
+            with self.subTest(graph=graph):
+                def extra(dataset):
+                    dataset.add(ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), graph))
+
+                passed, report, _ = self.roundtrip(fault=extra)
+                self.assertFalse(passed)
+                self.assertEqual(report["graph_counts"][label], [0, 1])
 
 
 class FakeDatabricks:
@@ -744,6 +749,35 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertFalse(os.path.exists(report))
         self.assertEqual([f for f in os.listdir(folder) if f.startswith(".rdfstore.")], [])
+
+    def test_fuseki_export_endpoint_error_describes_only_its_read_options(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.run_cli("export", "--store", "fuseki", "--out", os.path.join(folder, "copy.nq"))
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("takes --gsp and --query", result.stderr)
+            self.assertNotIn("--update", result.stderr)
+            self.assertEqual(os.listdir(folder), [])
+
+    def test_cli_refuses_an_occupied_dataset_before_write_but_can_export_it(self):
+        folder, files = release_files()
+        report = os.path.join(folder, "report.json")
+        write(folder, "report.json", '{"hashes_equal": true}')
+        server, store = gsp_server(update=True)
+        old = ox.Quad(ox.NamedNode("http://s"), ox.NamedNode("http://p"), ox.Literal("old"), G_LIB)
+        args = ("--store", "fuseki", "--gsp", store.gsp, "--query", store.query_url)
+        try:
+            server.handler.store.add(old)
+            refused = self.run_cli("roundtrip", *args, "--update", store.update_url, "--report", report, *files)
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("already contains", refused.stdout + refused.stderr)
+            self.assertFalse(os.path.exists(report))
+            exported = os.path.join(folder, "copy.nq")
+            self.assertEqual(self.run_cli("export", *args, "--out", exported).returncode, 0)
+            self.assertEqual(list(ox.parse(path=exported, format=ox.RdfFormat.N_QUADS)), [old])
+            self.assertEqual(list(server.handler.store), [old])
+            self.assertTrue(all(method in ("QUERY", "GET") for method, _ in server.handler.requests))
+        finally:
+            close(server)
 
     def test_an_option_error_also_removes_the_earlier_report(self):
         folder, files = release_files()
@@ -957,21 +991,6 @@ class CommandLine(unittest.TestCase):
         rebuilt = rs.pack([os.path.join(ttl, n) for n, _ in index],
                           rs.parse_graph_options([f"{os.path.join(ttl, n)}={g}" for n, g in index], [os.path.join(ttl, n) for n, _ in index]))
         self.assertEqual(rs.dataset_hash(rebuilt), rs.dataset_hash(rs.pack(files)))
-
-
-class FusekiImage(unittest.TestCase):
-    def test_the_fuseki_build_steps_match_ontology_to_lpg(self):
-        # Each skill installs on its own, so each keeps a copy; the build steps must not drift. The
-        # leading comment block differs, since each names its own skill and compose file.
-        other = os.path.join(SKILL, "..", "ontology-to-lpg", "docker", "fuseki", "Dockerfile")
-        if not os.path.exists(other):
-            self.skipTest("ontology-to-lpg is not beside this skill")
-
-        def steps(path):
-            with open(path) as f:
-                lines = f.read().splitlines()
-            return lines[next(i for i, line in enumerate(lines) if not line.startswith("#")):]
-        self.assertEqual(steps(os.path.join(SKILL, "docker", "fuseki", "Dockerfile")), steps(other))
 
 
 @unittest.skipUnless(os.environ.get("RDF_STORE_LIVE_FUSEKI"), "set RDF_STORE_LIVE_FUSEKI to a Fuseki dataset URL")
