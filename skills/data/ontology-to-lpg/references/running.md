@@ -19,6 +19,8 @@ Serves the load step (rule 5, the named Neo4j endpoint) and the running step. Re
 
    Run ROBOT with Java 11 or later, then use `load_verify.py` with a provisioned Neo4j database. The report carries the result into the file-only CI check.
 
+   For the combined runner's Python environments and offline rehearsal, use [Prepare the run environments](run-config.md#prepare-the-run-environments).
+
 2. **Pin every tool by version, and every downloaded jar by its SHA-256, and check the checksums before each run.** Record the versions in the configuration's `versions`, which the manifest copies. For the tested versions:
 
    | Jar | Download URL | SHA-256 |

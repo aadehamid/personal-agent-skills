@@ -9,6 +9,20 @@ uv run --no-project --with rdflib python3 scripts/run_projection.py --config run
 
 `--plan` lists which steps can run. The projection step uses uv and Java 11 or later for ROBOT. Store steps use supplied endpoints by default. Pass credentials by env file path. For work on RDF files alone, use `--only project,graph-type`.
 
+## Prepare the run environments
+
+Install Python in the run environment. Use a system interpreter or install a uv-managed interpreter during setup. Give uv access to the Python package registry during setup. If the run must work without registry access, cache the packages for the selected interpreter and each environment below. Use `uv python dir` to find a managed interpreter. Use `uv cache dir` to find the package cache.
+
+| Invocation | Python packages to cache |
+| --- | --- |
+| The outer `run_projection.py` command above | `rdflib` |
+| `inputs_script` and the projection skill's child scripts | `rdflib`, `pyshacl`, `neo4j` |
+| The RDF Store child's commands for `jena`, `databricks`, `explore` and a rebuild from a store | `pyoxigraph`, `databricks-sql-connector` |
+
+The `project` and `graph-type` steps use the projection child environment and open no store connection. Use a file-only `inputs_script` when rehearsing those steps offline. `triplestore` uses that same environment and connects to its supplied Fuseki dataset. The RDF Store environment includes the Databricks connector when the child runs a Fuseki command.
+
+Set `UV_OFFLINE=1` in the environment before running the command so that each child uv process also uses the cache. To verify a file-only rehearsal, prepare a fresh environment with the interpreter, package cache, Java and the checked ROBOT jar. Set `UV_OFFLINE=1` and run the documented command with `--only project,graph-type` and network access disabled. For store steps, keep access to the supplied endpoints. [uv command reference](https://docs.astral.sh/uv/reference/cli/#uv-run)
+
 ## First, choose releases or files
 
 The run configuration's `mode` says what is projected. Without one, the driver prints this choice and stops, so ask the user before writing the configuration:
