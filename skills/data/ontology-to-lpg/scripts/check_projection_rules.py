@@ -14,6 +14,10 @@ Checks (references/design-rules.md and references/inputs.md):
              property has exactly one rdfs:range, an IRI other than rdfs:Literal and rdfs:Resource; a
              datatype property's range is a row of the XSD to Cypher table; an object property's
              range is not a datatype
+  shape-object-target
+             an explicitly configured object property with no RDFS range has exactly one direct,
+             active IRI-and-class constraint in the named shape targeting every subject of that
+             property. The data already types its objects as members of that class
   rule-2     every own property the data uses as a predicate is the sh:path of a property shape that
              an applied shape uses, and that property shape states sh:minCount or sh:maxCount. A shape
              is applied when it is not deactivated and has any target (sh:targetClass, sh:targetNode, sh:targetSubjectsOf,
@@ -122,6 +126,18 @@ class Config:
         if not isinstance(own, list) or not own:
             raise ConfigError('"own_namespaces" must be a non-empty list')
         self.own = tuple(str(n) for n in own)
+        targets = raw.get("shape_object_targets", {})
+        if not isinstance(targets, dict):
+            raise ConfigError('"shape_object_targets" must map object properties to their shape and class')
+        self.shape_targets = {}
+        for name, target in targets.items():
+            if (not isinstance(target, dict) or set(target) != {"shape", "class"}
+                    or not all(isinstance(value, str) and value.strip() for value in target.values())):
+                raise ConfigError(f"{name}: specify one shape and one class")
+            predicate = self.expand(name)
+            if not str(predicate).startswith(self.own) or predicate in self.shape_targets:
+                raise ConfigError(f"{name}: shape target must name a distinct property in an own namespace")
+            self.shape_targets[predicate] = self.expand(target["shape"]), self.expand(target["class"])
         self.qualified = []
         for rel in raw.get("qualified_relations", []):
             if not isinstance(rel, dict) or "class" not in rel:
@@ -269,6 +285,40 @@ def check_rule_1(data, cfg, props):
         if kinds[0] == OWL.ObjectProperty and is_datatype(rng, data):
             fails.append(("rule-1", f"Rule 1: {name} is an object property but its range {cfg.short(rng)} "
                                     "is a datatype"))
+    return fails
+
+
+def check_shape_object_targets(data, shapes, cfg):
+    """Check configured shape constraints against asserted data, without adding an RDF range."""
+    fails = []
+    for predicate, (node_shape, target) in sorted(cfg.shape_targets.items()):
+        name = cfg.short(predicate)
+        kinds = {kind for kind in KINDS if (predicate, RDF.type, kind) in data}
+        if kinds != {OWL.ObjectProperty} or (predicate, RDFS.range, None) in data:
+            fails.append(("shape-object-target", f"{name}: expected only an object property kind and no RDFS range"))
+            continue
+        matching = {ps for ps in shapes.objects(node_shape, SH.property) if (ps, SH.path, predicate) in shapes}
+        if (len(matching) != 1 or (node_shape, RDF.type, SH.NodeShape) not in shapes
+                or (node_shape, SH.targetSubjectsOf, predicate) not in shapes
+                or target in VAGUE_RANGES or is_datatype(target, data)):
+            fails.append(("shape-object-target",
+                          f"{name}: expected one applied shape for the configured object class"))
+            continue
+        property_shape, = matching
+        if (set(shapes.objects(property_shape, SH.path)) != {predicate}
+                or set(shapes.objects(property_shape, SH["class"])) != {target}
+                or set(shapes.objects(property_shape, SH.nodeKind)) != {SH.IRI}
+                or any(set(shapes.objects(shape, SH.deactivated)) - {Literal(False)}
+                       for shape in (node_shape, property_shape))):
+            fails.append(("shape-object-target",
+                          f"{name}: expected an active IRI constraint for {cfg.short(target)}"))
+            continue
+        for value in sorted(set(data.objects(None, predicate)), key=str):
+            if not isinstance(value, URIRef) or not any(
+                    target in data.transitive_objects(kind, RDFS.subClassOf)
+                    for kind in data.objects(value, RDF.type)):
+                fails.append(("shape-object-target",
+                              f"{name}: {cfg.short(value)} needs an asserted type in {cfg.short(target)}"))
     return fails
 
 
@@ -431,7 +481,9 @@ def check_packages(releases, cfg, candidate=False):
 def check(data, shapes, cfg, releases=None, candidate=False):
     """Return a list of (check name, message) pairs for every failure, after the release exceptions."""
     props = own_properties(data, cfg)
-    found = (check_rule_1(data, cfg, props) + check_rule_2(shapes, cfg, used_own_properties(data, cfg))
+    ordinary_ranges = [predicate for predicate in props if predicate not in cfg.shape_targets]
+    found = (check_rule_1(data, cfg, ordinary_ranges) + check_shape_object_targets(data, shapes, cfg)
+             + check_rule_2(shapes, cfg, used_own_properties(data, cfg))
              + check_rule_3(data, shapes, cfg)
              + check_rule_4a(data, shapes, cfg) + check_rule_5(data, cfg) + roundtrip_refusals(data, cfg))
     if releases is not None:
