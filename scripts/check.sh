@@ -64,6 +64,7 @@ suites=(
   scripts/test_link_skills.py
   scripts/test_stage_ontology_skills.py
   scripts/test_playbook_html.py
+  scripts/test_playbook_guide.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py
   skills/engineering/way-of-working/scripts/test_rex_review.py
   skills/engineering/way-of-working/scripts/test_hc_review.py
@@ -100,9 +101,12 @@ echo "== ontology skill scripts =="
 echo
 echo "== ontology-to-lpg skill scripts =="
 (cd skills/data/ontology-to-lpg/scripts && uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python3 -m unittest -q test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection)
+uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python3 scripts/test_lpg_output_privacy.py -q
+(cd skills/data/ontology-to-lpg/docker && uv run --no-project --with rdflib python3 -m unittest -q test_managed_projection)
 # Once more with the neo4j driver, which run_projection.py installs for the scripts it runs: with it,
 # load_verify.Timed wraps every statement in neo4j.Query, and the fakes must read that as the driver does.
 (cd skills/data/ontology-to-lpg/scripts && uv run --no-project --with rdflib --with pyshacl --with neo4j --with mcp-neo4j-data-modeling==0.8.2 python3 -m unittest -q test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection)
+uv run --no-project --with rdflib --with pyshacl --with neo4j --with mcp-neo4j-data-modeling==0.8.2 python3 scripts/test_lpg_output_privacy.py -q
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   (cd skills/data/ontology-to-lpg/docker && LPG_RUN=/tmp/lpg-run NEO4J_PASSWORD=check \
     docker compose --profile neo4j --profile fuseki config -q) && echo "  ok  ontology-to-lpg docker/compose.yaml parses"
@@ -113,6 +117,7 @@ fi
 echo
 echo "== rdf-store skill scripts =="
 (cd skills/data/rdf-store/scripts && uv run --no-project --with pyoxigraph python3 -m unittest -q test_rdf_store)
+(cd skills/data/rdf-store/docker && python3 -m unittest -q test_fuseki_image)
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   (cd skills/data/rdf-store/docker && docker compose config -q) && echo "  ok  rdf-store docker/compose.yaml parses"
 else

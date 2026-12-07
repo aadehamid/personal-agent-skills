@@ -1211,8 +1211,7 @@ class QuickCheckSix(unittest.TestCase):
         self.assertTrue(any("newline" in f for f in build.check_serialised(a, b"")))
 
     # 10: printed commands are shell-quoted
-    def test_printed_container_name_is_quoted(self):
-        self.assertEqual(lv.remove_command({"--container": "a; rm -rf x"}), "docker rm -f -v 'a; rm -rf x'")
+    def test_printed_report_name_is_quoted(self):
         self.assertIn("--report 'my report.json'", lv.check_report_command("my report.json"))
 
 
@@ -1245,7 +1244,7 @@ class DocsAgreeWithScripts(unittest.TestCase):
     # 10: the run file quotes its values, and every source line is quoted
     def test_run_env_is_written_quoted(self):
         running = skill_text("references", "running.md")
-        self.assertIn("CONTAINER=%q", running)
+        self.assertIn("--env <connection.env>", running)
         self.assertNotIn(". <run folder>/run.env", running)
         self.assertNotIn("cypher-shell -u neo4j -p", skill_text("references", "pipeline.md"))
 
@@ -1516,8 +1515,8 @@ class Separator(unittest.TestCase):
         self.assertTrue(g.wiped)
         self.assertEqual((g.wipe_attempts, g.sessions), (2, 1))
         g = graph(failed_batch="apoc.refactor.rename.type", wipe_fails=2)
-        with self.assertRaisesRegex(lv.Failed, "the graph was NOT emptied and holds an unverified, part-renamed load: "
-                                               "run MATCH \(n\) DETACH DELETE n on it, or rerun this command"):
+        with self.assertRaisesRegex(lv.Failed, "the graph was NOT emptied and holds an unverified, part-renamed load.*"
+                                               "Use a fresh dedicated database"):
             lv.rename_separator(g, "_", fresh_session=g.session, timeout=5)
         self.assertFalse(g.wiped)
         self.assertEqual((g.wipe_attempts, g.sessions), (2, 1))

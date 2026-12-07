@@ -1,6 +1,7 @@
 {
   "input_fingerprint": null,
   "shapes_fingerprint": null,
+  "import_requests": {"ontology": 1, "shapes": 1, "loadable": 1, "inferred": 0},
   "shapes_import_rows": null,
   "in_graph_shape_constraints": null,
   "left_out_before_import": [],

@@ -34,6 +34,8 @@ requirement.
 | data | [ontology-change](skills/data/ontology-change/SKILL.md) | Takes a filled change form for a released ontology through the release's own commands to a checked, committed and loaded release, with the plan shown and a yes before each apply. It gives no command of its own: every command comes from the release's guides. |
 | research | [knowledge-ingest](skills/research/knowledge-ingest/SKILL.md) | Turns saved sources into a linked knowledge base (Obsidian vault or wiki), one article or a backlog of hundreds, and resumes where the last session stopped. Every claim must trace to a source; a mechanical gate (the `kb` CLI) and an independent review catch what the author misses. |
 
+Maintainers can start a [disposable local Fuseki server](skills/data/rdf-store/docker/README.md) when they need a test endpoint.
+
 Installed from elsewhere, not stored here:
 
 | Skill | Install | What it does |

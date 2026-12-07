@@ -13,10 +13,10 @@ import sys
 import tempfile
 import unittest
 from html.parser import HTMLParser
+from urllib.parse import unquote, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "skills", "data", "ontology", "scripts"))
 import build_playbook_html as b  # noqa: E402
 import test_playbook_guide as guide  # noqa: E402
 
@@ -33,11 +33,75 @@ def quiet(fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
 
+class LocalLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.fragments = set()
+        self.relative_markdown = set()
+        self.anchors = set()
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        href = values.get("href")
+        anchor = values.get("id")
+        if tag in {"a", "area"} and href:
+            if href.startswith("#") and len(href) > 1:
+                self.fragments.add(href[1:])
+            link = urlsplit(href)
+            path = unquote(link.path)
+            if not link.scheme and not link.netloc and not path.startswith("/") and path.lower().endswith(".md"):
+                self.relative_markdown.add(path)
+        if anchor:
+            self.anchors.add(anchor)
+
+
+def parsed_links(html):
+    page = LocalLinks()
+    page.feed(html)
+    page.close()
+    return page
+
+
+def unresolved_fragments(html):
+    page = parsed_links(html)
+    return page.fragments - page.anchors
+
+
+def missing_markdown_links(html, page_dir):
+    return {path for path in parsed_links(html).relative_markdown
+            if not os.path.isfile(os.path.join(page_dir, path))}
+
+
 class Fresh(unittest.TestCase):
     """The public command, `build_playbook_html.py --check`, is what check.sh relies on."""
 
     def test_check_passes_on_the_committed_pages(self):
         self.assertEqual(quiet(b.main, ["--check"]), 0)
+
+    def test_every_local_fragment_has_a_destination(self):
+        for spec in b.PAGES:
+            with self.subTest(page=spec["out"]):
+                self.assertEqual(unresolved_fragments(read(spec["out"])), set())
+
+    def test_relative_markdown_targets_exist(self):
+        for spec in b.PAGES:
+            with self.subTest(page=spec["out"]):
+                page_dir = os.path.dirname(os.path.join(b.ROOT, spec["out"]))
+                self.assertEqual(missing_markdown_links(read(spec["out"]), page_dir), set())
+
+    def test_relative_markdown_check_catches_a_missing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "running.md"), "w", encoding="utf-8"):
+                pass
+            text = ('<a href="running.md#rules">Rules</a><a href="runing.md#rules">Typo</a>'
+                    '<a href="https://example.org/missing.md">External</a>')
+            self.assertEqual(missing_markdown_links(text, tmp), {"runing.md"})
+
+    def test_fragment_check_uses_elements_and_ignores_examples_and_comments(self):
+        text = """<a href='#ok'>Go</a><h2 id=ok>Target</h2>
+                  <a href=#missing>Broken</a><!-- <h2 id="missing">Not an element</h2> -->
+                  <code>&lt;a href="#example"&gt;</code>"""
+        self.assertEqual(unresolved_fragments(text), {"missing"})
 
     def test_check_fails_on_a_stale_or_missing_page(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -295,7 +359,7 @@ ALLOWED_PHRASES = [re.compile(r"this repository's check script", re.I)]
 def neutrality(text, allowed=()):
     for phrase in allowed:
         text = phrase.sub("", text)
-    return guide.problems(text)
+    return guide.playbook_problems(text)
 
 
 class Secrets(unittest.TestCase):
@@ -377,9 +441,12 @@ class Neutral(unittest.TestCase):
         self.assertNotEqual(neutrality("the worked example's build", ALLOWED_PHRASES), [])
 
     def test_a_name_split_by_markup_is_found(self):
-        page = "<p>Mar<strong>athon</strong> plans</p>"
-        self.assertEqual(neutrality(page), [])
-        self.assertNotEqual(neutrality(visible_text(page)), [])
+        for page in ("<p>Mar<strong>athon</strong> plans</p>",
+                     "<p>Pear<strong>land</strong></p>",
+                     "<p>oil <strong>&amp;</strong> gas</p>"):
+            with self.subTest(page=page):
+                self.assertEqual(neutrality(page), [])
+                self.assertNotEqual(neutrality(visible_text(page)), [])
 
 
 class Renderer(unittest.TestCase):
