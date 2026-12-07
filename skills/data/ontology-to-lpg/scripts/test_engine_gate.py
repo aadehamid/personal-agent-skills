@@ -356,7 +356,7 @@ class FailClosedReport(unittest.TestCase):
                 args = {"--bolt": "bolt://127.0.0.1:1", "--import-dir": self.tmp, flag: "example"}
                 with self.assertRaisesRegex(lv.Refusal, "maintained loader"):
                     lv.target_connection(args)
-                with mock.patch.dict(os.environ, {"NEO4J_PASSWORD": "fixture-only"}):
+                with mock.patch.dict(os.environ, {"NEO4J_PASSWORD": "sample-password"}):
                     uri, _, database = lv.target_connection(args, managed_cleanup=True)
                 self.assertEqual(uri, args["--bolt"])
                 self.assertIsNone(database)
