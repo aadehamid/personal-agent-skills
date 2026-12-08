@@ -141,6 +141,17 @@ Once several stores hold the projection, each can fall behind the newest release
 - **A workflow on release tags** reloads the cloud stores, and stays inactive until its logins exist as repository secrets: its first step checks them and every later step runs only if that check found them all. GitHub says "Secrets cannot be directly referenced in if: conditionals" and gives a job-level environment variable, tested in `if`, as its way round that (GitHub, "Using secrets in GitHub Actions", https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets, read 2026-10-29); a first step whose output later steps test is another way, and the one the real project used. Pin the checkout of any repository it runs code from.
 - **A release step when nothing schedules it.** Where no workflow runs the drift check, it is a written step of every release, and the `ontology` skill's `references/release.md`, "Keeping copies in step", says when it runs and which release the sync loads.
 
+If the consumers of a projection can use evidence files, the project can
+keep its readiness record beside the verified package and store reports.
+Check those consumer contracts before moving an existing marker. Start the
+read-only check after the write completes. Verify that it identifies the
+same database and matches the selected graph's content. Keep the selection
+digest, write report, check report and the UTC times in the same evidence
+directory. Bind the times to the database identity and to the selection
+and report digests. Save each later check as a new observation. Use the
+transactional marker procedure below for an overlay whose contract requires
+readiness to commit with the graph.
+
 ### A graph kept beside the triples
 
 A graph that is not the ontology's triples, such as a technical or lineage graph (the section above) or a logical data model loaded as its own subgraph apart from the `:Resource` nodes, is loaded from its own files, so the release set cannot say whether it is current. Check it against those files:
