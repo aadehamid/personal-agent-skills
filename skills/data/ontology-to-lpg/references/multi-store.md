@@ -145,8 +145,8 @@ If consumers can use evidence files, the project can keep a readiness
 record beside the verified package. After the projection load finishes,
 check the database identity and graph content in a separate read-only
 operation. Keep the successful projection report and the later readback
-report. Record their digests, UTC times and the release set in the
-observation. The release-set digest covers the verified catalog identity,
+report. In each observation, record the database identity, report
+digests, UTC times and the release set. The release-set digest covers the verified catalog identity,
 its exact dataset versions and the projection input fingerprint. Save each
 later check as a new observation with its own complete record.
 
