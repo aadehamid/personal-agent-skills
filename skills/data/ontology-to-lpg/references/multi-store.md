@@ -154,10 +154,11 @@ its own complete observation.
 Before running either check, identify the expected database from the
 deployment configuration. Record its identity separately from the
 readback. Use the drift check's expected release set for both checks.
-Record the selected catalog identity, its exact dataset versions and
-the input fingerprint from the verified projection manifest for that
-same release set. [Pipeline rule 5](pipeline.md) defines that fingerprint as one SHA-256 over the bytes of `loadable.nt` followed
-by the bytes of `inferred.nt`.
+Take the catalog identity and exact dataset versions from the verified
+catalog for the selected release. Take `input_fingerprint` from the
+verified projection manifest for that same release.
+[Pipeline rule 5](pipeline.md) defines the fingerprint as one SHA-256
+over the bytes of `loadable.nt` followed by the bytes of `inferred.nt`.
 
 Make a fresh readback before reporting on the store. Compare the database
 identity with the configured target, and compare the release set with
