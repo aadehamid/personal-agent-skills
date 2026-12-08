@@ -19,8 +19,8 @@ Checks:
   predicate    predicate_id is one of the allowed mapping predicates: skos:exactMatch, skos:closeMatch,
                skos:broadMatch, skos:narrowMatch, skos:relatedMatch and rdfs:seeAlso, plus any
                --allow-predicate. SSSOM accepts any predicate; the narrower list is this skill's
-               "map, don't import" policy, because owl:equivalentClass or owl:sameAs imports the other
-               ontology's logic.
+               default mapping policy. Formal class and identity axioms require review of
+               their cross-ontology entailments.
   modifier     predicate_modifier, when present, is "Not"
   confidence   confidence, when present, is a number from 0 to 1
   justification  mapping_justification is a SEMAPV matching process the set's SSSOM version defines: the nine of
