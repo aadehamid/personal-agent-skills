@@ -24,7 +24,7 @@ Every authored definition meets all eight points. Points 1 and 3 take the form f
 
    A passage supports a definition when it says what the term is or does. A bare mention can identify a term to investigate. Check the passage against each clause before approving the definition.
 
-   Keep the passage locator and reading method in the definition evidence file linked from `templates/definition-review.md`. Read the original page or document before crediting a claim. A retrieval tool's extraction, snippet or summary can help locate the passage. If the extraction differs from the source rendering, compare a second rendering and record what resolves the difference (`generalization.md`, rule 16). Mark the evidence check as failed while the wording that supports the claim remains unverified.
+   Keep the passage locator and reading method in the definition evidence file linked from `templates/definition-review.md`. Read the original page or document before crediting a claim. A retrieval tool's extraction, snippet or summary can help locate the passage. If an extraction differs from the original, record how you checked the wording in the original. Mark the evidence check as failed while the wording that supports the claim remains unverified. For quotations in a batch that restores relationships, see `generalization.md`, rule 16.
 
 8. **Clean provenance, by role.** `dcterms:creator` names a role IRI (the modeller, the ontology owner), never a person; `dcterms:dateAccepted` gives the approval date; `skos:changeNote` names the decision record that approved it. A term without `dcterms:dateAccepted` is a candidate.
 
