@@ -71,7 +71,7 @@ Some vocabularies recur across industries. Check each one whose topic your scope
 
 ## Choose one treatment
 
-- **Map (the default):** keep your own term and add `skos:exactMatch` (same meaning) or `skos:closeMatch` (near enough for retrieval). *Why:* you gain the source's authority without its structure; importing usually brings an upper ontology or a large model you must keep consistent, and the extra structure answers none of your competency questions.
+- **Map (the default).** Keep your own term and record its correspondence. Use `skos:exactMatch` for concepts that can substitute for each other across retrieval uses. Use `skos:closeMatch` for concepts that can substitute for each other in some retrieval uses. Decide which mappings enter the release graph under rule 10.
 - **Import:** only a small, stable, openly licensed source you would otherwise rebuild term for term.
 - **Ignore:** record why. *Why:* nobody repeats the search.
 
@@ -90,10 +90,12 @@ Some vocabularies recur across industries. Check each one whose topic your scope
 
 ## Record mappings as SSSOM
 
-Keep every mapping to another vocabulary as a row in an SSSOM/TSV file (Simple Standard for Sharing Ontology Mappings, `SOURCES.md`), beside the module it maps from, and emit the `skos:*Match` triples from that file. Start from `templates/mappings.sssom.tsv`.
+Keep every mapping to another vocabulary as a row in an SSSOM/TSV file (Simple Standard for Sharing Ontology Mappings, [sources](../SOURCES.md)), beside the module it maps from. Start from `templates/mappings.sssom.tsv`.
 
 9. **One row per mapping, with its justification and who made it:** `subject_id`, `predicate_id`, `object_id` and `mapping_justification` on every row, `author_id` as a role, `confidence` from 0 to 1, and a `comment` that says what tells the two terms apart when the match is not exact; `scripts/check_sssom.py` fails a non-exact match without one. *Why:* a mapping without its justification and confidence reads as certain, and SSSOM posits there can be no mapping without a justification.
-10. **Use the SKOS mapping relations and `rdfs:seeAlso` only.** `owl:equivalentClass` and `owl:sameAs` import the other ontology's logic, which "map, don't import" rules out; `scripts/check_sssom.py` refuses them unless `--allow-predicate` names one, and that needs a decision record. Record a rejected candidate as a row with `predicate_modifier: Not`, so nobody proposes it again.
+10. **Choose which mapping assertions enter the graph.** Emit a SKOS mapping only when both ends are intended to be SKOS concepts. The SKOS schema can infer that type at both ends, including an end that is also an OWL class. Keep an approximate correspondence between OWL classes in the SSSOM table when you intend only a recorded mapping. A graph can use `rdfs:seeAlso` for navigation. Check the graph your publishing tools generate with the entailment rules consumers use. Verify that the intended endpoints remain in scope. [SKOS S19, S20, S22 and S40](https://www.w3.org/TR/skos-reference/#mapping)
+
+    Reserve formal class or identity axioms for a recorded decision about their entailments. `scripts/check_sssom.py` accepts SKOS mapping predicates and `rdfs:seeAlso` by default. A reviewed exception needs `--allow-predicate`. Record a rejected candidate with `predicate_modifier: Not`.
 11. **Say how each mapping was found:** `semapv:ManualMappingCuration` for a person's judgement; a matcher's justification (`semapv:LexicalMatching`, or with `sssom_version: 1.1` a value such as `semapv:StructuralMatching`) for a candidate a tool proposed, then `semapv:MappingReview` once a person has checked it. A candidate a language model proposed has no released justification of its own yet (the development branch's `semapv:LLMBasedMatching` is in no release), so record it as `semapv:UnspecifiedMatching` with the model named in `mapping_tool`. *Why:* a tool's candidate is not a decision; the human gate in `quality.md` applies to mappings too.
 12. **Pin the other vocabulary's version** in `object_source_version`, in the metadata block or on every row (rule 7; the check fails a set that states it in neither), and run `scripts/check_sssom.py` on every `*.sssom.tsv` the project keeps from its check script; `templates/check.sh`, section 2b, has the lines.
 
@@ -107,4 +109,4 @@ The reference framework's own register entries (its cited elements and the copy 
 
 ## Done when
 
-Each of the four core registries in "The registries to search", and each further registry there that fits the domain, has a row in the register's registry-search table with its query terms and its hits or "no hits"; each common vocabulary whose topic the scope touches has a row in the survey table; where the project keeps a copy of the reference framework, that copy matches the publisher's (rule 13); every surveyed source has a recorded treatment and, unless it is ignored (rule 1), its licence, version and target step; every gap is recorded as a finding, and every applied mapping is a row in a mapping set that passes `scripts/check_sssom.py`.
+Each of the four core registries in "The registries to search", and each further registry there that fits the domain, has a row in the register's registry-search table with its query terms and its hits or "no hits"; each common vocabulary whose topic the scope touches has a row in the survey table; where the project keeps a copy of the reference framework, that copy matches the publisher's (rule 13); every surveyed source has a recorded treatment and, unless it is ignored (rule 1), its licence, version and target step; every gap is recorded as a finding, and every applied mapping is a row in a mapping set that passes `scripts/check_sssom.py`. The published graph asserts only the intended mappings. Check that their entailed types match the modeling decision.
