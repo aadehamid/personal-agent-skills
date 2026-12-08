@@ -4,7 +4,7 @@
 
 Reviewer: <role, never a personal name>. Check script result: <"all checks pass" line and commit>.
 
-Definition evidence file (industry reference only): <path>.
+Definition evidence file: <path with source locators and how each supporting passage was read>.
 
 | Term | Kind | 1 Form for its kind | 2 Distinguishing | 3 Parent test | 4 Bounded | 5 Stable terms | 6 Park | 7 Evidence | 8 Provenance | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
