@@ -151,11 +151,19 @@ identity, its exact dataset versions and the projection input fingerprint.
 Record a digest over those three fields. Save each later readback with
 its own complete observation.
 
-Use the same expected release set for the readback and any marker-based
-drift check. For the workflow above, use the main branch's newest verified
-catalog and its projection inputs. Make a fresh readback before reporting
-on the store. Report it as current only when its identity, release set
-and live content match. If consumers require a marker, verify the
+Before running either check, identify the expected database from the
+deployment configuration. Record its identity separately from the
+readback. Use one expected release set for both checks. For a sync against
+main, take the newest verified catalog on main, its exact dataset
+versions and the fingerprint of its projection inputs. For a sync of an
+issued release, take the same three fields from that exact issued release.
+
+Make a fresh readback before reporting on the store. Compare the database
+identity with the configured target, and compare the release set with
+the expected set. Compare the full projected content with the expected
+content from the verified projection. Use the graph hash or an export
+comparison that includes node and relationship properties. A count alone
+cannot verify this result. If consumers require a marker, verify the
 projection before writing the marker and keep its drift check.
 
 When both checks apply, report the store as current only if both pass.
