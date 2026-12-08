@@ -144,23 +144,24 @@ Once several stores hold the projection, each can fall behind the newest release
 If the consumers of a projection can use evidence files, the project can
 keep its readiness record beside the verified package. Check those
 consumer contracts before moving an existing marker. After the write,
-make a fresh read-only check of the database's identity and graph content
+make a fresh read-only check of the database identity and graph content
 against the expected projection. In each observation, record the database
-identity, verified catalog identity, exact dataset versions, projection
-input fingerprint, and selection digest. Keep the write and check reports
-and bind their digests and UTC times to that observation. Save each later
-check as a new observation with its own complete record.
+identity and the release set. Record the release set as the verified
+catalog identity, its exact dataset versions and the projection input
+fingerprint. Compute the release-set digest over all three fields. Bind
+the write and check report digests and UTC times to that observation.
+Save each later check as a new observation with its own complete record.
 
-To report whether a store is current, make a new read-only check at report
-time and save its observation. Compare the verified selection with the
-latest applicable verified catalog and projection input fingerprint. If
-the selection is behind, report it as behind even if the content still
-matches that selection. If the live content differs from the expected
-projection, report the difference. Report a store as current only when
-its identity and content match the current projection. If consumers
-require an in-store marker, keep that marker and its drift check. For a
-graph kept beside the triples, follow the transactional marker procedure
-in the next section.
+To report whether a store is current, read the latest verified release set
+for that deployment and make a new read-only check. Save its observation.
+If the observed release set is behind, report it as behind even if the
+content still matches that release. If the live content differs from the
+expected projection, report the difference. Report the store as current
+only when its database identity, release set and live graph match the
+expected deployment and latest verified release. If consumers require an
+in-store marker, keep that marker and its drift check. For a graph kept
+beside the triples, follow the transactional marker procedure in the next
+section.
 
 ### A graph kept beside the triples
 
