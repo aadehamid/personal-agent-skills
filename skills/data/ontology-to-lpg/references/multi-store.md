@@ -142,19 +142,22 @@ Once several stores hold the projection, each can fall behind the newest release
 - **A release step when nothing schedules it.** Where no workflow runs the drift check, it is a written step of every release, and the `ontology` skill's `references/release.md`, "Keeping copies in step", says when it runs and which release the sync loads.
 
 If the consumers of a projection can use evidence files, the project can
-keep its readiness record beside the verified package. Check those consumer
-contracts before moving an existing marker. Start the read-only check
-after the write completes. Verify the database identity and compare its
-projected content with the package. Keep the verified catalog identity,
-dataset versions, package selection digest, write and check reports, and
-UTC times together. Bind the times to the database identity and to the
-selection and report digests. Save each later check as a new observation.
+keep its readiness record beside the verified package. Check those
+consumer contracts before moving an existing marker. After the write,
+make a fresh read-only check of the database's identity and graph content
+against the expected projection. In each observation, record the database
+identity, verified catalog identity, exact dataset versions, projection
+input fingerprint, and selection digest. Keep the write and check reports
+and bind their digests and UTC times to that observation. Save each later
+check as a new observation with its own complete record.
 
-An observation establishes what the database held at the check time. When
-reporting whether the projection is current, read the latest applicable
-verified catalog and compare its dataset versions with those in the
-observation. If the release sets differ, report the projection as out of
-date even when its content matches the earlier package. If consumers
+To report whether a store is current, make a new read-only check at report
+time and save its observation. Compare the verified selection with the
+latest applicable verified catalog and projection input fingerprint. If
+the selection is behind, report it as behind even if the content still
+matches that selection. If the live content differs from the expected
+projection, report the difference. Report a store as current only when
+its identity and content match the current projection. If consumers
 require an in-store marker, keep that marker and its drift check. For a
 graph kept beside the triples, follow the transactional marker procedure
 in the next section.
