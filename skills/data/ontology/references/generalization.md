@@ -24,6 +24,8 @@ The released ontology you start from is the **baseline**. Each rule below makes 
 10. **Make the identity migration test cover both ends of every relationship fact the new ontology keeps.** A fact that is not carried over gets a disposition in the migration map instead (rule 12). *Why:* a test that checks only the concepts passes while a relationship still points at an old IRI.
 11. **Let no script or test find a subtree by a code prefix; follow the parent links.** This holds for build, query and check scripts as well as tests. *Why:* once a node moves, its old code no longer matches its place, so a prefix search misses the moved node or catches one that left.
 
+    For a move, merge or rename, search current definitions and notes by the old identifier and label. Update each reference that describes the former parent or label as current. Apply the direct-child list check in `identity-taxonomy.md`, Step 3, rule 3, to each affected parent.
+
 ## Restoring the relationships the baseline asserted
 
 The baseline may assert relationships between its concepts (one process depends on the output of another, one is governed by another) on the strength of its own internal material: a relationship workbook, interviews or the saved answers of its source author. That material can show where to look, but it is never cited (`industry-reference.md`, rule 3). These rules take such facts out and bring each one back only on public evidence. Each fact keeps its own predicate, the verb that names the link, such as "depends on the output of" or "governed by". A restoring batch is one change that restores a set of these facts.
