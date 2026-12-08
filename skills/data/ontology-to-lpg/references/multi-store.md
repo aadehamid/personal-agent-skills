@@ -144,24 +144,26 @@ Once several stores hold the projection, each can fall behind the newest release
 If consumers can use evidence files, the project can keep a readiness
 record beside the verified package. After the projection load finishes,
 check the database identity and graph content in a separate read-only
-operation. Keep the successful projection report and the later readback
-report. In each observation, record the database identity, report
-digests, UTC times and the release set. The release-set digest covers the verified catalog identity,
-its exact dataset versions and the projection input fingerprint. Save each
-later check as a new observation with its own complete record.
+operation. Keep the successful projection report and the readback
+report. In each observation, record the database identity, both report
+digests and UTC times. Record the release set as the verified catalog
+identity, its exact dataset versions and the projection input fingerprint.
+Record a digest over those three fields. Save each later readback with
+its own complete observation.
 
 Use the same expected release set for the readback and any marker-based
 drift check. For the workflow above, use the main branch's newest verified
-catalog and its projection inputs. To report that a store is current,
-read its live content again and compare its identity, release set and
-graph with that expectation. Retain that observation.
+catalog and its projection inputs. Make a fresh readback before reporting
+on the store. Report it as current only when its identity, release set
+and live content match. If consumers require a marker, verify the
+projection before writing the marker and keep its drift check.
 
-If consumers require an in-store marker, keep it and its drift check.
-Verify the projection before writing the marker. When both checks feed
-a sync decision, require the content readback as well as the marker
-check. Resolve any disagreement before using the results to decide
-whether to sync. For a graph kept beside the triples, follow the
-transactional marker procedure in the next section.
+When both checks apply, report the store as current only if both pass.
+If either check confirms drift on the verified target, retain both
+results and use the approved sync procedure for that store. If either
+check cannot confirm the target identity or complete the comparison,
+stop and repeat the checks before a write. For a graph kept beside the
+triples, follow the transactional marker procedure in the next section.
 
 ### A graph kept beside the triples
 
