@@ -142,22 +142,21 @@ Once several stores hold the projection, each can fall behind the newest release
 - **A release step when nothing schedules it.** Where no workflow runs the drift check, it is a written step of every release, and the `ontology` skill's `references/release.md`, "Keeping copies in step", says when it runs and which release the sync loads.
 
 If the consumers of a projection can use evidence files, the project can
-keep its readiness record beside the verified package and store reports.
-Check those consumer contracts before moving an existing marker. Start the
-read-only check after the write completes. Verify that it identifies the
-same database and matches the selected graph's content. Keep the selection
-digest, write report, check report and the UTC times in the same evidence
-directory. Bind the times to the database identity and to the selection
-and report digests. Save each later check as a new observation so the
-operator can identify which store and files each result covered.
+keep its readiness record beside the verified package. Check those consumer
+contracts before moving an existing marker. Start the read-only check
+after the write completes. Verify the database identity and compare its
+projected content with the package. Keep the verified catalog identity,
+dataset versions, package selection digest, write and check reports, and
+UTC times together. Bind the times to the database identity and to the
+selection and report digests. Save each later check as a new observation.
 
-Each observation establishes what the selected store held at the check
-time. To report that the projection is current, bind the selection to the
-verified catalog and its dataset versions. Compare that release set with
-the latest applicable verified release. If the sets differ, report the
-projection as out of date even when its content matches an earlier
-selection. If consumers require an in-store marker, keep that marker and
-its drift check. For an overlay, follow the transactional marker procedure
+An observation establishes what the database held at the check time. When
+reporting whether the projection is current, read the latest applicable
+verified catalog and compare its dataset versions with those in the
+observation. If the release sets differ, report the projection as out of
+date even when its content matches the earlier package. If consumers
+require an in-store marker, keep that marker and its drift check. For a
+graph kept beside the triples, follow the transactional marker procedure
 in the next section.
 
 ### A graph kept beside the triples
