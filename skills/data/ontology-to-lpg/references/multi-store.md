@@ -149,8 +149,16 @@ same database and matches the selected graph's content. Keep the selection
 digest, write report, check report and the UTC times in the same evidence
 directory. Bind the times to the database identity and to the selection
 and report digests. Save each later check as a new observation so the
-operator can identify which store and files each result covered. For an
-overlay, follow the transactional marker procedure in the next section.
+operator can identify which store and files each result covered.
+
+Each observation establishes what the selected store held at the check
+time. To report that the projection is current, bind the selection to the
+verified catalog and its dataset versions. Compare that release set with
+the latest applicable verified release. If the sets differ, report the
+projection as out of date even when its content matches an earlier
+selection. If consumers require an in-store marker, keep that marker and
+its drift check. For an overlay, follow the transactional marker procedure
+in the next section.
 
 ### A graph kept beside the triples
 
