@@ -16,7 +16,7 @@ Record rules (one record per decision; status Proposed, Decided or Superseded; q
 
 4. **Number every record and give each decision its own.** *Why:* a later record, a test or a release manifest can then cite exactly one decision, and an amendment names the record it changes.
 5. **Save the owner's words verbatim in an answers file before you quote them** (`templates/answers-file.md`). The file holds only the owner's words; your questions and options sit inside an HTML comment. Nobody edits it after saving. *Why:* a quote taken from chat or memory cannot be checked, and an edited answers file proves nothing.
-   Apply these steps when the project already binds its approval to the digest of a proposal.
+   Apply these steps when the project already binds its approval to the digest of a proposal. Even a formatting change can alter that digest.
 
    - Verify the digest against the exact proposal file. Check the approval against the project's existing sign-off rules. Hold the change for review if either check fails. [Release approvals](release.md#who-approves)
    - Retain the exact proposal and the original approval record in restricted project storage. If you copy the approval record, write the copy to a new path and compare its bytes with the original.
