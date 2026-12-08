@@ -15,11 +15,11 @@ and 11) is one of:
 The marker sits in the query file itself: a query whose first non-blank line is a comment containing
 "(must be none)" must return no rows (rule 5); every other query must return at least one row. An ASK
 query counts as one row when it answers true and none when it answers false.
-The runner merges the inputs into one graph and uses no reasoner. Project tests
-cover exact bindings, named graphs, runtime inference and counterexamples (regression.md, rule 7).
+The runner merges RDF graph inputs and evaluates them without a reasoner. It rejects files
+with named-graph triples. See regression.md, rule 13, for selecting the harness.
 
 Prints one line of coverage, then one FAIL line per failure. Exit 0 when nothing fails, 1 when anything
-fails, 2 when a file cannot be read or parsed, or the arguments are wrong.
+fails, 2 when the arguments are invalid or an input is unreadable, invalid, or contains named-graph triples.
 """
 import argparse
 import csv
@@ -101,6 +101,11 @@ def main(argv):
         graph = Graph()
         for path in args.files:
             graph.parse(path)
+            if any(context.identifier != graph.identifier and len(context)
+                   for context in graph.store.contexts()):
+                print(f"ERROR {path}: contains named-graph triples. Use a project regression harness.",
+                      file=sys.stderr)
+                return 2
     except Exception as exc:
         print(f"ERROR cannot read input: {exc}", file=sys.stderr)
         return 2

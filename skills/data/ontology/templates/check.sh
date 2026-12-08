@@ -146,8 +146,7 @@ before="$(snapshot)"
 # TODO: python3 scripts/ontology/check_docs.py --releases releases --docs docs/ontology
 
 # 5. Regression: every competency question on the released packages, plus the example graph of each module under
-#    new-module.md, rule 9 (regression.md, rule 13). Use the command below for merged-graph presence checks.
-#    For named graphs, runtime inference or exact results, call the project's status-aware runner here.
+#    new-module.md, rule 9. Select the harness using regression.md, rule 13.
 # TODO: uv run --no-project --with rdflib python3 scripts/ontology/run_regression.py --expected regression/expected.csv --queries regression/queries <the newest release of each module's Turtle> <each new-module.md rule 9 example graph>
 
 # 6. Every test file (governance rule 15).
