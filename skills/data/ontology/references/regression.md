@@ -34,3 +34,9 @@ The competency questions are the exam the owner approved and locked at Step 1 (`
 
 13. **Run the full suite against the released packages, with the example graph of each module under `new-module.md`, rule 9, after every module lands and on every release, from the check script,** with `scripts/run_regression.py`, which also checks each question's status against rules 10 and 11. A failing query is a regression or a recorded, deliberate change, never a surprise. *Why:* a change in one module can break a question another module answers.
 14. **Run the whole check suite, not only the module's tests, before a review.** *Why:* a new source, value or node can break a check in another module, such as the rule that every cited source has an evidence tier.
+
+## Compare RDF content
+
+When a regression compares RDF content across serializations or blank-node labels, canonicalize both RDF datasets with RDFC-1.0 and compare their canonical N-Quads. Load relative IRIs with the intended base. Keep named graphs in the dataset. Pin the canonicalizer version and record which asserted or materialized data entered the comparison. A changed result identifies a difference in RDF statements. Use entailment tests to check whether the difference changes inferred answers.
+
+For a digest, take SHA-256 over the UTF-8 canonical N-Quads. The `rdf-store` skill's `scripts/rdfstore.py` implements the same comparison in `canonical_lines` and `dataset_hash`. [W3C RDF Dataset Canonicalization](https://www.w3.org/TR/2024/REC-rdf-canon-20240521/)
