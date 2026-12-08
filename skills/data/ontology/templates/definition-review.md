@@ -1,10 +1,10 @@
-<!-- Copy at Step 3 for each batch of definitions. Rules: references/quality.md, "Definition quality bar". Mark each cell P (passes), F (fails, with the fix in Notes) or n/a only where quality.md says the point does not apply to that kind. Run scripts/check_taxonomy.py first; this sheet covers what a script cannot judge. In an industry reference, judge point 7 term by term (references/industry-reference.md, rule 3, "Term by term") against the definition evidence file named below. At stage 4 (references/stages.md), say in Notes, for each concept with an alternative label, that its labels were checked against references/identity-taxonomy.md, Step 3, rule 8. Delete every comment. -->
+<!-- Copy at Step 3 for each batch of definitions. Rules: references/quality.md, "Definition quality bar". Mark each cell P (passes), F (fails, with the fix in Notes) or n/a only where quality.md says the point does not apply to that kind. Run scripts/check_taxonomy.py first; this sheet covers what a script cannot judge. Use the definition evidence file named below to decide point 7. Mark F if supporting wording remains unverified. In an industry reference, judge point 7 term by term (references/industry-reference.md, rule 3, "Term by term") against the definition evidence file named below. At stage 4 (references/stages.md), say in Notes, for each concept with an alternative label, that its labels were checked against references/identity-taxonomy.md, Step 3, rule 8. Delete every comment. -->
 
 # Definition review: <batch name>, <YYYY-MM-DD>
 
 Reviewer: <role, never a personal name>. Check script result: <"all checks pass" line and commit>.
 
-Definition evidence file (industry reference only): <path>.
+Definition evidence file: <path with source locators and how each supporting passage was read>.
 
 | Term | Kind | 1 Form for its kind | 2 Distinguishing | 3 Parent test | 4 Bounded | 5 Stable terms | 6 Park | 7 Evidence | 8 Provenance | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
