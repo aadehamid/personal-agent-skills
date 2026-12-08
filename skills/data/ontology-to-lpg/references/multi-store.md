@@ -148,9 +148,9 @@ read-only check after the write completes. Verify that it identifies the
 same database and matches the selected graph's content. Keep the selection
 digest, write report, check report and the UTC times in the same evidence
 directory. Bind the times to the database identity and to the selection
-and report digests. Save each later check as a new observation. Use the
-transactional marker procedure below for an overlay whose contract requires
-readiness to commit with the graph.
+and report digests. Save each later check as a new observation so the
+operator can identify which store and files each result covered. For an
+overlay, follow the transactional marker procedure in the next section.
 
 ### A graph kept beside the triples
 
