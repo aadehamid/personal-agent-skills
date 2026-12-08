@@ -132,9 +132,9 @@ The released Turtle is the master copy, held in Git where there is Git; every st
 
 ### The ontology's triples in each store
 
-Once several stores hold the projection, each can fall behind the newest release. In a real project (2026-10-29) this took these parts:
+Once several stores hold the projection, each can differ from the release selected for the operation. In a real project (2026-10-29) this took these parts:
 
-- **A marker per store.** Each store records the release set it was loaded from (the catalog's datasets and the projection's input fingerprint): a node with its own label in Neo4j and Aura, never `:Resource`, and a row in a table beside the triple table. The marker is written only after the store is checked against the repository: the pipeline's graph must give the committed report's hash and counts, the other Neo4j stores must hold the projection's nodes and relationships, the triple table must hold every module's newest release.
+- **A marker per store.** Each store records the release set it was loaded from (the catalog's datasets and the projection's input fingerprint): a node with its own label in Neo4j and Aura, never `:Resource`, and a row in a table beside the triple table. The marker is written only after the store is checked against the repository: the pipeline's graph must give the committed report's hash and counts, the other Neo4j stores must hold the projection's nodes and relationships, the triple table must hold every module version in the expected release set.
 - **A standing triple store needs no marker.** Its named graphs are version IRIs, so the store itself says which releases it holds: compare its graph names and each graph's triple count with the release files. That puts nothing extra in the store, so a later export compares equal to the files without an exclusion. A Fuseki in-memory dataset empties on restart. Recheck its endpoint and dedicate the empty dataset to the new run before using `run_projection.py --only jena`.
 - **A drift check** compares each marker with the expected release set for the operation. A sync against main uses the newest verified catalog on main. A sync of an issued release uses that exact release. The check also compares each store's live count with its marker. It reports each store as current, behind, changed, unmarked or unreachable (with the error's name). It exits non-zero unless every store is current.
 - **A sync** reloads only what is not current, with the existing pipeline and driver rather than new loaders: local stores by default, cloud stores on request. It then reloads anything else the store held (see the section above) and marks what it reloaded.
@@ -155,8 +155,8 @@ Before running either check, identify the expected database from the
 deployment configuration. Record its identity separately from the
 readback. Use the drift check's expected release set for both checks.
 Record the selected catalog identity, its exact dataset versions and
-the input fingerprint from the verified projection manifest. [Pipeline rule 5](pipeline.md) defines
-that fingerprint as one SHA-256 over the bytes of `loadable.nt` followed
+the input fingerprint from the verified projection manifest for that
+same release set. [Pipeline rule 5](pipeline.md) defines that fingerprint as one SHA-256 over the bytes of `loadable.nt` followed
 by the bytes of `inferred.nt`.
 
 Make a fresh readback before reporting on the store. Compare the database
