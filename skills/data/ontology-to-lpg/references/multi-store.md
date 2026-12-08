@@ -141,27 +141,27 @@ Once several stores hold the projection, each can fall behind the newest release
 - **A workflow on release tags** reloads the cloud stores, and stays inactive until its logins exist as repository secrets: its first step checks them and every later step runs only if that check found them all. GitHub says "Secrets cannot be directly referenced in if: conditionals" and gives a job-level environment variable, tested in `if`, as its way round that (GitHub, "Using secrets in GitHub Actions", https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets, read 2026-10-29); a first step whose output later steps test is another way, and the one the real project used. Pin the checkout of any repository it runs code from.
 - **A release step when nothing schedules it.** Where no workflow runs the drift check, it is a written step of every release, and the `ontology` skill's `references/release.md`, "Keeping copies in step", says when it runs and which release the sync loads.
 
-If the consumers of a projection can use evidence files, the project can
-keep its readiness record beside the verified package. Check those
-consumer contracts before moving an existing marker. After the write,
-make a fresh read-only check of the database identity and graph content
-against the expected projection. In each observation, record the database
-identity and the release set. Record the release set as the verified
-catalog identity, its exact dataset versions and the projection input
-fingerprint. Compute the release-set digest over all three fields. Bind
-the write and check report digests and UTC times to that observation.
-Save each later check as a new observation with its own complete record.
+If consumers can use evidence files, the project can keep a readiness
+record beside the verified package. After the projection load finishes,
+check the database identity and graph content in a separate read-only
+operation. Keep the successful projection report and the later readback
+report. Record their digests, UTC times and the release set in the
+observation. The release-set digest covers the verified catalog identity,
+its exact dataset versions and the projection input fingerprint. Save each
+later check as a new observation with its own complete record.
 
-To report whether a store is current, read the latest verified release set
-for that deployment and make a new read-only check. Save its observation.
-If the observed release set is behind, report it as behind even if the
-content still matches that release. If the live content differs from the
-expected projection, report the difference. Report the store as current
-only when its database identity, release set and live graph match the
-expected deployment and latest verified release. If consumers require an
-in-store marker, keep that marker and its drift check. For a graph kept
-beside the triples, follow the transactional marker procedure in the next
-section.
+Use the same expected release set for the readback and any marker-based
+drift check. For the workflow above, use the main branch's newest verified
+catalog and its projection inputs. To report that a store is current,
+read its live content again and compare its identity, release set and
+graph with that expectation. Retain that observation.
+
+If consumers require an in-store marker, keep it and its drift check.
+Verify the projection before writing the marker. When both checks feed
+a sync decision, require the content readback as well as the marker
+check. Resolve any disagreement before using the results to decide
+whether to sync. For a graph kept beside the triples, follow the
+transactional marker procedure in the next section.
 
 ### A graph kept beside the triples
 
