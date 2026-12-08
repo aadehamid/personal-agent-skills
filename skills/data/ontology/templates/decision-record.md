@@ -28,6 +28,8 @@
 2. <Each open item, and whom it waits on (governance.md, rule 14).>
 3. <Each earlier record this one amends; that record gets a dated note pointing here.>
 
+<!-- For external mappings: pin the SSSOM table with its version or source commit. Record which rows are approved as graph assertions by subject, predicate and object. Record the treatment of rows kept only as metadata. A whole-table decision is sufficient when all rows share a treatment. List the intended endpoint types for the release test (release.md, rule 30). -->
+
 ## Decision
 
 **The owner's answer:** "<the owner's words, verbatim from the answers file's body>"
