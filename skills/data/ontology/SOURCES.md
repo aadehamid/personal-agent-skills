@@ -127,6 +127,7 @@ Read on 2026-10-22: the slides and code of nine Going Meta sessions in https://g
 | State the skill's boundary; keep validation blocking; pin the validated version (Neo4j skill) | `SKILL.md` scope line; `governance.md`, rules 16, 17 and 27 |
 | Structure from deterministic code; model-written text only from supplied sources, re-checked (sessions 41, 48, 49) | `governance.md`, rules 18 and 19 |
 | Test how the target engine runs each constraint; anchor every pattern (session44, with our own n10s observation) | `shacl.md`, rules 16 to 19 |
+| A regression query passed on example records alone, but their evidence links triggered a bibliography shape in the joined graph (release rehearsal, 2026-12-08). | `new-module.md`, rule 9 |
 
 **Proposals not adopted, and why:**
 
