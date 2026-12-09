@@ -17,6 +17,15 @@ Record every node in `templates/identity-table.md`. When the build generalizes a
 9. **Record renames as overlays on the identity map** (current name, prior name, note, scoped alias). After any regeneration of the identity map, restore the overlays before rebuilding the Turtle. *Why:* otherwise the Turtle silently reverts to old labels.
 10. **Fix a row's meaning at review time.** If a better reading appears later, hold the row and record the better reading as its reason; corrections reach the source through the source-correction backlog (`promotion.md`, "The release gate"). *Why:* re-reading rows silently makes the evidence ledger unreproducible.
 
+
+### Reserve IDs for parallel batches
+
+When batches mint IDs in the same namespace from a shared baseline, the release integrator records the batch, namespace and ID range for each batch in a versioned reservation table before minting begins. Check the ranges against each other and the existing identity table.
+
+Each batch keeps one versioned table of current assignments. Record the ID against a stable source or decision key before emitting the graph. On a rerun, read that table and reuse its assignments even if the approved input list moves or grows. Mint unused IDs from the batch's range in approved list order. Refuse an occupied ID or an exhausted range. The integrator records an additional reservation before minting can continue.
+
+Before RDF assembly, check the current assignment table from each batch against the published identity table and approved reservations. Compare each batch's assignment table with its previously accepted version to detect an existing key given a different ID. Fail if a batch mints outside its own range or if more than one current assignment claims the same IRI or stable key. Qualify source keys by source identity when two sources use the same local key. Use one current table per batch so earlier snapshots do not count as additional claims. Record cross-batch references with the relationship statements. Those references must resolve to an existing or newly minted IRI and stay out of the minting tables. Check assignments before RDF assembly because a merged graph can collapse duplicate declarations.
+
 ## Step 3: the SKOS taxonomy and code lists
 
 Start from `templates/ontology-skeleton.ttl`.
