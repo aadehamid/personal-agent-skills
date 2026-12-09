@@ -45,6 +45,14 @@ Extract owned declarations from each selected module graph using the project's d
 
 When a migration changes the path layout, enumerate the predecessor declarations from all affected module graphs before calculating successors. Reconcile the declarations to the migration map. Record each collision, its affected declarations and their approved successors. Check that each carried reference resolves through its supplier's map. Fail on an unmapped declaration, two distinct meanings assigned one successor, or a reference to an old or wrong target. Test predecessor IRIs that differ by a module segment the target layout removes, an omitted predecessor declaration and a carried reference pointed at the wrong surviving term.
 
+## Migrating a module
+
+Apply this section to any module that carries terms or statements forward from a frozen baseline. This includes a new module that takes on part of an earlier module. Freeze the predecessor and its supplier versions under `generalization.md`. Resolve the migration maps for supplying modules before rebuilding the module that cites their terms. Repoint its statements through those maps and verify each statement in the module that publishes it.
+
+- Pin the expected disposition for each predecessor term and statement to the reviewed evidence and decisions. List approved departures explicitly. Compare the exact mapping statuses and excluded rows with that independent record. Record the count of excluded predecessor term rows in the module's manifest and compare it with the migration map. Verify statement dispositions separately against the reviewed evidence and decisions.
+- Compare the module's own graph with the predecessor after applying the approved IRI map and exact statement changes. Verify retained labels and order values as well as relationships. Check that the missing and added statements match the approved changes. Read each module's own graph, since a supplier or a combined graph can hide a missing statement.
+- Run the [migration fault checks](quality.md#testing-a-module-migration) against the module's build and validation. Include that validation in the project's whole check suite (rule 7).
+
 ## Releasing it beside the others
 
 4. **Release the module at `1.0.0`, with the ontology owner's approval, not only the module owner's (`release.md`, rule 6).** Build it as a candidate until then. Adding a module is a minor change to the release as a whole (`release.md`, rule 3). *Why:* a first release is the promise every consumer will rely on, and it adds to the whole without breaking it.

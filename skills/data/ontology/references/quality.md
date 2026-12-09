@@ -129,3 +129,12 @@ The definition, label and scope-note rules were checked against ANSI/NISO Z39.19
 | "All terms in a controlled vocabulary must have an unambiguous, non-redundant definition", with the note "This is a design goal that may not be true in practice" (§4.1, under "controlled vocabulary"); "a scope note (SN) can be supplied for any term" (§6.2.2) | A definition on every concept, class and property, to the eight points, is a gate (Step 3); a scope note on every approved concept (point 4) | Stricter on purpose: Z39.19 itself calls the definition requirement a design goal; here it is a check, because an ontology's consumers read the definition. |
 
 *Why:* a reviewer can then trace each rule to a published standard, and a rule that departs from the standard is visible as a choice rather than an accident.
+
+## Testing a module migration
+
+Run the checks on the unchanged module. For each applicable case, make a separate broken copy and identify the check that must fail.
+
+- Remove a retained internal relationship. In another copy, add an internal relationship without an approved change. The comparison with the mapped baseline must reject both.
+- Change an order value or a label. The comparison with the approved statements must reject each change.
+- Point a cross-module statement at a declared but incorrect supplier term. The test must compare the target with the pinned supplier mapping.
+- Remove a retained term from the module graph, mark its migration row excluded and increase the manifest's excluded-term count to match. The approved disposition must still reject the exclusion.
