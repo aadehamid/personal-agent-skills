@@ -23,6 +23,8 @@ Last full review: 2026-10-22. Check the sources below every three months, and wh
 - **Licence:** the ontology owner's own work, used with permission.
 - **How to check for updates:** ask the ontology owner whether the method has changed since 2026-10-22.
 
+- **Added on 2026-12-09 from the industry-reference build:** separate evidence for capability definitions, framework placement and process links from named product examples. Record searches for any held item. See `references/industry-reference.md`, rule 8.
+
 ## 2. Ontology-to-LPG Conversion Playbook
 
 - **What it is:** the guideline for mapping an OWL and SKOS ontology into a Neo4j labelled property graph. Version 2.2 (October 2026) was in the enterprise-people-graph repository; since 2026-10-23 the guideline is the `ontology-to-lpg` skill in this repository (version 2.3), whose `SOURCES.md` lists its sources.
