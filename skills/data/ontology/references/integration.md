@@ -8,7 +8,7 @@ Serves Step 7. Read it before you bring back a parked overlay (measures, data pr
 2. **Reference process nodes; never duplicate them.** An overlay node is its own thing that points at processes. *Why:* a value stream cuts across the hierarchy, and every concept has exactly one parent, so a value stream can never be a parent.
 3. **Define only what a source describes.** An item an overlay names without describing (a data product, a system) stays on the parked list (`templates/parked-list.md`), with the note that its definition waits for its owners and that answer as its trigger, and enters the governed data only with a sourced definition. Never write a definition from its name. *Why:* a definition guessed from a name is read as the owners' meaning, and the Step 3 gate requires a definition on every concept in the data (`identity-taxonomy.md`, Step 3).
 4. **Resolve each gap an earlier step exposed (an empty output set, a missing owner) as its own recorded decision**: linked, or parked with a trigger, never filled by an invented owner (`foundations.md`). Record the gap and its disposition in the integration ledger. For the approved cross-module links the ledger must cover, follow `new-module.md`, rule 5. *Why:* the Step 7 gate counts decisions.
-5. **Apply the external mappings that the Step 0 survey assigned to Step 7** (`external-ontologies.md`, rule 1), and park any that must wait with its trigger.
+5. **Apply the external mappings that the Step 0 survey assigned to Step 7** (`external-ontologies.md`, rule 1), and park any that must wait with its trigger. When an aligner proposes pairs, follow [Review candidate alignments](external-ontologies.md#review-candidate-alignments) before adding them to the release.
 
 ## Measures: definitions, never values
 

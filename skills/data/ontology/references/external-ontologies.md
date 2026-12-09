@@ -110,6 +110,15 @@ Keep every mapping to another vocabulary as a row in an SSSOM/TSV file (Simple S
 11. **Say how each mapping was found:** `semapv:ManualMappingCuration` for a person's judgement; a matcher's justification (`semapv:LexicalMatching`, or with `sssom_version: 1.1` a value such as `semapv:StructuralMatching`) for a candidate a tool proposed, then `semapv:MappingReview` once a person has checked it. A candidate a language model proposed has no released justification of its own yet (the development branch's `semapv:LLMBasedMatching` is in no release), so record it as `semapv:UnspecifiedMatching` with the model named in `mapping_tool`. *Why:* a tool's candidate is not a decision; the human gate in `quality.md` applies to mappings too.
 12. **Pin the other vocabulary's version** in `object_source_version`, in the metadata block or on every row (rule 7; the check fails a set that states it in neither), and run `scripts/check_sssom.py` on every `*.sssom.tsv` the project keeps from its check script; `templates/check.sh`, section 2b, has the lines.
 
+
+### Review candidate alignments
+
+For large mapping sets, use an aligner such as LogMap to suggest pairs. Pin both input vocabulary versions and record the aligner version and settings. Keep the suggested endpoints, relation and score in a working table. Use scores to order review. Keep the tool's score separate from the reviewed mapping confidence.
+
+Compare each proposed pair against the pinned definitions, scopes and entity types. Check the relation and its direction. Record the reviewer's decision and rationale for the actual pair and relation. Put approved rows in the release's SSSOM table with `semapv:MappingReview` for reviewed tool suggestions and identify the reviewer. Record an explicitly rejected row with rule 10's negative modifier if the rejection belongs in the released table. Keep pending rows in the working table.
+
+Before release, compare the proposed publication rows with their recorded dispositions by subject, predicate and object. Test that a high-scoring unreviewed or rejected pair cannot become a positive mapping. Verify the separately approved graph emissions under rule 10.
+
 ## Copies, counts and code lists
 
 13. **Keep a vendored copy of a third-party source exactly as published, where its licence allows a copy to be kept.** Exclude it from the project's word sweeps and redaction scripts by an exclusion in each script, with a test that the copy is untouched. Before each release, and whenever you re-read the source's version (rule 7), compare the copy with a fresh one from the publisher, sheet by sheet and cell by cell for a workbook. Record every difference, then restore the publisher's text in the copy and fix whatever changed it; the copy matches again before the step or release closes. *Why:* a sweep that replaces a word across the repository edits the vendored file too, and the copy then no longer matches the publisher's, which only a cell-by-cell comparison shows.
