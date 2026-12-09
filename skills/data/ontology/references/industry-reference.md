@@ -31,6 +31,10 @@ A single-organization ontology models one business from its own documents. An in
 6. **Take the generic roles from a public occupational, governance or regulatory standard, or from 3 or more independent organizations.** Examples: O*NET-SOC, ISCO-08, ESCO, the ISO management-system standards, sector regulations. *Why:* an organization's job titles are its own; a standard's roles are shared.
 7. **Cite the evidence of every typical RACI assignment, and mark a role that comes from one jurisdiction's rule with that jurisdiction.** `organization.md`, rule 8 still holds: infer nothing from the hierarchy. *Why:* a role one regulator requires is not an industry-wide role, and a reader must be able to tell the two apart.
 
+   **Regulatory applicability.** Apply this rule to both role definitions and responsibility assignments. Cite a regulation for a role definition only where its text supports the definition. Record the jurisdiction, covered entities and conditions in the scope note. A title alone is a lead for further evidence. Use separate evidence from the target industry for a typical responsibility assignment.
+
+   Before publishing an organization-layer assignment based on the regulation, record the entity, activity, governing provision, evidence of coverage and as-of date. Publish the assignment on that basis only if the evidence confirms coverage. Keep the assignment open when coverage is uncertain. If the entity or activity falls outside the rule's scope, discard the regulation as evidence for the assignment and assess any independent basis for it.
+
 ## Systems
 
 8. **Model a system as a generic capability** (for example "production planning"), never as a product. Give an organization's homegrown system a neutral capability name. An off-the-shelf product may appear only as a labelled example, cited to its vendor's public page. A single-organization ontology still models its own systems, in its organization layer. *Why:* an internal system name is the organization's private fact, and a product name ties the reference to one vendor.
