@@ -26,6 +26,14 @@ A single-organization ontology models one business from its own documents. An in
 4. **Keep two layers apart.** The reference holds: definitions; public formulas that are the same everywhere (never one organization's own formula); supported measure classifications and usage roles within the reference scope, including typical use as a KPI when evidenced (`integration.md`, rules 8 and 9); links between drivers and the measures they move; and typical RACI by generic role. An organization's specialization holds: KPI designations and the objectives, accountable roles, targets or thresholds its own policy and evidence supply; its own formulas and their versions; its role titles mapped to the generic roles; named assignments; its internal systems; and its instances. *Why:* each organization can then adopt the reference and add its own layer without editing the shared one.
 5. **Put nothing internal to an organization anywhere in the reference: not in a label, a hidden label (`skos:hiddenLabel`), a definition, a note or an example.** Check it mechanically with an organization-term register (`generalization.md`, rule 4). *Why:* a hidden label is still published, and an example is still read as the reference's content.
 
+## Research measures by process
+
+During Steps 3 and 4, work through the processes in the agreed coverage scope. Search for how the work is measured, using the evidence order in rule 3. For each supported measure, record its definition source and the passage that ties the measure to the process it evaluates. Record separate evidence for a process that uses the result, following [Relationships between measures and processes](integration.md#measures-definitions-never-values), rule 15.
+
+Record a process that has no supported measure as a coverage gap. If the source supports a measure whose process is missing from the model, record the missing process, the evidence and what would resolve the gap. Hold the link until the process and the relationship can be verified.
+
+Record typical KPI use only within the scope supported by the evidence. Require a current standard or regulator publication that presents the measure as a performance indicator, or public evidence that the required number of independent organizations report it as a headline performance result or target. Use the count from rule 3. A reporting field or a documented calculation supports the claim shown by the source. Typical KPI use requires evidence of performance use. Record that evidence separately from the evidence for the definition and process link.
+
 ## Roles and RACI
 
 6. **Take the generic roles from a public occupational, governance or regulatory standard, or from 3 or more independent organizations.** Examples: O*NET-SOC, ISCO-08, ESCO, the ISO management-system standards, sector regulations. *Why:* an organization's job titles are its own; a standard's roles are shared.
