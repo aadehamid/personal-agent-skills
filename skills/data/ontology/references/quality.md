@@ -58,7 +58,20 @@ qSKOS (Mader, Haslhofer and Isaac; its wiki page "Quality Issues" and the v2.0.4
 | Mapping Relations Misuse | `mapping`: a mapping between two concepts declared in the files that share a scheme or are both in no scheme. An outside target's scheme is unknown in the files. |
 | Undefined SKOS Resources | `skos-term` |
 | HTTP URI Scheme Violation | `uri-scheme`, for SKOS concepts, schemes and collections, ignoring case. qSKOS checks every subject; the skill leaves other subjects, such as a `urn:` source record, alone. |
-| Missing In-Links; Missing Out-Links; Broken Links | Left out. They need the web or a remote index, and the script runs offline, so it gives the same answer on every run. Mapping to outside vocabularies is a Step 7 choice (`integration.md`), not a rule for every concept. |
+| Missing Out-Links | Left out. An offline diagnostic can check for asserted external IRIs. In a controlled qSKOS 2.0.4 run, the namespace-corrected diagnostic counted a documentary source as an outgoing reference. The uncorrected run missed the known missing link. Use the Step 0 survey to decide where to add a vocabulary mapping (`external-ontologies.md`). |
+| Missing In-Links; Broken Links | Left out. These checks need a remote index or access to link targets. |
+
+## Published scanner reports
+
+When release requirements call for an additional scanner, select its input from the exact package and dependency versions. Record the candidate commit, file hashes, tool version, command, selected checks, examined scope and raw report. Use the publisher's local file mode for an unpublished candidate. Run the target check on two fixtures. The satisfying fixture must show no violation of that rule. The violating fixture must show the expected violation, even when the process exits successfully. If either control returns the wrong outcome, keep the scanner result open.
+
+Use OOPS! for ontology pitfalls, FOOPS! for FAIR assessment, and qSKOS for SKOS vocabulary issues. Verify which checks ran and that they examined the intended graphs and terms. Record unavailable checks, input errors and failed controls as open results. Run checks that need a published identifier after the owner approves hosting.
+
+Keep the original report when you rerun on a narrower selection, an inferred view or with a scanner correction. Record the changed input or configuration and what the controls show for that diagnostic. Trace each finding to the affected IRI or check, then fix the ontology or record the applicable decision and reason. Follow the release's agreed acceptance criteria when deciding whether the evidence closes a gate.
+
+- [OOPS! local installation and CLI](https://github.com/oeg-upm/OOPS)
+- [FOOPS! local file assessment](https://github.com/oeg-upm/fair_ontologies)
+- [qSKOS releases and CLI](https://github.com/cmader/qSKOS)
 
 ## Soundness checks on every change
 
