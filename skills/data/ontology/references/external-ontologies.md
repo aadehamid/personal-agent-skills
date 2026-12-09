@@ -127,7 +127,7 @@ For large mapping sets, use an aligner such as LogMap to suggest pairs. Pin both
 
 Compare each proposed pair against the pinned definitions, scopes and entity types. Check the relation and its direction. Record the reviewer's decision and rationale for the actual pair and relation. Put approved rows in the release's SSSOM table with `semapv:MappingReview` for reviewed tool suggestions and identify the reviewer. Record an explicitly rejected row with rule 10's negative modifier if the rejection belongs in the released table. Keep pending rows in the working table.
 
-Before release, compare the proposed publication rows with their recorded dispositions by subject, predicate and object. Test that a high-scoring unreviewed or rejected pair cannot become a positive mapping. Verify the separately approved graph emissions under rule 10.
+When the project uses candidate alignment, add its disposition comparison to section 2b of the project check script. Run it after the SSSOM format check and before using the rows for graph emission. Compare every proposed publication row with the independently recorded review by its ordered subject, predicate and object and its positive or negative disposition. Test unreviewed rows at different scores, a rejected row changed to positive and a reversed mapping. Verify the separately approved graph emissions under rule 10.
 
 ## Copies, counts and code lists
 

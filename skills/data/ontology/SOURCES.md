@@ -23,7 +23,7 @@ Last full review: 2026-10-22. Check the sources below every three months, and wh
 - **Licence:** the ontology owner's own work, used with permission.
 - **How to check for updates:** ask the ontology owner whether the method has changed since 2026-10-22.
 
-- **Added on 2026-12-09 from the industry-reference build:** separate evidence for capability definitions, framework placement and process links from named product examples. Record searches for any held item. See `references/industry-reference.md`, rule 8.
+- **Added on 2026-12-09 from the industry-reference build:** separate evidence for capability definitions, framework placement and process links from named product examples. Require a Step 0 decision adopting a tier 1 framework before checking its level placements. Record searches for any held item. See `references/industry-reference.md`, rule 8.
 
 ## 2. Ontology-to-LPG Conversion Playbook
 
