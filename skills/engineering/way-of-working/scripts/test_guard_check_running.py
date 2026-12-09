@@ -20,7 +20,13 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUARD = os.path.join(HERE, "guard-check-running.py")
 # A direct shebang: a script run from it is named after the script, not the shell, on Linux.
-CHECK_SH = "#!/bin/bash\ncd /\nsleep 60\n"
+CHECK_SH = """#!/bin/bash
+cd /
+if [ -n "$PASK_TEST_CHECK_READY" ]; then
+    : > "$PASK_TEST_CHECK_READY"
+fi
+sleep 60
+"""
 
 
 def guard(event):
@@ -37,6 +43,7 @@ class GuardTest(unittest.TestCase):
         self.repo = self.make_repo("a repository whose path is long enough to pass eighty columns on its own")
         self.other = self.repo + "-other"
         self.make_repo(os.path.basename(self.other))
+        self.checks_started = 0
 
     def make_repo(self, name):
         folder = os.path.join(self.base, name)
@@ -47,11 +54,19 @@ class GuardTest(unittest.TestCase):
         os.chmod(path, 0o755)
         return folder
 
-    def start(self, command, cwd=None):
+    def start(self, command, cwd=None, ready=None):
+        env = dict(os.environ, PASK_TEST_CHECK_READY=ready) if ready is not None else None
         proc = subprocess.Popen(command, cwd=cwd or self.base, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True, env=env)
         self.addCleanup(self.stop, proc)
-        time.sleep(0.5)
+        if ready is None:
+            time.sleep(0.5)
+        else:
+            deadline = time.monotonic() + 10
+            while not os.path.isfile(ready) and proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(os.path.isfile(ready), f"the check fixture did not start: {command!r}")
         self.assertIsNone(proc.poll(), "the stand-in process must still be running")
         return proc
 
@@ -65,7 +80,9 @@ class GuardTest(unittest.TestCase):
         proc.wait()
 
     def start_check(self, *command, cwd=None):
-        return self.start(list(command) or ["bash", os.path.join(self.repo, "scripts", "check.sh")], cwd)
+        self.checks_started += 1
+        ready = os.path.join(self.base, f"check-ready-{self.checks_started}")
+        return self.start(list(command) or ["bash", os.path.join(self.repo, "scripts", "check.sh")], cwd, ready)
 
     def edit(self, path, tool="Edit", key="file_path", cwd=None):
         event = {"tool_name": tool, "tool_input": {key: path}}
