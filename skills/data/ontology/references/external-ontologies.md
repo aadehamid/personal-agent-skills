@@ -42,6 +42,17 @@ Search all four core registries for the domain's main nouns and record each sear
 
 **A source's host may refuse automated readers.** A bot-protection page, such as one that says "Access Denied", is a refusal even when it comes with HTTP 200, so never record its text as the source. Where the host's terms allow it, read the source in a browser on another machine, such as the owner's computer, or ask the owner to fetch it. On a code host such as GitLab or GitHub, list the file names and paths through the host's documented REST API rather than its web pages. Note the machine and the commit or release you read in the source's row of the survey table. Where the terms do not allow it, ask the publisher or the owner for a copy, or record the gap as a finding (rule 8). Until the source is read, its row says "not checked" and why, and Step 0 stays open as it does for an offline registry ("Offline", above).
 
+### Standards behind restricted access
+
+Separate the strength of the evidence from permission to use the copy. For a standard, record the issuing body, edition or dated revision, clause, exact copy used and access date. Before treating a reproduction as evidence from the issuing body, verify both:
+
+- **Wording.** Compare the clause with the identified edition. If you cannot read that edition, obtain written confirmation through the issuing body's official channel or from a custodian the issuing body identifies as holding that edition. Verify the custodian's authority through the issuing body. The confirmation must identify the edition and the exact passage in the copy. A copy provider's statement alone does not verify its copy.
+- **Conditions.** Check whether the claim depends on a condition, exception, definition or cross-reference. Use the edition or confirmation from the same verified authority to establish which of these apply. Read each part that affects the claim before accepting the reproduction as evidence for it. Confirmation of the words in an excerpt proves only its wording.
+
+Record the evidence for both checks and cite the standard and the copy. When either check remains open, use the copy only for what its own author establishes. Treat a restatement as evidence from its author and use the project's evidence order. Use a sales page or sample to locate the standard or establish only what the page itself says about edition and scope.
+
+Before extracting or quoting a passage, check the work's licence and the terms of the host supplying the copy. Record the licence or other documented permission, the host terms, any attribution and the permitted use. Check automated access, quotation and redistribution separately when the build uses them. Public access can support reading while leaving quotation or redistribution restricted. When a required use lacks a verified basis, link to the source as a research lead and find evidence the build can use. Hold the claim if the remaining evidence does not meet its required tier.
+
 ## Common vocabularies to check where they fit
 
 Some vocabularies recur across industries. Check each one whose topic your scope touches, and give it a row in the survey register with its treatment; one your scope does not touch needs no row. Read each one's licence at its publisher before you map to it (rule 4). The ones marked **map by code only** are not published as RDF, or their terms restrict copying: map to them by identifier (rule 3, and "Choose one treatment" below), and never import them.
