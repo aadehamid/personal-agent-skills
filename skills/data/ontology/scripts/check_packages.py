@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Step 9 and 10: every written release package is intact and conforms to its own shapes over its released
-closure (references/shacl.md, rule 9; references/release.md, rules 8, 10 and 12).
+closure (references/shacl.md, rule 9; references/release.md, rules 8 and 10–12).
 
 Run: uv run --no-project --with rdflib --with pyshacl python3 check_packages.py --releases <dir> --expect <packages.txt>
 
@@ -19,6 +19,7 @@ For each package:
               two paths reach different releases of one module, only the highest is loaded (semantic
               versioning precedence, so 1.0.0-rc.2 < 1.0.0-rc.10 < 1.0.0), and only the chosen releases'
               requirements count
+  issued      an issued package and every selected supplier manifest pin only issued versions
   conforms    the package, with its closure loaded, gives no SHACL result at any severity (and holds no
               sh:rule; see check_shapes.py)
 
@@ -121,8 +122,22 @@ def check_package(releases, module, version):
     if fails:
         return fails
     try:
+        direct = manifest.get("depends_on") or {}
+        selected = sorted(closure(releases, direct).items())
+        if "-" not in version:
+            dependency_sources = [(where, direct)]
+            dependency_sources.extend(
+                (f"{dep} {dep_version}", read_manifest(releases, dep, dep_version).get("depends_on") or {})
+                for dep, dep_version in selected
+            )
+            for owner, pins in dependency_sources:
+                for dep, dep_version in sorted(pins.items()):
+                    if "-" in dep_version:
+                        fails.append(f"{where}: {owner} requires unissued candidate {dep} {dep_version}")
+            if fails:
+                return fails
         data = package_graph(releases, module, version)
-        for dep, dep_version in sorted(closure(releases, manifest.get("depends_on") or {}).items()):
+        for dep, dep_version in selected:
             data += package_graph(releases, dep, dep_version)
         shapes = Graph().parse(os.path.join(folder, "shapes.ttl"))
         found = results(data, shapes)

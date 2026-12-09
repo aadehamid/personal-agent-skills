@@ -192,6 +192,46 @@ class Build(Workspace):
         with open(os.path.join(self.releases, "lending", "1.0.0", "lending.ttl"), encoding="utf-8") as f:
             self.assertIn("dcterms:requires <https://id.example.org/library/core/1.0.0>", f.read())
 
+    def test_only_candidate_consumers_can_pin_a_candidate_supplier(self):
+        with open(os.path.join(self.root, "core.ttl"), "w", encoding="utf-8") as f:
+            f.write(CORE_TTL)
+        code, out = self.build(
+            module="core", version="1.0.0-rc.1", ontology_iri="https://id.example.org/library/core",
+            sources=["core.ttl"], shapes=[], issued=None, approval=None, known_gaps="none",
+        )
+        self.assertEqual(code, 0, out)
+
+        pins = {"core": "1.0.0-rc.1"}
+        code, out = self.build(version="1.0.0-rc.1", issued=None, approval=None, requires=pins)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.manifest(version="1.0.0-rc.1")["depends_on"], pins)
+
+        code, out = self.build(requires=pins)
+        self.assertEqual(code, 1)
+        self.assertIn("requires unissued candidate core 1.0.0-rc.1", out)
+        self.assertFalse(os.path.exists(os.path.join(self.releases, "lending", "1.0.0")))
+
+    def test_an_issued_pin_cannot_mask_a_supplier_manifest_pin_to_a_candidate(self):
+        self.release_core()
+        with open(os.path.join(self.root, "intermediary.ttl"), "w", encoding="utf-8") as f:
+            f.write(CORE_TTL.replace("library/core", "library/intermediary"))
+        code, out = self.build(
+            module="intermediary", ontology_iri="https://id.example.org/library/intermediary",
+            sources=["intermediary.ttl"], shapes=[], known_gaps="none",
+        )
+        self.assertEqual(code, 0, out)
+
+        supplier = self.manifest(module="intermediary")
+        supplier["depends_on"] = {"core": "1.0.0-rc.1"}
+        path = os.path.join(self.releases, "intermediary", "1.0.0", "manifest.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(supplier, f)
+
+        code, out = self.build(requires={"intermediary": "1.0.0", "core": "1.0.0"})
+        self.assertEqual(code, 1)
+        self.assertIn("intermediary 1.0.0 requires unissued candidate core 1.0.0-rc.1", out)
+        self.assertFalse(os.path.exists(os.path.join(self.releases, "lending", "1.0.0")))
+
     def test_a_candidate_has_no_issued_date_and_no_approval(self):
         code, out = self.build(version="1.0.0-rc.1", issued=None, approval=None)
         self.assertEqual(code, 0, out)

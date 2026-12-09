@@ -31,7 +31,7 @@ If you have no hierarchy, the agent records it as missing, says how that limits 
 4. **Step 1:** record the ten policies, and lock the competency questions.
 5. **Steps 2 to 7 and 9 to 12,** in order.
 
-To add a module to an ontology that already has releases, start at `references/new-module.md` instead.
+Use `references/new-module.md` for every module's first release, including modules in the ontology's first release.
 
 **How far it goes.** The steps take a domain through six stages: controlled vocabulary, vocabulary metadata, taxonomy, thesaurus, ontology with its rules and checks, and knowledge graph. You choose one of three input modes at intake: your own documents only (each gap named and filled from industry standards or by you), industry standards for a reference that cites none of your own documents, or an industry reference built from your own material (industry from organization), which you then specialize. `references/stages.md` maps each stage to its steps and gates, and the `ontology-to-lpg`, `rdf-store` and `ontology-visualization` skills carry the optional parts of stage 6, where the build calls for them.
 
@@ -73,7 +73,7 @@ The skill works on its own. If the `way-of-working` skill is installed too, the 
 | `references/lpg-projection.md` | agent, Step 12 and Step 1's target formats | When to project into a property graph and the Rule 4 choice; points to the `ontology-to-lpg` skill, which holds the method. |
 | `references/external-ontologies.md` | agent, Step 0 or when asked about existing ontologies | Where to find public ontologies and code lists, how to assess them, the map, import or ignore choice, and how to keep vendored copies, cited counts and code-list mappings true. |
 | `references/packaging-walkthrough.md` | agent, Step 10, when a user has files but no packages | The interview that turns files into a release: releases versus plain files, the git setup, twelve questions with an example and a reason each, then build, show and check. |
-| `references/new-module.md` | agent, when a module joins an ontology that already has releases | Whether it should be a new module, what each step covers for it, and how to release it beside the others. |
+| `references/new-module.md` | agent, for a module's first release | Module boundaries, the baseline, shared policies and dependencies. |
 | `references/logical-model.md` | agent, when a logical data model exported from a modelling tool joins the ontology | The two views (the export as the tool wrote it, and an annotation layer linking it), keying, collisions, link drafting, confidential exports and the release. |
 | `references/industry-reference.md` | agent, at intake when the ontology describes a whole industry | The backbone from a standard plus 3 or more independent organizations, the evidence order for that case, the reference and organization layers, generic roles and systems, which step orders to keep, and the coverage check. |
 | `references/generalization.md` | agent, Steps 2 to 4 and 11, when an organization's existing release becomes an organization-neutral one | The frozen baseline, the migration map, neutral IDs, the organization-term register and check, excluding one organization's terms, removing working traces (by counted rule when they recur, with a lookup file for removed passages that are still cited), lifting stale holds, the migration tests, and restoring the relationships the baseline asserted: each taken out with a disposition and brought back only on public evidence for the exact pair and predicate. |

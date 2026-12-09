@@ -1,10 +1,10 @@
-# Adding a module to an existing ontology
+# Building a module for its first release
 
-Serves any new module added after an ontology's first release. Read it before you start the module, then follow `SKILL.md`'s steps as this file narrows them.
+Read this before the first release of any module, including a module in the first release of the ontology. Follow the gates in `SKILL.md`.
 
 For a logical data model exported from a modelling tool, read `logical-model.md` too.
 
-The steps stay the same and their gates still apply. What changes is their scope: the ontology's policies, namespace and earlier modules already exist, so most steps cover only the new module's domain.
+Set the ontology-wide policies and namespace at foundations for the first build. Later modules inherit them. Scope the module's questions, evidence and checks to the domain it owns and run the integration and release checks across the selected modules.
 
 ## Decide whether it is a new module
 
@@ -19,7 +19,7 @@ The steps stay the same and their gates still apply. What changes is their scope
 | Intake | Add the module's purpose, questions, inputs and scope to the requirements file, and sort its inputs into the six kinds (`governance.md`, rule 1) |
 | 0, reference framework | Survey the module's domain only: frameworks, public ontologies and code lists |
 | 8, scope review | Review the candidate areas of this domain, with a boundary note on each out call |
-| 1, foundations | The ten policies already hold, so do not decide them again; a change to one is its own decision and applies to every module. Lock the new competency questions with the owner. If policy 10 says the ontology will be projected, or this module is why projection starts, record that and the Rule 4 option, and read `ontology-to-lpg`'s design rules |
+| 1, foundations | Set the shared policies for the first build. Reuse them for each later module. A policy change needs its own decision and applies across modules. Lock the new competency questions with the owner. If policy 10 says the ontology will be projected, or this module is why projection starts, record that and the Rule 4 option, and read `ontology-to-lpg`'s design rules |
 | 2, identity | IRIs under the module's namespace, in the URI policy's form. Point to another module's terms by IRI; never redefine them |
 | 3, terms | Classes, properties, concepts and definitions, each with its kind, to the quality bar |
 | 4, relationships | Promote provisional data through the evidence gate |
@@ -33,10 +33,16 @@ The steps stay the same and their gates still apply. What changes is their scope
 
 This table says what each step covers, and `SKILL.md` holds its gate. A step can have little to do for a module, but no required step is skipped, and Step 12 applies when policy 10 says the ontology will be projected: meet each gate as `SKILL.md` and the reference it names state it, and record why a step holds little.
 
+## Establish the baseline
+
+For a module created from scratch, record that it has no predecessor in its module scope decision (use `templates/decision-record.md`). Apply the new-term evidence, identity and definition checks to every authored term. Run the shapes, reasoning and competency checks on the candidate and its required supplier graphs. A migration comparison applies only when a predecessor exists. If the module generalizes an earlier graph, pin that baseline and account for its terms and facts as described in `generalization.md`.
+
 ## Releasing it beside the others
 
 4. **Release the module at `1.0.0`, with the ontology owner's approval, not only the module owner's (`release.md`, rule 6).** Build it as a candidate until then. Adding a module is a minor change to the release as a whole (`release.md`, rule 3). *Why:* a first release is the promise every consumer will rely on, and it adds to the whole without breaking it.
 5. **Pin the versions the module requires with `dcterms:requires` and a manifest entry, importing no module (`release.md`, rule 11), and leave every released package as it is (`release.md`, rule 10).** A module that should link back to the new one does so in its own next release. *Why:* a released package never changes, and a change to one module must not force a release of the others.
+   When a required supplier exists only as working files, pin its owning module, exact source files and their checksums in the local validation configuration. Have the local check verify those checksums before loading the files. Before packaging an indexed preview, build the supplier's versioned candidate and verify that the dependent's manifest and header both name that version. Issue the approved supplier before the dependent, then update both pins to the issued version. Rerun the dependent checks over the closure resolved from the issued manifests under `release.md`, rules 11 and 12.
+
    When another module already describes a cited source, reuse its IRI. Keep all bibliographic fields for that IRI in one owning module and pin its version directly under rule 5. Assign new records to a module that can supply them without a cycle. If depending on a released record would create a cycle, use other verified evidence or record the citation as a release blocker.
 
    In the Step 7 ledger, account for every approved cross-module link from the requirements and decisions. Record the publishing module, subject, relation, target, owning supplier, disposition and verifying check. A release row must end as `linked` or `parked` (`integration.md`, rule 4). Reject empty, unknown or unresolved dispositions. For each parked link, record its parking decision, the scope decision that makes it optional, and its revival trigger. When the target is unknown, record what evidence will identify it. Keep the unresolved triple out of the package and leave the target declaration with its supplier. A temporary association needs its own evidence. Keep it out of answers for the intended link.
