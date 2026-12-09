@@ -83,6 +83,8 @@ Last full review: 2026-10-22. Check the sources below every three months, and wh
 
 **How to check for updates:** open each W3C link and compare the "Latest published version" with the date above; read the errata page linked from it. For DCMI Metadata Terms, compare the date at the top of the page.
 
+**Job posting availability.** [Schema.org JobPosting](https://schema.org/JobPosting) lists `validThrough` for postings. [Google Search Central's job posting documentation](https://developers.google.com/search/docs/appearance/structured-data/job-posting#remove-job-postings) describes expiry, page removal and removal of job posting markup. Read both on 2026-12-09. Recheck the original pages when updating the guidance in `references/industry-reference.md`, rule 6.
+
 ## 5. n10s: its source code, and behaviour observed in October 2026
 
 The `sh:pattern`, `sh:in` and `sh:message` facts in `references/shacl.md` (rules 17 to 19) rest on the n10s source at tag 2025.06.1 (commit `6a5846b`), `src/main/java/n10s/validation/SHACLValidator.java`, https://github.com/neo4j-labs/neosemantics/blob/2025.06.1/src/main/java/n10s/validation/SHACLValidator.java:

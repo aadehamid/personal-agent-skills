@@ -29,6 +29,14 @@ A single-organization ontology models one business from its own documents. An in
 ## Roles and RACI
 
 6. **Take the generic roles from a public occupational, governance or regulatory standard, or from 3 or more independent organizations.** Examples: O*NET-SOC, ISCO-08, ESCO, the ISO management-system standards, sector regulations. *Why:* an organization's job titles are its own; a standard's roles are shared.
+   **Job postings.** Establish the employer's publishing channel through a separate employer-controlled page, such as a careers page that links to its recruiting service or to the vacancy. Record that page's URL, the locator that shows the connection and the date checked. Preserve a readable archive capture or verified distributable copy of the employer-side evidence if the connection would otherwise disappear. Keep the claim as a research lead until the reviewer can confirm the connection independently of the posting.
+
+   Record the employer, posting title, original URL, posting identifier or publication date, the date the cited copy was captured and the passage locator.
+
+   Cite a readable public archive capture of that original URL, or a copy the release may lawfully distribute. For a retained copy, record who captured it and verify the posting identity and cited passage against the original page while it is available. Cite that verification with the copy. For an archive capture, verify the original URL, posting identity and passage from the archived page. A job board paraphrase or an unverified transcription is a research lead. Keep the claim open until a reviewer can check a qualifying copy.
+
+   Count each independent employer once, including when several boards repost its vacancy. Apply rule 6 when postings supply the evidence for a generic role type. For a typical RACI assignment, check that the cited passage states the duty and apply rule 7.
+
 7. **Cite the evidence of every typical RACI assignment, and mark a role that comes from one jurisdiction's rule with that jurisdiction.** `organization.md`, rule 8 still holds: infer nothing from the hierarchy. *Why:* a role one regulator requires is not an industry-wide role, and a reader must be able to tell the two apart.
 
    **Regulatory applicability.** Apply this rule to both role definitions and responsibility assignments. Cite a regulation for a role definition only where its text supports the definition. Record the jurisdiction, covered entities and conditions in the scope note. A title alone is a lead for further evidence. Use separate evidence from the target industry for a typical responsibility assignment.
