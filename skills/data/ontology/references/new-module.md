@@ -20,7 +20,7 @@ Set the ontology-wide policies and namespace at foundations for the first build.
 | 0, reference framework | Survey the module's domain only: frameworks, public ontologies and code lists |
 | 8, scope review | Review the candidate areas of this domain, with a boundary note on each out call |
 | 1, foundations | Set the shared policies for the first build. Reuse them for each later module. A policy change needs its own decision and applies across modules. Lock the new competency questions with the owner. If policy 10 says the ontology will be projected, or this module is why projection starts, record that and the Rule 4 option, and read `ontology-to-lpg`'s design rules |
-| 2, identity | IRIs under the module's namespace, in the URI policy's form. Point to another module's terms by IRI; never redefine them |
+| 2, identity | Mint IRIs under the project URI policy. Record their owners and check the proposed declarations against other modules before building |
 | 3, terms | Classes, properties, concepts and definitions, each with its kind, to the quality bar |
 | 4, relationships | Promote provisional data through the evidence gate |
 | 5, organizations | RACI, the role register, party roles and reference instances |
@@ -36,6 +36,14 @@ This table says what each step covers, and `SKILL.md` holds its gate. A step can
 ## Establish the baseline
 
 For a module created from scratch, record that it has no predecessor in its module scope decision (use `templates/decision-record.md`). Apply the new-term evidence, identity and definition checks to every authored term. Run the shapes, reasoning and competency checks on the candidate and its required supplier graphs. A migration comparison applies only when a predecessor exists. If the module generalizes an earlier graph, pin that baseline and account for its terms and facts as described in `generalization.md`.
+
+## Check term identity across modules
+
+Before parallel module builds mint IRIs, reconcile the proposed declarations against the existing term owners and the other candidates. Compare complete IRIs after applying the project's URI policy. Record one owner per term. When two modules need the same meaning, reuse the owner's IRI and declare the dependency. When the meanings differ, choose a distinct path for the proposed term under the URI policy. Keep released IRIs stable. Use the major-release and replacement rules when an exception is approved (`release.md`, rules 3, 5 and 6).
+
+Extract owned declarations from each selected module graph using the project's documented declaration pattern. Compare that set with the ownership inventory before taking the union. A foreign citation or annotation leaves the declaration with its owner. Fail if a declaration has no inventory entry, has more than one owning graph or is missing from its recorded owner. Name the IRI and affected modules. Test a declaration omitted from a stale inventory, a duplicate that would collapse in a union, a missing owner declaration, and a valid consumer reference.
+
+When a migration changes the path layout, enumerate the predecessor declarations from all affected module graphs before calculating successors. Reconcile the declarations to the migration map. Record each collision, its affected declarations and their approved successors. Check that each carried reference resolves through its supplier's map. Fail on an unmapped declaration, two distinct meanings assigned one successor, or a reference to an old or wrong target. Test predecessor IRIs that differ by a module segment the target layout removes, an omitted predecessor declaration and a carried reference pointed at the wrong surviving term.
 
 ## Releasing it beside the others
 
