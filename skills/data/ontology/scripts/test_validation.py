@@ -95,6 +95,28 @@ class Regression(Files):
         self.assertEqual(code, 1)
         self.assertIn("Q1 q2-unlabelled.rq: 1 row(s), expected none", out)
 
+    def test_rdf_dataset_inputs_with_only_default_graph_facts_are_checked(self):
+        unlabelled = self.write("default.trig", "lib:emma a lib:Book .\n")
+        code, out = self.run_rows("1,answerable,q2-unlabelled.rq,", files=[self.data, unlabelled])
+        self.assertEqual(code, 1, out)
+        self.assertIn("Q1 q2-unlabelled.rq: 1 row(s), expected none", out)
+
+    def test_named_graph_facts_fail_before_an_absence_check_can_pass(self):
+        cases = {
+            "named.trig": "<urn:catalog> { <urn:emma> a <https://id.example.org/library/Book> . }",
+            "named.nq": "<urn:emma> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> "
+                        "<https://id.example.org/library/Book> <urn:x-rdflib:default> .",
+            "named.jsonld": '{"@id":"urn:catalog","@graph":'
+                            '[{"@id":"urn:emma","@type":"https://id.example.org/library/Book"}]}',
+        }
+        for name, data in cases.items():
+            with self.subTest(file=name):
+                named = self.write(name, data, False)
+                code, out = self.run_rows("1,answerable,q2-unlabelled.rq,", files=[self.data, named])
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"{named}: contains named-graph triples", out)
+                self.assertNotIn("competency coverage:", out)
+
     def test_the_marker_counts_only_on_the_first_comment_line(self):
         self.write("queries/q3.rq", "SELECT ?b WHERE { ?b a <https://id.example.org/library/Magazine> }\n"
                                     "# (must be none)\n", False)
