@@ -102,6 +102,16 @@ Before you hand a change to the owner, run these checks on what changed, then th
 
 **Sampling:** `promotion.md`, rule 6.
 
+## Reasoner and datatype checks
+
+When the release requires OWL reasoning, run the chosen reasoner on the selected ontology modules and their pinned dependencies. Record the reasoner version, the inputs, and any unsatisfiable named class. Check that a deliberately unsatisfiable class fails in a separate control graph.
+
+If the reasoner refuses a datatype range, reproduce the refusal with the same reasoner on a small graph. For example, the OWL 2 datatype map does not require support for `xsd:date`. A library loan can still require a calendar date for its due date.
+
+If the project approves a weaker reasoning view, list the exact range axioms to replace with `rdfs:Literal` in a temporary copy. Compare the copy with the asserted input to verify that those are the only replacements. Keep the asserted ranges in the package. If the reasoner still refuses the copy, leave the reasoning check open. Report that a pass covers only the weaker graph and can miss contradictions that depend on the original range.
+
+Check every affected property and target class with the packaged SHACL shapes using the asserted datatype. For a calendar date, test a valid date, a date-time and a plain string. Require the valid date to pass and the other values to fail the datatype constraint. Record the SHACL result separately from the reasoning result. The shape tests cover the original datatype rule for the data tested. They do not prove logical consistency under the original OWL axioms.
+
 ## The vocabulary standards behind these rules
 
 The definition, label and scope-note rules were checked against ANSI/NISO Z39.19-2005 (R2010), *Guidelines for the Construction, Format, and Management of Monolingual Controlled Vocabularies*, read in full. ISO 25964-1:2011 (*Thesauri for information retrieval*) and ISO 25964-2:2013 (*Interoperability with other vocabularies*) are its international counterparts; their text is paywalled and was not read, so no rule here claims to follow their clauses. Each row below says whether the skill's rule is the same as Z39.19's or differs from it, and every difference is deliberate, with its reason. Section numbers and quotations are Z39.19's.
