@@ -20,6 +20,7 @@ Record every node in `templates/identity-table.md`. When the build generalizes a
 ## Step 3: the SKOS taxonomy and code lists
 
 Start from `templates/ontology-skeleton.ttl`.
+Use [classification extensions](#classification-extensions) when a competency question or exchange format needs levels, sibling arrays or metadata on labels.
 
 1. **Use SKOS, not OWL classes, for the naming hierarchy.** One `skos:ConceptScheme`; `skos:broader`/`skos:narrower` for the hierarchy; `skos:prefLabel`, `skos:altLabel`, `skos:notation`, `skos:definition`. Terms whose instances carry properties are classes (`domain-model.md`). *Why:* a subclass axiom "enables reasoners to infer" that every instance of the subclass is an instance of the parent (OWL 2 Primer, Second Edition, §4.2), so every instance joins every ancestor class and anything stated about an ancestor (a restriction, a domain) applies to it; a naming hierarchy intends neither. Disjointness, by contrast, arises only when stated: it "has to be explicitly stated for a reasoning system to make use of it" (§4.3).
 2. **Give every concept exactly one parent, except the scheme's top concepts (`skos:topConceptOf`), which have none. No cycles. The build fails on either.** *Why:* the parent test and every roll-up query assume a tree.
@@ -39,3 +40,17 @@ Start from `templates/ontology-skeleton.ttl`.
 14. **Map a source's strings to code-list values (statuses, roles, systems) through a register, one row per string as the source spells it** (`templates/identity-table.md`). Merge two strings only when they differ in case, plural, punctuation, or "&" against "and"; never merge on a guess at what an acronym or a term means, and put any other near-match to the owner. *Why:* a wrong merge gives one value another's meaning, and splitting later costs more than merging later.
 
 Deprecation and release headers: `release.md`.
+
+## Classification extensions
+
+Use the plain SKOS relationships and labels in Step 3 for a naming tree. Add an extension when a competency question or exchange format needs information that SKOS alone cannot express.
+
+| Need | Representation and check |
+| --- | --- |
+| Ordered levels of a statistical classification | Use XKOS classification levels when levels have their own identity or metadata. Link them with `xkos:levels` and record depth where the profile needs it. Use the named list cells described below. Test the order, membership and agreement with the parent paths. |
+| A named array of sibling terms in a thesaurus | Use `iso-thes:ThesaurusArray` for ISO 25964 exchange. Use an ordered collection only when order carries meaning. Apply the same list-cell rule to its member list. Check that members share a parent in the selected scheme and that the array adds no parent edge. A plain SKOS collection suffices when the exchange does not need the ISO distinction. |
+| Provenance or other metadata for one lexical form | Use a named `skosxl:Label` with one `skosxl:literalForm`. Put the metadata on that label. Where the release serves plain SKOS consumers, derive its literal labels from the XL records and test exact lexical and language-tag agreement. Retain the preferred-label rule for each language. |
+
+Give each RDF list cell an IRI and assert its type as `rdf:List`. Keep the Step 3 taxonomy check. For each extension in use, pass its publisher's exact namespace to `check_taxonomy.py` with a separate `--allow-namespace=<IRI>` argument. Check each external predicate and type against the pinned vocabulary. The namespace option accepts unlisted terms within that namespace.
+
+Record why the extension is needed and which evidence, exchange or query it serves. Test the plain SKOS tree and the extension in the released data. Try a changed level order, an array used as a parent, or a label whose plain form disagrees with the XL record in the cases that apply.
