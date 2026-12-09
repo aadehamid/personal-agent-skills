@@ -17,6 +17,7 @@
 - [ ] **Catalog rebuilt.** The combined catalog lists the release and `build_catalog.py verify` passes (`release.md`, rule 19).
 - [ ] **Changelog written.** One entry per change: what, why, who approved, classification (`release.md`, rule 18).
 - [ ] **Known gaps stated.** The changelog's "Known gaps" section lists each gap with `Reason:` and `Record:`, or says "None."; `scripts/check_changelogs.py` passes (`release.md`, rule 18): <gaps, or none>.
+- [ ] **Store rehearsal.** Where the release includes store loads, record the [store-load rehearsal](../references/release.md#schedule-the-store-load-rehearsal) schedule, trigger paths when applicable and result for each required store before the cut. Cite any decision that permits issuance with an unverified store.
 - [ ] **Candidate cut.** The candidate label, `dcterms:issued` and the candidate package are handled as `release.md` rules 14 and 15 say.
 - [ ] **Inputs outside Git recorded.** Each file the release read from a folder git ignores is listed by its path relative to the folder, with its SHA-256, in `release-inputs.json` at the archive's root (not in a package's manifest), the folder's path is nowhere, the release validates from its archive alone, and the folder check passes; or no such file (`release.md`, "Inputs kept outside Git").
 - [ ] **Check script passes** on the head, and the review ran with every finding fixed or answered (`governance.md`, rules 15 and 20).

@@ -57,6 +57,18 @@ Releases need neither git nor a remote: a package's integrity is its manifest, w
 
 Every store loaded from the releases (a property graph, a triple store, a lakehouse table), and every graph loaded beside them from other files, is a copy that falls behind when a release lands. The markers, the drift check and the sync are the `ontology-to-lpg` skill's (`references/multi-store.md`, "Keeping the stores in step"). Where no workflow runs the drift check, run it as a written step of every release, once the release is cut and tagged (rules 15 and 16; with no remote, once `build_package.py tag` has tagged it; with no git, once the approved candidate is cut and rebuilt as the issued release, rule 15), and sync each store to that issued release, never to a merged candidate. The release checklist carries the step after its tag item.
 
+
+### Schedule the store-load rehearsal
+
+If service limits make a live rehearsal on every change impractical, record the owner's choice in the release checklist. Under either schedule, rehearse the completed candidate before cutting the release.
+
+- **Rehearse changes that can affect loads.** Record in the checklist which data, manifests, loader, dependency, configuration and workflow paths trigger the rehearsal. Reuse a successful run only when it covers the exact candidate, store inputs, loader, dependencies and configuration.
+- **Rehearse the completed candidate.** Run file-based package and loader checks during development. Run the live rehearsal once the candidate is complete.
+
+For each required store, record the result, its run link or saved log, the candidate commit or manifest digest, and the exact store inputs, loader, dependencies and configuration used. If any of these inputs change after the run, repeat the affected rehearsal before issuance.
+
+A skipped, failed or quota-blocked run leaves the check open. If the project's release rules allow exceptions, the owner may explicitly authorize issuance with the missing rehearsal. Record the decision, affected store, missing evidence and follow-up in the checklist. The missing run stays marked unverified. After issuance, use the drift and sync procedure above for standing stores.
+
 ## Inputs kept outside Git
 
 Some releases read files that may never enter the repository, such as an export a client keeps private, read through a release option from a folder git ignores (`logical-model.md`, rule 12). That content, and anything built from it, never enters the main branch: no package, test fixture, page or commit message there holds it, so the release that carries it ships as its own archive.
