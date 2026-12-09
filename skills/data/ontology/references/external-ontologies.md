@@ -42,6 +42,16 @@ Search all four core registries for the domain's main nouns and record each sear
 
 **A source's host may refuse automated readers.** A bot-protection page, such as one that says "Access Denied", is a refusal even when it comes with HTTP 200, so never record its text as the source. Where the host's terms allow it, read the source in a browser on another machine, such as the owner's computer, or ask the owner to fetch it. On a code host such as GitLab or GitHub, list the file names and paths through the host's documented REST API rather than its web pages. Note the machine and the commit or release you read in the source's row of the survey table. Where the terms do not allow it, ask the publisher or the owner for a copy, or record the gap as a finding (rule 8). Until the source is read, its row says "not checked" and why, and Step 0 stays open as it does for an offline registry ("Offline", above).
 
+### Collect an external research result
+
+The agent submitting a browser research query owns it until capture or confirmed failure. Record the exact query, submission time and the run handle or result URL once the tool accepts it. Tell the owner the expected finish time. If no estimate is available, give the time of the next check.
+
+Name who monitors the run. The submitting agent monitors by default. The monitor checks the recorded run about every 30 seconds unless the tool specifies another interval or reports completion directly. If another agent is monitoring, the submitting agent checks for the result two minutes after the expected finish time or at the next check time given to the owner.
+
+Read the tool's completion indicator before recording an answer as final. A partial answer or a failed status request leaves the run open. If the run is active or its status is unknown 15 minutes after submission, report its last known status, handle and remaining work. Continue to track that handle. Treat these intervals as defaults and use the task's deadline or the provider's limits when they differ. Retry a confirmed failed or cancelled run as a new attempt with its own handle and submission time.
+
+When the recorded run completes, save its handle, result URL, query, answer, linked sources and completion time. Read the primary sources for claims the build uses. Close the agent's research tab after saving the result when the tab is no longer needed. When a run fails or is cancelled, record the reported status and error before closing the tab. Report the outcome and any evidence gaps without waiting for a status request.
+
 ### Standards behind restricted access
 
 Separate the strength of the evidence from permission to use the copy. For a standard, record the issuing body, edition or dated revision, clause, exact copy used and access date. Before treating a reproduction as evidence from the issuing body, verify both:
