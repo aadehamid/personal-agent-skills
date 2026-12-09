@@ -23,6 +23,14 @@ Serves Step 7. Read it before you bring back a parked overlay (measures, data pr
 14. **Turn the people on a measure list into the roles they hold**, defined by plan type and horizon; no person's name enters the ontology. *Why:* `organization.md`, rule 22.
 15. **Name what each measure-to-process link claims.** The process whose work a measure evaluates and the processes that act on it may differ. Where the questions and evidence call for both, give each relation its own meaning, range and tests. Neither evaluation nor use establishes ownership or certification. Require separate ownership evidence and apply the placement rule (rule 25). *Why:* a query for what a measure evaluates should not return every process that uses its results.
 
+### Measure components
+
+When the source identifies a calculation's operands, record the construction kind, for example a ratio, sum or difference. Keep it separate from the measure's reporting classification. Give each operand one component record with a role and either a verified measure link or the operand's sourced label. Record a coefficient when the source supplies one. Preserve the cited formula and its scope. Park an unresolved operand or link with a recorded decision and revival trigger (rules 3 and 4).
+
+Put the allowed roles, counts and coefficient constraints for each construction kind in the project's approved calculation requirements. Check a simple ratio for exactly one numerator and one denominator. For a sum, check the approved number of addends. For a difference, check the distinct minuend and subtrahend roles. Use the published recipe's own constraints for market-series legs (rule 17). Test each declared kind against its requirements and reject an undeclared kind.
+
+If queries use direct measure-to-measure shortcuts, generate them from the qualified records. Test missing and extra shortcuts. Check the qualified dependency path for cycles. Use competency questions to verify operand identity and role. For a library's on-time return rate, the answer names on-time returns as the numerator and all returns as the denominator. Swapping them may preserve shape conformance and the shortcut set. Test that the expected answer detects the swap. [W3C relation pattern, 12 April 2006](https://www.w3.org/TR/2006/NOTE-swbp-n-aryRelations-20060412/#useCase1)
+
 ## Market series
 
 16. **Separate a measure from its published series.** A series is one form of a measure, built from parts its source names. Two series are the same only when every attribute their sources use to tell them apart is the same; otherwise they are two series of one measure, not two measures. Record which attributes decide it in a decision record. *Why:* treating series as measures splits one definition; treating them as one hides a real difference.
