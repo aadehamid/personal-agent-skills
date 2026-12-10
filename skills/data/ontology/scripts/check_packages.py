@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Step 9 and 10: every written release package is intact and conforms to its own shapes over its released
-closure (references/shacl.md, rule 9; references/release.md, rules 8 and 10–12).
+closure (references/shacl.md, rule 9; references/release.md, rules 8, 10, 11 and 12).
 
 Run: uv run --no-project --with rdflib --with pyshacl python3 check_packages.py --releases <dir> --expect <packages.txt>
 
