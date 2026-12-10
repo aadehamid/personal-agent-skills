@@ -75,12 +75,13 @@ Apply this section to any module that carries terms or statements forward from a
 
 6. **Find every place the project lists its modules, and add the new one, before you run Step 9's gate.** Search for an existing module's name across the build, check, projection and regression scripts and the documents. Common places are the release builder, the check script, the projection's inputs and prefixes, the store configuration, the regression's data files and any stated count of modules. *Why:* a list that misses the new module often fails silently: the gate passes without its data, its checks do not run, or the projection leaves it out.
 
-   Before installing an approved registration, record the reviewed paths and expected contents, including the module
-   graph, shapes and its new regression files. Verify the installed files against that record before rebuilding
-   guides or editing shared registration files. After those changes, verify the module graph, shapes and new
-   regression files again against the same reviewed inputs. Check the changed shared files against their own approved
-   changes. Run the whole-release checks on the resulting selection. Test that the after-edit check detects a changed
-   module file even when a shared file changed as expected.
+   Before installing an approved registration, record every reviewed path and its expected contents. Verify all
+   installed paths against that record before rebuilding guides or editing shared registration files. After those
+   changes, account for every path in the original record. Use the original expected contents for paths outside
+   subsequent approved changes. For a separately approved replacement or removal, verify its exact contents or
+   absence against that approval. Verify newly generated outputs with their reproducibility checks. Test unauthorized
+   changes to a module source file and another reviewed file after an approved shared edit. Run the whole-release
+   checks on the resulting selection.
 
 7. **Run the whole check suite, not only the module's tests (`regression.md`, rule 14).** Register the module's runnable queries and check coverage against the approved question list and selected packages (`regression.md`, rule 13). Review any changed answers from earlier modules under the same rule. *Why:* a new module can break a query or a shape elsewhere.
 8. **If the release lives in several stores, reload them and prove nothing was lost (`ontology-to-lpg`, `references/multi-store.md`).** *Why:* a store that holds the old release set answers without the new module, and nothing in the answer shows it.
