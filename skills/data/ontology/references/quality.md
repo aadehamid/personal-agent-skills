@@ -58,7 +58,20 @@ qSKOS (Mader, Haslhofer and Isaac; its wiki page "Quality Issues" and the v2.0.4
 | Mapping Relations Misuse | `mapping`: a mapping between two concepts declared in the files that share a scheme or are both in no scheme. An outside target's scheme is unknown in the files. |
 | Undefined SKOS Resources | `skos-term` |
 | HTTP URI Scheme Violation | `uri-scheme`, for SKOS concepts, schemes and collections, ignoring case. qSKOS checks every subject; the skill leaves other subjects, such as a `urn:` source record, alone. |
-| Missing In-Links; Missing Out-Links; Broken Links | Left out. They need the web or a remote index, and the script runs offline, so it gives the same answer on every run. Mapping to outside vocabularies is a Step 7 choice (`integration.md`), not a rule for every concept. |
+| Missing Out-Links | Left out. An offline diagnostic can check for asserted external IRIs. In a controlled qSKOS 2.0.4 run, the namespace-corrected diagnostic counted a documentary source as an outgoing reference. The uncorrected run missed the known missing link. Use the Step 0 survey to decide where to add a vocabulary mapping (`external-ontologies.md`). |
+| Missing In-Links; Broken Links | Left out. These checks need a remote index or access to link targets. |
+
+## Published scanner reports
+
+When release requirements call for an additional scanner, select its input from the exact package and dependency versions. Record the candidate commit, file hashes, tool version, command, selected checks, examined scope and raw report. Use the publisher's local file mode for an unpublished candidate. Run the target check on two fixtures. The satisfying fixture must show no violation of that rule. The violating fixture must show the expected violation, even when the process exits successfully. If either control returns the wrong outcome, keep the scanner result open.
+
+Use OOPS! for ontology pitfalls, FOOPS! for FAIR assessment, and qSKOS for SKOS vocabulary issues. Verify which checks ran and that they examined the intended graphs and terms. Record unavailable checks, input errors and failed controls as open results. Run checks that need a published identifier after the owner approves hosting.
+
+Keep the original report when you rerun on a narrower selection, an inferred view or with a scanner correction. Record the changed input or configuration and what the controls show for that diagnostic. Trace each finding to the affected IRI or check, then fix the ontology or record the applicable decision and reason. Follow the release's agreed acceptance criteria when deciding whether the evidence closes a gate.
+
+- [OOPS! local installation and CLI](https://github.com/oeg-upm/OOPS)
+- [FOOPS! local file assessment](https://github.com/oeg-upm/fair_ontologies)
+- [qSKOS releases and CLI](https://github.com/cmader/qSKOS)
 
 ## Soundness checks on every change
 
@@ -89,6 +102,16 @@ Before you hand a change to the owner, run these checks on what changed, then th
 
 **Sampling:** `promotion.md`, rule 6.
 
+## Reasoner and datatype checks
+
+When the release requires OWL reasoning, run the chosen reasoner on the selected ontology modules and their pinned dependencies. Record the reasoner version, the inputs, and any unsatisfiable named class. Check that a deliberately unsatisfiable class fails in a separate control graph.
+
+If the reasoner refuses a datatype range, reproduce the refusal with the same reasoner on a small graph. For example, the OWL 2 datatype map does not require support for `xsd:date`. A library loan can still require a calendar date for its due date.
+
+If the project approves a weaker reasoning view, list the exact range axioms to replace with `rdfs:Literal` in a temporary copy. Compare the copy with the asserted input to verify that those are the only replacements. Keep the asserted ranges in the package. If the reasoner still refuses the copy, leave the reasoning check open. Report that a pass covers only the weaker graph and can miss contradictions that depend on the original range.
+
+Check every affected property and target class with the packaged SHACL shapes using the asserted datatype. For a calendar date, test a valid date, a date-time and a plain string. Require the valid date to pass and the other values to fail the datatype constraint. Record the SHACL result separately from the reasoning result. The shape tests cover the original datatype rule for the data tested. They do not prove logical consistency under the original OWL axioms.
+
 ## The vocabulary standards behind these rules
 
 The definition, label and scope-note rules were checked against ANSI/NISO Z39.19-2005 (R2010), *Guidelines for the Construction, Format, and Management of Monolingual Controlled Vocabularies*, read in full. ISO 25964-1:2011 (*Thesauri for information retrieval*) and ISO 25964-2:2013 (*Interoperability with other vocabularies*) are its international counterparts; their text is paywalled and was not read, so no rule here claims to follow their clauses. Each row below says whether the skill's rule is the same as Z39.19's or differs from it, and every difference is deliberate, with its reason. Section numbers and quotations are Z39.19's.
@@ -106,3 +129,12 @@ The definition, label and scope-note rules were checked against ANSI/NISO Z39.19
 | "All terms in a controlled vocabulary must have an unambiguous, non-redundant definition", with the note "This is a design goal that may not be true in practice" (§4.1, under "controlled vocabulary"); "a scope note (SN) can be supplied for any term" (§6.2.2) | A definition on every concept, class and property, to the eight points, is a gate (Step 3); a scope note on every approved concept (point 4) | Stricter on purpose: Z39.19 itself calls the definition requirement a design goal; here it is a check, because an ontology's consumers read the definition. |
 
 *Why:* a reviewer can then trace each rule to a published standard, and a rule that departs from the standard is visible as a choice rather than an accident.
+
+## Testing a module migration
+
+Run the checks on the unchanged module. For each applicable case, make a separate broken copy and identify the check that must fail.
+
+- Remove a retained internal relationship. In another copy, add an internal relationship without an approved change. The comparison with the mapped baseline must reject both.
+- Change an order value or a label. The comparison with the approved statements must reject each change.
+- Point a cross-module statement at a declared but incorrect supplier term. The test must compare the target with the pinned supplier mapping.
+- Remove a retained term from the module graph, mark its migration row excluded and increase the manifest's excluded-term count to match. The approved disposition must still reject the exclusion.

@@ -8,9 +8,11 @@ or one file and expects the named refusal. The git tests make throwaway reposito
 local git with a bare remote) with GIT_* cleared, so they never touch the repository they run in.
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +21,7 @@ import unittest
 import yaml
 
 import build_package
+import check_packages
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.join(HERE, "..", "templates")
@@ -76,9 +79,9 @@ class Workspace(unittest.TestCase):
         with open(os.path.join(self.releases, module, version, "manifest.json"), encoding="utf-8") as f:
             return json.load(f)
 
-    def release_core(self):
+    def release_core(self, content=CORE_TTL):
         with open(os.path.join(self.root, "core.ttl"), "w", encoding="utf-8") as f:
-            f.write(CORE_TTL)
+            f.write(content)
         path = os.path.join(self.root, "core-answers.yaml")
         with open(path, "w", encoding="utf-8") as f:
             yaml.safe_dump({"module": "core", "version": "1.0.0", "ontology_iri": "https://id.example.org/library/core",
@@ -189,6 +192,46 @@ class Build(Workspace):
         with open(os.path.join(self.releases, "lending", "1.0.0", "lending.ttl"), encoding="utf-8") as f:
             self.assertIn("dcterms:requires <https://id.example.org/library/core/1.0.0>", f.read())
 
+    def test_only_candidate_consumers_can_pin_a_candidate_supplier(self):
+        with open(os.path.join(self.root, "core.ttl"), "w", encoding="utf-8") as f:
+            f.write(CORE_TTL)
+        code, out = self.build(
+            module="core", version="1.0.0-rc.1", ontology_iri="https://id.example.org/library/core",
+            sources=["core.ttl"], shapes=[], issued=None, approval=None, known_gaps="none",
+        )
+        self.assertEqual(code, 0, out)
+
+        pins = {"core": "1.0.0-rc.1"}
+        code, out = self.build(version="1.0.0-rc.1", issued=None, approval=None, requires=pins)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.manifest(version="1.0.0-rc.1")["depends_on"], pins)
+
+        code, out = self.build(requires=pins)
+        self.assertEqual(code, 1)
+        self.assertIn("requires unissued candidate core 1.0.0-rc.1", out)
+        self.assertFalse(os.path.exists(os.path.join(self.releases, "lending", "1.0.0")))
+
+    def test_an_issued_pin_cannot_mask_a_supplier_manifest_pin_to_a_candidate(self):
+        self.release_core()
+        with open(os.path.join(self.root, "intermediary.ttl"), "w", encoding="utf-8") as f:
+            f.write(CORE_TTL.replace("library/core", "library/intermediary"))
+        code, out = self.build(
+            module="intermediary", ontology_iri="https://id.example.org/library/intermediary",
+            sources=["intermediary.ttl"], shapes=[], known_gaps="none",
+        )
+        self.assertEqual(code, 0, out)
+
+        supplier = self.manifest(module="intermediary")
+        supplier["depends_on"] = {"core": "1.0.0-rc.1"}
+        path = os.path.join(self.releases, "intermediary", "1.0.0", "manifest.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(supplier, f)
+
+        code, out = self.build(requires={"intermediary": "1.0.0", "core": "1.0.0"})
+        self.assertEqual(code, 1)
+        self.assertIn("intermediary 1.0.0 requires unissued candidate core 1.0.0-rc.1", out)
+        self.assertFalse(os.path.exists(os.path.join(self.releases, "lending", "1.0.0")))
+
     def test_a_candidate_has_no_issued_date_and_no_approval(self):
         code, out = self.build(version="1.0.0-rc.1", issued=None, approval=None)
         self.assertEqual(code, 0, out)
@@ -245,6 +288,107 @@ class Build(Workspace):
         self.assertEqual(code, 1)
         self.assertIn("FAIL lending 1.0.0", out)
         self.assertFalse(os.path.exists(os.path.join(self.releases, "lending", "1.0.0")))
+
+
+class BibliographySelection(Workspace):
+    source = "<https://id.example.org/library/source>"
+    dcterms = "http://purl.org/dc/terms/"
+    record = (
+        f"{source} a <{dcterms}BibliographicResource> ; "
+        f'<{dcterms}title> "Library source" .\n'
+    )
+
+    def release_pair(self, *, core_record=True, consumer="", pin=True):
+        self.release_core(CORE_TTL + (self.record if core_record else ""))
+        path = Path(self.root, "consumer.ttl")
+        source = "<https://id.example.org/library/lending> a <http://www.w3.org/2002/07/owl#Ontology> .\n"
+        source += f"<https://id.example.org/library/term> <{self.dcterms}source> {self.source} .\n"
+        path.write_text(source + consumer, encoding="utf-8")
+        code, output = self.build(sources=[path.name], shapes=[], requires={"core": "1.0.0"} if pin else {})
+        self.assertEqual(code, 0, output)
+
+    def check_selected(self, *, selection=None, inventory="core 1.0.0\nlending 1.0.0\n"):
+        pins = Path(self.root, "packages.txt")
+        pins.write_text(inventory, encoding="utf-8")
+        selected = pins
+        if selection is not None:
+            selected = Path(self.root, "selected.txt")
+            selected.write_text(selection, encoding="utf-8")
+        argv = ["--releases", self.releases, "--expect", str(pins)]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            self.assertEqual(check_packages.main(argv), 0, output.getvalue())
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = check_packages.main(argv + ["--bibliography-selection", str(selected)])
+        return code, output.getvalue()
+
+    def test_one_owner_and_a_direct_pin_pass(self):
+        self.release_pair()
+        code, output = self.check_selected()
+        self.assertEqual(code, 0, output)
+        self.assertIn("verified bibliography ownership and direct pins", output)
+
+    def test_duplicate_record_fails_even_when_the_metadata_agrees(self):
+        self.release_pair(consumer=self.record)
+        code, output = self.check_selected()
+        self.assertEqual(code, 1, output)
+        self.assertIn("bibliography is declared by core, lending", output)
+
+    def test_incomplete_selection_cannot_hide_a_duplicate_record(self):
+        self.release_pair(consumer=self.record)
+        code, output = self.check_selected(selection="core 1.0.0\n")
+        self.assertEqual(code, 1, output)
+        self.assertIn("lending 1.0.0: checked inventory package omitted from bibliography selection", output)
+
+    def test_stale_version_cannot_hide_a_duplicate_in_the_assembled_inventory(self):
+        self.release_pair()
+        source = Path(self.root, "consumer.ttl")
+        with source.open("a", encoding="utf-8") as stream:
+            stream.write(self.record)
+        code, output = self.build(
+            sources=[source.name], shapes=[], version="1.1.0", requires={"core": "1.0.0"},
+        )
+        self.assertEqual(code, 0, output)
+        code, output = self.check_selected(
+            selection="core 1.0.0\nlending 1.0.0\n",
+            inventory="core 1.0.0\nlending 1.0.0\nlending 1.1.0\n",
+        )
+        self.assertEqual(code, 1, output)
+        self.assertIn("lending 1.1.0: checked inventory package omitted from bibliography selection", output)
+
+    def test_bibliographic_metadata_cannot_be_split_from_its_owner(self):
+        self.release_pair(consumer=f'{self.source} <{self.dcterms}publisher> "Publisher" .\n')
+        code, output = self.check_selected()
+        self.assertEqual(code, 1, output)
+        self.assertIn("bibliography metadata for", output)
+
+    def test_citation_without_an_owner_fails(self):
+        self.release_pair(core_record=False)
+        code, output = self.check_selected()
+        self.assertEqual(code, 1, output)
+        self.assertIn("no selected bibliography record", output)
+
+    def test_citation_without_a_direct_manifest_pin_fails(self):
+        self.release_pair(pin=False)
+        code, output = self.check_selected()
+        self.assertEqual(code, 1, output)
+        self.assertIn("directly pin bibliography owner core 1.0.0", output)
+
+    def test_citation_without_a_direct_rdf_header_pin_fails(self):
+        self.release_pair()
+        package = Path(self.releases, "lending", "1.0.0")
+        graph = package / "lending.ttl"
+        content = graph.read_text(encoding="utf-8")
+        pin = "    dcterms:requires <https://id.example.org/library/core/1.0.0> ;\n"
+        self.assertIn(pin, content)
+        graph.write_text(content.replace(pin, ""), encoding="utf-8")
+        manifest = self.manifest()
+        manifest["files"][graph.name] = hashlib.sha256(graph.read_bytes()).hexdigest()
+        (package / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        code, output = self.check_selected()
+        self.assertEqual(code, 1, output)
+        self.assertIn("directly pin bibliography owner core 1.0.0", output)
 
 
 class Git(Workspace):

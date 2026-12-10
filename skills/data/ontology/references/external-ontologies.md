@@ -42,6 +42,27 @@ Search all four core registries for the domain's main nouns and record each sear
 
 **A source's host may refuse automated readers.** A bot-protection page, such as one that says "Access Denied", is a refusal even when it comes with HTTP 200, so never record its text as the source. Where the host's terms allow it, read the source in a browser on another machine, such as the owner's computer, or ask the owner to fetch it. On a code host such as GitLab or GitHub, list the file names and paths through the host's documented REST API rather than its web pages. Note the machine and the commit or release you read in the source's row of the survey table. Where the terms do not allow it, ask the publisher or the owner for a copy, or record the gap as a finding (rule 8). Until the source is read, its row says "not checked" and why, and Step 0 stays open as it does for an offline registry ("Offline", above).
 
+### Collect an external research result
+
+The agent submitting a browser research query owns it until capture or confirmed failure. Record the exact query, submission time and the run handle or result URL once the tool accepts it. Tell the owner the expected finish time. If no estimate is available, give the time of the next check.
+
+Name who monitors the run. The submitting agent monitors by default. The monitor checks the recorded run about every 30 seconds unless the tool specifies another interval or reports completion directly. If another agent is monitoring, the submitting agent checks for the result two minutes after the expected finish time or at the next check time given to the owner.
+
+Read the tool's completion indicator before recording an answer as final. A partial answer or a failed status request leaves the run open. If the run is active or its status is unknown 15 minutes after submission, report its last known status, handle and remaining work. Continue to track that handle. Treat these intervals as defaults and use the task's deadline or the provider's limits when they differ. Retry a confirmed failed or cancelled run as a new attempt with its own handle and submission time.
+
+When the recorded run completes, save its handle, result URL, query, answer, linked sources and completion time. Read the primary sources for claims the build uses. Close the agent's research tab after saving the result when the tab is no longer needed. When a run fails or is cancelled, record the reported status and error before closing the tab. Report the outcome and any evidence gaps without waiting for a status request.
+
+### Standards behind restricted access
+
+Separate the strength of the evidence from permission to use the copy. For a standard, record the issuing body, edition or dated revision, clause, exact copy used and access date. Before treating a reproduction as evidence from the issuing body, verify both:
+
+- **Wording.** Compare the clause with the identified edition. If you cannot read that edition, obtain written confirmation through the issuing body's official channel or from a custodian the issuing body identifies as holding that edition. Verify the custodian's authority through the issuing body. The confirmation must identify the edition and the exact passage in the copy. A copy provider's statement alone does not verify its copy.
+- **Conditions.** Check whether the claim depends on a condition, exception, definition or cross-reference. Use the edition or confirmation from the same verified authority to establish which of these apply. Read each part that affects the claim before accepting the reproduction as evidence for it. Confirmation of the words in an excerpt proves only its wording.
+
+Record the evidence for both checks and cite the standard and the copy. When either check remains open, use the copy only for what its own author establishes. Treat a restatement as evidence from its author and use the project's evidence order. Use a sales page or sample to locate the standard or establish only what the page itself says about edition and scope.
+
+Before extracting or quoting a passage, check the work's licence and the terms of the host supplying the copy. Record the licence or other documented permission, the host terms, any attribution and the permitted use. Check automated access, quotation and redistribution separately when the build uses them. Public access can support reading while leaving quotation or redistribution restricted. When a required use lacks a verified basis, link to the source as a research lead and find evidence the build can use. Hold the claim if the remaining evidence does not meet its required tier.
+
 ## Common vocabularies to check where they fit
 
 Some vocabularies recur across industries. Check each one whose topic your scope touches, and give it a row in the survey register with its treatment; one your scope does not touch needs no row. Read each one's licence at its publisher before you map to it (rule 4). The ones marked **map by code only** are not published as RDF, or their terms restrict copying: map to them by identifier (rule 3, and "Choose one treatment" below), and never import them.
@@ -98,6 +119,15 @@ Keep every mapping to another vocabulary as a row in an SSSOM/TSV file (Simple S
     Reserve formal class or identity axioms for a recorded decision about their entailments. `scripts/check_sssom.py` accepts SKOS mapping predicates and `rdfs:seeAlso` by default. A reviewed exception needs `--allow-predicate`. Record a rejected candidate with `predicate_modifier: Not`.
 11. **Say how each mapping was found:** `semapv:ManualMappingCuration` for a person's judgement; a matcher's justification (`semapv:LexicalMatching`, or with `sssom_version: 1.1` a value such as `semapv:StructuralMatching`) for a candidate a tool proposed, then `semapv:MappingReview` once a person has checked it. A candidate a language model proposed has no released justification of its own yet (the development branch's `semapv:LLMBasedMatching` is in no release), so record it as `semapv:UnspecifiedMatching` with the model named in `mapping_tool`. *Why:* a tool's candidate is not a decision; the human gate in `quality.md` applies to mappings too.
 12. **Pin the other vocabulary's version** in `object_source_version`, in the metadata block or on every row (rule 7; the check fails a set that states it in neither), and run `scripts/check_sssom.py` on every `*.sssom.tsv` the project keeps from its check script; `templates/check.sh`, section 2b, has the lines.
+
+
+### Review candidate alignments
+
+For large mapping sets, use an aligner such as LogMap to suggest pairs. Pin both input vocabulary versions and record the aligner version and settings. Keep the suggested endpoints, relation and score in a working table. Use scores to order review. Keep the tool's score separate from the reviewed mapping confidence.
+
+Compare each proposed pair against the pinned definitions, scopes and entity types. Check the relation and its direction. Record the reviewer's decision and rationale for the actual pair and relation. Put approved rows in the release's SSSOM table with `semapv:MappingReview` for reviewed tool suggestions and identify the reviewer. Record an explicitly rejected row with rule 10's negative modifier if the rejection belongs in the released table. Keep pending rows in the working table.
+
+When the project uses candidate alignment, add its disposition comparison to section 2b of the project check script. Run it after the SSSOM format check and before using the rows for graph emission. Compare every proposed publication row with the independently recorded review by its ordered subject, predicate and object and its positive or negative disposition. Test unreviewed rows at different scores, a rejected row changed to positive and a reversed mapping. Verify the separately approved graph emissions under rule 10.
 
 ## Copies, counts and code lists
 

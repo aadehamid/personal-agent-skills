@@ -289,6 +289,42 @@ GRAPH_TYPE_TYPES = {
 LANG_STRING = "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
 
 
+def native_property_type(datatype):
+    from rdflib.namespace import XSD
+
+    iri = str(datatype)
+    if iri == LANG_STRING:
+        return "STRING"
+    if iri.startswith(str(XSD)):
+        return GRAPH_TYPE_TYPES.get(iri[len(str(XSD)):])
+    return None
+
+
+def datatype_alternatives_type(shapes, choices):
+    """Map an RDF list of datatype-only branches when every branch has the same Cypher type."""
+    from rdflib import URIRef
+    from rdflib.namespace import RDF, SH
+
+    if len(choices) != 1:
+        return None
+    node, = choices
+    seen, types = set(), set()
+    while node != RDF.nil:
+        members = list(shapes.objects(node, RDF.first))
+        tails = list(shapes.objects(node, RDF.rest))
+        if node in seen or len(members) != 1 or len(tails) != 1:
+            return None
+        facts = list(shapes.predicate_objects(members[0]))
+        if len(facts) != 1 or facts[0][0] != SH.datatype or not isinstance(facts[0][1], URIRef):
+            return None
+        seen.add(node)
+        types.add(native_property_type(facts[0][1]))
+        node = tails[0]
+    if len(seen) >= 2 and len(types) == 1:
+        return types.pop()
+    return None
+
+
 def _q(name):
     return "`" + name.replace("`", "``") + "`"
 
@@ -306,7 +342,7 @@ def element_types(cfg, shapes, data, sep=SEPARATOR):
     out, in graph_type's words. What only a GRAPH TYPE cannot hold is graph_type_omissions'. Names
     are prefix, sep, local name: the kept graph's names, so n10s's unless a run renamed them."""
     from rdflib import BNode
-    from rdflib.namespace import SH, XSD
+    from rdflib.namespace import SH
     multi = set(multivalued(data, shapes))
     nodes, rels, left_out = {}, {}, []
     for ns in sorted(set(shapes.subjects(SH.targetClass, None)), key=str):
@@ -320,6 +356,7 @@ def element_types(cfg, shapes, data, sep=SEPARATOR):
                     continue
                 key = shorten(path, cfg, sep)
                 dt, target = shapes.value(ps, SH.datatype), shapes.value(ps, SH["class"])
+                choices = list(shapes.objects(ps, SH["or"]))
                 min_c, max_c = shapes.value(ps, SH.minCount), shapes.value(ps, SH.maxCount)
                 for term in ("in", "hasValue", "pattern", "minInclusive", "maxInclusive", "minExclusive",
                              "maxExclusive", "minLength", "maxLength", "disjoint", "nodeKind"):
@@ -327,15 +364,16 @@ def element_types(cfg, shapes, data, sep=SEPARATOR):
                         left_out.append(f"{label}.{key}: sh:{term} (no GRAPH TYPE form)")
                 if max_c is not None and int(max_c) > 1 or (min_c is not None and int(min_c) > 1):
                     left_out.append(f"{label}.{key}: a count other than 0 or 1")
-                if dt is not None:
-                    if str(dt) == LANG_STRING:
-                        base = "STRING"
-                    elif str(dt).startswith(str(XSD)) and str(dt)[len(str(XSD)):] in GRAPH_TYPE_TYPES:
-                        base = GRAPH_TYPE_TYPES[str(dt)[len(str(XSD)):]]
-                    else:
-                        left_out.append(f"{label}.{key}: sh:datatype {dt} has no GRAPH TYPE property type"
-                                        + (f"; its sh:class {target} is left out too" if target is not None else ""))
-                        continue
+                base = native_property_type(dt) if dt is not None else None
+                if dt is not None and base is None:
+                    left_out.append(f"{label}.{key}: sh:datatype {dt} has no GRAPH TYPE property type"
+                                    + (f"; its sh:class {target} is left out too" if target is not None else ""))
+                    continue
+                if choices:
+                    if dt is None and target is None:
+                        base = datatype_alternatives_type(shapes, choices)
+                    left_out.append(f"{label}.{key}: sh:or (RDF alternatives checked by SHACL)")
+                if base is not None:
                     if target is not None:
                         left_out.append(f"{label}.{key}: sh:class {target} beside sh:datatype; the property is typed, "
                                         "the relationship left out")

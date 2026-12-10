@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Step 9 and 10: every written release package is intact and conforms to its own shapes over its released
-closure (references/shacl.md, rule 9; references/release.md, rules 8, 10 and 12).
+closure (references/shacl.md, rule 9; references/release.md, rules 8, 10, 11 and 12).
 
 Run: uv run --no-project --with rdflib --with pyshacl python3 check_packages.py --releases <dir> --expect <packages.txt>
 
@@ -19,20 +19,29 @@ For each package:
               two paths reach different releases of one module, only the highest is loaded (semantic
               versioning precedence, so 1.0.0-rc.2 < 1.0.0-rc.10 < 1.0.0), and only the chosen releases'
               requirements count
+  issued      an issued package and every selected supplier manifest pin only issued versions
   conforms    the package, with its closure loaded, gives no SHACL result at any severity (and holds no
               sh:rule; see check_shapes.py)
+
+With --bibliography-selection <pins.txt>, also check an assembled release that uses dcterms:source
+for bibliographic citations. The selection uses the same two fields as <packages.txt> and must match
+the assembled inventory. The assembly contains one version per module. Each cited IRI has one owner,
+and a consumer directly pins that owner in its manifest and its RDF header.
 
 Prints one FAIL line per failure. Exit 0 when nothing fails, 1 when anything fails, 2 when the arguments
 are wrong, <dir> is not a directory or <packages.txt> cannot be read.
 """
 import argparse
+from collections import defaultdict
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import sys
 
-from rdflib import Graph
+from rdflib import Graph, URIRef
+from rdflib.namespace import DCTERMS, RDF
 
 from check_shapes import describe, results
 
@@ -113,8 +122,22 @@ def check_package(releases, module, version):
     if fails:
         return fails
     try:
+        direct = manifest.get("depends_on") or {}
+        selected = sorted(closure(releases, direct).items())
+        if "-" not in version:
+            dependency_sources = [(where, direct)]
+            dependency_sources.extend(
+                (f"{dep} {dep_version}", read_manifest(releases, dep, dep_version).get("depends_on") or {})
+                for dep, dep_version in selected
+            )
+            for owner, pins in dependency_sources:
+                for dep, dep_version in sorted(pins.items()):
+                    if "-" in dep_version:
+                        fails.append(f"{where}: {owner} requires unissued candidate {dep} {dep_version}")
+            if fails:
+                return fails
         data = package_graph(releases, module, version)
-        for dep, dep_version in sorted(closure(releases, manifest.get("depends_on") or {}).items()):
+        for dep, dep_version in selected:
             data += package_graph(releases, dep, dep_version)
         shapes = Graph().parse(os.path.join(folder, "shapes.ttl"))
         found = results(data, shapes)
@@ -145,15 +168,82 @@ def on_disk(releases):
             if os.path.isdir(os.path.join(releases, m, v)) and VERSION.match(v)}
 
 
+def check_bibliography_selection(releases, selection, inventory):
+    """Check ownership on verified package graphs before any graph union."""
+    versions = dict(selection)
+    if not selection or len(versions) != len(selection):
+        return ["bibliography selection must contain exactly one version per selected module"]
+    if absent := selection - inventory:
+        return [f"{module} {version}: bibliography selection is outside the checked inventory"
+                for module, version in sorted(absent)]
+    if missing := inventory - selection:
+        return [
+            f"{module} {version}: checked inventory package omitted from bibliography selection"
+            for module, version in sorted(missing)
+        ]
+
+    manifests = {}
+    graphs = {}
+    declarations = defaultdict(set)
+    fails = []
+    for module, version in sorted(selection):
+        manifest = read_manifest(releases, module, version)
+        path = Path(releases, module, version, f"{module}.ttl").resolve()
+        content = path.read_bytes()
+        if hashlib.sha256(content).hexdigest() != manifest["files"][path.name]:
+            return [f"{module} {version}: graph changed before checking bibliography ownership"]
+        graph = Graph().parse(data=content, format="turtle", publicID=path.as_uri())
+        manifests[module] = manifest
+        graphs[module] = graph
+        for dependency, required in sorted(manifest.get("depends_on", {}).items()):
+            if versions.get(dependency) != required:
+                fails.append(f"{module}: select its directly required package {dependency} {required}")
+        for source in graph.subjects(RDF.type, DCTERMS.BibliographicResource):
+            if isinstance(source, URIRef):
+                declarations[source].add(module)
+            else:
+                fails.append(f"{module}: bibliographic resource needs an IRI")
+
+    owners = {}
+    for source, modules in sorted(declarations.items()):
+        if len(modules) > 1:
+            fails.append(f"{source}: bibliography is declared by {', '.join(sorted(modules))}")
+        else:
+            owners[source], = modules
+
+    for module, graph in graphs.items():
+        manifest = manifests[module]
+        for source in sorted(set(graph.objects(None, DCTERMS.source)), key=str):
+            owner = owners.get(source)
+            if source not in declarations:
+                fails.append(f"{module}: no selected bibliography record for {source}")
+            elif owner is not None and owner != module:
+                required = URIRef(manifests[owner]["version_iri"])
+                header = URIRef(manifest["ontology_iri"])
+                if (manifest.get("depends_on", {}).get(owner) != versions[owner]
+                        or (header, DCTERMS.requires, required) not in graph):
+                    fails.append(f"{module}: directly pin bibliography owner {owner} {versions[owner]} for {source}")
+
+        for source in sorted(set(graph.subjects()), key=str):
+            if source in owners and owners[source] != module and any(
+                str(predicate).startswith(str(DCTERMS)) for predicate in graph.predicates(source)
+            ):
+                fails.append(f"{module}: bibliography metadata for {source} belongs to {owners[source]}")
+
+    return fails
+
+
 def main(argv):
     p = argparse.ArgumentParser(prog="check_packages.py")
     p.add_argument("--releases", required=True)
     p.add_argument("--expect", required=True)
+    p.add_argument("--bibliography-selection")
     try:
         args = p.parse_args(argv)
         if not os.path.isdir(args.releases):
             raise ValueError(f"not a directory: {args.releases}")
         pins = read_expected(args.expect)
+        selection = read_expected(args.bibliography_selection) if args.bibliography_selection else None
     except SystemExit:
         return 2
     except (OSError, ValueError) as exc:
@@ -167,12 +257,19 @@ def main(argv):
     fails += [f"{m} {v}: pinned but no package folder" for m, v in sorted(pins - found)]
     for module, version in sorted(found & pins):
         fails += check_package(args.releases, module, version)
+    if selection is not None and not fails:
+        try:
+            fails += check_bibliography_selection(args.releases, selection, found)
+        except (OSError, ValueError, KeyError) as exc:
+            fails.append(f"bibliography selection cannot be read: {exc}")
     for line in fails:
         print("FAIL", line)
     if fails:
         print(f"{len(fails)} failure(s)", file=sys.stderr)
         return 1
     print(f"{len(found)} release packages are intact and conform over their closures")
+    if selection is not None:
+        print(f"{len(selection)} selected packages have verified bibliography ownership and direct pins")
     return 0
 
 

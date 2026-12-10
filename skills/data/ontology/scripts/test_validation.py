@@ -8,6 +8,7 @@ failure names what was planted, so a check that passes vacuously, or fails for a
 The fixtures are a small library ontology, as in the templates.
 """
 import contextlib
+import csv
 import hashlib
 import importlib
 import io
@@ -64,16 +65,25 @@ BOOKS = """\
 
 
 class Regression(Files):
+    FIXTURE_QUERIES = {
+        "q1-books.rq": "SELECT ?b WHERE { ?b a <https://id.example.org/library/Book> }\n",
+        "q2-unlabelled.rq": (
+            "# Books without a label (must be none)\n"
+            "SELECT ?b WHERE { ?b a <https://id.example.org/library/Book> "
+            "FILTER NOT EXISTS { ?b <http://www.w3.org/2000/01/rdf-schema#label> ?l } }\n"
+        ),
+    }
+
     def setUp(self):
         super().setUp()
         self.data = self.write("books.ttl", BOOKS)
         self.queries = os.path.join(self.dir, "queries")
-        self.write("queries/q1-books.rq", "SELECT ?b WHERE { ?b a <https://id.example.org/library/Book> }\n", False)
-        self.write("queries/q2-unlabelled.rq",
-                   "# Books without a label (must be none)\nSELECT ?b WHERE { ?b a <https://id.example.org/library/Book> "
-                   "FILTER NOT EXISTS { ?b <http://www.w3.org/2000/01/rdf-schema#label> ?l } }\n", False)
+        os.mkdir(self.queries)
 
     def run_rows(self, *rows, files=None):
+        names = {name for row in csv.reader(rows) for name in row[2].split(";")}
+        for name in names & self.FIXTURE_QUERIES.keys():
+            self.write(f"queries/{name}", self.FIXTURE_QUERIES[name], False)
         expected = self.write("expected.csv", "question,status,queries,waits_for\n" + "".join(r + "\n" for r in rows), False)
         return run_main(run_regression.main, ["--expected", expected, "--queries", self.queries, *(files or [self.data])])
 
@@ -94,6 +104,56 @@ class Regression(Files):
         code, out = self.run_rows("1,answerable,q2-unlabelled.rq,", files=[self.data, unlabelled])
         self.assertEqual(code, 1)
         self.assertIn("Q1 q2-unlabelled.rq: 1 row(s), expected none", out)
+
+    def test_rdf_dataset_inputs_with_only_default_graph_facts_are_checked(self):
+        unlabelled = self.write("default.trig", "lib:emma a lib:Book .\n")
+        code, out = self.run_rows("1,answerable,q2-unlabelled.rq,", files=[self.data, unlabelled])
+        self.assertEqual(code, 1, out)
+        self.assertIn("Q1 q2-unlabelled.rq: 1 row(s), expected none", out)
+
+    def test_named_graph_facts_fail_before_an_absence_check_can_pass(self):
+        cases = {
+            "named.trig": "<urn:catalog> { <urn:emma> a <https://id.example.org/library/Book> . }",
+            "named.nq": "<urn:emma> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> "
+                        "<https://id.example.org/library/Book> <urn:x-rdflib:default> .",
+            "named.jsonld": '{"@id":"urn:catalog","@graph":'
+                            '[{"@id":"urn:emma","@type":"https://id.example.org/library/Book"}]}',
+        }
+        for name, data in cases.items():
+            with self.subTest(file=name):
+                named = self.write(name, data, False)
+                code, out = self.run_rows("1,answerable,q2-unlabelled.rq,", files=[self.data, named])
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"{named}: contains named-graph triples", out)
+                self.assertNotIn("competency coverage:", out)
+
+    def test_an_unlisted_runnable_query_fails_coverage(self):
+        self.write("queries/README.md", "Questions for the catalog.\n", False)
+        self.write("queries/parts/q2-catalog.rq", "ASK { ?s ?p ?o }\n", False)
+        code, out = self.run_rows("1,answerable,q1-books.rq,")
+        self.assertEqual(code, 1, out)
+        self.assertIn("parts/q2-catalog.rq: runnable query missing from the question inventory", out)
+        code, out = self.run_rows("1,answerable,q1-books.rq;parts/q2-catalog.rq,")
+        self.assertEqual(code, 0, out)
+
+    def test_dataset_scoped_queries_fail_before_an_absence_check_can_pass(self):
+        cases = [
+            "SELECT ?s WHERE { GRAPH <urn:absent> { ?s ?p ?o } }",
+            "SELECT ?s FROM <urn:absent> WHERE { ?s a <urn:missing-type> }",
+            "SELECT ?s FROM NAMED <urn:absent> WHERE { ?s a <urn:missing-type> }",
+            "SELECT ?s WHERE { ?s ?p ?o FILTER EXISTS { GRAPH ?g { ?s ?p ?o } } }",
+        ]
+        for query in cases:
+            with self.subTest(query=query):
+                self.write("queries/dataset.rq", f"# (must be none)\n{query}\n", False)
+                code, out = self.run_rows("1,answerable,dataset.rq,")
+                self.assertEqual(code, 1, out)
+                self.assertIn("Q1 dataset.rq: uses GRAPH or FROM. Use a project regression harness.", out)
+
+    def test_dataset_keywords_in_comments_and_literals_are_ordinary_text(self):
+        self.write("queries/terms.rq", '# GRAPH and FROM\nASK { BIND ("FROM NAMED" AS ?term) }\n', False)
+        code, out = self.run_rows("1,answerable,terms.rq,")
+        self.assertEqual(code, 0, out)
 
     def test_the_marker_counts_only_on_the_first_comment_line(self):
         self.write("queries/q3.rq", "SELECT ?b WHERE { ?b a <https://id.example.org/library/Magazine> }\n"
@@ -153,16 +213,16 @@ class Regression(Files):
         self.assertIn("Q1 q3.rq: no rows", out)
 
     def test_ask_counts_true_as_a_row_and_false_as_none(self):
-        self.write("queries/ask-yes.rq", "ASK { ?b a <https://id.example.org/library/Book> }\n", False)
-        self.write("queries/ask-no.rq", "ASK { ?b a <https://id.example.org/library/Magazine> }\n", False)
-        self.write("queries/ask-yes-none.rq", "# (must be none)\nASK { ?b a <https://id.example.org/library/Book> }\n", False)
-        self.assertEqual(self.run_rows("1,answerable,ask-yes.rq,")[0], 0)
-        code, out = self.run_rows("1,answerable,ask-no.rq,")
+        self.write("queries/ask.rq", "ASK { ?b a <https://id.example.org/library/Book> }\n", False)
+        self.assertEqual(self.run_rows("1,answerable,ask.rq,")[0], 0)
+        self.write("queries/ask.rq", "ASK { ?b a <https://id.example.org/library/Magazine> }\n", False)
+        code, out = self.run_rows("1,answerable,ask.rq,")
         self.assertEqual(code, 1)
-        self.assertIn("Q1 ask-no.rq: no rows", out)
-        code, out = self.run_rows("1,answerable,ask-yes-none.rq,")
+        self.assertIn("Q1 ask.rq: no rows", out)
+        self.write("queries/ask.rq", "# (must be none)\nASK { ?b a <https://id.example.org/library/Book> }\n", False)
+        code, out = self.run_rows("1,answerable,ask.rq,")
         self.assertEqual(code, 1)
-        self.assertIn("Q1 ask-yes-none.rq: 1 row(s), expected none", out)
+        self.assertIn("Q1 ask.rq: 1 row(s), expected none", out)
 
     def test_more_status_rules_fail_when_broken(self):
         cases = {"1,partial,,the portal": "Q1: partial with no query",

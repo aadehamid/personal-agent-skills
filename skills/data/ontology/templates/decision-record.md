@@ -28,6 +28,8 @@
 2. <Each open item, and whom it waits on (governance.md, rule 14).>
 3. <Each earlier record this one amends; that record gets a dated note pointing here.>
 
+<!-- For a replacement, removal or independently sourced match under generalization.md, rule 10, give the annotation table path and SHA-256. Record which proposed rows the decision approves. -->
+
 <!-- For external mappings: pin the SSSOM table with its version or source commit. Record which rows are approved as graph assertions by subject, predicate and object. Record the treatment of rows kept only as metadata. A whole-table decision is sufficient when all rows share a treatment. List the intended endpoint types for the release test (release.md, rule 30). -->
 
 ## Decision

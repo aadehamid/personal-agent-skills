@@ -113,6 +113,9 @@ before="$(snapshot)"
 #     with no mapping set yet runs nothing here.
 # TODO: mappings=(); while IFS= read -r -d '' f; do mappings+=("$f"); done < <(find modules -name '*.sssom.tsv' -print0)
 # TODO: [ "${#mappings[@]}" -eq 0 ] || uv run --no-project --with pyyaml python3 scripts/ontology/check_sssom.py "${mappings[@]}"
+#     If using alignment suggestions, run the project's reviewed-disposition comparison here after check_sssom.py.
+#     Compare every published row with the independent review by ordered subject, predicate, object and disposition.
+# TODO: call the project's disposition check with its reviewed decisions and proposed publication tables.
 
 # 3. Generated files: every builder rebuilds into a temporary directory and its verify command compares
 #    (release.md, rules 9 and 19). One line per module package, then the combined catalog, which
@@ -146,10 +149,11 @@ before="$(snapshot)"
 # TODO: python3 scripts/ontology/check_docs.py --releases releases --docs docs/ontology
 
 # 5. Regression: every competency question on the released packages, plus the example graph of each module under
-#    new-module.md, rule 9 (regression.md, rule 13).
+#    new-module.md, rule 9. Select the harness using regression.md, rule 13.
 # TODO: uv run --no-project --with rdflib python3 scripts/ontology/run_regression.py --expected regression/expected.csv --queries regression/queries <the newest release of each module's Turtle> <each new-module.md rule 9 example graph>
 
 # 6. Every test file (governance rule 15).
+# Include exact-result and counterexample tests from regression.md, rule 7.
 # TODO: python3 -m pytest -q -p no:cacheprovider tests/
 
 # 7. Records and privacy: quotes match the saved answers files (governance rule 7); no tracked file

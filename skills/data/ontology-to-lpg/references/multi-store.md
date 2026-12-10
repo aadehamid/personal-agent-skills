@@ -141,6 +141,8 @@ Once several stores hold the projection, each can differ from the release select
 - **A workflow on release tags** reloads the cloud stores, and stays inactive until its logins exist as repository secrets: its first step checks them and every later step runs only if that check found them all. GitHub says "Secrets cannot be directly referenced in if: conditionals" and gives a job-level environment variable, tested in `if`, as its way round that (GitHub, "Using secrets in GitHub Actions", https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets, read 2026-10-29); a first step whose output later steps test is another way, and the one the real project used. Pin the checkout of any repository it runs code from.
 - **A release step when nothing schedules it.** Where no workflow runs the drift check, it is a written step of every release, and the `ontology` skill's `references/release.md`, "Keeping copies in step", says when it runs and which release the sync loads.
 
+For projects with service limits, follow the ontology skill's [store-load rehearsal schedule](../../ontology/references/release.md#schedule-the-store-load-rehearsal).
+
 If consumers can use evidence files, the project can keep a readiness
 record beside the verified package. After the projection load finishes,
 check the database identity and graph content in a separate read-only

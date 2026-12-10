@@ -434,6 +434,32 @@ def lone_node(**change):
 
 
 class DataModel(unittest.TestCase):
+    def test_graph_type_keeps_a_shared_native_type_for_rdf_datatype_alternatives(self):
+        cfg, shapes, data = synthetic()
+        shapes.parse(data="""
+            @prefix sh: <http://www.w3.org/ns/shacl#> .
+            @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+            @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+            @prefix lib: <https://id.example.org/library/> .
+            lib:A
+                sh:property [ sh:path lib:evidence ;
+                    sh:or ( [ sh:datatype xsd:string ] [ sh:datatype rdf:langString ] ) ;
+                    sh:minCount 1 ; sh:maxCount 1 ] ;
+                sh:property [ sh:path lib:mixed ;
+                    sh:or ( [ sh:datatype xsd:string ] [ sh:datatype xsd:integer ] ) ] ;
+                sh:property [ sh:path lib:untyped ;
+                    sh:or ( [ sh:datatype xsd:string ] [ sh:nodeKind sh:Literal ] ) ] ;
+                sh:property [ sh:path lib:broken ;
+                    sh:or lib:cycle ] .
+            lib:cycle rdf:first [ sh:datatype xsd:string ] ; rdf:rest lib:cycle .
+        """, format="turtle")
+        statement, omitted = build.graph_type(cfg, shapes, data)
+        self.assertIn("`lib__evidence` :: STRING NOT NULL", statement)
+        self.assertIn("lib__Work.lib__evidence: sh:or (RDF alternatives checked by SHACL)", omitted)
+        for key in ("mixed", "untyped", "broken"):
+            self.assertNotIn(f"`lib__{key}` ::", statement)
+            self.assertIn(f"lib__Work.lib__{key}: no sh:datatype or sh:class to map", omitted)
+
     def test_the_library_graph_type_is_unchanged_by_the_shared_mapping(self):
         statement, left_out = build.graph_type(*library())
         self.assertEqual(statement, LIBRARY_GRAPH_TYPE)
