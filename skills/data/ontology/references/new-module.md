@@ -88,10 +88,11 @@ Apply this section to any module that carries terms or statements forward from a
 
    Record permitted generated paths and their owners, the exact generator version and command, its configuration,
    inputs and release selection. Regenerate from those inputs in a clean directory. Compare the exact output paths
-   and bytes, or use a documented canonical comparison for graph contents under `release.md`, rule 30. Test a path
-   missing from the approval, drift before rendering, approval from the wrong owner, incorrect replacement or
-   removal, and an unexpected or stale output from a wrong generator or configuration. Run the whole-release checks
-   on the resulting selection.
+   and bytes, or use a documented canonical comparison for graph contents under `release.md`, rule 30. Test an
+   unapproved path, an approved addition, replacement or removal left out of the installation, drift before
+   rendering, approval from the wrong owner, and an incorrect replacement or removal. Test a missing or unexpected
+   generated file and stale output from a wrong generator or configuration. Run the whole-release checks on the
+   resulting selection.
 
 7. **Run the whole check suite, not only the module's tests (`regression.md`, rule 14).** Register the module's runnable queries and check coverage against the approved question list and selected packages (`regression.md`, rule 13). Review any changed answers from earlier modules under the same rule. *Why:* a new module can break a query or a shape elsewhere.
 8. **If the release lives in several stores, reload them and prove nothing was lost (`ontology-to-lpg`, `references/multi-store.md`).** *Why:* a store that holds the old release set answers without the new module, and nothing in the answer shows it.
