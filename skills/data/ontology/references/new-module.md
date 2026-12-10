@@ -75,15 +75,23 @@ Apply this section to any module that carries terms or statements forward from a
 
 6. **Find every place the project lists its modules, and add the new one, before you run Step 9's gate.** Search for an existing module's name across the build, check, projection and regression scripts and the documents. Common places are the release builder, the check script, the projection's inputs and prefixes, the store configuration, the regression's data files and any stated count of modules. *Why:* a list that misses the new module often fails silently: the gate passes without its data, its checks do not run, or the projection leaves it out.
 
-   Record every reviewed path and its expected contents before installation. Record the allowed generated paths,
-   their owners, their approved inputs and the release selection each output represents. Verify the installed files
-   before rebuilding guides or editing shared registration files. After those changes, account for every path in
-   the original record. Use the original expected contents for paths outside subsequent approved changes. For
-   each separately approved replacement or removal, verify the expected contents or absence. Regenerate the
-   allowed outputs from the recorded inputs and release selection. Compare the generated files and reject unexpected
-   output paths in the registration's scope. Test drift before rendering, an unapproved replacement or removal
-   after a shared edit, an incorrect approved replacement, a stale generated output and an unexpected new path.
-   Run the whole-release checks on the resulting selection.
+   Start from a clean, identified source tree. The registration approval lists every path the installation may add,
+   replace or remove, including shared registration files. Record the expected contents or absence for each path
+   and the approver with authority over that change (rule 3 and `governance.md`, rule 6). Compare all actual changes,
+   including new untracked paths, against that list immediately after installation. Fail if a change is missing or
+   falls outside the approved list.
+
+   After guide rendering or shared-file edits, reconcile every change against the same record and any subsequent
+   approvals. Verify that each later approval comes from the authorized owner and identifies the precise change.
+   Verify paths that have a later approval against that approval's expected contents or absence. Use the original
+   expectations for the other paths.
+
+   Record permitted generated paths and their owners, the exact generator version and command, its configuration,
+   inputs and release selection. Regenerate from those inputs in a clean directory. Compare the exact output paths
+   and bytes, or use a documented canonical comparison for graph contents under `release.md`, rule 30. Test a path
+   missing from the approval, drift before rendering, approval from the wrong owner, incorrect replacement or
+   removal, and an unexpected or stale output from a wrong generator or configuration. Run the whole-release checks
+   on the resulting selection.
 
 7. **Run the whole check suite, not only the module's tests (`regression.md`, rule 14).** Register the module's runnable queries and check coverage against the approved question list and selected packages (`regression.md`, rule 13). Review any changed answers from earlier modules under the same rule. *Why:* a new module can break a query or a shape elsewhere.
 8. **If the release lives in several stores, reload them and prove nothing was lost (`ontology-to-lpg`, `references/multi-store.md`).** *Why:* a store that holds the old release set answers without the new module, and nothing in the answer shows it.
