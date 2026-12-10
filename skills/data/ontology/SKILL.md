@@ -46,7 +46,7 @@ Keep the order, except Step 8, which runs right after Step 0; Step 1 may also st
 4. **Relationships.** Read `references/promotion.md`; when the build generalizes an existing release, also `references/generalization.md`, rules 12 to 18, for the relationships the baseline asserted.
    Done when: every row has a recorded verdict (APPROVE, STAND or HOLD), the conservation ledger reconciles, and the evidence gate in `references/promotion.md` passes. The release gate for the first module release (the source-correction backlog) is in `references/promotion.md`; Step 10 checks it.
 5. **Organizations and roles.** Read `references/organization.md`.
-   Done when: under a recorded scope, every in-scope process has its RACI assignments and none is inferred from the hierarchy; every role string is in the role register; every reference instance cites its source and an as-of date.
+   Done when: under a recorded scope, the reference reports processes with no documented Accountable role as coverage gaps. A deployment has at least one Accountable assignment for each process in its approved RACI scope. Validate published assignments in either layer and infer none from the hierarchy. Every role string is in the role register, and every reference instance cites its source and an as-of date.
 6. **Plans and runs.** Read `references/provenance.md`.
    Done when: no definition is typed as an occurrence, and the definition-to-run pattern ships as shapes with an example run that passes, so every run a consumer records can link to its definition.
 7. **Integration.** Read `references/integration.md`.

@@ -16,7 +16,8 @@ The marker sits in the query file itself: a query whose first non-blank line is 
 "(must be none)" must return no rows (rule 5); every other query must return at least one row. An ASK
 query counts as one row when it answers true and none when it answers false.
 The runner merges RDF graph inputs and evaluates them without a reasoner. It rejects files
-with named-graph triples. See regression.md, rule 13, for selecting the harness.
+with named-graph triples and queries using GRAPH or FROM. Every .rq file in the query directory
+must appear in the inventory. See regression.md, rule 13, for selecting the harness.
 
 Prints one line of coverage, then one FAIL line per failure. Exit 0 when nothing fails, 1 when anything
 fails, 2 when the arguments are invalid or an input is unreadable, invalid, or contains named-graph triples.
@@ -26,8 +27,13 @@ import csv
 import os
 import sys
 from collections import Counter
+from pathlib import Path
 
+from pyparsing import ParseResults
 from rdflib import Graph
+from rdflib.plugins.sparql.algebra import translateQuery
+from rdflib.plugins.sparql.parser import parseQuery
+from rdflib.plugins.sparql.parserutils import CompValue
 
 COLUMNS = ["question", "status", "queries", "waits_for"]
 NO_QUERY = ("waiting", "parked", "drafted")
@@ -38,10 +44,20 @@ def must_be_none(text):
     return first.startswith("#") and "(must be none)" in first
 
 
+def uses_dataset(node):
+    """Find dataset clauses and GRAPH patterns, including those nested in expressions."""
+    if isinstance(node, CompValue):
+        return node.name in {"DatasetClause", "GraphGraphPattern"} or any(uses_dataset(part) for part in node.values())
+    if isinstance(node, (ParseResults, list, tuple)):
+        return any(uses_dataset(part) for part in node)
+    return False
+
+
 def check(graph, rows, queries_dir):
     """Return (failures, status counts). A failure names the question, and the query where there is one."""
     failures, statuses = [], Counter()
-    seen = set()
+    seen, registered = set(), set()
+    queries_dir = Path(queries_dir)
     for row in rows:
         q, status = row["question"].strip(), row["status"].strip()
         kind, _, detail = status.partition(":")
@@ -64,12 +80,17 @@ def check(graph, rows, queries_dir):
             failures.append(f"Q{q}: partial must name what the rest waits for")
         if kind == "answerable" and waits:
             failures.append(f"Q{q}: answerable but names something it waits for")
+        if kind in ("answerable", "partial"):
+            registered.update(Path(os.path.normpath(name)).as_posix() for name in names)
         for name in names:
-            path = os.path.join(queries_dir, name)
             try:
-                with open(path, encoding="utf-8") as f:
-                    text = f.read()
-                result = graph.query(text)
+                text = (queries_dir / name).read_text(encoding="utf-8")
+                parsed = parseQuery(text)
+                if uses_dataset(parsed):
+                    failures.append(f"Q{q} {name}: uses GRAPH or FROM. Use a project regression harness.")
+                    continue
+                query = translateQuery(parsed, initNs=dict(graph.namespaces()))
+                result = graph.query(query)
                 n = (1 if result.askAnswer else 0) if result.type == "ASK" else len(list(result))
             except Exception as exc:  # a missing file or a SPARQL syntax error fails the question
                 failures.append(f"Q{q} {name}: cannot run: {exc}")
@@ -78,6 +99,9 @@ def check(graph, rows, queries_dir):
                 failures.append(f"Q{q} {name}: {n} row(s), expected none")
             if not must_be_none(text) and not n:
                 failures.append(f"Q{q} {name}: no rows")
+    runnable = {path.relative_to(queries_dir).as_posix() for path in queries_dir.rglob("*.rq") if path.is_file()}
+    for name in sorted(runnable - registered):
+        failures.append(f"{name}: runnable query missing from the question inventory")
     return failures, statuses
 
 
