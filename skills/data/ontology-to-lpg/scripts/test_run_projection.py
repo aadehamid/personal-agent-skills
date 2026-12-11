@@ -1,6 +1,6 @@
 """Tests of run_projection.py with stand-ins for every command and endpoint.
 
-Run: uv run --no-project --with rdflib python3 -m unittest test_run_projection
+Run: uv run --no-project --with rdflib python -m unittest test_run_projection
 """
 import contextlib
 import hashlib
@@ -146,6 +146,10 @@ class ExternalStores(Base):
         driver.run_steps(["project", "load", "review", "tags", "release-record", "triplestore", "copy",
                           "jena", "explore", "rebuild"])
         self.assertTrue(all(cmd[0] in ("uv", "java") for cmd, _, _ in fake.calls))
+        for cmd, _, _ in fake.calls:
+            if cmd[0] == "uv":
+                self.assertIn("python", cmd)
+                self.assertNotIn("python3", cmd)
         self.assertEqual(empty.call_args_list, [mock.call(self.ENDPOINTS[key])
                           for key in ("triplestore_fuseki", "jena", "explore_fuseki")] + [mock.call(rebuild_walks)])
 

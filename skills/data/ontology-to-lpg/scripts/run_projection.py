@@ -2,10 +2,10 @@
 """Run the projection, every store and every check from one run configuration, so no project needs
 its own scripts around this skill's.
 
-    uv run --no-project --with rdflib python3 run_projection.py --config <run.json> [--only a,b] [--skip a,b]
-    uv run --no-project --with rdflib python3 run_projection.py --config <run.json> --plan
-    uv run --no-project --with rdflib python3 run_projection.py compare-triples <rebuild out> <baseline out>
-    uv run --no-project --with rdflib python3 run_projection.py compare-reports <rebuild report> <baseline report>
+    uv run --no-project --with rdflib python run_projection.py --config <run.json> [--only a,b] [--skip a,b]
+    uv run --no-project --with rdflib python run_projection.py --config <run.json> --plan
+    uv run --no-project --with rdflib python run_projection.py compare-triples <rebuild out> <baseline out>
+    uv run --no-project --with rdflib python run_projection.py compare-reports <rebuild report> <baseline report>
 
 The steps, in this order (references/run-config.md has the run configuration and every check):
   project      check the rules and pins, validate, reason with ELK through ROBOT (its SHA-256 checked
@@ -72,8 +72,9 @@ FILE_GRAPH = "urn:ontology-to-lpg:file:"
 # exactly these hash fields, so a changed report cannot skip one.
 REPORT_HASHES = ("determinism_hash_sorted", "determinism_hash_shuffled")
 PROJECTION_FILES = ("merged.ttl", "loadable.nt", "inferred.nt", "projection-manifest.json")
-PY = ("uv", "run", "-q", "--no-project", "--with", "rdflib", "--with", "pyshacl", "--with", "neo4j", "python3")
-RS = ("uv", "run", "-q", "--no-project", "--with", "pyoxigraph", "--with", "databricks-sql-connector", "python3")
+# uv provides the selected environment as "python" on Windows and Unix.
+PY = ("uv", "run", "-q", "--no-project", "--with", "rdflib", "--with", "pyshacl", "--with", "neo4j", "python")
+RS = ("uv", "run", "-q", "--no-project", "--with", "pyoxigraph", "--with", "databricks-sql-connector", "python")
 FUSEKI_KEYS = ("jena", "explore_fuseki", "triplestore_fuseki")
 
 

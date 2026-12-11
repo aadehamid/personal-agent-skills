@@ -4,7 +4,7 @@ Serves the load step (rule 5, the named Neo4j endpoint) and the running step. Re
 
 ## Rules
 
-1. **Split the steps by what they need.** The file-only CI jobs run these checks (each line is `uv run --no-project --with rdflib python3 <script> ...`, with `--with pyshacl` for `validate_data.py`):
+1. **Split the steps by what they need.** The file-only CI jobs run these checks (each line is `uv run --no-project --with rdflib python <script> ...`, with `--with pyshacl` for `validate_data.py`):
 
    ```bash
    check_projection_rules.py --config <config> --shapes <shapes>... --releases <folder> <data>...
@@ -58,7 +58,7 @@ Serves the load step (rule 5, the named Neo4j endpoint) and the running step. Re
 5. **Load into a fresh, dedicated Neo4j database.** Verify the provisioned server has the pinned n10s and APOC procedures. Keep the connection file outside the repository and set `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` and `NEO4J_DATABASE`.
 
    ```bash
-   uv run --no-project --with rdflib --with pyshacl --with neo4j python3 scripts/load_verify.py \
+   uv run --no-project --with rdflib --with pyshacl --with neo4j python scripts/load_verify.py \
      --env <connection.env> --config <config> --shapes <shapes> --merged merged.ttl \
      --loadable loadable.nt --inferred inferred.nt --report projection-report.json <data>...
    ```
