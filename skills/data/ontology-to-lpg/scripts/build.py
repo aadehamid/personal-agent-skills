@@ -655,7 +655,8 @@ def load_config(path):
 
 
 def write(path, text):
-    with open(path, "w", encoding="utf-8") as f:
+    # The serialisation gate and the manifest compare the exact UTF-8 bytes.
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
 
