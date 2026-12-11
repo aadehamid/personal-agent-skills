@@ -1180,10 +1180,45 @@ class FinalRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             loadable, inferred_path = os.path.join(tmp, "loadable.nt"), os.path.join(tmp, "inferred.nt")
             self.assertEqual(run_main(build.main, ["loadable", "--output", loadable, MODULE])[0], 0)
-            with open(inferred_path, "w", encoding="utf-8") as f:
+            with open(inferred_path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"<{LIB}work/W-0043> <{RDF.type}> <{LIB}Work> .\n")
             code, out = run_main(build.main, ["check-serialised", "--loadable", loadable, "--inferred", inferred_path])
         self.assertEqual(code, 0, out)
+
+    def test_projection_writes_lf_with_windows_text_defaults(self):
+        from unittest import mock
+
+        def windows_open(path, mode="r", **kwargs):
+            if mode == "w" and kwargs.get("newline") is None:
+                kwargs["newline"] = "\r\n"
+            return open(path, mode, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            loadable = os.path.join(tmp, "loadable.nt")
+            inferred_path = os.path.join(tmp, "inferred.nt")
+            reasoned = os.path.join(tmp, "reasoned.ttl")
+            manifest_path = os.path.join(tmp, "manifest.json")
+            with open(reasoned, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(f"<{LIB}work/W-0043> <{RDF.type}> <{LIB}Work> .\n")
+
+            with mock.patch.object(build, "open", windows_open, create=True):
+                commands = [
+                    ["loadable", "--output", loadable, MODULE],
+                    ["inferred", "--input", MODULE, "--reasoned", reasoned, "--output", inferred_path],
+                    ["manifest", "--config", CONFIG, "--loadable", loadable, "--inferred", inferred_path,
+                     "--output", manifest_path, MODULE],
+                ]
+                for command in commands:
+                    code, output = run_main(build.main, command)
+                    self.assertEqual(code, 0, output)
+
+            loadable_bytes, inferred_bytes, manifest_bytes = map(build.read_bytes, (loadable, inferred_path, manifest_path))
+            for raw in (loadable_bytes, inferred_bytes, manifest_bytes):
+                self.assertTrue(raw.endswith(b"\n"))
+                self.assertNotIn(b"\r", raw)
+            self.assertEqual(build.check_serialised(loadable_bytes, inferred_bytes), [])
+            code, output = run_main(build.main, [*commands[-1], "--verify"])
+            self.assertEqual(code, 0, output)
 
     def test_check_serialised_finds_order_duplicates_and_declarations(self):
         a = f"<{LIB}a> <{RDF.type}> <{LIB}Work> .".encode()
