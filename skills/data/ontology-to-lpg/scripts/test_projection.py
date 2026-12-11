@@ -906,6 +906,22 @@ class RoundTwo(OneBreak, unittest.TestCase):
 class LoadVerifyPure(unittest.TestCase):
     """The parts of load_verify.py that need no Neo4j."""
 
+    def test_report_replaces_existing_file_without_descriptor_chmod(self):
+        from unittest import mock
+
+        platform_os = mock.Mock(spec=[name for name in dir(os) if name != "fchmod"], wraps=os)
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "projection-report.json")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write("{}")
+            report = {"passed": True, "label": "Catalytic reforming"}
+            with mock.patch.object(lv, "os", platform_os):
+                lv.write_atomically(path, report)
+            with open(path, encoding="utf-8") as stream:
+                self.assertEqual(json.load(stream), report)
+            self.assertEqual(os.listdir(directory), ["projection-report.json"])
+            platform_os.replace.assert_called_once()
+
     def row(self, obj, literal=True, dtype=str(XSD.string), lang="", subject=None, predicate=None):
         return {"subject": subject or LIB + "work/W-0042", "predicate": predicate or LIB + "title", "object": obj,
                 "isLiteral": literal, "literalType": dtype, "literalLang": lang}
