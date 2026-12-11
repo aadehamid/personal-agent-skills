@@ -5,7 +5,7 @@ the copy is identical by the graph hash.
 n10s is not available on Aura, so the projection is built and verified locally (load_verify.py),
 and this script copies the result with plain Cypher over the Python driver.
 
-Run: NEO4J_PASSWORD=<local password> uv run --no-project --with rdflib --with neo4j python3 copy_graph.py \
+Run: NEO4J_PASSWORD=<local password> uv run --no-project --with rdflib --with neo4j python copy_graph.py \
          --source bolt://127.0.0.1:<port> --target-env <file> --report <projection-report.json> \
          [--batch 1000] [--replace] [--query-timeout <seconds>]
 
