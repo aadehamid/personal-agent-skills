@@ -6,6 +6,8 @@ The skill holds the order and the stops, not the ontology rules. Each ontology r
 
 Some releases ship their own guide for changes, with commands that check, propose, apply and load. For such a release the skill uses the guide's commands and forms for the matching steps, and every step, gate and order of the skill still applies. The agent runs no guide command that would skip or reorder one of them.
 
+A new module's first release belongs to the `ontology` skill (`references/new-module.md`); this skill stops at step 3 and hands such a request there.
+
 This README is for people. Agents read `SKILL.md`.
 
 ## Files

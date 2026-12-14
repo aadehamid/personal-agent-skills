@@ -6,7 +6,7 @@ Copy this file for each request and keep the filled copy outside the released pa
 
 - **Title:** one line that says what changes.
 - **Requester role:** the role asking for the change, such as "data steward for the module".
-- **Kind of change:** one or more of: add a term; change a label, a definition or a scope note; move a term in the hierarchy; add or change a relationship or property; add or change a shape; add or change a mapping to another vocabulary; deprecate a term; add a module; other (say what).
+- **Kind of change:** one or more of: add a term; change a label, a definition or a scope note; move a term in the hierarchy; add or change a relationship or property; add or change a shape; add or change a mapping to another vocabulary; deprecate a term; add a module (its first release belongs to the ontology skill); other (say what).
 - **Released version this request starts from:** the release, or each module and its version, as the catalog lists them.
 - **Terms affected:** each term's IRI, or its label and module when the IRI is not known. For a new term, the proposed label and the module that will own it.
 - **What changes:** for each term, what the release says now and what it should say. Quote the released text.
@@ -24,12 +24,12 @@ Copy this file for each request and keep the filled copy outside the released pa
 
 - **Classification:** major, minor or patch for each change, with the answer to the meaning-change test.
 - **Next versions:** each affected module and its next version.
-- **New module:** for a new module, the competency question the existing modules cannot answer, the check that no module owns its domain, the decision record, and the module's owner (new-module.md, "Decide whether it is a new module"); otherwise "none".
+- **New module:** if the request adds a module and new-module.md, "Decide whether it is a new module", says yes, write "handed to the ontology skill" and the date; otherwise "none".
 - **Terms affected:** each affected term's IRI, new IRIs included.
 - **Shapes affected:** each shape that constrains an affected term, and what the change does to it.
 - **Mappings affected:** each mapping to another vocabulary that names an affected term.
 - **Modules that pin an affected module:** each module whose manifest lists one under `depends_on`, with the version it pins.
-- **Competency questions affected:** each question and query, and what the change does to it.
+- **Competency questions affected:** each question, its registered query files, and what the change does to it.
 - **Stores and viewers to update:** each store or viewer that holds the release.
 - **Store-load rehearsal:** for each store, the record release.md, "Schedule the store-load rehearsal", asks for, or why there is none.
 - **Plan accepted:** the person's words and the date.

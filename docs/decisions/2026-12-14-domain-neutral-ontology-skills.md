@@ -13,6 +13,11 @@ processes and KPIs.
 
 Earlier the same day the owner wrote: "i will follow your recommendations in all as long as we will have a complete and thoroughly l validated compnay agnostic downstream oil and gas." The recommendations that message accepted are not saved in this repository, so this record does not rest on it; the answers file keeps it as background.
 
+The agent chose to keep a new module's first release out of `ontology-change`: the `ontology` skill's
+`references/new-module.md` has its own order through its Step 10 gate, and folding it into the change steps
+would restate it. When a request adds a module, `ontology-change` hands it to the `ontology` skill. This is the
+agent's choice, not the owner's words.
+
 ## Decision
 
 The owner wrote:
