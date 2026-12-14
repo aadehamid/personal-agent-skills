@@ -11,10 +11,7 @@ release and could change no other, and that the `ontology` skill's Steps 5 to 7 
 ontology. It found smaller leaks too: a private repository's name, a project ruling, and wording that assumes
 processes and KPIs.
 
-Earlier the same day the owner wrote: "i will follow your recommendations in all
-as long as we will have a complete and thoroughly l validated compnay agnostic downstream oil and gas." The
-recommendations that message accepted are not saved in this repository, so this record does not rest on it; the
-answers file keeps it as background.
+Earlier the same day the owner wrote: "i will follow your recommendations in all as long as we will have a complete and thoroughly l validated compnay agnostic downstream oil and gas." The recommendations that message accepted are not saved in this repository, so this record does not rest on it; the answers file keeps it as background.
 
 ## Decision
 

@@ -32,4 +32,4 @@ Copy this file for each request and keep the filled copy outside the released pa
 - **Stores and viewers to update:** each store or viewer that holds the release.
 - **Store-load rehearsal:** each store's result, or why there is none.
 - **Plan accepted:** the person's words and the date.
-- **Release approved:** where the approval is quoted (the manifest), and the release's tag or commit.
+- **Release approved:** where the approval is quoted (the manifest), the test that reads it from the saved answer, and the release's tag or commit.
