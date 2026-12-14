@@ -64,7 +64,7 @@ Category names are short and lowercase: `writing`, `coding`, `data`, `engineerin
 
 ## Stage portable ontology skills
 
-Use the reviewed source commit to copy the ontology skills into a release. The default selection is ontology, RDF store, ontology-to-LPG and ontology visualization. Repeat `--skill` to select a different set from the supported skills.
+Use the reviewed source commit to copy the ontology skills into a release. The default selection is ontology, RDF store, ontology-to-LPG and ontology visualization. Repeat `--skill` to select a different set from the supported skills. Selecting ontology-change also stages ontology and ontology-to-LPG, because its steps link into their references.
 
 ```sh
 python3 scripts/stage_ontology_skills.py --commit "$reviewed_commit" --out "$release/skills"

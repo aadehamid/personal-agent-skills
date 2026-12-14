@@ -24,6 +24,7 @@ Copy this file for each request and keep the filled copy outside the released pa
 
 - **Classification:** major, minor or patch for each change, with the answer to the meaning-change test.
 - **Next versions:** each affected module and its next version.
+- **New module:** for a new module, the competency question the existing modules cannot answer, the check that no module owns its domain, the decision record, and the module's owner (new-module.md, "Decide whether it is a new module"); otherwise "none".
 - **Terms affected:** each affected term's IRI, new IRIs included.
 - **Shapes affected:** each shape that constrains an affected term, and what the change does to it.
 - **Mappings affected:** each mapping to another vocabulary that names an affected term.
@@ -32,4 +33,4 @@ Copy this file for each request and keep the filled copy outside the released pa
 - **Stores and viewers to update:** each store or viewer that holds the release.
 - **Store-load rehearsal:** for each store, the record release.md, "Schedule the store-load rehearsal", asks for, or why there is none.
 - **Plan accepted:** the person's words and the date.
-- **Release approved:** the role that approves this release (release.md, rule 6); its sentence, quoted exactly, with the date; the answers file that saves it; the test that reads it from there; and the tag on the commit release.md names for this case (with no git, the manifest).
+- **Release approved:** the role that approves this release (release.md, rule 6); its sentence, quoted exactly, with the date; the answers file that saves it; the test that reads it from there; and the commit `build_package.py tag` tagged (with no git, the manifest).
