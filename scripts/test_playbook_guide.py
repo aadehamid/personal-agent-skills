@@ -14,7 +14,7 @@ skill starts citing a new public GitHub repository, add its owner/repo there in 
 SOURCES.md row that cites it. GitLab and Bitbucket links always fail.
 
 Known limits, left on purpose: the decision-id shape also reads a date phrase such as "mid-dec-2024" as an
-id; a link that wraps before the first slash after the host is not read whole; and home folders outside
+id; a link that wraps between the host and its first slash is not read whole; and home folders outside
 /Users/ and /home/, such as /var/home/<user>, are not checked.
 
 Run from the repository root: python3 -m unittest discover -s scripts -p test_playbook_guide.py
@@ -103,15 +103,22 @@ PUBLIC_SOURCE_REPOSITORIES = (
     "jbarrasa/goingmeta", "kvistgaard/horoi", "linked-statistics/xkos", "monarch-initiative/ontogpt",
     "neo4j/mcp", "neo4j/neo4j", "neo4j-contrib/mcp-neo4j", "neo4j-contrib/neo4j-skills", "neo4j-labs/neosemantics",
     "oeg-upm/fair_ontologies", "oeg-upm/OOPS", "ontodev/robot", "RDFLib/rdflib", "SteveHedden/open-knowledge-graphs",
+    # Cited as GitHub Pages sites, <owner>.github.io/<repo>.
+    "mapping-commons/sssom", "rd-alliance/metadata-directory", "semiceu/DCAT-AP", "w3c/rdf-canon",
 )
 PATH_KIND = "a path into a project repository"
-# A link on a code host: GitHub (github.com and every *.github.com host, githubusercontent.com and its
-# subdomains), GitLab or Bitbucket, with its path. Whitespace may follow a slash, so a link that wraps after a
-# slash is read whole. A host that ends a longer name, such as notgithub.com, does not match.
+# A link on a code host: GitHub (github.com, github.dev and githubusercontent.com with every subdomain, and
+# GitHub Pages sites on *.github.io), vscode.dev/github, GitLab or Bitbucket, with its path. Whitespace may sit
+# next to a slash inside the path, so a link that wraps before or after a slash is read whole. GitLab includes
+# self-hosted instances such as gitlab.example.com. A host that ends a longer name, such as notgithub.com,
+# does not match.
 CODE_HOST_LINK = re.compile(
-    r"(?<![\w.-])(?P<host>(?:[\w-]+\.)*github\.com|(?:[\w-]+\.)*githubusercontent\.com"
-    r"|(?:www\.)?gitlab\.com|(?:www\.)?bitbucket\.org)\.?(?![\w-])"
-    r"(?P<path>[/:](?:[\w./-]|(?<=/)\s+)*)?", re.I)
+    r"(?<![\w.-])(?P<host>(?:[\w-]+\.)*github\.com|(?:[\w-]+\.)*github\.dev|(?:[\w-]+\.)*githubusercontent\.com"
+    r"|[\w-]+\.github\.io|vscode\.dev/github"
+    r"|(?:[\w-]+\.)*gitlab\.(?:com|[\w-]+(?:\.[\w-]+)+)|(?:www\.)?bitbucket\.org)\.?(?![\w-])"
+    r"(?P<path>[/:](?:[\w./-]|(?<=/)\s+|\s+(?=/))*)?", re.I)
+# A repository named to the GitHub CLI, such as "gh repo clone owner/repo", names no host.
+GH_CLI_REPOSITORY = re.compile(r"\bgh\s+repo\s+(?:clone|view|fork|sync)\s+(?P<path>[\w.-]+/[\w.-]+)")
 # GitHub's own pages, which name no account: github.com/settings/tokens is not a repository.
 GITHUB_SERVICE_PAGES = {"about", "collections", "contact", "enterprise", "explore", "features", "join", "login",
                         "logout", "marketplace", "new", "notifications", "pricing", "search", "security",
@@ -121,14 +128,17 @@ GITHUB_SERVICE_PAGES = {"about", "collections", "contact", "enterprise", "explor
 def link_owner_and_repo(host, segments):
     """The (owner, repo) a GitHub link names, with repo "" for an account link, or None for a page that names
     no account. Gists always count, since no skill cites one."""
-    if host == "api.github.com":
+    if host.endswith(".github.io"):
+        # A Pages site: the subdomain is the owner and the first path segment is the repository.
+        segments = [host[:-len(".github.io")]] + segments[:1]
+    elif host == "api.github.com":
         if segments[:1] == ["repos"]:
             segments = segments[1:]
         elif segments[:1] in (["users"], ["orgs"]):
             segments = segments[1:2]
         else:
             return None
-    elif host in ("github.com", "www.github.com") and segments[0] in GITHUB_SERVICE_PAGES:
+    elif host in ("github.com", "www.github.com", "github.dev") and segments[0] in GITHUB_SERVICE_PAGES:
         return None
     if not segments:
         return None
@@ -144,8 +154,9 @@ def code_host_problems(text, allowed=PUBLIC_SOURCE_REPOSITORIES):
     Repeated slashes collapse before the path is read, and an owner followed by any further path is a
     repository link. On GitHub, a repository passes when its owner/repo is on the allowlist, an account link
     passes when some allowed repository belongs to that account, and GitHub's own service pages pass, as do
-    docs.github.com and a bare host. GitLab and Bitbucket links with a path always fail: no skill cites a
-    source there.
+    docs.github.com and a bare host. A path with ".." always fails, since it can climb out of a cited
+    repository. GitLab and Bitbucket links with a path always fail: no skill cites a source there. A
+    repository named to "gh repo clone" and its siblings is checked against the same allowlist.
     """
     allowed_repos = {r.lower() for r in allowed}
     allowed_owners = {r.split("/")[0] for r in allowed_repos}
@@ -153,11 +164,15 @@ def code_host_problems(text, allowed=PUBLIC_SOURCE_REPOSITORIES):
     for m in CODE_HOST_LINK.finditer(text):
         host = m.group("host").lower()
         path = re.sub(r"\s+", "", m.group("path") or "").lower()
-        segments = [part.rstrip(".") for part in re.split(r"[/:]+", path)]
-        segments = [part for part in segments if part]
-        if host == "docs.github.com" or not segments:
+        parts = re.split(r"[/:]+", path)
+        segments = [part.rstrip(".") for part in parts if part.rstrip(".")]
+        if host == "docs.github.com" or (not segments and not host.endswith(".github.io")):
             continue
-        if host.endswith("github.com") or host.endswith("githubusercontent.com"):
+        if ".." in parts:
+            # A path that climbs out of a cited repository can land in any other one.
+            found.append((line_of(text, m.start()), PATH_KIND, m.group(0).strip()))
+            continue
+        if "gitlab." not in host and not host.endswith("bitbucket.org"):
             named = link_owner_and_repo(host, segments)
             if named is None:
                 continue
@@ -165,6 +180,9 @@ def code_host_problems(text, allowed=PUBLIC_SOURCE_REPOSITORIES):
             if f"{owner}/{repo}" in allowed_repos or (not repo and owner in allowed_owners):
                 continue
         found.append((line_of(text, m.start()), PATH_KIND, m.group(0).strip()))
+    for m in GH_CLI_REPOSITORY.finditer(text):
+        if m.group("path").lower().removesuffix(".git") not in allowed_repos:
+            found.append((line_of(text, m.start()), PATH_KIND, m.group(0)))
     return found
 
 
@@ -308,6 +326,16 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
                 ("https://api.github.com/users/someone", "a path into a project repository"),
                 ("https://api.github.com/orgs/acme-corp", "a path into a project repository"),
                 ("https://github.com./someone/private-graph", "a path into a project repository"),
+                ("https://github.dev/someone/private-graph", "a path into a project repository"),
+                ("https://github.com/neo4j\n/private-graph", "a path into a project repository"),
+                ("https://vscode.dev/github/someone/private-graph", "a path into a project repository"),
+                ("https://someone.github.io/private-graph/", "a path into a project repository"),
+                ("https://github.com/neo4j/neo4j/../../someone/private-graph", "a path into a project repository"),
+                ("gh repo clone someone/private-graph", "a path into a project repository"),
+                ("https://gitlab.example.com/someone/private-graph", "a path into a project repository"),
+                ("git+ssh://git@github.com:someone/private-graph", "a path into a project repository"),
+                ("https://user:token@github.com/someone/private-graph", "a path into a project repository"),
+                ("[repo](https://github.com/someone/private-graph#readme)", "a path into a project repository"),
                 ("https://bitbucket.org/neo4j/neo4j", "a path into a project repository"),
                 ("https://gitlab.com/ontodev/robot", "a path into a project repository"),
                 ("in /home/someone", "a path into a project repository"),
@@ -341,6 +369,8 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
                      "https://api.github.com/users/neo4j", "https://api.github.com/rate_limit",
                      "https://docs.github.com/en/repositories/creating", "on github.com: see the page",
                      "https://github.com/", "https://notgithub.com/someone/thing",
+                     "https://github.dev/ontodev/robot", "https://github.com/neo4j\n/neo4j",
+                     "https://monarch-initiative.github.io/ontogpt/", "gh repo clone ontodev/robot",
                      "templates/intake/ and intake-form fields"):
             with self.subTest(text=text):
                 self.assertEqual(industry_problems(text), [])
