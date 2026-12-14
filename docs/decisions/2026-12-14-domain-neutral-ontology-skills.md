@@ -1,6 +1,6 @@
 # The ontology skills serve any domain
 
-Status: Decided (the owner, 2026-12-14)  
+Status: Decided  
 Date: 2026-12-14  
 Answers: [2026-12-14-domain-neutral-ontology-skills-answers.md](2026-12-14-domain-neutral-ontology-skills-answers.md)
 

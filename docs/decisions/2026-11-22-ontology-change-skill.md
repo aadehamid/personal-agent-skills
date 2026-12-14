@@ -33,7 +33,7 @@ container in it".
 - The recommendation and the owner's answers, in the answers file.
 - The rehearsals of 2026-11-22: fresh agents followed the skill on scratch copies of the release, with a KPI form
   routed to a domain activation and a process map request, and with no form at all.
-  `skills/data/ontology-change/README.md`, "Status", says what each showed and what was not rehearsed.
+  The skill's README, "Status", at commit 13b5fb5 says what each showed and what was not rehearsed.
 
 ## Implementation choices
 

@@ -24,11 +24,12 @@ Copy this file for each request and keep the filled copy outside the released pa
 
 - **Classification:** major, minor or patch for each change, with the answer to the meaning-change test.
 - **Next versions:** each affected module and its next version.
+- **Terms affected:** each affected term's IRI, new IRIs included.
 - **Shapes affected:** each shape that constrains an affected term, and what the change does to it.
 - **Mappings affected:** each mapping to another vocabulary that names an affected term.
-- **Modules that pin an affected module:** each module whose manifest requires one, with the version it pins.
-- **Consumers affected:** what the consumer-impact scan found.
+- **Modules that pin an affected module:** each module whose manifest lists one under `depends_on`, with the version it pins.
 - **Competency questions affected:** each question and query, and what the change does to it.
 - **Stores and viewers to update:** each store or viewer that holds the release.
+- **Store-load rehearsal:** each store's result, or why there is none.
 - **Plan accepted:** the person's words and the date.
 - **Release approved:** where the approval is quoted (the manifest), and the release's tag or commit.

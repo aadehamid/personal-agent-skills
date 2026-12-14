@@ -1,10 +1,10 @@
 # ontology-change
 
-An agent skill that takes a filled change request for a released ontology, in any domain, to a new, checked release. It checks the request, classifies the change, traces the modules and competency questions it touches, shows the plan and waits for a yes, builds the next release from the released one, runs the checks, gets the release approved, and brings the stores in step.
+An agent skill that takes a filled change request for a released ontology, in any domain, to a new, checked release. It checks the request, classifies the change, traces the modules and competency questions it touches, shows the plan and waits for a yes, builds the next release from the released one, runs the checks and the competency questions, rehearses the store loads, gets the release approved, cuts it, and brings the stores in step.
 
-The skill holds the order and the stops, not the rules. Every rule it applies is in the `ontology` skill's references (`release.md`, `regression.md`, `governance.md`, `foundations.md`, `new-module.md` and `shacl.md`), and the store reload is in the `ontology-to-lpg` skill's `references/multi-store.md`. The skill links to each one.
+The skill holds the order and the stops, not the ontology rules. Each ontology rule it applies is in the `ontology` skill's references (`release.md`, `regression.md`, `governance.md`, `foundations.md`, `new-module.md`, `shacl.md` and `external-ontologies.md`), and the store reload is in the `ontology-to-lpg` skill's `references/multi-store.md`. The skill links to each one. Its own rules are the order, the stops, the refusal procedure and the handling of secrets and filled requests.
 
-Some releases ship their own guide for changes, with commands that check, propose, apply and load. For such a release the skill follows that guide's commands and adds only the order, the yes before an apply, and the refusal procedure.
+Some releases ship their own guide for changes, with commands that check, propose, apply and load. For such a release the skill follows that guide's commands and adds the order, the yes before an apply, the competency-question gate, the store-load rehearsal, the release approval, and the refusal procedure, in the same order as the main path.
 
 This README is for people. Agents read `SKILL.md`.
 

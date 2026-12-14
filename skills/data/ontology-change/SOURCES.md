@@ -10,6 +10,6 @@ This file lists what the ontology-change skill draws on. Agents do not read it.
 
 ## 2. The ontology skill's rules
 
-- **What it is:** `skills/data/ontology/references/` in this repository: `release.md` (classification, deprecation, approval, candidates, the cut, the catalog and keeping copies in step), `regression.md` (the question table, locked questions and statuses), `governance.md` (roles, review and privacy), `foundations.md` (the evidence order), `new-module.md` and `shacl.md`; and `skills/data/ontology-to-lpg/references/multi-store.md` for the stores.
+- **What it is:** `skills/data/ontology/references/` in this repository: `release.md` (classification, deprecation, approval, the verify command, candidates, the gate before a release, the cut, the catalog, the store-load rehearsal and keeping copies in step), `regression.md` (locked questions, queries, the questions an edit affects, and the suite), `governance.md` (review, and customer inputs kept out of the repository), `foundations.md` (the evidence order), `new-module.md`, `shacl.md` (the Step 9 gate) and `external-ontologies.md` (mappings); and `skills/data/ontology-to-lpg/references/multi-store.md` for the stores.
 - **What the skill took:** the rules each step names, by file and number. The skill links to them and restates none.
 - **How to check for an update:** when a pull request renumbers or moves a rule in one of those files, check each citation in `SKILL.md` against the new text. The files are in this repository, so there is no `upstream/` snapshot.
