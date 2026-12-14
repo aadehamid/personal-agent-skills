@@ -35,7 +35,22 @@ This table says what each step covers, and `SKILL.md` holds its gate. A step can
 
 ## Establish the baseline
 
-For a module created from scratch, record that it has no predecessor in its module scope decision (use `templates/decision-record.md`). Apply the new-term evidence, identity and definition checks to every authored term. Run the shapes, reasoning and competency checks on the candidate and its required supplier graphs. A migration comparison applies only when a predecessor exists. If the module generalizes an earlier graph, pin that baseline and account for its terms and facts as described in `generalization.md`.
+For a module created from scratch, record that it has no predecessor in its module scope decision (use `templates/decision-record.md`). Apply the new-term evidence, identity and definition checks to every authored term. Run the shapes, reasoning and competency checks on the candidate and its required supplier graphs. A migration comparison applies only when a predecessor exists. If the module starts from an earlier ontology, follow [Adopting a predecessor ontology](#adopting-a-predecessor-ontology).
+
+## Adopting a predecessor ontology
+
+Apply this section when the module starts from an ontology built elsewhere: a legacy OWL file, a spreadsheet thesaurus, or any other vocabulary not built with this method, as well as one organization's release made neutral. The predecessor is the baseline of `generalization.md`, and the rule numbers below are that file's.
+
+- **Name the predecessor at intake and in the module scope decision.** Record it as an input (`governance.md`, rule 1) and, in the decision, the files it consists of.
+- **Freeze it before the first change (rule 1).** Freeze a spreadsheet as the file you received, before any cleaning or export.
+- **Account for every term it declares in the migration map, and mint neutral IDs (rules 2 and 3).** Key each row by the predecessor's own identifier: its IRI in an OWL file; in a spreadsheet, the row's code, or its label where it has no code, with the row number where a label repeats. A thesaurus's non-preferred entry (a "use" or "see" row) gets a merged row pointing at its preferred term's candidate IRI; whether its label becomes an alias is `identity-taxonomy.md`, Step 3, rule 8. A public ontology the predecessor imports or reuses goes to Step 0's survey (`external-ontologies.md`), not into the map. List each spreadsheet row that holds no term, such as a heading or a note, in the module scope decision, so every row is accounted for.
+- **Bring its content through the steps like any input.** A carried term meets each step's gate as an authored term does, and its old definition is a draft for the definition review (`templates/definition-review.md`); a change to its wording goes through rule 10's annotation table. Its hierarchy enters at Step 3. Where a spreadsheet shows a term's parent only through its code, derive each parent once from the frozen file, record it as a parent link and review it; from then on every script follows the links (rule 11). Its other relationships, such as an OWL file's property assertions or a spreadsheet's related-term column, are provisional data for Step 4 (`promotion.md`).
+- **Test the migration (rule 10).** Where rule 10 sends a fact not carried over to rule 12, give the fact its own map row, status excluded, with the decision behind it; rule 12's dispositions are for an organization's release made neutral.
+- **For an organization's release made neutral, also apply rules 4 to 9 and 12 to 18.**
+
+Then follow [Migrating a module](#migrating-a-module) for the package checks.
+
+Done when: before Step 2 starts, the baseline is frozen and a check fails when any of its files changes; by the end of Step 3, every term the predecessor declares has its row in the migration map, every spreadsheet row that holds no term is listed, and the migration check of rule 2 passes; at Step 11, the identity migration test of rule 10 passes from the project's check script.
 
 ## Check term identity across modules
 
