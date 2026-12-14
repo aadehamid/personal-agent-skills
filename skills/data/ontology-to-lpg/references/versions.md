@@ -4,7 +4,7 @@ Read it when a project pins an earlier version of the guideline, or asks what ch
 
 | Version | Where | What it changed |
 |---|---|---|
-| 2 (October 2026) | the guideline folder in the enterprise-people-graph repository, commit `cd63e12` | Five design rules and a five-step core path, with optional add-ons; RDF 1.2 reifiers for link properties. |
+| 2 (October 2026) | the guideline folder in a private repository of the owner, commit `cd63e12` | Five design rules and a five-step core path, with optional add-ons; RDF 1.2 reifiers for link properties. |
 | 2.1 (October 2026) | same folder, commit `e7b09e8` | Rule 4 got two options: 4a, qualified-relation nodes, the default, and 4b, RDF 1.2 reifiers. The flatten step became 4b only. RDF 1.2 status corrected to Candidate Recommendation. |
 | 2.2 (October 2026) | same folder, commit `8ce9ada` | From the first full run: SHORTEN instead of MAP; the full shapes before the load and a subset in the graph; `inferred.nt` without the reasoner's declarations; the round trip compares values, not spellings; CI checks a committed report; plugin jars pinned by checksum. |
 | 2.3 (this skill, 23 October 2026) | `ontology-to-lpg` | See below. |

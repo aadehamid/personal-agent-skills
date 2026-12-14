@@ -7,7 +7,7 @@ Last review: 2026-10-22.
 ## 1. The enterprise-performance-model ontology build (2026-10-05 and 06)
 
 - **Link:** https://github.com/aadehamid/enterprise-performance-model, PRs #199 to #221 (merged) and #222 (open when this was written).
-- **What we took:** every rule, from the review rounds that taught it. Examples: the decision-record and attribution rules (#199, #212); claiming only what has landed (#216); counting from structure, not text search (#208, #216); primary sources with full-support versions (enterprise-people-graph #1); a rule change reaching every dependent section (enterprise-people-graph #1, #216); the shared tool and check script (#217 to #221); review standards holding only judgement rules (#222, open when this was written).
+- **What we took:** every rule, from the review rounds that taught it. Examples: the decision-record and attribution rules (#199, #212); claiming only what has landed (#216); counting from structure, not text search (#208, #216); primary sources with full-support versions (#1 in a private repository of the owner); a rule change reaching every dependent section (#216 in the build linked above, and #1 in that private repository); the shared tool and check script (#217 to #221); review standards holding only judgement rules (#222, open when this was written).
 - **What we left out:** everything specific to that project (its decisions, figures and file names). This file is the only place in the skill that names it.
 
 ## 1b. The Engineering_Drawing_to_Graph design package (2026-10-11 and 12)

@@ -1,6 +1,6 @@
 # Multi-store: one source, several stores, nothing lost
 
-Read it when the same released ontology must live in triple stores and in Neo4j or Aura, and you must prove each copy holds exactly the source. It is the plan the skill's owner decided on 2026-10-23. Hops 1, 4 and 5 run with this skill's scripts, and hops 2 and 3 (skolemize, Jena Fuseki and the Databricks store, each with a no-loss round trip) with the `rdf-store` skill's. Hop 6, the rebuild, runs with `run_projection.py` (`run-config.md`), which also runs every other hop from one run configuration.
+Read it when the same released ontology must live in triple stores and in Neo4j or Aura, and you must prove each copy holds exactly the source. Hops 1, 4 and 5 run with this skill's scripts, and hops 2 and 3 (skolemize, Jena Fuseki and the Databricks store, each with a no-loss round trip) with the `rdf-store` skill's. Hop 6, the rebuild, runs with `run_projection.py` (`run-config.md`), which also runs every other hop from one run configuration.
 
 ## The flow
 
@@ -29,23 +29,21 @@ A released package has three graphs: `<module>.ttl` (the content), `shapes.ttl` 
 
 ## The data flow, box by box
 
-The data-flow diagram predates the `rdf-store` split of 2026-10-24: its Databricks box still says "(planned)", and its Fuseki arrow says "counts per predicate" where the store is now compared by RDFC-1.0 hash. The validation-path diagram is current. The text below gives the current state.
-
 The diagram is `diagrams/data-flow.png` (source `diagrams/data-flow.eraser`; the editable `diagrams/data-flow.excalidraw` comes from `diagrams/make_data_flow.py`). Its groups, left to right, and every arrow:
 
-**Sources** (grey, three boxes: "Source documents", "Industry and peer sources", "Reference process model"). They stand for the sources the ontology is built from, whatever the domain. Arrows into "W3C stack": the source material crosses into the ontology build; the `ontology` skill cites every fact it takes. Nothing here is checked by this skill.
+**Sources** (grey, three boxes: "Source documents", "Industry and peer sources", "Reference model"). They stand for the sources the ontology is built from, whatever the domain. Arrows into "W3C stack": the source material crosses into the ontology build; the `ontology` skill cites every fact it takes. Nothing here is checked by this skill.
 
 **Ontology build (ontology skill, Steps 1-11)** (blue). "W3C stack: RDF, OWL, SKOS, SHACL, PROV-O, DCAT" → "check.sh, pySHACL, competency questions (SPARQL)" → "Released packages + DCAT catalog (git tags)". These are the `ontology` skill's steps; its gates prove each release before this skill reads it. The released packages are the master copy (hop 1 above).
 
 **Released packages → "Skolemize blank nodes (stable IRIs)"** (yellow). What crosses: every released data file. What happens: hop 2. The check: no blank node left, and a second run writes the same bytes. Built in the `rdf-store` skill (`rdfstore.py skolemize`).
 
 **Skolemize → Triple stores** (purple), two arrows:
-- "load, export back, compare" into "Apache Jena Fuseki, Graph Store Protocol, one named graph per package": the `rdf-store` skill publishes the graphs in one SPARQL Update request (`--update`, advised) or, without it, with one non-atomic `PUT` per graph, exports everything the store holds and compares it with the files by RDFC-1.0 hash. Built; `triplestore.py` (add-on J) adds the counts against the n10s export.
-- "triple for triple" into "Databricks: Delta triple table in Unity Catalog (planned)": add-on K, with the two boxes under it, "Free Edition: transfers run from your machine" and "Enterprise: your machine, or a job in the workspace", whose arrows point at the table because both modes write the same table (see "Databricks: two modes" below). Built in the `rdf-store` skill, with the same round trip; the diagram's "(planned)" label predates it.
+- "load, export back, compare by hash" into "Apache Jena Fuseki, Graph Store Protocol, one named graph per file": the `rdf-store` skill publishes the graphs in one SPARQL Update request (`--update`, advised) or, without it, with one non-atomic `PUT` per graph, exports everything the store holds and compares it with the files by RDFC-1.0 hash. Built; `triplestore.py` (add-on J) adds the counts against the n10s export.
+- "triple for triple" into "Databricks: Delta triple table in Unity Catalog": add-on K, with the two boxes under it, "Free Edition: transfers run from your machine" and "Enterprise: your machine, or a job in the workspace", whose arrows point at the table because both modes write the same table (see "Databricks: two modes" below). Built in the `rdf-store` skill, with the same round trip.
 
 **Skolemize → ontology-to-lpg skill** (orange): "Check: design rules, data shapes, refusals" → "Reason: ROBOT + ELK, once, upstream" → "Serialise: loadable.nt + inferred.nt (check-serialised)". What crosses: the released data files, or the skolemized copies hop 2 writes with the `rdf-store` skill when a consumer needs stable IRIs for blank nodes; both are built. They are SKILL.md steps 2 to 4, checks V1 to V5 below.
 
-**Serialise → Verification Neo4j with n10s** (green): "n10s load (SHORTEN, fixed order)" → "Gate: n10s listShapes() readback, one fail case per compiled constraint, round trip, determinism hash". What crosses: `loadable.nt`, `inferred.nt`, `merged.ttl` and the import-safe shapes, sent as request parameters by `load_verify.py`. The checks are V6 to V12 below. Built.
+**Serialise → Neo4j, local (Docker + n10s)** (green): "n10s load (SHORTEN, fixed order)" → "Gate: n10s listShapes() readback, one fail case per compiled constraint, round trip, determinism hash". What crosses: `loadable.nt`, `inferred.nt`, `merged.ttl` and the import-safe shapes, sent as request parameters by `load_verify.py`. The checks are V6 to V12 below. Built.
 
 **Jena ⇢ Gate, "three-way counts (--projection-report): files, store, Neo4j"** (dashed): `triplestore.py --projection-report <projection-report.json>` compares the store's per-predicate counts with the files' and with the report's `export_predicate_counts` (check V14). Built.
 
@@ -53,7 +51,7 @@ The diagram is `diagrams/data-flow.png` (source `diagrams/data-flow.eraser`; the
 
 **Databricks ⇢ Rebuild test ⇢ Check** (dashed, red group): "Empty local Neo4j and Aura, rebuild both from the Databricks export, compare with the released files: no loss end to end". What crosses: the store's export, written by `rdf-store`'s `export` as N-Quads and, with `--ttl-dir`, one Turtle file per graph, which re-enters the skill at "Check" and runs the whole path again; the check is hop 6, built as `run_projection.py`'s `rebuild` step.
 
-**Released packages ⇢ Later: Unity Catalog** (dashed): "OntoBricks (Databricks Labs): link Unity Catalog tables and metric views (the KPIs) to the business processes in the ontology". What crosses: the released ontology, as OntoBricks' domain ontology. No no-loss check applies: OntoBricks builds instances from tables, not from the release. Later, not part of this skill.
+**Released packages ⇢ Later: Unity Catalog** (dashed): "OntoBricks (Databricks Labs): link Unity Catalog tables and metric views to the terms in the ontology". What crosses: the released ontology, as OntoBricks' domain ontology. No no-loss check applies: OntoBricks builds instances from tables, not from the release. Later, not part of this skill.
 
 ## The validation path, V1 to V14, and GRAPH TYPE, G1 to G4
 

@@ -60,7 +60,7 @@ text(0, -48, 1900, 26, "Every hop is checked against the released files, so a lo
 group(-20, -10, 300, 470, "Sources", "#495057")
 ev1 = box(0, 40, 260, 70, "Source documents", GRAY)
 ev2 = box(0, 140, 260, 70, "Industry and peer sources", GRAY)
-ev3 = box(0, 240, 260, 70, "Reference process model", GRAY)
+ev3 = box(0, 240, 260, 70, "Reference model", GRAY)
 
 group(320, -10, 340, 470, "Ontology build (ontology skill, Steps 1-11)", "#1971c2")
 b1 = box(340, 40, 300, 90, "W3C stack: RDF, OWL, SKOS,\nSHACL, PROV-O, DCAT", BLUE)
@@ -75,11 +75,11 @@ sk = box(720, 310, 230, 80, "Skolemize blank nodes\n(stable IRIs)", "#fff3bf")
 arrow(b3, sk)
 
 group(1010, -330, 420, 400, "Triple stores", "#6741d9")
-jena = box(1030, -280, 380, 90, "Apache Jena Fuseki\nGraph Store Protocol, one named graph per package", PURPLE, 15)
-dbx = box(1030, -160, 380, 80, "Databricks: Delta triple table\nin Unity Catalog (planned)", PURPLE)
+jena = box(1030, -280, 380, 90, "Apache Jena Fuseki\nGraph Store Protocol, one named graph per file", PURPLE, 15)
+dbx = box(1030, -160, 380, 80, "Databricks: Delta triple table\nin Unity Catalog", PURPLE)
 dfree = box(1030, -60, 180, 100, "Free Edition:\ntransfers run\nfrom your machine", "#eebefa", 14)
 dent = box(1230, -60, 180, 100, "Enterprise: your\nmachine, or a job\nin the workspace", "#eebefa", 14)
-arrow(sk, jena, "load, export back,\ncompare", side=("t", "l"))
+arrow(sk, jena, "load, export back,\ncompare by hash", side=("t", "l"))
 arrow(sk, dbx, "triple for triple", side=("t", "l"))
 arrow(dfree, dbx, side=("t", "b"))
 arrow(dent, dbx, side=("t", "b"))
@@ -111,7 +111,7 @@ arrow(dbx, r1, side=("l", "l"), dashed=True)
 arrow(r1, s1, side=("t", "b"), dashed=True)
 
 group(320, 590, 630, 260, "Later: Unity Catalog", "#495057")
-ob = box(340, 640, 590, 180, "OntoBricks (Databricks Labs):\nlink Unity Catalog tables and metric views\n(the KPIs) to the business processes\nin the ontology", GRAY, 16)
+ob = box(340, 640, 590, 180, "OntoBricks (Databricks Labs):\nlink Unity Catalog tables and metric views\nto the terms in the ontology", GRAY, 16)
 arrow(b3, ob, side=("b", "t"), dashed=True)
 
 json.dump({"type": "excalidraw", "version": 2, "source": "https://excalidraw.com", "elements": els,
