@@ -6,12 +6,18 @@ docs/decisions/2026-12-14-domain-neutral-ontology-skills.md: the ontology skills
 
 Most kinds are caught by shape, so this file names no private project. A name that can only be caught by
 name (a private repository or product) goes in scripts/neutrality-terms.local.txt, one literal per line,
-with # for comments. That file is untracked (.gitignore lists it). When it is absent, those names are not
-checked and the rest of the suite runs unchanged.
+with # for comments, also after a name. That file is untracked (.gitignore lists it). When it is absent,
+those names are not checked and the rest of the suite runs unchanged.
+
+A link to a code-host repository fails the scan unless the repository is on PUBLIC_SOURCE_REPOSITORIES. When a
+skill starts citing a new public GitHub repository, add its owner/repo there in the same pull request as the
+SOURCES.md row that cites it. GitLab and Bitbucket links always fail.
 
 Run from the repository root: python3 -m unittest discover -s scripts -p test_playbook_guide.py
 """
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import re
 import tempfile
@@ -30,7 +36,7 @@ TERMS = [
     ("a company or its filer names", r"\bMPC\b|Marathon|\bMPLX\b|Valero|Phillips\s+66|\bPBF\b|HF\s+Sinclair"
                                      r"|\bDelek\b|\bCVR\b|Par\s+Pacific"),
     ("a project's framework or namespace", r"\bAPQC\b|w3id\.org/lsc|\bLSC\b"),
-    ("a path into a project repository", r"business_architecture|\bstep4/|\.\./domain|lpg-projection/|ontology-worklog"
+    ("a path into a project repository", r"business_architecture|\bstep4/|\.\./domain(?![\w-])|lpg-projection/|ontology-worklog"
                                          r"|(?<!templates/)competency-questions\.md|downstream_process_map|enterprise-performance-model"),
     ("a row, process or proposal ID of a project", r"\bREL-\d{5}\b|\bCM[ -]\d|\bMPC-P\d"),
     ("a refining or oil and gas term", r"refin(?:ery|eries|ing|er)|petroleum|crack\s+spread|\bbarrels?\b"
@@ -39,14 +45,17 @@ TERMS = [
 ]
 
 
+def line_of(text, position):
+    """The 1-based line number of a position in text."""
+    return text.count("\n", 0, position) + 1
+
+
 def problems(text, terms=TERMS):
     """(line, kind, matched text) for each build-specific term in text."""
-    starts = [0] + [m.end() for m in re.finditer("\n", text)]
     found = []
     for kind, pattern in terms:
         for m in re.finditer(pattern, text, re.I):
-            line = max(i for i, s in enumerate(starts) if s <= m.start()) + 1
-            found.append((line, kind, m.group(0)))
+            found.append((line_of(text, m.start()), kind, m.group(0)))
     return sorted(found)
 
 
@@ -91,7 +100,45 @@ PUBLIC_SOURCE_REPOSITORIES = (
     "neo4j/mcp", "neo4j/neo4j", "neo4j-contrib/mcp-neo4j", "neo4j-contrib/neo4j-skills", "neo4j-labs/neosemantics",
     "oeg-upm/fair_ontologies", "oeg-upm/OOPS", "ontodev/robot", "RDFLib/rdflib", "SteveHedden/open-knowledge-graphs",
 )
-_ALLOWED = "|".join(re.escape(r) for r in PUBLIC_SOURCE_REPOSITORIES)
+PATH_KIND = "a path into a project repository"
+# A link to a repository or an account on a code host. A link may wrap after a slash. docs.github.com and other
+# documentation hosts do not match, since a dot before the host name stops the match.
+CODE_HOST_LINK = re.compile(
+    r"(?<![\w.-])(?P<host>(?:www\.)?github\.com|api\.github\.com/repos|raw\.githubusercontent\.com"
+    r"|(?:www\.)?gitlab\.com|(?:www\.)?bitbucket\.org)"
+    r"[/:](?P<owner>[\w.-]+)(?:/\s*(?P<repo>[\w.-]+))?", re.I)
+# GitHub's own pages, which name no account: github.com/settings/tokens is not a repository.
+GITHUB_SERVICE_PAGES = {"about", "collections", "contact", "enterprise", "explore", "features", "join", "login",
+                        "logout", "marketplace", "new", "notifications", "pricing", "search", "security",
+                        "settings", "signup", "site", "sponsors", "topics", "trending"}
+
+
+def code_host_problems(text, allowed=PUBLIC_SOURCE_REPOSITORIES):
+    """(line, kind, matched text) for each code-host link that is not a cited public GitHub repository.
+
+    On GitHub, a repository passes when its owner/repo is on the allowlist, an account link passes when some
+    allowed repository belongs to that account, and GitHub's own service pages pass. GitLab and Bitbucket
+    links always fail: no skill cites a source there.
+    """
+    allowed_repos = {r.lower() for r in allowed}
+    allowed_owners = {r.split("/")[0] for r in allowed_repos}
+    found = []
+    for m in CODE_HOST_LINK.finditer(text):
+        host = m.group("host").lower()
+        owner = m.group("owner").rstrip(".").lower()
+        repo = (m.group("repo") or "").rstrip(".").lower()
+        if repo.endswith(".git"):
+            repo = repo[:-4]
+        on_github = "gitlab" not in host and "bitbucket" not in host
+        if on_github:
+            if repo and f"{owner}/{repo}" in allowed_repos:
+                continue
+            if not repo and (owner in allowed_owners or owner in GITHUB_SERVICE_PAGES):
+                continue
+            if repo and owner in GITHUB_SERVICE_PAGES and host in ("github.com", "www.github.com"):
+                continue
+        found.append((line_of(text, m.start()), PATH_KIND, m.group(0)))
+    return found
 INDUSTRY_TERMS = [
     ("a company or its filer names", r"\bPearland\b|\b0001510295\b"),
     ("a refining or oil and gas term", r"crack[\s-]+spread|oil[\s-]*(?:and|&)[\s-]*gas|\bmidstream\b"
@@ -99,15 +146,14 @@ INDUSTRY_TERMS = [
     ("a project's repository or namespace", r"w3id\.org/lsc|business_architecture|downstream_process_map"
                                             r"|enterprise-performance-model|downstream_oil_and_gas"),
     # Any project's decision-record id, such as ABC-DEC-001, by its shape. A bare DEC-001 sample is allowed.
-    ("a project decision record", r"\b[A-Z][A-Z0-9]+-DEC-\d+"),
+    ("a project decision record", r"\b[A-Z][A-Z0-9]*\s*-\s*DEC\s*-\s*\d+"),
     # A release's own handout, update guide, intake-form folder or form question numbers, named as if every
     # release had them. The ontology skill's own templates/intake/ has no prefix and does not match.
-    ("a project's intake form or handout", r"\bHANDOUT\.md|\bHOW-TO-UPDATE\.md|\b\w+-intake/"
+    ("a project's intake form or handout", r"\bHANDOUTS?\.md|\bHOW-TO-UPDATE\.md|\b\w+-intake\b(?!-)"
                                            r"|\b(?:form\s+)?questions?\s+\d+\.\d+"),
-    # A link into a repository on a code host that is not a cited public source, and a path in a home folder.
-    ("a path into a project repository", r"(?<![\w.-])(?:github\.com|gitlab\.com|bitbucket\.org)[/:]"
-                                         r"(?!(?:" + _ALLOWED + r")(?![\w-]))[\w-]+/[\w-]+"
-                                         r"|/Users/\w|/home/\w|\b[A-Z]:(?:\\{1,2}|/)Users\b"),
+    # A path in a home folder. A slash inside a URL or a longer path does not count, nor does /Users/Shared.
+    # Code-host links are checked by code_host_problems.
+    (PATH_KIND, r"(?<![\w./-])/(?:Users/(?!Shared\b)|home/)\w|\b[A-Z]:(?:\\{1,2}|/)Users\b"),
 ]
 LOCAL_TERMS_FILE = os.path.join(HERE, "neutrality-terms.local.txt")
 LOCAL_KIND = "a private project, product or repository name"
@@ -121,7 +167,8 @@ def local_terms(path=LOCAL_TERMS_FILE):
             lines = [line.strip() for line in f]
     except FileNotFoundError:
         return []
-    names = [line for line in lines if line and not line.startswith("#")]
+    # A # starts a comment anywhere on the line, so "Widget Depot # our product" still checks "Widget Depot".
+    names = [name for name in (line.split("#", 1)[0].strip() for line in lines) if name]
     return [(LOCAL_KIND, r"\s+".join(re.escape(word) for word in name.split())) for name in names]
 
 
@@ -136,7 +183,8 @@ def playbook_problems(text):
 def industry_problems(text, extra_terms=()):
     """Apply the terms used for the full data skills tree, plus any extra terms such as the local names."""
     project_terms = [term for term in TERMS if term[0] in SCANNED_KINDS]
-    return sorted(set(problems(text, project_terms + INDUSTRY_TERMS + list(extra_terms))))
+    found = problems(text, project_terms + INDUSTRY_TERMS + list(extra_terms)) + code_host_problems(text)
+    return sorted(set(found))
 
 
 def raise_walk_error(error):
@@ -208,6 +256,20 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
         # Made-up names only: each shows the shape of a leak the 2026-12-14 audit found, not the leak itself.
         for text, kind in (
                 ("as ACME-DEC-012 records", "a project decision record"),
+                ("as P-DEC-3 records", "a project decision record"),
+                ("as ACME-\nDEC-012 records", "a project decision record"),
+                ("see HANDOUTS.md", "a project's intake form or handout"),
+                ("the widget-intake folder", "a project's intake form or handout"),
+                ("https://www.github.com/someone/private-graph", "a path into a project repository"),
+                ("https://api.github.com/repos/someone/private-graph", "a path into a project repository"),
+                ("https://raw.githubusercontent.com/someone/private-graph/main/README.md",
+                 "a path into a project repository"),
+                ("https://github.com/acme-corp/\nprivate-graph", "a path into a project repository"),
+                ("https://github.com/acme-widget-factory", "a path into a project repository"),
+                ("github.com/ontodev/robot.plugins", "a path into a project repository"),
+                ("https://bitbucket.org/neo4j/neo4j", "a path into a project repository"),
+                ("https://gitlab.com/ontodev/robot", "a path into a project repository"),
+                ("in /home/someone", "a path into a project repository"),
                 ("Q7-DEC-3 says so", "a project decision record"),
                 ("read the release's HANDOUT.md first", "a project's intake form or handout"),
                 ("follow HOW-TO-UPDATE.md", "a project's intake form or handout"),
@@ -229,7 +291,12 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
         for text in ("a record such as DEC-001", "templates/intake/candidates.yaml",
                      "templates/competency-questions.md", "https://github.com/neo4j-labs/neosemantics.",
                      "https://github.com/ontodev/robot/releases", "https://docs.github.com/en/actions",
-                     "rule 1.2 of release.md", "~/lpg-out/library", "../../ontology/references/release.md"):
+                     "rule 1.2 of release.md", "~/lpg-out/library", "../../ontology/references/release.md",
+                     "see ../domain-model.md", "https://example.com/home/page", "https://example.com/Users/guide",
+                     "in /Users/Shared/data", "https://github.com/settings/tokens", "https://github.com/neo4j-labs",
+                     "https://raw.githubusercontent.com/neo4j-contrib/mcp-neo4j/main/pyproject.toml",
+                     "https://github.com/ontodev/robot.git", "a record DEC-001", "the intake step",
+                     "templates/intake/ and intake-form fields"):
             with self.subTest(text=text):
                 self.assertEqual(industry_problems(text), [])
 
@@ -238,16 +305,26 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
             path = os.path.join(tmp, "terms.txt")
             self.assertEqual(local_terms(path), [])
             with open(path, "w", encoding="utf-8") as f:
-                f.write("# names kept out of the skills\n\nWidget Depot\nsecret-graph-repo\n")
+                f.write("# names kept out of the skills\n\nWidget Depot # the product\nsecret-graph-repo\n")
             terms = local_terms(path)
             self.assertEqual(len(terms), 2)
             found = industry_problems("built for Widget\nDepot 1.2 in secret-graph-repo", terms)
             self.assertEqual([(line, kind) for line, kind, _ in found], [(1, LOCAL_KIND), (2, LOCAL_KIND)])
             self.assertEqual(industry_problems("a public library", terms), [])
 
-    def test_the_local_file_is_ignored_by_git(self):
-        with open(os.path.join(os.path.dirname(HERE), ".gitignore"), encoding="utf-8") as f:
-            self.assertIn("scripts/neutrality-terms.local.txt", f.read().split())
+    def test_the_local_file_is_ignored_and_not_tracked_by_git(self):
+        root = os.path.dirname(HERE)
+        if shutil.which("git") is None or subprocess.run(
+                ["git", "-C", root, "rev-parse", "--is-inside-work-tree"], capture_output=True,
+                stdin=subprocess.DEVNULL).returncode != 0:
+            self.skipTest("git or a git work tree is not available")
+        name = os.path.relpath(LOCAL_TERMS_FILE, root)
+        ignored = subprocess.run(["git", "-C", root, "check-ignore", "--quiet", "--no-index", name],
+                                 stdin=subprocess.DEVNULL)
+        self.assertEqual(ignored.returncode, 0, ".gitignore does not ignore " + name)
+        tracked = subprocess.run(["git", "-C", root, "ls-files", "--error-unmatch", name], capture_output=True,
+                                 stdin=subprocess.DEVNULL)
+        self.assertNotEqual(tracked.returncode, 0, name + " is tracked; remove it with git rm --cached")
 
 
 if __name__ == "__main__":
