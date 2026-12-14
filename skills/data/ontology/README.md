@@ -1,6 +1,6 @@
 # ontology
 
-An agent skill for building a business ontology in any domain, on the W3C stack (RDF, SKOS, OWL, SHACL, PROV-O, DCAT). The agent starts with an intake of what you bring, then works in thirteen gated steps, to a released, checked package and an optional Neo4j property-graph projection, which the `ontology-to-lpg` skill carries out. You, the ontology owner, make every decision; the agent brings the evidence, the options and a recommendation, and records your answers word for word.
+An agent skill for building an ontology in any domain, a business ontology among them, on the W3C stack (RDF, SKOS, OWL, SHACL, PROV-O, DCAT). The agent starts with an intake of what you bring, then works in thirteen gated steps, to a released, checked package and an optional Neo4j property-graph projection, which the `ontology-to-lpg` skill carries out. You, the ontology owner, make every decision; the agent brings the evidence, the options and a recommendation, and records your answers word for word.
 
 The method comes from one enterprise's process ontology, built privately and rewritten here in neutral terms so that it works for any industry. The examples use a public library's lending, and a few illustrate a point with a generic company or statistics office.
 
@@ -14,7 +14,7 @@ The agent starts by sorting what you have into six kinds of input, and it stops 
 |---|---|---|
 | Purpose | Who will use the ontology, for what, and what is in and out of scope | Staff and a lending system need one meaning of "loan" |
 | Competency questions | The questions it must answer. Draft them at intake; you lock them at Step 1 | "Which events start and end a loan?" |
-| Representative data | **The backbone:** a hierarchy of the business's processes or concepts. Tables and lists beside it, such as value streams and measure lists, return as overlays at Step 7 | A process map |
+| Representative data | **The backbone:** a hierarchy of the domain's processes or concepts. Tables and lists beside it, such as value streams and measure lists, return as overlays at Step 7 | A process map |
 | Reusable vocabularies | Frameworks, public ontologies and code lists to check against or map to | A published process framework, a code list |
 | Semantic evidence | Sources that say what things mean | Glossaries, policies, filings, definitions |
 | Constraints | What limits the work | Licences, privacy, hosting, deadlines |
@@ -38,7 +38,7 @@ Use `references/new-module.md` for every module's first release, including modul
 ## How to use it
 
 1. Install the skill where your agent finds skills, and ask the agent to start an ontology for your domain.
-2. The agent fills `templates/requirements.yaml` with you: purpose, users, scope, draft competency questions, and the inputs you have. Where an input is missing, it stops and asks.
+2. The agent fills `templates/requirements.yaml` with you: purpose, users, scope (including which of Steps 5 to 7 apply to your domain), draft competency questions, and the inputs you have. Where an input is missing, it stops and asks.
 3. It then works through Steps 0 to 12 in `SKILL.md`. Each step names the reference to read, the template to fill and the "Done when" gate. Expect a question from the agent at every decision; answer "not yet" when you are unsure, and the agent marks the item as assumed and keeps it reversible.
 4. From Step 3, run the checks the agent runs:
 
@@ -65,7 +65,7 @@ The skill works on its own. If the `way-of-working` skill is installed too, the 
 | `references/promotion.md` | agent, Step 4 | Promoting provisional source data into governed triples: eleven rules, the predicate review, the source-correction backlog, the first release, example predicate definitions. |
 | `references/organization.md` | agent, Step 5 | Roles and the role register, RACI assignments, party roles as dated nodes, and real organizations in a reference module. |
 | `references/provenance.md` | agent, Step 6 | Definitions against runs: PROV-O and P-Plan, and the shapes a consumer's run must meet. |
-| `references/integration.md` | agent, Step 7 | Bringing back overlays: measures, market series, data products, value streams, systems, placement kinds, source tiers and consumer rules. |
+| `references/integration.md` | agent, Step 7 | Bringing back overlays: measures, published series, data products, value streams, systems, placement kinds, source tiers and consumer rules. |
 | `references/shacl.md` | agent, Step 9 | What to shape and in what order, how to test shapes, and how to check a SHACL feature in a target engine. |
 | `references/release.md` | agent, Step 10 and any release | Change classification, deprecation, approvals, release packages, candidates, the catalog and the ontology header. |
 | `references/regression.md` | agent, Step 11 | Tracing elements to competency questions, writing them as SPARQL, question statuses, and when the suite runs. |
