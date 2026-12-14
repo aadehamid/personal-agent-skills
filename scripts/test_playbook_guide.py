@@ -25,6 +25,7 @@ import subprocess
 from pathlib import Path
 import re
 import tempfile
+from urllib.parse import unquote
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -109,16 +110,19 @@ PUBLIC_SOURCE_REPOSITORIES = (
 PATH_KIND = "a path into a project repository"
 # A link on a code host: GitHub (github.com, github.dev and githubusercontent.com with every subdomain, and
 # GitHub Pages sites on *.github.io), vscode.dev/github, GitLab or Bitbucket, with its path. Whitespace may sit
-# next to a slash inside the path, so a link that wraps before or after a slash is read whole. GitLab includes
-# self-hosted instances such as gitlab.example.com. A host that ends a longer name, such as notgithub.com,
+# next to a slash inside the path, so a link that wraps before or after a slash is read whole. Any host with a
+# "gitlab" label counts as GitLab: gitlab.com, self-hosted gitlab.example.com or gitlab.local, and GitLab Pages
+# sites on *.gitlab.io. The path is percent-decoded before it is read, so %2e%2e is "..". A host that ends a longer name, such as notgithub.com,
 # does not match.
 CODE_HOST_LINK = re.compile(
     r"(?<![\w.-])(?P<host>(?:[\w-]+\.)*github\.com|(?:[\w-]+\.)*github\.dev|(?:[\w-]+\.)*githubusercontent\.com"
     r"|[\w-]+\.github\.io|vscode\.dev/github"
-    r"|(?:[\w-]+\.)*gitlab\.(?:com|[\w-]+(?:\.[\w-]+)+)|(?:www\.)?bitbucket\.org)\.?(?![\w-])"
-    r"(?P<path>[/:](?:[\w./-]|(?<=/)\s+|\s+(?=/))*)?", re.I)
-# A repository named to the GitHub CLI, such as "gh repo clone owner/repo", names no host.
-GH_CLI_REPOSITORY = re.compile(r"\bgh\s+repo\s+(?:clone|view|fork|sync)\s+(?P<path>[\w.-]+/[\w.-]+)")
+    r"|(?:[\w-]+\.)*gitlab(?:\.[\w-]+)+|(?:www\.)?bitbucket\.org)\.?(?![\w-])"
+    r"(?P<path>[/:](?:[\w./%-]|(?<=/)\s+|\s+(?=/))*)?", re.I)
+# A repository named to the GitHub CLI, such as "gh repo clone owner/repo", names no host. Every argument on the
+# rest of the line that has the owner/repo shape is checked, so flags and their values in front do not hide it.
+GH_CLI_COMMAND = re.compile(r"\bgh\s+repo\s+(?:clone|view|fork|sync)\b(?P<args>[^\n]*)")
+OWNER_REPO_ARGUMENT = re.compile(r"[\w.-]+/[\w.-]+")
 # GitHub's own pages, which name no account: github.com/settings/tokens is not a repository.
 GITHUB_SERVICE_PAGES = {"about", "collections", "contact", "enterprise", "explore", "features", "join", "login",
                         "logout", "marketplace", "new", "notifications", "pricing", "search", "security",
@@ -155,7 +159,8 @@ def code_host_problems(text, allowed=PUBLIC_SOURCE_REPOSITORIES):
     repository link. On GitHub, a repository passes when its owner/repo is on the allowlist, an account link
     passes when some allowed repository belongs to that account, and GitHub's own service pages pass, as do
     docs.github.com and a bare host. A path with ".." always fails, since it can climb out of a cited
-    repository. GitLab and Bitbucket links with a path always fail: no skill cites a source there. A
+    repository. GitLab and Bitbucket links with a path, and every GitLab Pages site, always fail: no skill
+    cites a source there. A
     repository named to "gh repo clone" and its siblings is checked against the same allowlist.
     """
     allowed_repos = {r.lower() for r in allowed}
@@ -163,16 +168,21 @@ def code_host_problems(text, allowed=PUBLIC_SOURCE_REPOSITORIES):
     found = []
     for m in CODE_HOST_LINK.finditer(text):
         host = m.group("host").lower()
-        path = re.sub(r"\s+", "", m.group("path") or "").lower()
+        path = unquote(re.sub(r"\s+", "", m.group("path") or "")).lower()
         parts = re.split(r"[/:]+", path)
         segments = [part.rstrip(".") for part in parts if part.rstrip(".")]
-        if host == "docs.github.com" or (not segments and not host.endswith(".github.io")):
+        if host == "docs.github.com" or (not segments and not host.endswith((".github.io", ".gitlab.io"))):
             continue
         if ".." in parts:
             # A path that climbs out of a cited repository can land in any other one.
             found.append((line_of(text, m.start()), PATH_KIND, m.group(0).strip()))
             continue
-        if "gitlab." not in host and not host.endswith("bitbucket.org"):
+        on_gitlab = "gitlab" in host.split(".")
+        if on_gitlab and host.endswith(".gitlab.io") and host != "gitlab.io":
+            # A GitLab Pages site names its account in the host, so it fails with or without a path.
+            found.append((line_of(text, m.start()), PATH_KIND, m.group(0).strip()))
+            continue
+        if not on_gitlab and not host.endswith("bitbucket.org"):
             named = link_owner_and_repo(host, segments)
             if named is None:
                 continue
@@ -180,9 +190,13 @@ def code_host_problems(text, allowed=PUBLIC_SOURCE_REPOSITORIES):
             if f"{owner}/{repo}" in allowed_repos or (not repo and owner in allowed_owners):
                 continue
         found.append((line_of(text, m.start()), PATH_KIND, m.group(0).strip()))
-    for m in GH_CLI_REPOSITORY.finditer(text):
-        if m.group("path").lower().removesuffix(".git") not in allowed_repos:
-            found.append((line_of(text, m.start()), PATH_KIND, m.group(0)))
+    for m in GH_CLI_COMMAND.finditer(text):
+        for argument in m.group("args").split():
+            if argument.startswith("-") or not OWNER_REPO_ARGUMENT.fullmatch(argument):
+                continue
+            if argument.lower().removesuffix(".git") not in allowed_repos:
+                found.append((line_of(text, m.start()), PATH_KIND, m.group(0).strip()))
+                break
     return found
 
 
@@ -333,6 +347,13 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
                 ("https://github.com/neo4j/neo4j/../../someone/private-graph", "a path into a project repository"),
                 ("gh repo clone someone/private-graph", "a path into a project repository"),
                 ("https://gitlab.example.com/someone/private-graph", "a path into a project repository"),
+                ("https://username.gitlab.io/private-project", "a path into a project repository"),
+                ("https://username.gitlab.io", "a path into a project repository"),
+                ("https://gitlab.local/group/project", "a path into a project repository"),
+                ("gh repo clone --depth 1 someone/private-graph", "a path into a project repository"),
+                ("gh repo clone someone/private-graph -- --depth 1", "a path into a project repository"),
+                ("https://github.com/ontodev/robot/%2e%2e/someone/private", "a path into a project repository"),
+                ("https://github.com/neo4j%2Fprivate-graph", "a path into a project repository"),
                 ("git+ssh://git@github.com:someone/private-graph", "a path into a project repository"),
                 ("https://user:token@github.com/someone/private-graph", "a path into a project repository"),
                 ("[repo](https://github.com/someone/private-graph#readme)", "a path into a project repository"),
@@ -371,6 +392,8 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
                      "https://github.com/", "https://notgithub.com/someone/thing",
                      "https://github.dev/ontodev/robot", "https://github.com/neo4j\n/neo4j",
                      "https://monarch-initiative.github.io/ontogpt/", "gh repo clone ontodev/robot",
+                     "gh repo clone --depth 1 ontodev/robot", "https://github.com/ontodev/robot%2Freleases",
+                     "a gitlab-runner setting",
                      "templates/intake/ and intake-form fields"):
             with self.subTest(text=text):
                 self.assertEqual(industry_problems(text), [])
