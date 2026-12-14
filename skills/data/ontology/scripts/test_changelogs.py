@@ -11,6 +11,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 import check_changelogs
 
@@ -126,10 +127,10 @@ class CheckChangelogs(unittest.TestCase):
             for version, changelog in (("1.0.0", "# lending 1.0.0\n\n## Changes\n- First release.\n"), ("1.1.0", GOOD)):
                 package = os.path.join(root, "lending", version)
                 os.makedirs(package)
-                open(os.path.join(package, "manifest.json"), "w").write("{}")
-                open(os.path.join(package, "CHANGELOG.md"), "w").write(changelog)
+                Path(package, "manifest.json").write_text("{}")
+                Path(package, "CHANGELOG.md").write_text(changelog)
             os.makedirs(os.path.join(root, "lending", "1.2.0"))
-            open(os.path.join(root, "lending", "1.2.0", "manifest.json"), "w").write("{}")
+            Path(root, "lending", "1.2.0", "manifest.json").write_text("{}")
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                 self.assertEqual(check_changelogs.main(["--releases", root]), 1)

@@ -30,5 +30,8 @@ On 2026-10-24 and 25 the 33 graphs of an 11-module enterprise ontology's newest 
 
 - `SKILL.md`: the steps the agent follows.
 - `scripts/rdfstore.py` and `scripts/test_rdf_store.py`: the tool and its tests.
+- `scripts/testdata/rdfc10-cases.json`: three blank-node cases from the W3C RDFC-1.0 test suite, with their expected output, which the tests compare byte for byte.
 - `references/`: the proof and the stores.
+- `docker/`: the disposable local Fuseki for maintainers: `README.md` (how to start and remove it, and how to update its pins), `compose.yaml`, `fuseki/Dockerfile` (Fuseki 6.2.0 with its checksums) and `test_fuseki_image.py`, which checks that this recipe and the copy in `ontology-to-lpg` use the same build steps and pins. It stays in the maintained checkout; a staged copy of the skill leaves it out.
 - `SOURCES.md`: every source, with its version and date.
+- `README.md`: this file.

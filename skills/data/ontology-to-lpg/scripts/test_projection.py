@@ -15,6 +15,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 from pyshacl import validate
 from rdflib import BNode, Graph, Literal, URIRef
@@ -688,7 +689,7 @@ class Build(unittest.TestCase):
             man = build.manifest(config(), [MODULE], [SHAPES], a, b)
         import hashlib
         self.assertEqual(man["input_fingerprint"], hashlib.sha256(b"<x> <y> <z> .\n").hexdigest())
-        self.assertEqual(man["shapes_fingerprint"], hashlib.sha256(open(SHAPES, "rb").read()).hexdigest())
+        self.assertEqual(man["shapes_fingerprint"], hashlib.sha256(Path(SHAPES).read_bytes()).hexdigest())
         self.assertEqual(man["rule4"], "4a")
 
     def test_manifest_verify_fails_when_an_input_changes(self):

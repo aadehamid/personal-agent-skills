@@ -65,6 +65,7 @@ suites=(
   scripts/test_stage_ontology_skills.py
   scripts/test_playbook_html.py
   scripts/test_playbook_guide.py
+  scripts/test_skill_file_tables.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py
   skills/engineering/way-of-working/scripts/test_rex_review.py
   skills/engineering/way-of-working/scripts/test_hc_review.py

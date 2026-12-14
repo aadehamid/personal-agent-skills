@@ -19,6 +19,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from pathlib import Path
 
 from rdflib import Graph
 
@@ -690,7 +691,7 @@ class Packages(Files):
         cases = [
             (lambda: manifest(files=["loans.ttl"]), 'no readable manifest.json: manifest "files" is not an object'),
             (lambda: manifest(depends_on=["catalog"]), 'no readable manifest.json: manifest "depends_on" is not an object'),
-            (lambda: open(os.path.join(self.loans, "manifest.json"), "w").write("{not json"), "no readable manifest.json"),
+            (lambda: Path(self.loans, "manifest.json").write_text("{not json"), "no readable manifest.json"),
             (lambda: os.remove(os.path.join(self.loans, "shapes.ttl")), "shapes.ttl is in the manifest but missing"),
         ]
         for i, (breakit, message) in enumerate(cases):

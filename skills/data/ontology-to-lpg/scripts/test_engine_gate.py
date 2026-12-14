@@ -12,6 +12,7 @@ import shlex
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from rdflib import BNode, Graph, Literal, URIRef
@@ -887,7 +888,7 @@ class RunWiring(unittest.TestCase):
                 rows.append(r)
         self.dropped = rows.pop()                      # one constraint n10s "did not compile"
         self.rows = rows
-        g = Graph().parse(data=open(loadable).read(), format="nt")
+        g = Graph().parse(data=Path(loadable).read_text(), format="nt")
         self.export = [{"subject": str(s), "predicate": str(p), "object": str(o), "isLiteral": isinstance(o, Literal),
                         "literalType": str(o.datatype) if isinstance(o, Literal) and o.datatype else None,
                         "literalLang": o.language if isinstance(o, Literal) else None} for s, p, o in g]
