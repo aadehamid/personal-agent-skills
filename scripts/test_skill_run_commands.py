@@ -10,7 +10,9 @@ every system, where `python3` does not exist on a default Windows install. The c
 tracks under the data skills, so a SKILL.md, reference, README, template, docstring or test that brings back
 another form fails here.
 
-The check reads commands as a person types them in a document. A command inside another program's string (a
+The check is a best-effort guard on how the five data skills write run commands. It is tested on the forms
+the skills use and the forms reviewers have raised; an unusual shell form it misses is a review matter, not a
+defect in the check. It reads commands as a person types them in a document. A command inside another program's string (a
 `sh -c '...'` argument, a string passed to subprocess or os.system, a command held in a YAML or JSON value) is
 one quoted word to it and is not read.
 
@@ -30,6 +32,7 @@ TEXT = {".md", ".py", ".sh", ".yaml", ".yml", ".ttl", ".html", ".json", ".toml",
 # Where one shell command ends and another starts, on one line: ; | & && || ( ) $( outside quotes, and a
 # backtick anywhere, since a backtick also opens and closes inline code in Markdown.
 BOUNDARY = re.compile(r"&&|\|\||[;|&()]")
+UV = re.compile(r"(?:\S*/)?uv(?:\.exe)?")   # uv by name or by the path it is installed at
 INTERPRETER = re.compile(r"python(?:3(?:\.\d+)?)?")
 
 
@@ -52,29 +55,54 @@ def line_at(starts, offset):
     return max(number for start, number in starts if start <= offset)
 
 
+def spaced(segment):
+    """The segment with a space either side of each run of < or > outside quotes, so a redirection stuck to a word
+    (`python3<x.py`) stands apart from it, and for each character of the result its index in the segment."""
+    text, where, quote = [], [], None
+    for i, c in enumerate(segment):
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c in "<>":
+            if text and text[-1] not in "<> \t":
+                text.append(" "); where.append(i)
+            text.append(c); where.append(i)
+            if i + 1 < len(segment) and segment[i + 1] not in "<> \t":
+                text.append(" "); where.append(i)
+            continue
+        text.append(c); where.append(i)
+    return "".join(text), where
+
+
 def tokens(segment, offset):
     """The segment's words as a shell reads them, each with its offset in the line. A segment the shell could
     not read (prose with an apostrophe, code cut at a parenthesis) is split at whitespace instead."""
+    text, where = spaced(segment)
     try:
-        words = shlex.split(segment)
+        words = shlex.split(text)
     except ValueError:
-        words = segment.split()
+        words = text.split()
     found, cursor = [], 0
     for word in words:
-        at = segment.find(word, cursor)
+        at = text.find(word, cursor)
         if at >= 0:
             cursor = at + len(word)
-        found.append((word, offset + (at if at >= 0 else cursor)))
+        at = at if at >= 0 else min(cursor, len(text) - 1)
+        found.append((word, offset + (where[at] if where else 0)))
     return found
 
 
 def runs_a_script(words, i):
-    """True when the interpreter at words[i] is given a script, a module, inline code or standard input, after
-    any interpreter flags."""
+    """True when the interpreter at words[i] is given a script, a module, inline code or standard input (`-`, or
+    a `<` or `<<` redirection), after any interpreter flags. A -c or -m value may be attached (`-munittest`)."""
     i += 1
     while i < len(words) and words[i].startswith("-") and words[i] not in ("-m", "-c", "-"):
+        if re.match(r"-[cm][^-]", words[i]):
+            return True
         i += 2 if words[i] in ("-X", "-W") else 1
-    return i < len(words) and (words[i] in ("-m", "-c", "-") or re.search(r"\.py\b", words[i]) is not None)
+    return i < len(words) and (words[i] in ("-m", "-c", "-") or words[i].startswith("<")
+                               or re.search(r"\.py\b", words[i]) is not None)
 
 
 def uv_options(words, i):
@@ -98,13 +126,14 @@ def judge(words, line_of):
     """What is wrong with each command in one segment's words, as (line, why) pairs."""
     python, uv, judged = [], [], set()
     for i, word in enumerate(words):
-        if word == "uv" and i + 1 < len(words) and words[i + 1] == "run":
+        if UV.fullmatch(word) and i + 1 < len(words) and words[i + 1] == "run":
             options, program = uv_options(words, i)
             if "--no-project" not in options and (options or program < len(words)):
                 uv.append((line_of(i), "uv run without --no-project"))
             if program >= len(words):
                 continue   # `uv run` and its options named in prose, with the program left to the reader
             name = words[program]
+            judged.update(range(program + 1, len(words)))   # the program's own arguments
             if INTERPRETER.fullmatch(name):
                 judged.add(program)
                 if name != "python":
@@ -132,6 +161,9 @@ def segments(line):
             found.append((line[start:i], start))
             start, quote, i = i + 1, None, i + 1
             continue
+        if quote == '"' and c == "\\":
+            i += 2   # an escaped character inside double quotes, such as \", stays inside them
+            continue
         if quote:
             quote = None if c == quote else quote
         elif c in "'\"":
@@ -158,7 +190,8 @@ def problems(text):
 
 
 def page_text(page):
-    """An HTML page's text line by line, tags removed and entities decoded, so its line numbers stay the same."""
+    """An HTML page's text line by line, tags removed and entities decoded. A decoded character that splitlines
+    reads as a line break becomes a space, so the page's line numbers stay the same."""
     return "\n".join(" ".join(html.unescape(re.sub(r"<[^<>]*>", "", line)).splitlines())
                      for line in page.splitlines())
 
@@ -193,6 +226,15 @@ class RunCommands(unittest.TestCase):
                      "python is the name uv gives the interpreter",
                      "uv run --no-project --with 'uvloop; platform_system != \"Windows\"' python x.py",
                      'uv run --no-project --with "a|b & c (d)" python x.py',
+                     'uv run --no-project --with "pkg\\"; python y.py" python x.py',
+                     "~/.local/bin/uv run --no-project python x.py",
+                     "/usr/bin/uv run --no-project --with rdflib python -m unittest test_x",
+                     "C:/Users/me/.local/bin/uv.exe run --no-project python x.py",
+                     "uv run --no-project python - <<'PY'",
+                     "uv run --no-project python <<'PY'",
+                     "python --version",
+                     "uv run --no-project python<x.py",
+                     "uv run --no-project python main.py /usr/bin/env python helper.py",
                      "run each with `uv run --no-project --with rdflib`",
                      'self.assertIn(pin, line) if "uv run" in line else None'):
             self.assertEqual(problems(line), [], line)
@@ -232,6 +274,17 @@ class RunCommands(unittest.TestCase):
                           ("python3 -X utf8 scripts/x.py", "python3 instead of python"),
                           ("python\tscripts/x.py", "python without `uv run --no-project` before it"),
                           ("python - <<'PY'", "python without `uv run --no-project` before it"),
+                          ("python3 < x.py", "python3 instead of python"),
+                          ("python3<x.py", "python3 instead of python"),
+                          ("python<<'PY'", "python without `uv run --no-project` before it"),
+                          ("sudo python3 < x.py", "python3 instead of python"),
+                          ("python3 <<'PY'", "python3 instead of python"),
+                          ("python -B <<PY", "python without `uv run --no-project` before it"),
+                          ("python3 -c'print(1)'", "python3 instead of python"),
+                          ('python3 -c"print(1)"', "python3 instead of python"),
+                          ("python3 -munittest test_x", "python3 instead of python"),
+                          ("python -B -munittest", "python without `uv run --no-project` before it"),
+                          ("~/.local/bin/uv run --with rdflib python x.py", "uv run without --no-project"),
                           ("python -P scripts/x.py", "python without `uv run --no-project` before it"),
                           ("python -P -m unittest", "python without `uv run --no-project` before it"),
                           ("uv run --no-project --with=rdflib; python x.py",
@@ -255,6 +308,12 @@ class RunCommands(unittest.TestCase):
     def test_a_line_break_entity_keeps_the_page_lines(self):
         page = "<p>one&#10;two&NewLine;three</p>\n<pre>python3 x.py</pre>\n"
         self.assertEqual(problems(page_text(page)), [(2, "python3 instead of python")])
+        for entity in ("&#13;", "&#11;", "&#12;", "&#28;", "&#29;", "&#30;", "&#133;", "&#8232;", "&#8233;"):
+            page = f"<p>ok {entity} still</p>\npython3 x.py\n"
+            self.assertEqual(problems(page_text(page)), [(2, "python3 instead of python")], entity)
+
+    def test_a_redirection_keeps_the_line_of_a_continued_command(self):
+        self.assertEqual(problems("uv run --no-project \\\n  python3<x.py"), [(2, "python3 instead of python")])
 
     def test_a_continued_command_is_read_whole_and_reported_on_its_own_line(self):
         text = "intro\nuv run --with rdflib \\\n  python scripts/x.py \\\n  --config c.json\nafter\n"
