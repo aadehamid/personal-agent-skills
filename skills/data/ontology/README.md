@@ -14,7 +14,7 @@ The agent starts by sorting what you have into six kinds of input, and it stops 
 |---|---|---|
 | Purpose | Who will use the ontology, for what, and what is in and out of scope | Staff and a lending system need one meaning of "loan" |
 | Competency questions | The questions it must answer. Draft them at intake; you lock them at Step 1 | "Which events start and end a loan?" |
-| Representative data | **The backbone:** a hierarchy of the business's processes or concepts. Tables and lists beside it, such as value streams and measure lists, return as overlays at Step 7 | A process map |
+| Representative data | **The backbone:** a hierarchy of the domain's processes or concepts. Tables and lists beside it, such as value streams and measure lists, return as overlays at Step 7 | A process map |
 | Reusable vocabularies | Frameworks, public ontologies and code lists to check against or map to | A published process framework, a code list |
 | Semantic evidence | Sources that say what things mean | Glossaries, policies, filings, definitions |
 | Constraints | What limits the work | Licences, privacy, hosting, deadlines |
