@@ -2,12 +2,17 @@
 
 The one form is `uv run --no-project [--with <package>]... python <script or -m/-c>`; uv's `-q`, `--with=` and
 `--` spellings, options in any order and backslash-continued lines count as the same form. Each line is split
-into shell commands at ; | & && || ( ) and backticks, and each command is judged by its words as the shell
-reads them, so interpreter flags do not matter. `--no-project` keeps uv
+into shell commands at backticks and, outside quotes, at ; | & && || ( ), and each command is judged by its words
+as the shell reads them, so interpreter flags do not matter. An interpreter word fails only where it runs
+something (a script, -m, -c or standard input), so prose that names `python3` passes. `--no-project` keeps uv
 from installing a project the agent happens to stand in, and `python` is the name uv gives the interpreter on
 every system, where `python3` does not exist on a default Windows install. The check reads every file Git
 tracks under the data skills, so a SKILL.md, reference, README, template, docstring or test that brings back
 another form fails here.
+
+The check reads commands as a person types them in a document. A command inside another program's string (a
+`sh -c '...'` argument, a string passed to subprocess or os.system, a command held in a YAML or JSON value) is
+one quoted word to it and is not read.
 
 Run from the repository root: python3 -m unittest discover -s scripts -p test_skill_run_commands.py
 """
@@ -22,11 +27,10 @@ REPO = Path(__file__).resolve().parent.parent
 SKILLS = ("ontology", "ontology-change", "rdf-store", "ontology-to-lpg", "ontology-visualization")
 TEXT = {".md", ".py", ".sh", ".yaml", ".yml", ".ttl", ".html", ".json", ".toml", ".txt"}
 
-# Where one shell command ends and another starts, on one line: ; | & && || ( ) $( and a backtick, which also
-# closes inline code in Markdown.
-BOUNDARY = re.compile(r"&&|\|\||[;|&`()]")
+# Where one shell command ends and another starts, on one line: ; | & && || ( ) $( outside quotes, and a
+# backtick anywhere, since a backtick also opens and closes inline code in Markdown.
+BOUNDARY = re.compile(r"&&|\|\||[;|&()]")
 INTERPRETER = re.compile(r"python(?:3(?:\.\d+)?)?")
-ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def logical_lines(text):
@@ -109,32 +113,54 @@ def judge(words, line_of):
                     python.append((line_of(program), "python without `uv run --no-project` before it"))
             else:
                 uv.append((line_of(i), f"uv run runs {name}, not python"))
-    first = next((i for i, w in enumerate(words) if not ASSIGNMENT.match(w)), None)
     for i, word in enumerate(words):
-        if i in judged or not INTERPRETER.fullmatch(word) or not (i == first or runs_a_script(words, i)):
+        if i in judged or not INTERPRETER.fullmatch(word) or not runs_a_script(words, i):
             continue
         why = f"{word} instead of python" if word != "python" else "python without `uv run --no-project` before it"
         python.append((line_of(i), why))
     return python + uv
 
 
+def segments(line):
+    """The line's shell commands, each with its offset in the line. A backtick always ends one; ; | & && || ( )
+    end one only outside single and double quotes. Quotes start afresh after each backtick, so an apostrophe in
+    prose cannot run on past the next inline code span."""
+    found, start, quote, i = [], 0, None, 0
+    while i < len(line):
+        c = line[i]
+        if c == "`":
+            found.append((line[start:i], start))
+            start, quote, i = i + 1, None, i + 1
+            continue
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        else:
+            boundary = BOUNDARY.match(line, i)
+            if boundary:
+                found.append((line[start:i], start))
+                i = start = boundary.end()
+                continue
+        i += 1
+    found.append((line[start:], start))
+    return found
+
+
 def problems(text):
     """Each physical line, numbered from 1, that gives a Python command in another form, with what is wrong."""
     found = []
     for line, starts in logical_lines(text):
-        offset = 0
-        for segment in BOUNDARY.split(line):
+        for segment, offset in segments(line):
             words = tokens(segment, offset)
-            offset += len(segment)
-            boundary = BOUNDARY.match(line, offset)
-            offset += len(boundary.group(0)) if boundary else 0
             found += judge([w for w, _ in words], lambda i: line_at(starts, words[i][1]))
     return found
 
 
 def page_text(page):
     """An HTML page's text line by line, tags removed and entities decoded, so its line numbers stay the same."""
-    return "\n".join(html.unescape(re.sub(r"<[^<>]*>", "", line)) for line in page.splitlines())
+    return "\n".join(" ".join(html.unescape(re.sub(r"<[^<>]*>", "", line)).splitlines())
+                     for line in page.splitlines())
 
 
 def tracked_files():
@@ -162,6 +188,11 @@ class RunCommands(unittest.TestCase):
                      "#!/usr/bin/env python3",
                      "the interpreter is python on Windows",
                      "`uv run` alone, named in prose",
+                     "Use `python3` on Windows",
+                     "Use `python` on Windows",
+                     "python is the name uv gives the interpreter",
+                     "uv run --no-project --with 'uvloop; platform_system != \"Windows\"' python x.py",
+                     'uv run --no-project --with "a|b & c (d)" python x.py',
                      "run each with `uv run --no-project --with rdflib`",
                      'self.assertIn(pin, line) if "uv run" in line else None'):
             self.assertEqual(problems(line), [], line)
@@ -220,6 +251,10 @@ class RunCommands(unittest.TestCase):
         page = '<p>Run:</p>\n<pre><code class="lang-sh">uv run --no-project --with rdflib python x.py &amp;&amp; \\\n' \
                '  python3 y.py &lt;files&gt;</code></pre>\n'
         self.assertEqual(problems(page_text(page)), [(3, "python3 instead of python")])
+
+    def test_a_line_break_entity_keeps_the_page_lines(self):
+        page = "<p>one&#10;two&NewLine;three</p>\n<pre>python3 x.py</pre>\n"
+        self.assertEqual(problems(page_text(page)), [(2, "python3 instead of python")])
 
     def test_a_continued_command_is_read_whole_and_reported_on_its_own_line(self):
         text = "intro\nuv run --with rdflib \\\n  python scripts/x.py \\\n  --config c.json\nafter\n"
