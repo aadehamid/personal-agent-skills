@@ -14,11 +14,10 @@ Serves the load step (rule 5, the named Neo4j endpoint) and the running step. Re
    validate_data.py --config <config> --shapes <shapes>... <temporary>/loadable.nt inferred.nt
    build.py manifest --config <config> --shapes <shapes>... --loadable <temporary>/loadable.nt \
      --inferred inferred.nt --output projection-manifest.json --verify <data>...
-   # Neo4j only: the report comes from load_verify.py
    build.py check-report --manifest projection-manifest.json --report projection-report.json
    ```
 
-   Run ROBOT with Java 11 or later. For Neo4j, then use `load_verify.py` with a provisioned Neo4j database; the report carries the result into the file-only CI check. Another property graph has no report, so its CI leaves out `check-report`.
+   Run ROBOT with Java 11 or later, then use `load_verify.py` with a provisioned Neo4j database. The report carries the result into the file-only CI check.
 
    For the combined runner's Python environments and offline rehearsal, use [Prepare the run environments](run-config.md#prepare-the-run-environments).
 
@@ -29,9 +28,9 @@ Serves the load step (rule 5, the named Neo4j endpoint) and the running step. Re
    | n10s 2025.06.1 | https://github.com/neo4j-labs/neosemantics/releases/download/2025.06.1/neosemantics-2025.06.1.jar | `4c461087e08405c7cb472ecfefc043e9e8ed93628ed74988e4fda1f1bac54b3e` |
    | ROBOT 1.9.10 | https://github.com/ontodev/robot/releases/download/v1.9.10/robot.jar | `16a73c074f3df359a7338a84b4e0788785fe06117f931bb9796e9619ea776105` |
 
-   Check with `shasum -a 256 <jar>`. If a checksum differs, stop: the file is not the one these rules were tested with. The n10s jar is for Neo4j only. Take the n10s jar that matches the Neo4j version (n10s 2025.06.1 is built for Neo4j 2025.06). Record the Neo4j version and the exact n10s and APOC artifacts installed on the target. Use `--plugins-dir` with a local copy of those installed JARs to record their SHA-256 values in the report.
+   Check with `shasum -a 256 <jar>`. If a checksum differs, stop: the file is not the one these rules were tested with. Take the n10s jar that matches the Neo4j version (n10s 2025.06.1 is built for Neo4j 2025.06). Record the Neo4j version and the exact n10s and APOC artifacts installed on the target. Use `--plugins-dir` with a local copy of those installed JARs to record their SHA-256 values in the report.
 
-3. **Commit a manifest, and for Neo4j a report, that go stale on their own.** `build.py manifest` writes the manifest: the SHA-256 of each data and shape file, the triple counts, the input fingerprint (`pipeline.md`, rule 5), the shapes fingerprint (the SHA-256 of every shape file's bytes, concatenated in the order given), the Rule 4 option and its reason, the release exceptions and the versions; with `--verify` it fails when the committed manifest differs. `load_verify.py` writes the report, in the shape of `templates/projection-report.json`. Its fields:
+3. **Commit a manifest and a report that go stale on their own.** `build.py manifest` writes the manifest: the SHA-256 of each data and shape file, the triple counts, the input fingerprint (`pipeline.md`, rule 5), the shapes fingerprint (the SHA-256 of every shape file's bytes, concatenated in the order given), the Rule 4 option and its reason, the release exceptions and the versions; with `--verify` it fails when the committed manifest differs. `load_verify.py` writes the report, in the shape of `templates/projection-report.json`. Its fields:
 
    | Field | Meaning |
    |---|---|
@@ -54,7 +53,7 @@ Serves the load step (rule 5, the named Neo4j endpoint) and the running step. Re
 
    `build.py check-report` fails when the report's fingerprints differ from the manifest's, or when any check in it did not pass: it needs `passed: true`, at least one fail case, a non-empty `compiled` list (a missing or empty one fails), a fail case for every row in it and every case `passed` or `no-op`, a mutant that caught a violation and was restored, equal hashes, zero round-trip differences, and `rename_lossless: true` whenever the report names a separator other than n10s's or states the field at all. The template, with its empty values, fails on purpose. A report is written only at the end of a run that passed: `load_verify.py` deletes the report and `<report>.failed` when it starts, before it reads any flag, writes a temporary file beside the report and renames it into place only after every check passed. A run that stops leaves no report: a failed check writes its details to `<report>.failed` (exit 1), a driver, network or file error writes nothing (exit 1), and bad input writes nothing (exit 2). *Why:* a projection result that outlives its inputs, or a run that did not finish, is a false pass, and a shape can change while the loaded triples do not.
 
-4. **Commit `inferred.nt`, the manifest and, for Neo4j, the report together, after one full workstation run.** Keep `loadable.nt`, `merged.ttl` and the downloads out of the repository; they are rebuilt from the Turtle files. *Why:* they describe one run, and CI compares them with each other.
+4. **Commit `inferred.nt`, the manifest and the report together, after one full workstation run.** Keep `loadable.nt`, `merged.ttl` and the downloads out of the repository; they are rebuilt from the Turtle files. *Why:* the three describe one run, and CI compares them with each other.
 
 5. **Load into a fresh, dedicated Neo4j database.** Verify the provisioned server has the pinned n10s and APOC procedures. Keep the connection file outside the repository and set `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` and `NEO4J_DATABASE`.
 
@@ -66,7 +65,7 @@ Serves the load step (rule 5, the named Neo4j endpoint) and the running step. Re
 
    Repeat `--shapes` for each shape file. The loader sends the inputs as request parameters and checks for existing nodes and constraints before the first write. It replaces its first load with the shuffled input for the determinism check. On exit 1 or 2, inspect the reported cause and use a fresh dedicated database for the next verification. On exit 0, run `build.py check-report` with the manifest and report from this run. [Neo4j database selection](https://neo4j.com/docs/python-manual/current/transactions/#_database_selection) · [n10s data import](https://neo4j.com/labs/neosemantics/4.3/import/) · [n10s SHACL import](https://neo4j.com/labs/neosemantics/4.3/validation/)
 
-6. **In Neo4j, change only the loader as the graph grows:**
+6. **Change only the loader as the graph grows:**
 
    | Size | Loader | What changes |
    |---|---|---|
