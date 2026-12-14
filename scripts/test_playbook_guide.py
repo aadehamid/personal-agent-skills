@@ -13,6 +13,10 @@ A link to a code-host repository fails the scan unless the repository is on PUBL
 skill starts citing a new public GitHub repository, add its owner/repo there in the same pull request as the
 SOURCES.md row that cites it. GitLab and Bitbucket links always fail.
 
+Known limits, left on purpose: the decision-id shape also reads a date phrase such as "mid-dec-2024" as an
+id; a link that wraps before the first slash after the host is not read whole; and home folders outside
+/Users/ and /home/, such as /var/home/<user>, are not checked.
+
 Run from the repository root: python3 -m unittest discover -s scripts -p test_playbook_guide.py
 """
 import os
@@ -101,44 +105,69 @@ PUBLIC_SOURCE_REPOSITORIES = (
     "oeg-upm/fair_ontologies", "oeg-upm/OOPS", "ontodev/robot", "RDFLib/rdflib", "SteveHedden/open-knowledge-graphs",
 )
 PATH_KIND = "a path into a project repository"
-# A link to a repository or an account on a code host. A link may wrap after a slash. docs.github.com and other
-# documentation hosts do not match, since a dot before the host name stops the match.
+# A link on a code host: GitHub (github.com and every *.github.com host, githubusercontent.com and its
+# subdomains), GitLab or Bitbucket, with its path. Whitespace may follow a slash, so a link that wraps after a
+# slash is read whole. A host that ends a longer name, such as notgithub.com, does not match.
 CODE_HOST_LINK = re.compile(
-    r"(?<![\w.-])(?P<host>(?:www\.)?github\.com|api\.github\.com/repos|raw\.githubusercontent\.com"
-    r"|(?:www\.)?gitlab\.com|(?:www\.)?bitbucket\.org)"
-    r"[/:](?P<owner>[\w.-]+)(?:/\s*(?P<repo>[\w.-]+))?", re.I)
+    r"(?<![\w.-])(?P<host>(?:[\w-]+\.)*github\.com|(?:[\w-]+\.)*githubusercontent\.com"
+    r"|(?:www\.)?gitlab\.com|(?:www\.)?bitbucket\.org)\.?(?![\w-])"
+    r"(?P<path>[/:](?:[\w./-]|(?<=/)\s+)*)?", re.I)
 # GitHub's own pages, which name no account: github.com/settings/tokens is not a repository.
 GITHUB_SERVICE_PAGES = {"about", "collections", "contact", "enterprise", "explore", "features", "join", "login",
                         "logout", "marketplace", "new", "notifications", "pricing", "search", "security",
                         "settings", "signup", "site", "sponsors", "topics", "trending"}
 
 
+def link_owner_and_repo(host, segments):
+    """The (owner, repo) a GitHub link names, with repo "" for an account link, or None for a page that names
+    no account. Gists always count, since no skill cites one."""
+    if host == "api.github.com":
+        if segments[:1] == ["repos"]:
+            segments = segments[1:]
+        elif segments[:1] in (["users"], ["orgs"]):
+            segments = segments[1:2]
+        else:
+            return None
+    elif host in ("github.com", "www.github.com") and segments[0] in GITHUB_SERVICE_PAGES:
+        return None
+    if not segments:
+        return None
+    if host == "gist.github.com":
+        return segments[0], "a gist"
+    repo = segments[1] if len(segments) > 1 else ""
+    return segments[0], repo[:-4] if repo.endswith(".git") else repo
+
+
 def code_host_problems(text, allowed=PUBLIC_SOURCE_REPOSITORIES):
     """(line, kind, matched text) for each code-host link that is not a cited public GitHub repository.
 
-    On GitHub, a repository passes when its owner/repo is on the allowlist, an account link passes when some
-    allowed repository belongs to that account, and GitHub's own service pages pass. GitLab and Bitbucket
-    links always fail: no skill cites a source there.
+    Repeated slashes collapse before the path is read, and an owner followed by any further path is a
+    repository link. On GitHub, a repository passes when its owner/repo is on the allowlist, an account link
+    passes when some allowed repository belongs to that account, and GitHub's own service pages pass, as do
+    docs.github.com and a bare host. GitLab and Bitbucket links with a path always fail: no skill cites a
+    source there.
     """
     allowed_repos = {r.lower() for r in allowed}
     allowed_owners = {r.split("/")[0] for r in allowed_repos}
     found = []
     for m in CODE_HOST_LINK.finditer(text):
         host = m.group("host").lower()
-        owner = m.group("owner").rstrip(".").lower()
-        repo = (m.group("repo") or "").rstrip(".").lower()
-        if repo.endswith(".git"):
-            repo = repo[:-4]
-        on_github = "gitlab" not in host and "bitbucket" not in host
-        if on_github:
-            if repo and f"{owner}/{repo}" in allowed_repos:
+        path = re.sub(r"\s+", "", m.group("path") or "").lower()
+        segments = [part.rstrip(".") for part in re.split(r"[/:]+", path)]
+        segments = [part for part in segments if part]
+        if host == "docs.github.com" or not segments:
+            continue
+        if host.endswith("github.com") or host.endswith("githubusercontent.com"):
+            named = link_owner_and_repo(host, segments)
+            if named is None:
                 continue
-            if not repo and (owner in allowed_owners or owner in GITHUB_SERVICE_PAGES):
+            owner, repo = named
+            if f"{owner}/{repo}" in allowed_repos or (not repo and owner in allowed_owners):
                 continue
-            if repo and owner in GITHUB_SERVICE_PAGES and host in ("github.com", "www.github.com"):
-                continue
-        found.append((line_of(text, m.start()), PATH_KIND, m.group(0)))
+        found.append((line_of(text, m.start()), PATH_KIND, m.group(0).strip()))
     return found
+
+
 INDUSTRY_TERMS = [
     ("a company or its filer names", r"\bPearland\b|\b0001510295\b"),
     ("a refining or oil and gas term", r"crack[\s-]+spread|oil[\s-]*(?:and|&)[\s-]*gas|\bmidstream\b"
@@ -267,6 +296,18 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
                 ("https://github.com/acme-corp/\nprivate-graph", "a path into a project repository"),
                 ("https://github.com/acme-widget-factory", "a path into a project repository"),
                 ("github.com/ontodev/robot.plugins", "a path into a project repository"),
+                ("https://github.com/neo4j//private-graph", "a path into a project repository"),
+                ("https://github.com//someone/private-graph", "a path into a project repository"),
+                ("https://github.com/\nsomeone/private-graph", "a path into a project repository"),
+                ("https://codeload.github.com/someone/private-graph/tar.gz/refs/heads/main",
+                 "a path into a project repository"),
+                ("https://codeload.github.com/ontodev/robot-internal/zip/main", "a path into a project repository"),
+                ("https://objects.githubusercontent.com/someone/private-graph", "a path into a project repository"),
+                ("https://gist.github.com/someone/0123abcd", "a path into a project repository"),
+                ("https://gist.github.com/neo4j", "a path into a project repository"),
+                ("https://api.github.com/users/someone", "a path into a project repository"),
+                ("https://api.github.com/orgs/acme-corp", "a path into a project repository"),
+                ("https://github.com./someone/private-graph", "a path into a project repository"),
                 ("https://bitbucket.org/neo4j/neo4j", "a path into a project repository"),
                 ("https://gitlab.com/ontodev/robot", "a path into a project repository"),
                 ("in /home/someone", "a path into a project repository"),
@@ -296,6 +337,10 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
                      "in /Users/Shared/data", "https://github.com/settings/tokens", "https://github.com/neo4j-labs",
                      "https://raw.githubusercontent.com/neo4j-contrib/mcp-neo4j/main/pyproject.toml",
                      "https://github.com/ontodev/robot.git", "a record DEC-001", "the intake step",
+                     "https://codeload.github.com/ontodev/robot/tar.gz/refs/heads/main",
+                     "https://api.github.com/users/neo4j", "https://api.github.com/rate_limit",
+                     "https://docs.github.com/en/repositories/creating", "on github.com: see the page",
+                     "https://github.com/", "https://notgithub.com/someone/thing",
                      "templates/intake/ and intake-form fields"):
             with self.subTest(text=text):
                 self.assertEqual(industry_problems(text), [])
