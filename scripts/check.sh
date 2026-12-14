@@ -115,6 +115,30 @@ else
 fi
 
 echo
+echo "== ontology-visualization fixtures =="
+# The evaluation tasks build viewers from these Turtle files, so each must parse and hold triples. The skill's
+# README lists the fixtures in its file table; a listed fixture that is missing fails, so a deleted file is caught.
+(cd skills/data/ontology-visualization/evals/fixtures/v1 && uv run --no-project --with rdflib python3 - <<'PY'
+import pathlib
+import re
+import sys
+from rdflib import Graph
+
+listed = set(re.findall(r"`evals/fixtures/v1/([^`/]+\.ttl)`", pathlib.Path("../../../README.md").read_text()))
+if not listed:
+    sys.exit("FAIL: the ontology-visualization README lists no fixtures under evals/fixtures/v1/.")
+missing = sorted(listed - {p.name for p in pathlib.Path(".").glob("*.ttl")})
+if missing:
+    sys.exit(f"FAIL: fixtures listed in the README are missing: {', '.join(missing)}")
+for path in sorted(pathlib.Path(".").glob("*.ttl")):
+    triples = len(Graph().parse(path, format="turtle"))
+    if not triples:
+        sys.exit(f"FAIL: {path} holds no triples.")
+    print(f"  ok  {path} ({triples} triples)")
+PY
+)
+
+echo
 echo "== rdf-store skill scripts =="
 (cd skills/data/rdf-store/scripts && uv run --no-project --with pyoxigraph python3 -m unittest -q test_rdf_store)
 (cd skills/data/rdf-store/docker && python3 -m unittest -q test_fuseki_image)

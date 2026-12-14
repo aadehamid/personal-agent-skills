@@ -1,6 +1,10 @@
 ---
 name: ontology-visualization
-description: Build an ontology viewer that explains terms, layers and connections, or update an existing viewer from a new release. Covers source fidelity, navigation, usability and release validation across domains.
+description: >-
+  Builds and maintains ontology viewers, in any domain, that explain terms, layers and connections from the released
+  sources without changing them, with source fidelity, navigation, usability and release validation. Use when building
+  a new viewer for an ontology release; updating a viewer after a new release; or changing only a viewer's
+  presentation, navigation or guide text while the ontology stays the same.
 ---
 
 # Ontology visualization
