@@ -75,7 +75,7 @@ sk = box(720, 310, 230, 80, "Skolemize blank nodes\n(stable IRIs)", "#fff3bf")
 arrow(b3, sk)
 
 group(1010, -330, 420, 400, "Triple stores", "#6741d9")
-jena = box(1030, -280, 380, 90, "Apache Jena Fuseki\nGraph Store Protocol, one named graph per package", PURPLE, 15)
+jena = box(1030, -280, 380, 90, "Apache Jena Fuseki\nGraph Store Protocol, one named graph per file", PURPLE, 15)
 dbx = box(1030, -160, 380, 80, "Databricks: Delta triple table\nin Unity Catalog", PURPLE)
 dfree = box(1030, -60, 180, 100, "Free Edition:\ntransfers run\nfrom your machine", "#eebefa", 14)
 dent = box(1230, -60, 180, 100, "Enterprise: your\nmachine, or a job\nin the workspace", "#eebefa", 14)
