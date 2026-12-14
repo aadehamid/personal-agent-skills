@@ -119,8 +119,8 @@ CODE_HOST_LINK = re.compile(
     r"|[\w-]+\.github\.io|vscode\.dev/github"
     r"|(?:[\w-]+\.)*gitlab(?:\.[\w-]+)+|(?:www\.)?bitbucket\.org)\.?(?![\w-])"
     r"(?P<path>[/:](?:[\w./%-]|(?<=/)\s+|\s+(?=/))*)?", re.I)
-# A repository named to the GitHub CLI, such as "gh repo clone owner/repo", names no host. Every argument on the
-# rest of the line that has the owner/repo shape is checked, so flags and their values in front do not hide it.
+# A repository named to the GitHub CLI, such as "gh repo clone owner/repo", names no host. gh_repository_argument
+# finds the repository argument on the rest of the line.
 GH_CLI_COMMAND = re.compile(r"\bgh\s+repo\s+(?:clone|view|fork|sync)\b(?P<args>[^\n]*)")
 OWNER_REPO_ARGUMENT = re.compile(r"[\w.-]+/[\w.-]+")
 # GitHub's own pages, which name no account: github.com/settings/tokens is not a repository.
@@ -191,13 +191,35 @@ def code_host_problems(text, allowed=PUBLIC_SOURCE_REPOSITORIES):
                 continue
         found.append((line_of(text, m.start()), PATH_KIND, m.group(0).strip()))
     for m in GH_CLI_COMMAND.finditer(text):
-        for argument in m.group("args").split():
-            if argument.startswith("-") or not OWNER_REPO_ARGUMENT.fullmatch(argument):
-                continue
-            if argument.lower().removesuffix(".git") not in allowed_repos:
-                found.append((line_of(text, m.start()), PATH_KIND, m.group(0).strip()))
-                break
+        repository = gh_repository_argument(m.group("args"))
+        if repository and repository.lower().removesuffix(".git") not in allowed_repos:
+            found.append((line_of(text, m.start()), PATH_KIND, m.group(0).strip()))
     return found
+
+
+def gh_repository_argument(args):
+    """The owner/repo a gh repo command names: its first positional argument, or None.
+
+    Backticks, quotes and punctuation around each argument are stripped. Flags are skipped; so is a flag's
+    value, unless that value has the owner/repo shape (gh's repository flags take none, and "--depth 1"
+    belongs to git). Reading stops at "--", after which the arguments go to git.
+    """
+    after_flag = False
+    for raw in args.split():
+        argument = raw.strip("`'\"()[]{},;:")
+        if argument == "--":
+            break
+        if not argument:
+            continue
+        if argument.startswith("-"):
+            after_flag = "=" not in argument
+            continue
+        is_repository = bool(OWNER_REPO_ARGUMENT.fullmatch(argument.rstrip(".")))
+        if after_flag and not is_repository:
+            after_flag = False
+            continue
+        return argument.rstrip(".") if is_repository else None
+    return None
 
 
 INDUSTRY_TERMS = [
@@ -352,6 +374,9 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
                 ("https://gitlab.local/group/project", "a path into a project repository"),
                 ("gh repo clone --depth 1 someone/private-graph", "a path into a project repository"),
                 ("gh repo clone someone/private-graph -- --depth 1", "a path into a project repository"),
+                ("run `gh repo clone someone/private-graph` first", "a path into a project repository"),
+                ("gh repo clone someone/private-graph, then build", "a path into a project repository"),
+                ("(gh repo clone someone/private-graph)", "a path into a project repository"),
                 ("https://github.com/ontodev/robot/%2e%2e/someone/private", "a path into a project repository"),
                 ("https://github.com/neo4j%2Fprivate-graph", "a path into a project repository"),
                 ("git+ssh://git@github.com:someone/private-graph", "a path into a project repository"),
@@ -393,6 +418,7 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
                      "https://github.dev/ontodev/robot", "https://github.com/neo4j\n/neo4j",
                      "https://monarch-initiative.github.io/ontogpt/", "gh repo clone ontodev/robot",
                      "gh repo clone --depth 1 ontodev/robot", "https://github.com/ontodev/robot%2Freleases",
+                     "gh repo clone ontodev/robot -- --branch feature/setup", "run `gh repo clone ontodev/robot`.",
                      "a gitlab-runner setting",
                      "templates/intake/ and intake-form fields"):
             with self.subTest(text=text):
