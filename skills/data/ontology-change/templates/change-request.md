@@ -1,6 +1,6 @@
 # Change request for a released ontology
 
-Copy this file for each request and keep the filled copy outside the released packages. The requester fills part 1; the approver fills part 2; the agent fills part 3 as it works. Name people by role, not by name. Leave a field blank rather than guess; write "none" when there is nothing to say.
+Copy this file for each request and keep the filled copy outside the released packages. The requester fills part 1; the approver fills part 2, a go-ahead to work on the request; the agent fills part 3 as it works. The release itself is approved later, once its candidate has passed the checks and the store-load rehearsal, and that approval is recorded in part 3. Name people by role, not by name. Leave a field blank rather than guess; write "none" when there is nothing to say.
 
 ## 1. The request (the requester fills this part)
 
@@ -15,10 +15,10 @@ Copy this file for each request and keep the filled copy outside the released pa
 - **Who and what uses the affected terms, as far as you know:** reports, queries, systems, stores and other modules.
 - **Wanted by:** a date or a release, if there is one.
 
-## 2. Sign-off (the approver fills this part)
+## 2. Go-ahead (the approver fills this part)
 
 - **Approver role:** the role that approves this kind of release.
-- **Approver's words:** the approver's own sentence, quoted exactly, with the date.
+- **Go-ahead:** the approver's own sentence that work on this request may start, quoted exactly, with the date. It does not approve the release.
 
 ## 3. Record of the change (the agent fills this part)
 
@@ -32,4 +32,4 @@ Copy this file for each request and keep the filled copy outside the released pa
 - **Stores and viewers to update:** each store or viewer that holds the release.
 - **Store-load rehearsal:** each store's result, or why there is none.
 - **Plan accepted:** the person's words and the date.
-- **Release approved:** where the approval is quoted (the manifest), the test that reads it from the saved answer, and the release's tag or commit.
+- **Release approved:** the approver's sentence that approves the release, quoted exactly, with the date; where it is quoted (the manifest); the test that reads it from the saved answer; and the release's tag or commit.

@@ -13,7 +13,7 @@ This README is for people. Agents read `SKILL.md`.
 | Path | Who reads it | What it does |
 |---|---|---|
 | `SKILL.md` | the agent | The steps, the rule for a release with its own guide, the refusal procedure and the rules. |
-| `templates/change-request.md` | the requester, the approver and the agent | The change request: what changes and why, the evidence, the requester's role, the terms affected, the approver's words, and the agent's record of the change. |
+| `templates/change-request.md` | the requester, the approver and the agent | The change request: what changes and why, the evidence, the requester's role, the terms affected, the approver's go-ahead, and the agent's record of the change, which holds the release approval. |
 | `README.md` | you | This page. |
 | `SOURCES.md` | you | Where the skill comes from, and when to check it again. |
 
