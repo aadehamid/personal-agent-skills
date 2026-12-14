@@ -1,8 +1,8 @@
 # Ontology playbook
 
 **What this is.** The `ontology` skill's narrative guide: the method for
-building a business ontology from scratch, step by step, with the reasons
-behind it. Anyone can follow it for their own domain. The rules live in the
+building an ontology for any domain (a business ontology, a taxonomy, a
+catalogue) from scratch, step by step, with the reasons behind it. Anyone can follow it for their own domain. The rules live in the
 skill's other references (`foundations.md`, `identity-taxonomy.md` and the
 rest); each step below names the reference that holds its rules, and this
 guide explains them rather than restating them. When the two differ, the

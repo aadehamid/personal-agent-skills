@@ -34,7 +34,8 @@ PAGES = [
         "out": "skills/data/ontology/references/ontology-build-playbook.html",
         "title": "Ontology playbook",
         "scope": "The ontology skill's guide",
-        "lead": "The method for building a business ontology on the W3C stack: the gated steps, the policies "
+        "lead": "The method for building an ontology for any domain (a business ontology, a taxonomy, a catalogue) "
+                "on the W3C stack: the gated steps, the policies "
                 "behind them, the standards each one uses and a worked example.",
         "sources": ["skills/data/ontology/references/playbook.md"],
     },
