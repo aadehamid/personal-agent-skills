@@ -44,6 +44,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from rdflib import Graph, URIRef
 from rdflib.namespace import OWL, RDF
@@ -186,7 +187,7 @@ def main(argv):
         if not isinstance(export, dict):
             return stop("", Refusal("the projection report has no export_predicate_counts"))
     try:
-        questions = [(p, open(p, encoding="utf-8").read()) for p in opts.get("--cq", [])]
+        questions = [(p, Path(p).read_text(encoding="utf-8")) for p in opts.get("--cq", [])]
     except Exception as exc:
         return stop("a competency-question file could not be read", exc)
     store = Store(gsp, query, env.get("SPARQL_USER"), env.get("SPARQL_PASSWORD"))
