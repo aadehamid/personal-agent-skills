@@ -12,7 +12,7 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
 2. Round-trip your releases:
 
    ```sh
-   uv run --no-project --with pyoxigraph python3 scripts/rdfstore.py roundtrip --store fuseki \
+   uv run --no-project --with pyoxigraph python scripts/rdfstore.py roundtrip --store fuseki \
      --gsp http://127.0.0.1:13031/ds/data --query http://127.0.0.1:13031/ds/query \
      --update http://127.0.0.1:13031/ds/update --report report.json <release>.ttl ...
    ```

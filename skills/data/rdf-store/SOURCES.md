@@ -24,7 +24,7 @@ Last full review: 2026-10-24. Check the sources below every three months, and wh
 - **What it is:** Python bindings of Oxigraph, an RDF library and store in Rust. https://pypi.org/project/pyoxigraph/
 - **Version used:** 0.5.13, published to PyPI 2026-10-22; read 2026-10-24.
 - **What the skill took:** parsing and writing Turtle, N-Triples and N-Quads, and `Dataset.canonicalize(CanonicalizationAlgorithm.RDFC_1_0)`. Chosen because it is maintained (a release two days before), implements RDFC-1.0 by name, and is one wheel with no system dependencies. On 2026-10-24 its output matched the W3C test suite's expected results (https://w3c.github.io/rdf-canon/tests/) for rdfc10 tests 002 (no blank nodes), 016, 017 and 044 (blank nodes); test 001 is an empty dataset. The three blank-node cases are pinned byte for byte in `scripts/testdata/rdfc10-cases.json` and run in the tests. rdflib 7.6.0's `to_canonical_graph` is not RDFC-1.0; PyLD 3.3.0 implements the older URDNA2015 for JSON-LD.
-- **How to check for updates:** `curl -s https://pypi.org/pypi/pyoxigraph/json | python3 -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])'`.
+- **How to check for updates:** `curl -s https://pypi.org/pypi/pyoxigraph/json | uv run --no-project python -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])'`.
 
 ## 4. Apache Jena Fuseki
 

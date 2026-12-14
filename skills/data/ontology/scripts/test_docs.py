@@ -1,9 +1,9 @@
 """Tests for check_docs.py and build_docs.py.
 
 Run from this folder:
-  uv run --no-project python3 -m unittest test_docs
+  uv run --no-project python -m unittest test_docs
 The build test runs Widoco and needs Java; it runs only when WIDOCO_JAR names a Widoco jar, for example
-  WIDOCO_JAR=/path/to/widoco-1.4.25-jar-with-dependencies_JDK-17.jar python3 -m unittest test_docs
+  WIDOCO_JAR=/path/to/widoco-1.4.25-jar-with-dependencies_JDK-17.jar uv run --no-project python -m unittest test_docs
 
 Each check gets a clean case and one planted error per failure it claims.
 """
@@ -160,15 +160,16 @@ class Docs(unittest.TestCase):
             self.assertEqual(check_docs.main(["--releases", self.releases, "--docs", self.docs]), 1)
             self.assertEqual(check_docs.main(["--releases", self.releases, "--docs", os.path.join(self.root, "no")]), 2)
 
-    def build_with_fake_java(self, mode, *packages):
-        env = {"PATH": self.bin + os.pathsep + os.environ["PATH"], "FAKE_JAVA": mode, "FAKE_JAVA_LOG": self.java_log}
+    def build_with_fake_java(self, mode, *packages, java_on_path=True, extra=()):
+        path = self.bin + os.pathsep + os.environ["PATH"] if java_on_path else os.environ["PATH"]
+        env = {"PATH": path, "FAKE_JAVA": mode, "FAKE_JAVA_LOG": self.java_log}
         saved = {k: os.environ.get(k) for k in env}
         os.environ.update(env)
         out = io.StringIO()
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                 code = build_docs.main(["--jar", self.jar, "--releases", self.releases, "--docs", self.docs,
-                                        *[a for p in packages for a in ("--package", p)]])
+                                        *[a for p in packages for a in ("--package", p)], *extra])
         finally:
             for k, v in saved.items():
                 if v is None:
@@ -216,6 +217,24 @@ class Docs(unittest.TestCase):
             self.assertEqual(f.read(), "NEW\n")
         self.assertEqual(check_docs.check(self.releases, self.docs), [])
         self.assertEqual(self.leftovers(), [])
+
+    def test_java_given_by_path_runs_widoco_when_java_is_not_on_path(self):
+        self.write_old_pages()
+        java = os.path.join(self.bin, "java")
+        code, out = self.build_with_fake_java("ok", "lending/1.1.0", java_on_path=False, extra=("--java", java))
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.exists(self.java_log), "the Java program named by --java did not run")
+        with open(os.path.join(self.docs, "lending", "1.1.0", "index-en.html")) as f:
+            self.assertEqual(f.read(), "NEW\n")
+
+    def test_a_java_path_that_is_not_a_program_stops_before_any_build(self):
+        self.write_old_pages()
+        code, out = self.build_with_fake_java("ok", "lending/1.1.0", extra=("--java", os.path.join(self.root, "no-java")))
+        self.assertEqual(code, 2, out)
+        self.assertIn("no Java program at", out)
+        self.assertFalse(os.path.exists(self.java_log))
+        with open(os.path.join(self.docs, "lending", "1.1.0", "index-en.html")) as f:
+            self.assertEqual(f.read(), "OLD")
 
     def test_a_failed_promotion_puts_the_previous_pages_back(self):
         self.write_old_pages()

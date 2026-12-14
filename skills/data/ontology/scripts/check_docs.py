@@ -2,7 +2,7 @@
 """Step 10: every released package has its documentation beside it, built from the package as released
 (references/release.md, "Documentation pages").
 
-Run: python3 check_docs.py --releases <releases folder> --docs <docs folder>
+Run: uv run --no-project python check_docs.py --releases <releases folder> --docs <docs folder>
 
 A released package is releases/<module>/<X.Y.Z>/ holding manifest.json. Pre-release version names and
 manifests marked release_candidate are excluded from that inventory. Version folders under <docs>/<module>/
