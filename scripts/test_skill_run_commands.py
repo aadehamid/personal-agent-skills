@@ -1,7 +1,9 @@
 """Check that every Python command the data skills give runs through uv without the calling project.
 
 The one form is `uv run --no-project [--with <package>]... python <script or -m/-c>`; uv's `-q`, `--with=` and
-`--` spellings, options in any order and backslash-continued lines count as the same form. `--no-project` keeps uv
+`--` spellings, options in any order and backslash-continued lines count as the same form. Each line is split
+into shell commands at ; | & && || ( ) and backticks, and each command is judged by its words as the shell
+reads them, so interpreter flags do not matter. `--no-project` keeps uv
 from installing a project the agent happens to stand in, and `python` is the name uv gives the interpreter on
 every system, where `python3` does not exist on a default Windows install. The check reads every file Git
 tracks under the data skills, so a SKILL.md, reference, README, template, docstring or test that brings back
@@ -9,8 +11,10 @@ another form fails here.
 
 Run from the repository root: python3 -m unittest discover -s scripts -p test_skill_run_commands.py
 """
+import html
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import unittest
 
@@ -18,17 +22,11 @@ REPO = Path(__file__).resolve().parent.parent
 SKILLS = ("ontology", "ontology-change", "rdf-store", "ontology-to-lpg", "ontology-visualization")
 TEXT = {".md", ".py", ".sh", ".yaml", ".yml", ".ttl", ".html", ".json", ".toml", ".txt"}
 
-# uv's own options that may stand between `uv run` and the interpreter, in any order.
-UV_OPTIONS = r"""(?:[ \t]+(?:-q|--quiet|--no-project|--with(?:=|[ \t]+)[^\s`'"]+))*"""
-# A Python command: the interpreter at a word start, any interpreter flags, then a script, a module, inline
-# code or a script read from standard input.
-PYTHON = re.compile(r"(?<![\w/.\-])(python(?:3(?:\.\d+)?)?)[ \t]+"
-                    r"(?:-[bBdEhiIOqsSuvVx]+[ \t]+|-[XW][ \t]*[^\s`'\"]+[ \t]+)*"
-                    r"(?:-[mc]\b|[\w<>./{}$-]*\.py\b|-(?=[ \t]|$))")
-# What must stand right before the interpreter: `uv run`, uv's options, an optional `--`, then a space.
-UV_PREFIX = re.compile(r"\buv run(" + UV_OPTIONS + r")(?:[ \t]+--)?[ \t]+$")
-# `uv run` used as a command (followed by a space or a tab), with its options.
-UV_RUN = re.compile(r"\buv run(?=[ \t])(" + UV_OPTIONS + ")")
+# Where one shell command ends and another starts, on one line: ; | & && || ( ) $( and a backtick, which also
+# closes inline code in Markdown.
+BOUNDARY = re.compile(r"&&|\|\||[;|&`()]")
+INTERPRETER = re.compile(r"python(?:3(?:\.\d+)?)?")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def logical_lines(text):
@@ -50,22 +48,93 @@ def line_at(starts, offset):
     return max(number for start, number in starts if start <= offset)
 
 
+def tokens(segment, offset):
+    """The segment's words as a shell reads them, each with its offset in the line. A segment the shell could
+    not read (prose with an apostrophe, code cut at a parenthesis) is split at whitespace instead."""
+    try:
+        words = shlex.split(segment)
+    except ValueError:
+        words = segment.split()
+    found, cursor = [], 0
+    for word in words:
+        at = segment.find(word, cursor)
+        if at >= 0:
+            cursor = at + len(word)
+        found.append((word, offset + (at if at >= 0 else cursor)))
+    return found
+
+
+def runs_a_script(words, i):
+    """True when the interpreter at words[i] is given a script, a module, inline code or standard input, after
+    any interpreter flags."""
+    i += 1
+    while i < len(words) and words[i].startswith("-") and words[i] not in ("-m", "-c", "-"):
+        i += 2 if words[i] in ("-X", "-W") else 1
+    return i < len(words) and (words[i] in ("-m", "-c", "-") or re.search(r"\.py\b", words[i]) is not None)
+
+
+def uv_options(words, i):
+    """uv's own options after `uv run` at words[i], as (options, index of the program): the options stop at
+    the first word that is not one, and --with or -w takes its value with it."""
+    options, i = [], i + 2
+    while i < len(words) and words[i].startswith("-"):
+        if words[i] == "--":
+            i += 1
+            break
+        if words[i] in ("--with", "-w"):
+            options.append(words[i] + "=" + (words[i + 1] if i + 1 < len(words) else ""))
+            i += 2
+        else:
+            options.append(words[i])
+            i += 1
+    return options, i
+
+
+def judge(words, line_of):
+    """What is wrong with each command in one segment's words, as (line, why) pairs."""
+    python, uv, judged = [], [], set()
+    for i, word in enumerate(words):
+        if word == "uv" and i + 1 < len(words) and words[i + 1] == "run":
+            options, program = uv_options(words, i)
+            if "--no-project" not in options and (options or program < len(words)):
+                uv.append((line_of(i), "uv run without --no-project"))
+            if program >= len(words):
+                continue   # `uv run` and its options named in prose, with the program left to the reader
+            name = words[program]
+            if INTERPRETER.fullmatch(name):
+                judged.add(program)
+                if name != "python":
+                    python.append((line_of(program), f"{name} instead of python"))
+                elif "--no-project" not in options:
+                    python.append((line_of(program), "python without `uv run --no-project` before it"))
+            else:
+                uv.append((line_of(i), f"uv run runs {name}, not python"))
+    first = next((i for i, w in enumerate(words) if not ASSIGNMENT.match(w)), None)
+    for i, word in enumerate(words):
+        if i in judged or not INTERPRETER.fullmatch(word) or not (i == first or runs_a_script(words, i)):
+            continue
+        why = f"{word} instead of python" if word != "python" else "python without `uv run --no-project` before it"
+        python.append((line_of(i), why))
+    return python + uv
+
+
 def problems(text):
     """Each physical line, numbered from 1, that gives a Python command in another form, with what is wrong."""
     found = []
     for line, starts in logical_lines(text):
-        for match in PYTHON.finditer(line):
-            name, at = match.group(1), line_at(starts, match.start())
-            if name != "python":
-                found.append((at, f"{name} instead of python"))
-            else:
-                prefix = UV_PREFIX.search(line[:match.start()])
-                if not prefix or not re.search(r"(?<!\S)--no-project(?!\S)", prefix.group(1)):
-                    found.append((at, "python without `uv run --no-project` before it"))
-        for match in UV_RUN.finditer(line):
-            if not re.search(r"(?<!\S)--no-project(?!\S)", match.group(1)):
-                found.append((line_at(starts, match.start()), "uv run without --no-project"))
+        offset = 0
+        for segment in BOUNDARY.split(line):
+            words = tokens(segment, offset)
+            offset += len(segment)
+            boundary = BOUNDARY.match(line, offset)
+            offset += len(boundary.group(0)) if boundary else 0
+            found += judge([w for w, _ in words], lambda i: line_at(starts, words[i][1]))
     return found
+
+
+def page_text(page):
+    """An HTML page's text line by line, tags removed and entities decoded, so its line numbers stay the same."""
+    return "\n".join(html.unescape(re.sub(r"<[^<>]*>", "", line)) for line in page.splitlines())
 
 
 def tracked_files():
@@ -78,8 +147,11 @@ class RunCommands(unittest.TestCase):
     def test_every_data_skill_command_uses_the_one_form(self):
         files = [p for p in tracked_files() if p.suffix in TEXT]
         self.assertTrue(files, "no data skill files found")
-        report = [f"{p.relative_to(REPO)}:{n}: {why}"
-                  for p in files for n, why in problems(p.read_text(encoding="utf-8"))]
+        report = []
+        for p in files:
+            text = p.read_text(encoding="utf-8")
+            text = page_text(text) if p.suffix == ".html" else text
+            report += [f"{p.relative_to(REPO)}:{n}: {why}" for n, why in problems(text)]
         self.assertEqual(report, [], "\n" + "\n".join(report))
 
     def test_the_one_form_passes(self):
@@ -89,6 +161,8 @@ class RunCommands(unittest.TestCase):
                      "  uv run --no-project python - <<'PY'",
                      "#!/usr/bin/env python3",
                      "the interpreter is python on Windows",
+                     "`uv run` alone, named in prose",
+                     "run each with `uv run --no-project --with rdflib`",
                      'self.assertIn(pin, line) if "uv run" in line else None'):
             self.assertEqual(problems(line), [], line)
 
@@ -102,6 +176,10 @@ class RunCommands(unittest.TestCase):
                      "uv run\t--no-project\t--with rdflib\tpython\tx.py",
                      "uv run --no-project python -B x.py",
                      "uv run --no-project python -X utf8 -m unittest test_x",
+                     "uv run --no-project python -P -m unittest test_x",
+                     "uv run --no-project -w rdflib python x.py",
+                     "NAME=value uv run --no-project python x.py",
+                     "[ -n x ] || uv run --no-project --with pyyaml python x.py \"${a[@]}\"",
                      "uv run --no-project \\\n  --with rdflib \\\n  python scripts/x.py \\\n  --config c.json"):
             self.assertEqual(problems(text), [], text)
 
@@ -122,8 +200,26 @@ class RunCommands(unittest.TestCase):
                           ("python -X utf8 scripts/x.py", "python without `uv run --no-project` before it"),
                           ("python3 -X utf8 scripts/x.py", "python3 instead of python"),
                           ("python\tscripts/x.py", "python without `uv run --no-project` before it"),
-                          ("python - <<'PY'", "python without `uv run --no-project` before it")):
+                          ("python - <<'PY'", "python without `uv run --no-project` before it"),
+                          ("python -P scripts/x.py", "python without `uv run --no-project` before it"),
+                          ("python -P -m unittest", "python without `uv run --no-project` before it"),
+                          ("uv run --no-project --with=rdflib; python x.py",
+                           "python without `uv run --no-project` before it"),
+                          ("uv run --no-project --with rdflib|python x.py",
+                           "python without `uv run --no-project` before it"),
+                          ("uv run --with --no-project python x.py", "uv run without --no-project"),
+                          ("uv run --with --no-project python x.py",
+                           "python without `uv run --no-project` before it"),
+                          ("run them with `uv run --with rdflib`", "uv run without --no-project"),
+                          ("uv run --no-project --with pytest pytest -q tests/", "uv run runs pytest, not python"),
+                          ("NAME=value python x.py", "python without `uv run --no-project` before it"),
+                          ("x=$(python3 -c 'print(1)')", "python3 instead of python")):
             self.assertIn(why, [w for _, w in problems(line)], line)
+
+    def test_an_html_page_is_read_as_its_text(self):
+        page = '<p>Run:</p>\n<pre><code class="lang-sh">uv run --no-project --with rdflib python x.py &amp;&amp; \\\n' \
+               '  python3 y.py &lt;files&gt;</code></pre>\n'
+        self.assertEqual(problems(page_text(page)), [(3, "python3 instead of python")])
 
     def test_a_continued_command_is_read_whole_and_reported_on_its_own_line(self):
         text = "intro\nuv run --with rdflib \\\n  python scripts/x.py \\\n  --config c.json\nafter\n"
