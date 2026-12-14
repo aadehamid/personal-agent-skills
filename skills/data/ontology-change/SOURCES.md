@@ -6,7 +6,7 @@ This file lists what the ontology-change skill draws on. Agents do not read it.
 
 - **What it is:** `docs/decisions/2026-11-22-ontology-change-skill.md` in this repository, with the owner's words and the recommendation they answered in its answers file.
 - **What the skill took:** its scope (a filled request to a released, loaded change), the rule that it gives no command of its own where a release ships its own guide, the yes before an apply, and the master copy in this repository.
-- **What changed since:** the decision covered one project's release. The skill now serves any released ontology, after an audit of the ontology skills against the goal that they build and maintain an ontology in any domain. No decision record holds the owner's words for that move yet (README, "Status").
+- **What changed since:** the decision covered one project's release. The skill now serves any released ontology, under `docs/decisions/2026-12-14-domain-neutral-ontology-skills.md`, the owner's decision that the ontology skills serve any domain.
 
 ## 2. The ontology skill's rules
 

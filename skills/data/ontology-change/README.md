@@ -22,4 +22,4 @@ This README is for people. Agents read `SKILL.md`.
 - Rewritten on 2026-12-14 as a domain-neutral workflow. The earlier version was written for one project's release that ships its own update guide; it named that release's files, form questions and roles. That project keeps its own copy of the earlier version. The branch "When the release has its own update guide" keeps the earlier version's method without its names.
 - The earlier version was rehearsed by fresh agents on scratch copies of that release, through the propose, yes and apply steps. The rewritten skill is not rehearsed yet, on either path.
 - Open: rehearse the main path on a release with no update guide, in a domain unrelated to the `ontology` skill's worked examples, through steps 1 to 8, and with a store for step 9.
-- Open: a recorded decision with the owner's words for the move to any domain. The decision of 2026-11-22 covers the earlier version.
+- The move to any domain is decided: `docs/decisions/2026-12-14-domain-neutral-ontology-skills.md` in this repository. The decision of 2026-11-22 covers the earlier version.
