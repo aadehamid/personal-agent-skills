@@ -408,8 +408,8 @@ recorded, deliberate change; it is never a surprise.
 
 **Rules:** `lpg-projection.md`, then the `ontology-to-lpg` skill (its `references/pipeline.md`, `running.md` and `multi-store.md`).
 
-**Purpose.** Load the finished ontology into a labelled property graph, such
-as Neo4j, for applications that query in Cypher. The Turtle files stay the
+**Purpose.** Load the finished ontology into Neo4j, a labelled property
+graph, for applications that query in Cypher. The Turtle files stay the
 master copy. A property graph does no OWL reasoning, so reasoning happens
 once upstream and its results are loaded beside the asserted triples. The
 projection is proved, not assumed: SHACL runs inside the graph, a round trip
