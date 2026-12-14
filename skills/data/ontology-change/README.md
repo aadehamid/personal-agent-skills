@@ -1,10 +1,10 @@
 # ontology-change
 
-An agent skill that takes a filled change form for a released ontology and drives it through the release's own commands to a checked, committed release: check the form, turn it into a proposal, show the plan and get a yes, apply it, run the release's check, load and check the stores, and give people the new forms.
+An agent skill that takes a filled change request for a released ontology, in any domain, to a new, checked release. It checks the request, classifies the change, traces the modules and competency questions it touches, shows the plan and waits for a yes, builds the next release from the released one, runs the checks, gets the release approved, and brings the stores in step.
 
-It gives no command of its own. Every command comes from the release's guides: `HANDOUT.md`, and the sections of `HOW-TO-UPDATE.md` and `kpi-intake/README.md` that it or the skill names; the release's doc test runs or checks their command blocks. The skill adds the order, the yes before an apply, and plain-word answers to a refusal. A few words it relies on, such as a check's "Result: not complete" line, come from what the commands print, which the guides show only in part.
+The skill holds the order and the stops, not the rules. Every rule it applies is in the `ontology` skill's references (`release.md`, `regression.md`, `governance.md`, `foundations.md`, `new-module.md` and `shacl.md`), and the store reload is in the `ontology-to-lpg` skill's `references/multi-store.md`. The skill links to each one.
 
-It works on any released ontology (one that has passed Step 10 of the `ontology` skill) that ships the guides named above, starting with `HANDOUT.md`; the `ontology` skill does not require that handout, so a release without it needs one first. Stage 6 of that skill's `references/stages.md` also needs Step 11's exam to pass on the release; this skill needs only the release and its guides.
+Some releases ship their own guide for changes, with commands that check, propose, apply and load. For such a release the skill follows that guide's commands and adds only the order, the yes before an apply, and the refusal procedure.
 
 This README is for people. Agents read `SKILL.md`.
 
@@ -12,13 +12,14 @@ This README is for people. Agents read `SKILL.md`.
 
 | Path | Who reads it | What it does |
 |---|---|---|
-| `SKILL.md` | the agent | The steps, the cases before them, the refusal procedure and the rules. |
+| `SKILL.md` | the agent | The paths, the steps, the branch for a release with its own guide, the refusal procedure and the rules. |
+| `templates/change-request.md` | the requester, the approver and the agent | The change request: what changes and why, the evidence, the requester's role, the terms affected, the approver's words, and the agent's record of the change. |
 | `README.md` | you | This page. |
 | `SOURCES.md` | you | Where the skill comes from, and when to check it again. |
-| `upstream/` | you | Local snapshots of the release's three guides, for the update check in `SOURCES.md`. Not tracked. |
 
 ## Status
 
-- Written on 2026-11-22 for KPI Store 1.2 (decision: `docs/decisions/2026-11-22-ontology-change-skill.md` in the personal-agent-skills repository, which holds this skill's master). A release that ships this skill copies the master's three files unchanged into its `skills/ontology-change/`.
-- Rehearsed on 2026-11-22 by fresh agents (Sonnet) on scratch copies of the release at b3b1924, with a KPI form routed to a domain activation and a process map request. Two runs proposed the three forms in one run, stopped for the yes, and applied them in the printed order, each printing its `Done.` line and leaving its own commit. A third run, on the text after review, stopped for the yes although the person's request said "go ahead"; a fourth, with no form, named the KPI intake form and its signers and stopped. The last wording fixes (the exact step for the form check, the intake README sections for a form with no answers yet, and the question about a form that looks wrong) came from the third and fourth runs and were not rehearsed again.
-- Not rehearsed: steps 6 and 7 (the rehearsal machine has no stores), a single form, a new module, a refusal, a settings change and an upgrade.
+- Rewritten on 2026-12-14 as a domain-neutral workflow. The earlier version was written for one project's release that ships its own update guide; it named that release's files, form questions and roles. That project keeps its own copy of the earlier version. The branch "When the release has its own update guide" keeps the earlier version's method without its names.
+- The earlier version was rehearsed by fresh agents on scratch copies of that release, through the propose, yes and apply steps. The rewritten skill is not rehearsed yet, on either path.
+- Open: rehearse the main path on a release with no update guide, in a domain unrelated to the `ontology` skill's worked examples, through steps 1 to 8, and with a store for step 9.
+- Open: a recorded decision with the owner's words for the move to any domain. The decision of 2026-11-22 covers the earlier version.
