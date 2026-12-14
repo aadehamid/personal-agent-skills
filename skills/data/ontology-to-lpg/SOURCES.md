@@ -6,12 +6,12 @@ Last full review: 2026-10-23. Check the sources below every three months, and wh
 
 ## 1. The Ontology-to-LPG Conversion Playbook, version 2.2, and its learning guide
 
-- **What it is:** Hamid Adesokan's guideline for converting a W3C ontology into a Neo4j labelled property graph, with a companion learning guide. Folder `guideline_to_map_ontology_to_LPG/` of https://github.com/aadehamid/enterprise-people-graph: `Ontology_to_LPG_Conversion_Playbook.md` and `Ontology_Skills_for_LPG_Mapping.md`.
+- **What it is:** the skill owner's guideline for converting a W3C ontology into a Neo4j labelled property graph, with a companion learning guide. Folder `guideline_to_map_ontology_to_LPG/` of the owner's enterprise-people-graph repository: `Ontology_to_LPG_Conversion_Playbook.md` and `Ontology_Skills_for_LPG_Mapping.md`.
 - **Version used:** v2.2, commit `8ce9ada` (merge of PR #3, 14 October 2026), read 2026-10-23 from the repository's `main`.
 - **What the skill took:** everything, rewritten. The scope table, the mental model, design rules 1 to 5 with options 4a and 4b, the five-step pipeline including the 4b flatten queries and the post-load Cypher, the scale table, add-ons A to G, the XSD to Cypher table, the checklist (now the "Done when" gates) and the anti-patterns go to `references/design-rules.md`, `pipeline.md`, `running.md` and `add-ons.md`. The learning guide goes to `references/learning-path.md`. Its examples are replaced by the library example.
 - **What changed:** this skill is version 2.3 of the guideline; `references/versions.md` lists what it adds. The guideline folder is now superseded by this skill, by the owner's decision of 2026-10-23.
 - **Licence:** the author's own work, used with permission. The repository has no licence file.
-- **How to check for updates:** none expected; changes now land here. To compare with the old text: `gh api "repos/aadehamid/enterprise-people-graph/commits?path=guideline_to_map_ontology_to_LPG&per_page=3" --jq '.[] | "\(.sha[0:7]) \(.commit.message|split("\n")[0])"'`.
+- **How to check for updates:** none expected; changes now land here. The old text stays in the history of that folder in the enterprise-people-graph repository.
 
 ## 2. The method as practised
 
