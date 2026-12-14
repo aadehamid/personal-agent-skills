@@ -16,7 +16,7 @@ Set the ontology-wide policies and namespace at foundations for the first build.
 
 | Step | For a new module |
 |---|---|
-| Intake | Add the module's purpose, questions, inputs and scope to the requirements file, and sort its inputs into the six kinds (`governance.md`, rule 1). If the module needs a feature that `scope.features` calls `out`, put that call back to the owner (`governance.md`, "Steps 5 to 7: which apply") |
+| Intake | Add the module's purpose, questions, inputs and scope to the requirements file, and sort its inputs into the six kinds (`governance.md`, rule 1). If the module needs a feature that `scope.features` calls `out`, or is the second module while `integration` is out, put the call back to the owner (`governance.md`, "Steps 5 to 7: which apply", the last rule) |
 | 0, reference framework | Survey the module's domain only: frameworks, public ontologies and code lists |
 | 8, scope review | Review the candidate areas of this domain, with a boundary note on each out call |
 | 1, foundations | Set the shared policies for the first build. Reuse them for each later module. A policy change needs its own decision and applies across modules. Lock the new competency questions with the owner. If policy 10 says the ontology will be projected, or this module is why projection starts, record that and the Rule 4 option, and read `ontology-to-lpg`'s design rules |
@@ -31,7 +31,7 @@ Set the ontology-wide policies and namespace at foundations for the first build.
 | 11, regression | The new questions, plus the full suite (`regression.md`, rule 13) |
 | 12, projection | Design rules are already met from Step 1. Add the module to the projection's inputs, and rerun it |
 
-This table says what each step covers, and `SKILL.md` holds its gate. A step can have little to do for a module, but no step is skipped: each gate is met, or, for Steps 5 to 7, the step is not applicable by a recorded scope decision (`governance.md`, "Steps 5 to 7: which apply"). Step 12 applies when policy 10 says the ontology will be projected. Meet each gate as `SKILL.md` and the reference it names state it, and record why a step holds little.
+This table says what each step covers, and `SKILL.md` holds its gate. A step can have little to do for a module, but no step is skipped: each gate is met, or, for Steps 5 to 7, the step is not applicable under `governance.md`, "Steps 5 to 7: which apply". Step 12 applies when policy 10 says the ontology will be projected. Meet each gate as `SKILL.md` and the reference it names state it, and record why a step holds little.
 
 ## Establish the baseline
 

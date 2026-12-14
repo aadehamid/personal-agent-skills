@@ -21,11 +21,11 @@ Steps 5, 6 and 7 model features that some domains lack: a species taxonomy or a 
 | `integration` | 7 | Links between modules, overlays revived from the parked list, and the gaps Steps 5 and 6 expose (`integration.md`) |
 
 - **An `out` call is a scope decision.** Its `record` names the decision record, or, until the owner answers, the id of its ASSUMED assumption (rule 3).
-- **Review each feature at Step 8 as a candidate area** (`foundations.md`, "Step 8"): an `in` call needs a hook (rule 1), and an `out` call needs a boundary note and a revival trigger (rule 2). Record a call the review changes in `scope.features` the same way.
+- **Review each feature at Step 8 as a candidate area** (`foundations.md`, "Step 8"): an `in` call needs a hook (Step 8, rule 1), and an `out` call needs a boundary note and a revival trigger (Step 8, rule 2). Record a call the review changes in `scope.features` the same way.
 - **A step is not applicable only while its feature is `out` and its record is Decided** (rule 6). While the record is an ASSUMED assumption, the step's gate stays open (rule 3).
 - **Call `integration` out only when `roles` and `runs` are out and the ontology has one module.** Step 7 resolves the gaps those steps expose (`integration.md`, rule 4) and holds the ledger of links between modules (`new-module.md`, rule 5).
-- **Give a step that is out no work from other steps.** The Step 0 survey applies each mapping at a step that applies (`external-ontologies.md`, rule 1), such as Step 3 for the mappings of the thesaurus (`stages.md`, stage 4).
-- **When a revival trigger fires, put the call back to the owner** and record the new call the same way. A step called back `in` has its gate in force from then on.
+- **Apply each mapping at the step the survey register records for it** (`external-ontologies.md`, rule 1). When that step is out, park the mapping with its revival trigger (`foundations.md`, "Park, don't smuggle").
+- **When a revival trigger fires, when a new module needs a feature that is out, or when a second module arrives while `integration` is out, put the call back to the owner** and record the new call the same way. A step called back `in` has its gate in force from then on.
 
 *Why:* without a recorded call, a domain with no processes must invent some to pass Steps 5 to 7; with one, the skip is visible, reversible, and reopened by its trigger.
 

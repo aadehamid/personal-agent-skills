@@ -875,6 +875,10 @@ class RequirementsChecks(OneBreak, unittest.TestCase):
         self.broken(lambda r: r["scope"]["features"]["roles"].update(call="skip"), "features",
                     "feature 'roles' needs a call of in or out and a 'record' string")
 
+    def test_feature_not_a_mapping(self):
+        self.broken(lambda r: r["scope"]["features"].update(roles="out"), "features",
+                    "feature 'roles' needs a call of in or out and a 'record' string")
+
     def test_feature_without_record(self):
         self.broken(lambda r: r["scope"]["features"]["runs"].pop("record"), "features",
                     "feature 'runs' needs a call of in or out and a 'record' string")

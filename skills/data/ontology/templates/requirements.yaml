@@ -21,8 +21,9 @@
 #                         apply"): roles (Step 5), runs (Step 6) and integration (Step 7), each
 #                         {call: in | out, record}; record is a string, which an out call fills with
 #                         its decision record, or with the id of its ASSUMED assumption until the owner
-#                         answers; integration is out only when roles and runs are out. Leaving
-#                         scope.features out calls all three in
+#                         answers; integration is out only when roles and runs are out (the check
+#                         enforces this) and the ontology has one module (a person checks this).
+#                         Leaving scope.features out calls all three in
 #   competency_questions  non-empty list of {id, question, priority: must | should | could,
 #                         rationale, needs: [areas], status: drafted | locked}; id, question
 #                         and rationale are text; ids unique.

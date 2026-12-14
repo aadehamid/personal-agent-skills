@@ -22,8 +22,8 @@ worklog, in its evidence map, so that the method reads the same in any
 domain.
 
 **Who it is for.** A data architect, ontologist or business analyst who must
-turn a business's processes, parties and measures into a governed,
-machine-readable model. You need to know what a triple is. Section 4 explains
+turn a domain's processes, parties and measures, or its concepts, into a
+governed, machine-readable model. You need to know what a triple is. Section 4 explains
 each standard the method uses.
 
 **The documents around this guide.** Each has one job, so a reader can follow a build from the business to the running stores without two documents competing.
@@ -258,7 +258,8 @@ can be Accountable for one process and only Informed on another, and an
 organization can be a customer in one deal and a supplier in the next. That
 is why responsibility is an assignment node and a party role is a dated node,
 never a subclass. Real organizations sit in their own reference module, each
-fact with its source and as-of date, so the core stays reusable.
+fact with its source and as-of date, so the core stays reusable. The step can
+be not applicable; `governance.md`, "Steps 5 to 7: which apply", says when.
 
 ### Step 6. Interfaces and provenance
 
@@ -269,7 +270,8 @@ the process definitions and the pattern a run follows; the consuming systems
 hold the runs. The recipe is not the meal: a definition typed as an activity
 would make every count of "what happened" include the catalogue. The step
 ships its pattern as shapes, so a consumer can test its own records against
-the released definitions.
+the released definitions. The step can be not applicable; `governance.md`,
+"Steps 5 to 7: which apply", says when.
 
 ### Step 7. Cross-model integration
 
@@ -277,12 +279,13 @@ the released definitions.
 
 **Purpose.** Link the models to each other: processes to value streams,
 capabilities, systems, measures and data products. Overlays come back from
-the parked list one at a time and reference process nodes rather than
-duplicate them, because a value stream cuts across the hierarchy and cannot
+the parked list one at a time and reference the backbone's nodes, such as
+processes, rather than duplicate them, because a value stream cuts across the hierarchy and cannot
 be a parent. A measure defines what is measured. Classifications, scoped uses
 and formal KPI designations answer different questions. The mappings assigned to this step in Step 0 are applied
 here, kept as data with their justification. Each gap earlier steps exposed
-gets a recorded decision; "unowned, parked" beats an invented owner.
+gets a recorded decision; "unowned, parked" beats an invented owner. The step
+can be not applicable; `governance.md`, "Steps 5 to 7: which apply", says when.
 
 #### The integration-module pattern
 
