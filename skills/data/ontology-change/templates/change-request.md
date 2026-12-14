@@ -30,6 +30,6 @@ Copy this file for each request and keep the filled copy outside the released pa
 - **Modules that pin an affected module:** each module whose manifest lists one under `depends_on`, with the version it pins.
 - **Competency questions affected:** each question and query, and what the change does to it.
 - **Stores and viewers to update:** each store or viewer that holds the release.
-- **Store-load rehearsal:** each store's result, or why there is none.
+- **Store-load rehearsal:** for each store, the record release.md, "Schedule the store-load rehearsal", asks for, or why there is none.
 - **Plan accepted:** the person's words and the date.
-- **Release approved:** the role that approves this release (release.md, rule 6); its sentence, quoted exactly, with the date; the answers file that saves it; the test that reads it from there; and the release's tag or commit.
+- **Release approved:** the role that approves this release (release.md, rule 6); its sentence, quoted exactly, with the date; the answers file that saves it; the test that reads it from there; and the tag on the commit release.md names for this case (with no git, the manifest).
