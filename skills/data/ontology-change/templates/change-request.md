@@ -24,7 +24,7 @@ Copy this file for each request and keep the filled copy outside the released pa
 
 - **Classification:** major, minor or patch for each change, with the answer to the meaning-change test.
 - **Next versions:** each affected module and its next version.
-- **New module:** if the request adds a module and new-module.md, "Decide whether it is a new module", says yes, write "handed to the ontology skill" and the date; otherwise "none".
+- **New module:** if the request adds a module that new-module.md, "Decide whether it is a new module", finds is new, write "handed to the ontology skill" and the date; the rest of the request stays here. Otherwise "none".
 - **Terms affected:** each affected term's IRI, new IRIs included.
 - **Shapes affected:** each shape that constrains an affected term, and what the change does to it.
 - **Mappings affected:** each mapping to another vocabulary that names an affected term.
