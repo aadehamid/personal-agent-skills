@@ -115,6 +115,22 @@ else
 fi
 
 echo
+echo "== ontology-visualization fixtures =="
+# The evaluation tasks build viewers from these Turtle files, so each must parse and hold triples.
+# An unmatched glob reaches the parser as a literal name and fails there.
+(cd skills/data/ontology-visualization/evals/fixtures/v1 && uv run --no-project --with rdflib python3 - *.ttl <<'PY'
+import sys
+from rdflib import Graph
+
+for path in sys.argv[1:]:
+    triples = len(Graph().parse(path, format="turtle"))
+    if not triples:
+        sys.exit(f"FAIL: {path} holds no triples.")
+    print(f"  ok  {path} ({triples} triples)")
+PY
+)
+
+echo
 echo "== rdf-store skill scripts =="
 (cd skills/data/rdf-store/scripts && uv run --no-project --with pyoxigraph python3 -m unittest -q test_rdf_store)
 (cd skills/data/rdf-store/docker && python3 -m unittest -q test_fuseki_image)

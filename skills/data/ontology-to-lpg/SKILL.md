@@ -1,7 +1,7 @@
 ---
 name: ontology-to-lpg
 description: >-
-  Gated method for projecting an ontology built on the W3C stack (RDF, RDFS, OWL, SKOS, SHACL) into a Neo4j labelled property graph. Use when loading an OWL, RDF or SKOS ontology into Neo4j or another property graph; configuring or debugging n10s (neosemantics); deciding whether a term becomes a node, a relationship or a property; modelling a relationship that carries its own properties (qualified relations or RDF 1.2 reifiers); validating a projection with SHACL in the graph, a round-trip diff or a determinism check; copying the verified graph to Aura, where n10s does not run; or loading the same data into a SPARQL 1.1 triple store.
+  Gated method for projecting an ontology built on the W3C stack (RDF, RDFS, OWL, SKOS, SHACL) into a Neo4j labelled property graph, loaded with n10s (neosemantics). Another property graph needs its own loader; the design rules still apply. Use when loading an OWL, RDF or SKOS ontology into Neo4j; configuring or debugging n10s (neosemantics); deciding whether a term becomes a node, a relationship or a property; modelling a relationship that carries its own properties (qualified relations or RDF 1.2 reifiers); validating a projection with SHACL in the graph, a round-trip diff or a determinism check; copying the verified graph to Aura, where n10s does not run; or loading the same data into a SPARQL 1.1 triple store.
 ---
 
 # Ontology to labelled property graph
