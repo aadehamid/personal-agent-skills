@@ -225,6 +225,10 @@ class PortableSkills(unittest.TestCase):
         self.assertNotIn("rdf-store/SKILL.md", files)
         self.assertEqual(stage.with_requirements(("ontology", "ontology-change")),
                          ("ontology", "ontology-change", "ontology-to-lpg"))
+        self.assertEqual(stage.with_requirements(("ontology-to-lpg",)), ("ontology-to-lpg", "ontology"))
+        self.assertEqual(stage.with_requirements(("rdf-store",)), ("rdf-store",))
+        files = stage.selection(self.source, commit, ("ontology-to-lpg",))
+        self.assertEqual({path.split("/")[0] for path in files}, {"ontology-to-lpg", "ontology"})
 
 
 if __name__ == "__main__":
