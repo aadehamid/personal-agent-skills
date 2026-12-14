@@ -1,6 +1,6 @@
 # One run, every store, every check: `run_projection.py`
 
-Read it when a project projects its release more than once, or into more than one store, and wants one command instead of its own scripts around this skill's. `run_projection.py` runs steps 2 to 6, add-ons F, H, I, J, K and M, the `rdf-store` skill's round trips and a rebuild from any store, all from one run configuration, and runs every check each of them has. It runs the skill's own scripts; it adds no check of its own except the rebuild's two comparisons.
+Read it when a project projects its release more than once, or into more than one store, and wants one command instead of its own scripts around this skill's. `run_projection.py` automates the Neo4j projection; for another property graph, only its `project` step and the `rdf-store` round trips (`jena`, `databricks`) apply. It runs steps 2 to 6, add-ons F, H, I, J, K and M, the `rdf-store` skill's round trips and a rebuild from any store, all from one run configuration, and runs every check each of them has. It runs the skill's own scripts; it adds no check of its own except the rebuild's two comparisons.
 
 ```
 uv run --no-project --with rdflib python scripts/run_projection.py --config run.json --plan
