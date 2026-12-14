@@ -2,7 +2,7 @@
 
 An agent skill for projecting an ontology built on the W3C stack (RDF, RDFS, OWL, SKOS, SHACL) into a Neo4j labelled property graph. The agent works in seven gated steps: design rules, inputs, check, reason and serialise, load, verify, and running it in a repository. The result is a graph that holds exactly the triples that passed every shape, and loads the same way every time. The Turtle release stays the master copy.
 
-The skill is version 2.3 of the Ontology-to-LPG Conversion Playbook. Version 2.2 lived in the enterprise-people-graph repository; on 2026-10-23 the owner decided to move the guideline into this skill, and the repositories that kept a copy now point here. Version 2.3 adds what a projection of a multi-module enterprise ontology learned in October 2026, written in neutral terms with a library example. `references/versions.md` lists the changes.
+The skill is version 2.3 of the Ontology-to-LPG Conversion Playbook. Version 2.2 lived in a private repository of the owner; on 2026-10-23 the owner decided to move the guideline into this skill, and the repositories that kept a copy now point here. Version 2.3 adds what a projection of a multi-module enterprise ontology learned in October 2026, written in neutral terms with a library example. `references/versions.md` lists the changes.
 
 This README is for people. Agents read `SKILL.md` and the files it points to.
 

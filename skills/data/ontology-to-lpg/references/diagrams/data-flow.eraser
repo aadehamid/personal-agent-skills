@@ -4,7 +4,7 @@ direction right
 Sources [icon: file-text, color: gray] {
   Source documents [icon: file-text]
   Industry and peer sources [icon: file-text]
-  Reference process model [icon: git-branch]
+  Reference model [icon: git-branch]
 }
 
 Ontology build [icon: book-open, color: blue] {
@@ -17,7 +17,7 @@ Skolemize [icon: hash, label: "Skolemize blank nodes (stable IRIs)"]
 
 Triple stores [icon: database, color: purple] {
   Jena Fuseki [icon: database, label: "Apache Jena Fuseki (Graph Store Protocol, one named graph per package)"]
-  Databricks Delta [icon: databricks, label: "Databricks: Delta triple table in Unity Catalog (planned)"]
+  Databricks Delta [icon: databricks, label: "Databricks: Delta triple table in Unity Catalog"]
   Databricks Free [icon: laptop, label: "Free Edition: transfers run from your machine (SQL connector)"]
   Databricks Enterprise [icon: server, label: "Enterprise: from your machine, or a job in the workspace"]
 }
@@ -39,16 +39,16 @@ Neo4j Aura [icon: cloud, color: green] {
 }
 
 Later [icon: clock, color: gray] {
-  OntoBricks [icon: databricks, label: "OntoBricks: link Unity Catalog tables + metric views (KPIs) to processes"]
+  OntoBricks [icon: databricks, label: "OntoBricks: link Unity Catalog tables + metric views to the terms in the ontology"]
 }
 
 Source documents > Steps 1 to 11
 Industry and peer sources > Steps 1 to 11
-Reference process model > Steps 1 to 11
+Reference model > Steps 1 to 11
 Steps 1 to 11 > Checks
 Checks > Released packages
 Released packages > Skolemize
-Skolemize > Jena Fuseki: load + export back, counts per predicate
+Skolemize > Jena Fuseki: load + export back, compare by hash
 Skolemize > Databricks Delta: load + export back, triple-for-triple
 Skolemize > Rule check
 Rule check > Reason > Serialise
