@@ -839,6 +839,58 @@ class RequirementsChecks(OneBreak, unittest.TestCase):
     def test_rationale_not_a_string(self):
         self.broken(lambda r: r["competency_questions"][1].update(rationale=7), "schema", "CQ2 'rationale' must be a string")
 
+    # scope.features: which of Steps 5 to 7 apply
+    def out_calls(self, req, *names):
+        for name in names:
+            req["scope"]["features"][name] = {"call": "out", "record": "DEC-004"}
+
+    def test_features_absent_passes(self):
+        req = requirements()
+        req["scope"].pop("features")
+        self.assertEqual(check_requirements.check(req), [])
+
+    def test_all_steps_out_by_decision_passes(self):
+        req = requirements()
+        self.out_calls(req, "roles", "runs", "integration")
+        self.assertEqual(check_requirements.check(req), [])
+
+    def test_out_call_named_by_assumption_passes(self):
+        req = requirements()
+        req["scope"]["features"]["runs"] = {"call": "out", "record": "A1"}
+        self.assertEqual(check_requirements.check(req), [])
+
+    def test_feature_missing(self):
+        self.broken(lambda r: r["scope"]["features"].pop("runs"), "features",
+                    "'scope.features' must map exactly roles, runs and integration")
+
+    def test_unknown_feature(self):
+        self.broken(lambda r: r["scope"]["features"].update(processes={"call": "in", "record": ""}), "features",
+                    "'scope.features' must map exactly roles, runs and integration")
+
+    def test_features_not_a_mapping(self):
+        self.broken(lambda r: r["scope"].update(features=["roles", "runs"]), "features",
+                    "'scope.features' must map exactly roles, runs and integration")
+
+    def test_bad_feature_call(self):
+        self.broken(lambda r: r["scope"]["features"]["roles"].update(call="skip"), "features",
+                    "feature 'roles' needs a call of in or out and a 'record' string")
+
+    def test_feature_without_record(self):
+        self.broken(lambda r: r["scope"]["features"]["runs"].pop("record"), "features",
+                    "feature 'runs' needs a call of in or out and a 'record' string")
+
+    def test_out_call_needs_record(self):
+        self.broken(lambda r: r["scope"]["features"]["roles"].update(call="out"), "features",
+                    "feature 'roles' is out and needs a record")
+
+    def test_integration_out_with_roles_in(self):
+        self.broken(lambda r: self.out_calls(r, "runs", "integration"), "features",
+                    "feature 'integration' can be out only when roles and runs are out")
+
+    def test_integration_out_with_runs_in(self):
+        self.broken(lambda r: self.out_calls(r, "roles", "integration"), "features",
+                    "feature 'integration' can be out only when roles and runs are out")
+
     # the command line
     def test_cli_exit_codes(self):
         self.assertEqual(run_main(check_requirements.main, [REQUIREMENTS])[0], 0)

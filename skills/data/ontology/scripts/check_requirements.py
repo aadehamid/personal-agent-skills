@@ -7,7 +7,10 @@ The schema is written at the top of templates/requirements.yaml; the rule is
 references/governance.md, rule 2. This script enforces its structure: every field present,
 each value of the stated type, every enumerated value from its list, ids unique, and the
 assumption-record states, and an input_mode of organization, industry or industry-from-organization
-(references/stages.md, "Input modes"). It cannot judge meaning: that the purpose is one sentence, that
+(references/stages.md, "Input modes"), and the optional scope.features calls for Steps 5 to 7
+(references/governance.md, "Steps 5 to 7: which apply"): each of roles, runs and integration
+called in or out, an out call naming its record, and integration out only with roles and runs out.
+It cannot judge meaning: that the purpose is one sentence, that
 users are roles rather than personal names, or that a question and its rationale say what
 they should. A person reviews those. A conflict is a competency
 question that needs an area scope.in does not list, or that needs, or whose rationale
@@ -28,6 +31,7 @@ TOP_KEYS = ("purpose", "input_mode", "users", "use_cases", "inputs", "scope",
             "competency_questions", "assumptions", "constraints")
 INPUT_MODES = ("organization", "industry", "industry-from-organization")
 CQ_FIELDS = ("id", "question", "priority", "rationale", "needs", "status")
+FEATURES = ("roles", "runs", "integration")
 
 
 def text(value):
@@ -39,6 +43,25 @@ def text_list(value, allow_empty=True):
     """True when value is a list of non-empty strings (and non-empty unless allowed)."""
     return (isinstance(value, list) and (allow_empty or bool(value))
             and all(text(v) for v in value))
+
+
+def check_features(features):
+    """Return the failures of scope.features: one {call, record} per feature of Steps 5 to 7."""
+    if not isinstance(features, dict) or set(features) != set(FEATURES):
+        return [("features", "'scope.features' must map exactly roles, runs and integration to {call, record}")]
+    fails = []
+    for name in FEATURES:
+        entry = features[name]
+        if (not isinstance(entry, dict) or entry.get("call") not in ("in", "out")
+                or not isinstance(entry.get("record"), str)):
+            fails.append(("features", f"feature '{name}' needs a call of in or out and a 'record' string"))
+        elif entry["call"] == "out" and not text(entry["record"]):
+            fails.append(("features", f"feature '{name}' is out and needs a record: the decision record, "
+                                      f"or the id of its ASSUMED assumption"))
+    calls = {n: e.get("call") for n, e in features.items() if isinstance(e, dict)}
+    if calls.get("integration") == "out" and (calls.get("roles") != "out" or calls.get("runs") != "out"):
+        fails.append(("features", "feature 'integration' can be out only when roles and runs are out"))
+    return fails
 
 
 def check(req):
@@ -96,6 +119,8 @@ def check(req):
     out_scope = {a.casefold() for a in scope["out"]} if scope else set()
     for area in sorted(in_scope & out_scope):
         fails.append(("conflict", f"area '{area}' is both in and out of scope"))
+    if scope and "features" in scope:
+        fails.extend(check_features(scope["features"]))
 
     cqs = req["competency_questions"]
     if not isinstance(cqs, list) or not cqs:

@@ -17,6 +17,12 @@
 #                         note is a string, empty allowed only for have; thin and missing
 #                         need a note saying how the gap limits the design
 #   scope.in, scope.out   both present; lists of area names (scope.in not empty); no area in both
+#   scope.features        which of Steps 5 to 7 apply (references/governance.md, "Steps 5 to 7: which
+#                         apply"): roles (Step 5), runs (Step 6) and integration (Step 7), each
+#                         {call: in | out, record}; record is a string, which an out call fills with
+#                         its decision record, or with the id of its ASSUMED assumption until the owner
+#                         answers; integration is out only when roles and runs are out. Leaving
+#                         scope.features out calls all three in
 #   competency_questions  non-empty list of {id, question, priority: must | should | could,
 #                         rationale, needs: [areas], status: drafted | locked}; id, question
 #                         and rationale are text; ids unique.
@@ -56,6 +62,10 @@ inputs:
 scope:
   in: [lending, renewal, loan state]
   out: [holds, fines, cataloguing, interlibrary loan]
+  features:
+    roles: {call: in, record: ""}
+    runs: {call: in, record: ""}
+    integration: {call: in, record: ""}
 competency_questions:
   - id: CQ1
     question: What is a loan, and which events start and end one?

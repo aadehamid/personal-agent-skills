@@ -10,6 +10,25 @@ This file holds what an ontology build adds to general engineering practice. Whe
 2. **Keep the requirements in that one machine-readable file, and run `scripts/check_requirements.py` on it in the check script.** It enforces the structure of the schema written at the top of the template (fields, types, allowed values, unique ids, record rules); a person reviews the meaning (one sentence, roles not personal names, what each question asks). It also fails on a conflict: a competency question that needs an area `scope.in` does not list, or that needs, or whose rationale names, an area `scope.out` lists. *Why:* the example requirements file in the same session puts provenance out of scope while its first question's rationale requires it, and nothing in that skill catches it.
 3. **When the owner says "not yet", or cannot answer, mark the gap and keep going only where it is cheap to undo.** Save their words verbatim in the answers file. Mark the item "ASSUMED, not yet answered" with the question's ID in `requirements.yaml` (`assumptions`), in the decision record (Status `Proposed`), and in each template row it touches. Continue only with work a later answer can reverse without remodelling, and leave open every gate that depends on the answer. List it as an open item that waits on the owner (rule 14). *Why:* a visible assumption can be found and reversed; a silent one becomes the business's requirement.
 
+### Steps 5 to 7: which apply
+
+Steps 5, 6 and 7 model features that some domains lack: a species taxonomy or a product catalogue may have no processes to assign roles to or to run. At intake, call each feature `in` or `out` in `scope.features` in the requirements file; a file without `scope.features` calls all three `in`.
+
+| Feature | Step | What it models |
+|---|---|---|
+| `roles` | 5 | Roles, responsibility (RACI) assignments, party roles and real organizations (`organization.md`) |
+| `runs` | 6 | Definitions that consuming systems run, and the pattern their runs follow (`provenance.md`) |
+| `integration` | 7 | Links between modules, overlays revived from the parked list, and the gaps Steps 5 and 6 expose (`integration.md`) |
+
+- **An `out` call is a scope decision.** Its `record` names the decision record, or, until the owner answers, the id of its ASSUMED assumption (rule 3).
+- **Review each feature at Step 8 as a candidate area** (`foundations.md`, "Step 8"): an `in` call needs a hook (rule 1), and an `out` call needs a boundary note and a revival trigger (rule 2). Record a call the review changes in `scope.features` the same way.
+- **A step is not applicable only while its feature is `out` and its record is Decided** (rule 6). While the record is an ASSUMED assumption, the step's gate stays open (rule 3).
+- **Call `integration` out only when `roles` and `runs` are out and the ontology has one module.** Step 7 resolves the gaps those steps expose (`integration.md`, rule 4) and holds the ledger of links between modules (`new-module.md`, rule 5).
+- **Give a step that is out no work from other steps.** The Step 0 survey applies each mapping at a step that applies (`external-ontologies.md`, rule 1), such as Step 3 for the mappings of the thesaurus (`stages.md`, stage 4).
+- **When a revival trigger fires, put the call back to the owner** and record the new call the same way. A step called back `in` has its gate in force from then on.
+
+*Why:* without a recorded call, a domain with no processes must invent some to pass Steps 5 to 7; with one, the skip is visible, reversible, and reopened by its trigger.
+
 ## Decisions
 
 Record rules (one record per decision; status Proposed, Decided or Superseded; quote the question in full with its recommendation; amend, never rewrite) live in `way-of-working`, `references/deciding.md`. Without that skill, `templates/decision-record.md` carries them. Copy the template either way.

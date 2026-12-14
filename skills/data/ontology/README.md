@@ -38,7 +38,7 @@ Use `references/new-module.md` for every module's first release, including modul
 ## How to use it
 
 1. Install the skill where your agent finds skills, and ask the agent to start an ontology for your domain.
-2. The agent fills `templates/requirements.yaml` with you: purpose, users, scope, draft competency questions, and the inputs you have. Where an input is missing, it stops and asks.
+2. The agent fills `templates/requirements.yaml` with you: purpose, users, scope (including which of Steps 5 to 7 apply to your domain), draft competency questions, and the inputs you have. Where an input is missing, it stops and asks.
 3. It then works through Steps 0 to 12 in `SKILL.md`. Each step names the reference to read, the template to fill and the "Done when" gate. Expect a question from the agent at every decision; answer "not yet" when you are unsure, and the agent marks the item as assumed and keeps it reversible.
 4. From Step 3, run the checks the agent runs:
 

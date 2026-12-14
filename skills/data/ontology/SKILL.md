@@ -14,7 +14,7 @@ Scope: from intake to a released, checked ontology; Step 12 hands its property-g
 
 1. Read the project's decision log, worklog, requirements file, competency questions and released packages, if they exist.
 2. Read the project's playbook (its own written method), if it has one. Its rules win where they conflict with this skill.
-3. For a new ontology, sort the inputs and fill `templates/requirements.yaml` before Step 0 (`references/governance.md`, rules 1 to 3). The hierarchy of the business's processes or concepts counts as representative data and is the backbone of Steps 2 and 3, so name it, or its absence, there. For a reference that describes a whole industry rather than one organization, also read `references/industry-reference.md`; to build one from an organization's existing release, `references/generalization.md`.
+3. For a new ontology, sort the inputs and fill `templates/requirements.yaml` before Step 0 (`references/governance.md`, rules 1 to 3), including which of Steps 5 to 7 apply (`references/governance.md`, "Steps 5 to 7: which apply"). The hierarchy of the business's processes or concepts counts as representative data and is the backbone of Steps 2 and 3, so name it, or its absence, there. For a reference that describes a whole industry rather than one organization, also read `references/industry-reference.md`; to build one from an organization's existing release, `references/generalization.md`.
 4. For a module's first release, read `references/new-module.md`. It covers the baseline, shared policies and dependencies. For a logical data model exported from a modelling tool, also read `references/logical-model.md`.
 5. Name the current step and its open gate before you do any work.
 
@@ -46,11 +46,11 @@ Keep the order, except Step 8, which runs right after Step 0; Step 1 may also st
 4. **Relationships.** Read `references/promotion.md`; when the build generalizes an existing release, also `references/generalization.md`, rules 12 to 18, for the relationships the baseline asserted.
    Done when: every row has a recorded verdict (APPROVE, STAND or HOLD), the conservation ledger reconciles, and the evidence gate in `references/promotion.md` passes. The release gate for the first module release (the source-correction backlog) is in `references/promotion.md`; Step 10 checks it.
 5. **Organizations and roles.** Read `references/organization.md`.
-   Done when: under a recorded scope, the reference reports processes with no documented Accountable role as coverage gaps. A deployment has at least one Accountable assignment for each process in its approved RACI scope. Validate published assignments in either layer and infer none from the hierarchy. Every role string is in the role register, and every reference instance cites its source and an as-of date.
+   Done when: the step is not applicable by a recorded scope decision (`roles` out; `references/governance.md`, "Steps 5 to 7: which apply"). Otherwise: under a recorded scope, the reference reports processes with no documented Accountable role as coverage gaps. A deployment has at least one Accountable assignment for each process in its approved RACI scope. Validate published assignments in either layer and infer none from the hierarchy. Every role string is in the role register, and every reference instance cites its source and an as-of date.
 6. **Plans and runs.** Read `references/provenance.md`.
-   Done when: no definition is typed as an occurrence, and the definition-to-run pattern ships as shapes with an example run that passes, so every run a consumer records can link to its definition.
+   Done when: the step is not applicable by a recorded scope decision (`runs` out; the same section). Otherwise: no definition is typed as an occurrence, and the definition-to-run pattern ships as shapes with an example run that passes, so every run a consumer records can link to its definition.
 7. **Integration.** Read `references/integration.md`.
-   Done when: the integration ledger accounts for the approved cross-module links and each gap is linked or parked by a recorded decision with a revival trigger (`references/new-module.md`, rule 5).
+   Done when: the step is not applicable by a recorded scope decision (`integration` out; the same section). Otherwise: the integration ledger accounts for the approved cross-module links and each gap is linked or parked by a recorded decision with a revival trigger (`references/new-module.md`, rule 5).
 8. **Scope review.** Read `references/foundations.md`; record in `templates/scope-review.md`.
    Done when: every candidate area has an in or out call and a reason, and every out call has a boundary note and a revival trigger.
 9. **SHACL.** Read `references/shacl.md`.
