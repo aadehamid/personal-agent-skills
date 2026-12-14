@@ -19,7 +19,7 @@ Read this when you start a new ontology, or when someone asks how far a build ha
 - **Write the rules and checks with the classes, and run the exam on the release.** The shapes (Step 9) and the competency questions as queries test the classes and properties as they are written, so they belong to stage 5. Step 11's gate needs the released packages, so it closes in stage 6, after Step 10. The questions themselves were locked in stage 1.
 - **Stage 6 holds the definitions and the reference instances, not the business's records.** Event records and measure values stay in the consumers' systems (`foundations.md`, policy 2). A consumer's data joins the graph by linking to the released IRIs. A build whose policy 10 records no projection reaches stage 6 with its tested release.
 
-To change a released ontology later, use the `ontology-change` skill. It works on any released ontology.
+To change a released ontology later, use the `ontology-change` skill. It works on any released ontology, and follows the release's own update guide when the release ships one.
 
 ## Input modes
 
