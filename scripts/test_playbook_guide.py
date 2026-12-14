@@ -1,7 +1,13 @@
 """Check the maintained data skills and the ontology build playbook for project-specific terms.
 
 The playbook lives under skills/data/ontology/references/. The cases below stay in this
-repository's test suite because their terms come from prior projects.
+repository's test suite because their terms come from prior projects. The goal is recorded in
+docs/decisions/2026-12-14-domain-neutral-ontology-skills.md: the ontology skills serve any domain.
+
+Most kinds are caught by shape, so this file names no private project. A name that can only be caught by
+name (a private repository or product) goes in scripts/neutrality-terms.local.txt, one literal per line,
+with # for comments. That file is untracked (.gitignore lists it). When it is absent, those names are not
+checked and the rest of the suite runs unchanged.
 
 Run from the repository root: python3 -m unittest discover -s scripts -p test_playbook_guide.py
 """
@@ -25,7 +31,7 @@ TERMS = [
                                      r"|\bDelek\b|\bCVR\b|Par\s+Pacific"),
     ("a project's framework or namespace", r"\bAPQC\b|w3id\.org/lsc|\bLSC\b"),
     ("a path into a project repository", r"business_architecture|\bstep4/|\.\./domain|lpg-projection/|ontology-worklog"
-                                         r"|competency-questions\.md|downstream_process_map|enterprise-performance-model"),
+                                         r"|(?<!templates/)competency-questions\.md|downstream_process_map|enterprise-performance-model"),
     ("a row, process or proposal ID of a project", r"\bREL-\d{5}\b|\bCM[ -]\d|\bMPC-P\d"),
     ("a refining or oil and gas term", r"refin(?:ery|eries|ing|er)|petroleum|crack\s+spread|\bbarrels?\b"
                                        r"|\bdownstream\b|oil\s+and\s+gas|\bcrude\b"),
@@ -72,16 +78,53 @@ class Guide(unittest.TestCase):
 
 # The kinds that name one company, industry or project. The framework kind is left out, since a neutral
 # skill may still cite a cross-industry framework such as APQC's; so is "this repository", which in a
-# skill means the skills repository, and the generic file names its templates share with projects.
+# skill means the skills repository. The path kind skips templates/competency-questions.md, a file name the
+# ontology skill's templates share with projects.
 SCANNED_KINDS = ("a company or its filer names", "a refining or oil and gas term", "a project decision record",
-                 "a row, process or proposal ID of a project")
+                 "a row, process or proposal ID of a project", "a path into a project repository")
+# Repositories the skills cite as public sources. A link to any other repository on a code host fails the scan:
+# add a cited source here when its SOURCES.md row lands.
+PUBLIC_SOURCE_REPOSITORIES = (
+    "apache/jena", "cmader/qSKOS", "databricks/databricks-sql-python", "databrickslabs/ontobricks",
+    "DataTreehouse/maplib", "dbpedia/archivo", "dgarijo/Widoco", "ernestojimenezruiz/logmap-matcher",
+    "jbarrasa/goingmeta", "kvistgaard/horoi", "linked-statistics/xkos", "monarch-initiative/ontogpt",
+    "neo4j/mcp", "neo4j/neo4j", "neo4j-contrib/mcp-neo4j", "neo4j-contrib/neo4j-skills", "neo4j-labs/neosemantics",
+    "oeg-upm/fair_ontologies", "oeg-upm/OOPS", "ontodev/robot", "RDFLib/rdflib", "SteveHedden/open-knowledge-graphs",
+)
+_ALLOWED = "|".join(re.escape(r) for r in PUBLIC_SOURCE_REPOSITORIES)
 INDUSTRY_TERMS = [
     ("a company or its filer names", r"\bPearland\b|\b0001510295\b"),
     ("a refining or oil and gas term", r"crack[\s-]+spread|oil[\s-]*(?:and|&)[\s-]*gas|\bmidstream\b"
                                        r"|renewable\s+diesel|renewable\s+fuel\s+standard|\bRINs\b"),
     ("a project's repository or namespace", r"w3id\.org/lsc|business_architecture|downstream_process_map"
                                             r"|enterprise-performance-model|downstream_oil_and_gas"),
+    # Any project's decision-record id, such as ABC-DEC-001, by its shape. A bare DEC-001 sample is allowed.
+    ("a project decision record", r"\b[A-Z][A-Z0-9]+-DEC-\d+"),
+    # A release's own handout, update guide, intake-form folder or form question numbers, named as if every
+    # release had them. The ontology skill's own templates/intake/ has no prefix and does not match.
+    ("a project's intake form or handout", r"\bHANDOUT\.md|\bHOW-TO-UPDATE\.md|\b\w+-intake/"
+                                           r"|\b(?:form\s+)?questions?\s+\d+\.\d+"),
+    # A link into a repository on a code host that is not a cited public source, and a path in a home folder.
+    ("a path into a project repository", r"(?<![\w.-])(?:github\.com|gitlab\.com|bitbucket\.org)[/:]"
+                                         r"(?!(?:" + _ALLOWED + r")(?![\w-]))[\w-]+/[\w-]+"
+                                         r"|/Users/\w|/home/\w|\b[A-Z]:(?:\\{1,2}|/)Users\b"),
 ]
+LOCAL_TERMS_FILE = os.path.join(HERE, "neutrality-terms.local.txt")
+LOCAL_KIND = "a private project, product or repository name"
+
+
+def local_terms(path=LOCAL_TERMS_FILE):
+    """Terms from the untracked local file, or none when it is absent. Each line is a literal; any run of
+    spaces in it also matches a line break."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = [line.strip() for line in f]
+    except FileNotFoundError:
+        return []
+    names = [line for line in lines if line and not line.startswith("#")]
+    return [(LOCAL_KIND, r"\s+".join(re.escape(word) for word in name.split())) for name in names]
+
+
 BINARY_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip"}
 
 
@@ -90,10 +133,10 @@ def playbook_problems(text):
     return sorted(set(problems(text, TERMS + INDUSTRY_TERMS)))
 
 
-def industry_problems(text):
-    """Apply the terms used for the full data skills tree."""
+def industry_problems(text, extra_terms=()):
+    """Apply the terms used for the full data skills tree, plus any extra terms such as the local names."""
     project_terms = [term for term in TERMS if term[0] in SCANNED_KINDS]
-    return sorted(set(problems(text, project_terms + INDUSTRY_TERMS)))
+    return sorted(set(problems(text, project_terms + INDUSTRY_TERMS + list(extra_terms))))
 
 
 def raise_walk_error(error):
@@ -116,6 +159,7 @@ def data_skill_files(data_skills=DATA_SKILLS):
 class DataSkillsAreIndustryNeutral(unittest.TestCase):
     def test_no_data_skill_file_names_one_industry_company_or_project(self):
         found = []
+        extra = local_terms()
         paths = list(data_skill_files())
         self.assertIn(GUIDE, paths)
         for path in paths:
@@ -124,7 +168,7 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
             # A file that cannot be read as UTF-8 fails the test rather than being skipped.
             with open(path, encoding="utf-8") as f:
                 text = f.read()
-            for line, kind, match in industry_problems(text):
+            for line, kind, match in industry_problems(text, extra):
                 found.append((os.path.relpath(path, DATA_SKILLS), line, kind, match))
         self.assertEqual(found, [])
 
@@ -150,7 +194,8 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
             "a crude unit\nas Valero files\na crack-spread series\noil & gas\nEPM-DEC-001-0001"
             "\nin enterprise-performance-model")}
         self.assertEqual(kinds, {"a refining or oil and gas term", "a company or its filer names",
-                                 "a project decision record", "a project's repository or namespace"})
+                                 "a project decision record", "a project's repository or namespace",
+                                 "a path into a project repository"})
         self.assertEqual(industry_problems("a public library lends a book; APQC is a crosswalk"), [])
 
     def test_each_added_pattern_catches_its_term(self):
@@ -158,6 +203,51 @@ class DataSkillsAreIndustryNeutral(unittest.TestCase):
                      "the Renewable Fuel Standard", "RINs", "Pearland", "CIK 0001510295", "CM 1.1.4",
                      "w3id.org/lsc", "enterprise-performance-model"):
             self.assertNotEqual(industry_problems(text), [], text)
+
+    def test_each_project_leak_kind_fails_on_a_planted_example(self):
+        # Made-up names only: each shows the shape of a leak the 2026-12-14 audit found, not the leak itself.
+        for text, kind in (
+                ("as ACME-DEC-012 records", "a project decision record"),
+                ("Q7-DEC-3 says so", "a project decision record"),
+                ("read the release's HANDOUT.md first", "a project's intake form or handout"),
+                ("follow HOW-TO-UPDATE.md", "a project's intake form or handout"),
+                ("fill in widget-intake/settings.toml", "a project's intake form or handout"),
+                ("see form question 1.5", "a project's intake form or handout"),
+                ("questions 1.1 to 1.3", "a project's intake form or handout"),
+                ("from https://github.com/someone/private-graph", "a path into a project repository"),
+                ("git@github.com:someone/private-graph.git", "a path into a project repository"),
+                ("https://gitlab.com/team/thing", "a path into a project repository"),
+                ("in /Users/someone/work/graph", "a path into a project repository"),
+                ("in C:\\Users\\someone", "a path into a project repository"),
+                ("in ../domain/model.ttl", "a path into a project repository"),
+                ("in business_architecture/x", "a path into a project repository"),
+                ("the project's competency-questions.md", "a path into a project repository")):
+            with self.subTest(text=text):
+                self.assertIn(kind, {k for _, k, _ in industry_problems(text)})
+
+    def test_the_new_kinds_allow_neutral_text(self):
+        for text in ("a record such as DEC-001", "templates/intake/candidates.yaml",
+                     "templates/competency-questions.md", "https://github.com/neo4j-labs/neosemantics.",
+                     "https://github.com/ontodev/robot/releases", "https://docs.github.com/en/actions",
+                     "rule 1.2 of release.md", "~/lpg-out/library", "../../ontology/references/release.md"):
+            with self.subTest(text=text):
+                self.assertEqual(industry_problems(text), [])
+
+    def test_local_names_are_read_from_the_untracked_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "terms.txt")
+            self.assertEqual(local_terms(path), [])
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("# names kept out of the skills\n\nWidget Depot\nsecret-graph-repo\n")
+            terms = local_terms(path)
+            self.assertEqual(len(terms), 2)
+            found = industry_problems("built for Widget\nDepot 1.2 in secret-graph-repo", terms)
+            self.assertEqual([(line, kind) for line, kind, _ in found], [(1, LOCAL_KIND), (2, LOCAL_KIND)])
+            self.assertEqual(industry_problems("a public library", terms), [])
+
+    def test_the_local_file_is_ignored_by_git(self):
+        with open(os.path.join(os.path.dirname(HERE), ".gitignore"), encoding="utf-8") as f:
+            self.assertIn("scripts/neutrality-terms.local.txt", f.read().split())
 
 
 if __name__ == "__main__":

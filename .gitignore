@@ -5,3 +5,4 @@ __pycache__/
 *.skill
 skills/*/*/upstream/
 AGENTS.local.md
+scripts/neutrality-terms.local.txt
