@@ -20,5 +20,6 @@ skipped question as agreement is recorded here.
 | 2026-11-22 | [Antigravity reviews are locked per run](2026-11-22-antigravity-lock.md) | Decided |
 | 2026-11-22 | [A skill that drives a change to a released ontology](2026-11-22-ontology-change-skill.md) | Decided |
 | 2026-11-28 | [A fast path through no-mistakes, measured against the full path](2026-11-28-fast-path.md) | Decided |
+| 2026-12-14 | [The ontology skills serve any domain](2026-12-14-domain-neutral-ontology-skills.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.

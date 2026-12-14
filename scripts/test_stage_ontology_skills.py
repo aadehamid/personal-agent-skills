@@ -215,6 +215,21 @@ class PortableSkills(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing skill entry point"):
             stage.selection(self.source, self.commit, ("ontology-change",))
 
+    def test_ontology_change_brings_the_skills_it_links_into(self):
+        self.write("skills/data/ontology-change/SKILL.md", b"# Change\n")
+        stage.git(self.source, "add", "--", "skills")
+        commit = self.commit_all()
+        files = stage.selection(self.source, commit, ("ontology-change",))
+        for skill in ("ontology-change", "ontology", "ontology-to-lpg"):
+            self.assertIn(f"{skill}/SKILL.md", files)
+        self.assertNotIn("rdf-store/SKILL.md", files)
+        self.assertEqual(stage.with_requirements(("ontology", "ontology-change")),
+                         ("ontology", "ontology-change", "ontology-to-lpg"))
+        self.assertEqual(stage.with_requirements(("ontology-to-lpg",)), ("ontology-to-lpg", "ontology"))
+        self.assertEqual(stage.with_requirements(("rdf-store",)), ("rdf-store",))
+        files = stage.selection(self.source, commit, ("ontology-to-lpg",))
+        self.assertEqual({path.split("/")[0] for path in files}, {"ontology-to-lpg", "ontology"})
+
 
 if __name__ == "__main__":
     unittest.main()

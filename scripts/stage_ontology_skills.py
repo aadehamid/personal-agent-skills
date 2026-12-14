@@ -14,6 +14,8 @@ import unicodedata
 DEFAULT_SKILLS = ("ontology", "rdf-store", "ontology-to-lpg", "ontology-visualization")
 SKILL_PATHS = {name: f"skills/data/{name}" for name in (*DEFAULT_SKILLS, "ontology-change")}
 SKILL_PATHS["clear-writing"] = "skills/writing/clear-writing"
+# A skill whose links point into other skills brings them along, so a staged copy has no dangling link.
+REQUIRES = {"ontology-change": ("ontology", "ontology-to-lpg"), "ontology-to-lpg": ("ontology",)}
 
 # Omit the optional provisioning subtrees from this file selection.
 OMIT_TREES = ("skills/data/rdf-store/docker/", "skills/data/ontology-to-lpg/docker/")
@@ -39,6 +41,14 @@ def check_source_path(path, seen):
             raise ValueError(f"Paths collide on a case-insensitive filesystem: {previous} and {prefix}")
 
 
+def with_requirements(names):
+    """Add each skill a selected skill links into, and theirs, after the names given, without duplicates."""
+    selected = list(dict.fromkeys(names))
+    for name in selected:  # the list grows while it is walked, so requirements of requirements are added
+        selected += [needed for needed in REQUIRES.get(name, ()) if needed not in selected]
+    return tuple(selected)
+
+
 def selection(source, commit, names):
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("Pass the full source commit SHA.")
@@ -51,6 +61,7 @@ def selection(source, commit, names):
     files, seen = {}, {}
     if not names:
         raise ValueError("Select at least one skill.")
+    names = with_requirements(names)
     for name in names:
         origin = SKILL_PATHS[name]
         entries = git(source, "ls-tree", "-rz", commit, "--", origin).split(b"\0")

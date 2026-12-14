@@ -31,7 +31,7 @@ requirement.
 | data | [ontology-visualization](skills/data/ontology-visualization/SKILL.md) | Builds and maintains readable ontology viewers across domains, with a playbook for source fidelity, layers, connections, usability and updates after each release. |
 | data | [ontology-to-lpg](skills/data/ontology-to-lpg/SKILL.md) | Projects a W3C ontology into a Neo4j property graph in gated steps: design rules, released inputs with listed gaps, check, reason, load with n10s, and a verify step that proves the graph is a complete, repeatable copy; then a review of the loaded graph against Neo4j's modeling anti-patterns, and the shapes as a Data Modeling MCP model for Arrows and Mermaid. `run_projection.py` runs it all, with the copy to Aura, Jena and Databricks round trips and a rebuild from any store, from one run configuration, for released packages or plain RDF files. |
 | data | [rdf-store](skills/data/rdf-store/SKILL.md) | Loads RDF releases into Jena Fuseki, any SPARQL 1.1 store or a Databricks Delta table, one named graph per file, and proves nothing was lost by a round trip compared with RDF Dataset Canonicalization (RDFC-1.0). |
-| data | [ontology-change](skills/data/ontology-change/SKILL.md) | Takes a filled change form for a released ontology through the release's own commands to a checked, committed and loaded release, with the plan shown and a yes before each apply. It gives no command of its own: every command comes from the release's guides. |
+| data | [ontology-change](skills/data/ontology-change/SKILL.md) | Takes a filled change request for a released ontology, in any domain, to a new, checked, approved and loaded release with the ontology skill's release rules, with the plan shown and a yes before anything is written. A release that ships its own update guide is changed with that guide's commands. |
 | research | [knowledge-ingest](skills/research/knowledge-ingest/SKILL.md) | Turns saved sources into a linked knowledge base (Obsidian vault or wiki), one article or a backlog of hundreds, and resumes where the last session stopped. Every claim must trace to a source; a mechanical gate (the `kb` CLI) and an independent review catch what the author misses. |
 
 Maintainers can start a [disposable local Fuseki server](skills/data/rdf-store/docker/README.md) when they need a test endpoint.
@@ -64,7 +64,7 @@ Category names are short and lowercase: `writing`, `coding`, `data`, `engineerin
 
 ## Stage portable ontology skills
 
-Use the reviewed source commit to copy the ontology skills into a release. The default selection is ontology, RDF store, ontology-to-LPG and ontology visualization. Repeat `--skill` to select a different set from the supported skills.
+Use the reviewed source commit to copy the ontology skills into a release. The default selection is ontology, RDF store, ontology-to-LPG and ontology visualization. Repeat `--skill` to select a different set from the supported skills. Selecting ontology-change also stages ontology and ontology-to-LPG, and selecting ontology-to-LPG also stages ontology, because their documents link into those skills' references.
 
 ```sh
 python3 scripts/stage_ontology_skills.py --commit "$reviewed_commit" --out "$release/skills"
