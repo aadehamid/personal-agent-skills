@@ -7,7 +7,7 @@ skill's other references (`foundations.md`, `identity-taxonomy.md` and the
 rest); each step below names the reference that holds its rules, and this
 guide explains them rather than restating them. When the two differ, the
 reference wins.
-**Owner:** The decision owner. **Built with:** Kailey and Claude Code.
+**Owner:** The decision owner. **Built with:** Claude Code.
 **Started:** 2026-09-17. **Rewritten as a company-neutral method:** 2026-10-05.
 **Moved into the skill as its guide:** 2026-10-25.
 
