@@ -11,12 +11,16 @@ release and could change no other, and that the `ontology` skill's Steps 5 to 7 
 ontology. It found smaller leaks too: a private repository's name, a project ruling, and wording that assumes
 processes and KPIs.
 
+Earlier the same day the owner wrote: "i will follow your recommendations in all
+as long as we will have a complete and thoroughly l validated compnay agnostic downstream oil and gas." The
+recommendations that message accepted are not saved in this repository, so this record does not rest on it; the
+answers file keeps it as background.
+
 ## Decision
 
-The owner asked to "update anybifbthe relevant intology skills as well with the same goal of having a skill that
-can be used to build and majntain ontology in any domain." Earlier the same day, the owner said: "i will follow
-your recommendations in all as long as we will have a complete and thoroughly l validated compnay agnostic
-downstream oil and gas."
+The owner wrote:
+
+> and update anybifbthe relevant intology skills as well with the same goal of having a skill that can be used to build and majntain ontology in any domain.
 
 ## Alternatives considered
 
@@ -43,5 +47,6 @@ These are the agent's choices, not the owner's words.
   smoke test in a domain unrelated to the worked examples; fill the thin lifecycle steps (adopting a
   predecessor, instance data); make the commands portable; tighten the skill descriptions; and complete the
   README file tables and test hygiene.
-- This record amends nothing in the decision of 2026-11-22 on `ontology-change`; it widens the skill's scope
-  from one release to any released ontology.
+- This record amends [A skill that drives a change to a released ontology](2026-11-22-ontology-change-skill.md)
+  (2026-11-22): it widens that skill's scope from one release to any released ontology. That record carries a
+  dated note pointing here.

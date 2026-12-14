@@ -11,7 +11,7 @@ Copy this file for each request and keep the filled copy outside the released pa
 - **Terms affected:** each term's IRI, or its label and module when the IRI is not known. For a new term, the proposed label and the module that will own it.
 - **What changes:** for each term, what the release says now and what it should say. Quote the released text.
 - **Why:** the need. Name the competency question or the requirement the change serves, or say that none does yet.
-- **Evidence:** each source, with its date or version and the passage that supports the change.
+- **Evidence:** each source, with its evidence tier, its date or version, and the passage that supports the change.
 - **Who and what uses the affected terms, as far as you know:** reports, queries, systems, stores and other modules.
 - **Wanted by:** a date or a release, if there is one.
 
@@ -24,6 +24,10 @@ Copy this file for each request and keep the filled copy outside the released pa
 
 - **Classification:** major, minor or patch for each change, with the answer to the meaning-change test.
 - **Next versions:** each affected module and its next version.
+- **Shapes affected:** each shape that constrains an affected term, and what the change does to it.
+- **Mappings affected:** each mapping to another vocabulary that names an affected term.
+- **Modules that pin an affected module:** each module whose manifest requires one, with the version it pins.
+- **Consumers affected:** what the consumer-impact scan found.
 - **Competency questions affected:** each question and query, and what the change does to it.
 - **Stores and viewers to update:** each store or viewer that holds the release.
 - **Plan accepted:** the person's words and the date.

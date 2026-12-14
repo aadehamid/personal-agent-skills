@@ -44,3 +44,7 @@ These are the agent's choices, not the owner's words.
   consuming project's data.
 - It needs no Docker, so the release copy and this master are the same files.
 - A fresh agent rehearses it on a scratch copy of the release before each release that ships it.
+
+Amended 2026-12-14 by [The ontology skills serve any domain](2026-12-14-domain-neutral-ontology-skills.md): the skill
+now serves any released ontology. It names no release's handout or guide sections; a release that ships its own
+update guide is changed with that guide's commands, which the skill does not hold.
