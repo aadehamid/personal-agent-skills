@@ -13,7 +13,7 @@ This README is for people. Agents read `SKILL.md`.
 | Path | Who reads it | What it does |
 |---|---|---|
 | `SKILL.md` | the agent | The steps, the rule for a release with its own guide, the refusal procedure and the rules. |
-| `templates/change-request.md` | the requester, the approver and the agent | The change request: what changes and why, the evidence, the requester's role, the terms affected, the approver's go-ahead, and the agent's record of the change, which holds the release approval. |
+| `templates/change-request.md` | the requester, the role that gives the go-ahead, and the agent | The change request: what changes and why, the evidence, the requester's role, the terms affected, the go-ahead, and the agent's record of the change, which holds the release approval. |
 | `README.md` | you | This page. |
 | `SOURCES.md` | you | Where the skill comes from, and when to check it again. |
 
@@ -21,5 +21,5 @@ This README is for people. Agents read `SKILL.md`.
 
 - Rewritten on 2026-12-14 as a domain-neutral workflow. The earlier version was written for one project's release that ships its own update guide; it named that release's files, form questions and roles. That project keeps its own copy of the earlier version. The rule for a release with its own update guide keeps the earlier version's use of the guide's commands, inside the same steps as any other release.
 - The earlier version was rehearsed by fresh agents on scratch copies of that release, through the propose, yes and apply steps. The rewritten skill is not rehearsed yet, on either path.
-- Open: rehearse the skill on a release with no update guide and on one with a guide, in a domain unrelated to the `ontology` skill's worked examples, through steps 1 to 10, and with a store for steps 8 and 11.
+- Open: rehearse the skill on a release with no update guide and on one with a guide, in a domain unrelated to the `ontology` skill's worked examples, through steps 1 to 9, and with a store for steps 8 and 10.
 - The move to any domain is decided: `docs/decisions/2026-12-14-domain-neutral-ontology-skills.md` in this repository. The decision of 2026-11-22 covers the earlier version.
