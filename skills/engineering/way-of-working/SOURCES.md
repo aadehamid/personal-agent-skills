@@ -4,7 +4,7 @@ What the way-of-working skill was built from. Agents do not read this file.
 
 Last review: 2026-10-22.
 
-The sources below are described without naming the projects they came from, because this skill serves every project. Links and pull request numbers are given only for this repository.
+This skill serves every project, so the entries below name no other project's repository and cite no other project's pull requests. Links point at this repository or at public tool documentation.
 
 ## 1. An ontology build session (2026-10-05 and 06)
 
