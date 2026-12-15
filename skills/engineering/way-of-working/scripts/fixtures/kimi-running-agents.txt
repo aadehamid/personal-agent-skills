@@ -13,5 +13,5 @@
  ╭────────────────────────────────────────────────────────────────────────────────╮
  │ >                                                                              │
  ╰────────────────────────────────────────────────────────────────────────────────╯
- Ask When Needed  K3.1 Pro thinking: high  …/tmp/claude-501/wt-epm-runbook  docs/s…
+ Ask When Needed  K3.1 Pro thinking: high  …/tmp/claude-501/wt-runbook  docs/s…
                                                              context: 43% (439k/1M)

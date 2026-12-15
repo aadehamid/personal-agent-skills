@@ -4,62 +4,64 @@ What the way-of-working skill was built from. Agents do not read this file.
 
 Last review: 2026-10-22.
 
-## 1. The enterprise-performance-model ontology build (2026-10-05 and 06)
+The sources below are described without naming the projects they came from, because this skill serves every project. Links and pull request numbers are given only for this repository.
 
-- **Link:** https://github.com/aadehamid/enterprise-performance-model, PRs #199 to #221 (merged) and #222 (open when this was written).
-- **What we took:** every rule, from the review rounds that taught it. Examples: the decision-record and attribution rules (#199, #212); claiming only what has landed (#216); counting from structure, not text search (#208, #216); primary sources with full-support versions (#1 in a private repository of the owner); a rule change reaching every dependent section (#216 in the build linked above, and #1 in that private repository); the shared tool and check script (#217 to #221); review standards holding only judgement rules (#222, open when this was written).
-- **What we left out:** everything specific to that project (its decisions, figures and file names). This file is the only place in the skill that names it.
+## 1. An ontology build session (2026-10-05 and 06)
 
-## 1b. The Engineering_Drawing_to_Graph design package (2026-10-11 and 12)
+- **Source:** the review rounds of an ontology build project's pull requests, and of one pull request in a private repository of the owner.
+- **What we took:** every rule, from the review rounds that taught it. Examples: the decision-record and attribution rules; claiming only what has landed; counting from structure, not text search; primary sources with full-support versions (from the private repository); a rule change reaching every dependent section (from both); the shared tool and check script; review standards holding only judgement rules.
+- **What we left out:** everything specific to that project (its decisions, figures and file names).
 
-- **Link:** https://github.com/aadehamid/Engineering_Drawing_to_Graph, PRs #12 to #21.
-- **What we took:** writing a decision record as quotes, not paraphrase, and updating earlier records a new decision settles (#13 held three times and ran five review rounds; #15 held once). The two-round review cap and the 30-second watch, which the owner set during that session. Comparing every fact of a fixture with its document and pinning the document text (#21, two rounds). The watch and after-merge scripts, which replace a loop and a delete chain retyped for every pull request.
+## 1b. A design package session (2026-10-11 and 12)
+
+- **Source:** the pull requests of a design package in another project.
+- **What we took:** writing a decision record as quotes, not paraphrase, and updating earlier records a new decision settles (one pull request held three times and ran five review rounds; another held once). The two-round review cap and the 30-second watch, which the owner set during that session. Comparing every fact of a fixture with its document and pinning the document text (two rounds). The watch and after-merge scripts, which replace a loop and a delete chain retyped for every pull request.
 - **What we left out:** that project's decisions, documents and checks. Its own decision-record check stays in that repository.
 
 ## 1c. The night run and the night-run skill (2026-10-13)
 
-- **Link:** https://github.com/aadehamid/Engineering_Drawing_to_Graph PRs #23 to #30, and https://github.com/aadehamid/personal-agent-skills PR #24.
+- **Source:** a night run's pull requests in the design project of 1b, and https://github.com/aadehamid/personal-agent-skills PR #24.
 - **What we took:** the "Who reviews" table, which the owner set on 2026-10-13 after the Cursor bot stopped answering for a night: Pi through Ollama stood in as PR reviewer while the Cursor agent CLI gave the independent review. The 8-minute wait and the rule to leave a pull request alone until its reviewer answers, both the owner's. Pi in a fresh clone, after a reviewer that shared a working tree was suspected of changing its files, and in its own Herdr tab, so the owner can watch.
 
-## 1d. The GATE-001 and GATE-003 decisions (2026-10-13)
+## 1d. Two gate decisions in the design project (2026-10-13)
 
-- **Link:** https://github.com/aadehamid/Engineering_Drawing_to_Graph PRs #32 and #33.
-- **What we took:** three lessons from #33, where a check that the owner's quoted answer renders as plain text took nine independent-review rounds and four bot holds. Stating a check on a class of input against the renderer's output and generating the class in its test. Confirming a test run finished before reading its result, after a test run that never started read as zero failures through `grep -c`. Confirming a pull request is still open before pushing to it, after the bot merged #32 while fixes for it were still being written.
+- **Source:** two decision pull requests in the design project of 1b.
+- **What we took:** three lessons from the second, where a check that the owner's quoted answer renders as plain text took nine independent-review rounds and four bot holds. Stating a check on a class of input against the renderer's output and generating the class in its test. Confirming a test run finished before reading its result, after a test run that never started read as zero failures through `grep -c`. Confirming a pull request is still open before pushing to it, after the bot merged the first while fixes for it were still being written.
 
-## 1e. The slice build and the gate closure (2026-10-14 and 18)
+## 1e. A slice build and a gate closure (2026-10-14 and 18)
 
-- **Link:** https://github.com/aadehamid/Engineering_Drawing_to_Graph PRs #38 and #40.
-- **What we took:** one lesson, fixing every place a finding applies. On #38 the Cursor bot held three times, each time on how a named reference crosses DEC-064's validation stage boundaries, and the fix converged only after a sweep of every stage. On #40 the bot held because a gate's scope was fixed in README and LIONG-003 but left in LIONG-011.
+- **Source:** two pull requests in the design project of 1b.
+- **What we took:** one lesson, fixing every place a finding applies. On the first the Cursor bot held three times, each time on how a named reference crosses a decision's validation stage boundaries, and the fix converged only after a sweep of every stage. On the second the bot held because a gate's scope was fixed in the README and one record but left in another.
 
-## 1f. The MILESTONE-001b night run (2026-10-19)
+## 1f. A milestone night run (2026-10-19)
 
-- **Link:** https://github.com/aadehamid/Engineering_Drawing_to_Graph PRs #48 and #49, and the item 5 work before #46.
-- **What we took:** two lessons. On #48 and #49 the Cursor bot reviewed the head while CI was still running, named CI as its only blocker, and did not run again after CI passed; an empty commit re-triggered it, and a hand merge was rightly refused by the agent's guard. While proving a test on item 5, a same-length mutation restored within the same second left a cached `.pyc` that made the check fail on correct code until `__pycache__` was cleared.
+- **Source:** two pull requests and earlier test work in the design project of 1b.
+- **What we took:** two lessons. On both pull requests the Cursor bot reviewed the head while CI was still running, named CI as its only blocker, and did not run again after CI passed; an empty commit re-triggered it, and a hand merge was rightly refused by the agent's guard. While proving a test, a same-length mutation restored within the same second left a cached `.pyc` that made the check fail on correct code until `__pycache__` was cleared.
 
-## 1g. The enterprise-performance-model session 5 retro (2026-10-19)
+## 1g. A session retro in the ontology project (2026-10-19)
 
-- **Link:** https://github.com/aadehamid/enterprise-performance-model PRs #299 to #302.
+- **Source:** four pull requests in the ontology project of 1.
 - **What we took:** three lessons. The repository was made public on the owner's request before a search showed that a decision allowed internal names in it only because it was private; it went back to private within minutes and the owner was asked. A decision package recommended a branch ruleset while the repository was public; by the answer it was private, GitHub refused rulesets (HTTP 403), and the independent review caught a record promising a step that could not be carried out. A merge loop written for the occasion would have merged on a failed check had a ruleset not refused it, which `merge-on-verdict.sh` replaces.
 
-## 1h. The enterprise-performance-model session 6 retro (2026-10-20)
+## 1h. The next session retro in the ontology project (2026-10-20)
 
-- **Link:** https://github.com/aadehamid/enterprise-performance-model PRs #305 to #326, and this repo's #41.
-- **What we took:** five lessons, four here and one in night-run. Summaries after quoted evidence drew holds for saying more than the quotes: "the peers agree" and "not a market-wide series" in one hold, "each refinery" in the next (#324). Tests compared decided values as a set, so an ID on the wrong series or a changed weight still passed (#325). A README's beta heading stood in for the ontology file, whose maturity annotation said Released (#321). The restack-hash lesson (#322) went into night-run's `references/hazards.md`, where the rule already lived. The Cursor agent CLI left three review prompts pasted on its input line until an Enter was sent by hand (#317, #325, #326); `before-push.md` now says to check the pane and send it. A watcher in `herdr-review.sh` was tried and dropped, because its timing did not match how `herdr agent prompt --wait` settles; automating it needs a reproduction against a live Cursor pane first.
+- **Source:** that session's pull requests in the ontology project of 1, and this repo's #41.
+- **What we took:** five lessons, four here and one in night-run. Summaries after quoted evidence drew holds for saying more than the quotes: "the peers agree" and "not a market-wide series" in one hold, "each refinery" in the next. Tests compared decided values as a set, so an ID on the wrong series or a changed weight still passed. A README's beta heading stood in for the ontology file, whose maturity annotation said Released. The restack-hash lesson went into night-run's `references/hazards.md`, where the rule already lived. The Cursor agent CLI left three review prompts pasted on its input line until an Enter was sent by hand; `before-push.md` now says to check the pane and send it. A watcher in `herdr-review.sh` was tried and dropped, because its timing did not match how `herdr agent prompt --wait` settles; automating it needs a reproduction against a live Cursor pane first.
 
-## 1i. The enterprise-performance-model Customer domain night run (2026-10-21 and 22)
+## 1i. A domain night run in the ontology project (2026-10-21 and 22)
 
-- **Link:** https://github.com/aadehamid/enterprise-performance-model PRs #327 to #335, and this repo's pull request for these rules.
-- **What we took:** four lessons. `merge-on-verdict.sh` retried for an hour on #330 because an unresolved review thread blocked the admin merge, and it said nothing; it now says why once. Statements that kept an old figure escaped by-hand searches because they used other words: a record's header row on #332, and a count split across two lines on #333; `before-push.md` item 4 now runs the project's sweep first, names its limits, and asks for header rows and split lines. A paraphrase of the owner's "let us assume" as "takes to be" drew holds on #332; item 3 now asks for the passage whole. The project's PR bodies gained a required Sweep section, which `--require-section` lets the merge script enforce. In the retro (this repo's next pull request): a stacked pull request closed when `after-merge.sh` deleted its base (#328), so the script now moves stacked pull requests first; Pi reviews stalled while the machine slept, which night-run's hazards now name; and the case-insensitive heading match is stated as ASCII only.
+- **Source:** that run's pull requests in the ontology project of 1, and this repo's pull request for these rules.
+- **What we took:** four lessons. `merge-on-verdict.sh` retried for an hour on one pull request because an unresolved review thread blocked the admin merge, and it said nothing; it now says why once. Statements that kept an old figure escaped by-hand searches because they used other words: a record's header row on one pull request, and a count split across two lines on the next; `before-push.md` item 4 now runs the project's sweep first, names its limits, and asks for header rows and split lines. A paraphrase of the owner's "let us assume" as "takes to be" drew holds; item 3 now asks for the passage whole. The project's PR bodies gained a required Sweep section, which `--require-section` lets the merge script enforce. In the retro (this repo's next pull request): a stacked pull request closed when `after-merge.sh` deleted its base, so the script now moves stacked pull requests first; Pi reviews stalled while the machine slept, which night-run's hazards now name; and the case-insensitive heading match is stated as ASCII only.
 
-## 1j. The enterprise-performance-model close-out review (2026-10-23)
+## 1j. A close-out review in the ontology project (2026-10-23)
 
-- **Link:** https://github.com/aadehamid/enterprise-performance-model, the Cursor review of the close-out branch, and this repo's pull request for `herdr-review.sh`'s recovery.
+- **Source:** the Cursor review of a close-out branch in the ontology project of 1, and this repo's pull request for `herdr-review.sh`'s recovery.
 - **What we took:** one lesson, from the live run 1h asked for. `herdr agent prompt --wait` failed with `agent_blocked`, not `agent_prompt_stalled`, while the prompt sat pasted in Cursor's input, so the script's recovery never ran and it exited 1 while the review went on unattended. The reviewer then saved its report only as `ce-code-review`'s own `report.md`. The script now runs one recovery after every outcome of the prompt, acting only once `--wait` has returned, which avoids the timing that sank 1h's watcher: an Enter for a pasted prompt, one request for the report, then that run's `report.md` copied to the report path. Its review (HOLD, 8 findings) showed the first fallback took any newest `report.md` on a matching or missing branch. The coordinator decided under the owner's delegation, on 2026-10-23, that a skill report counts only when it was written after the script started, its `metadata.json` names this branch and records the `head_sha` the script started on, and exactly one qualifies; zero or several end in exit 1. The same review moved the Enter to Cursor's input line only and made the reviewer's own file win however the wait ends. A live run the same night failed to start with `agent_name_taken`, because a finished review in the same work tree still held the reviewer's name; the script now closes such a holder's tab and starts once more, and stops when the holder is still working or blocked. The coordinator decided under the owner's delegation, on 2026-10-24, to keep treating an idle holder as finished, printing `closed <tab> (status <s>)` on standard error: a reviewer is idle only once it finished or gave up, and the script itself never leaves one idle mid-review. The coordinator also decided that a failed or killed run points `Next:` at the running review only once the prompt is confirmed delivered, and at a fresh run before that. A later run hit the same refusal from the reused review tab's own finished Codex; the script now closes that tab and starts in a fresh one.
 
-## 1k. The enterprise-performance-model ontology close-out retro (2026-10-24)
+## 1k. The ontology close-out retro (2026-10-24)
 
-- **Link:** https://github.com/aadehamid/enterprise-performance-model PRs #363 to #365 and the pre-push pull request that followed, and this repo's #46 and #47.
-- **What we took:** three lessons. Two pull requests ran long on findings of one class, met one member at a time: the playbook guard (#364) took four quick checks, each finding a rarer spelling of a path, and `herdr-review.sh` (#47) took six, each finding another exit path; `before-push.md` now says to name the class and test each member, and that the after-round-two limit covers quick checks. A review died when `herdr-review.sh` was edited while it ran, so the script now runs from a private copy of itself, tested by rewriting it mid-run. Deleting eleven merged branches took 90 minutes because the pre-push hook ran the full checks for each delete; `guardrails.md` now has the hook skip delete-only pushes, and this repository's hook does, tested in `scripts/test_pre_push_hook.py`.
+- **Source:** the close-out pull requests in the ontology project of 1 and the pre-push pull request that followed, and this repo's #46 and #47.
+- **What we took:** three lessons. Two pull requests ran long on findings of one class, met one member at a time: the project's playbook guard took four quick checks, each finding a rarer spelling of a path, and `herdr-review.sh` (#47) took six, each finding another exit path; `before-push.md` now says to name the class and test each member, and that the after-round-two limit covers quick checks. A review died when `herdr-review.sh` was edited while it ran, so the script now runs from a private copy of itself, tested by rewriting it mid-run. Deleting eleven merged branches took 90 minutes because the pre-push hook ran the full checks for each delete; `guardrails.md` now has the hook skip delete-only pushes, and this repository's hook does, tested in `scripts/test_pre_push_hook.py`.
 
 ## 1l. The independent-review order (2026-10-25)
 
@@ -69,23 +71,23 @@ Last review: 2026-10-22.
 ## 1m. Rex as the second review host (2026-10-24, local time; 2026-10-25 UTC)
 
 - **Link:** the owner's request in a Claude Code session running inside Rex: "Test that we can use https://www.superlogical.com/rex/docs/installation the same way we are spinning up herdr tabs for independent reviews."
-- **What we took:** two reviews ran through Rex by hand, Cursor agent on Auto and Kimi K3.1 Pro, of enterprise-performance-model 2aa252c. Rex opened, read and closed panes and sent text and keys. No reviewer CLI reported an OSC 7501 status: Kimi Code 2.3.1, the Cursor agent CLI 2026.10.22 and Codex CLI 0.164.0 stayed empty, idle or working, while Claude Code reported `working`. Kimi took an Enter sent with the text as a new line, and the prompt sat unsent until a second Enter. Cursor stopped on a permission prompt until it ran with `herdr-review.sh`'s flags. Codex stopped on its hook-review prompt. Claude recommended adding Rex as a second host, chosen automatically, and the owner answered "And I like your recommendations." The pane layout is the owner's: "for Rex I want the first review pane to be a horizonta split pane in the current window. It should use a tab when there will be more than 2 panes in a window". "Horizontal" was read as side by side. The first review run through the script met Kimi's "Trust this folder?" for a new worktree, and the owner said: "it is okay to always trust the folder and continue. especially when you are driving work by yourself."
+- **What we took:** two reviews ran through Rex by hand, Cursor agent on Auto and Kimi K3.1 Pro, of one commit in the ontology project of 1. Rex opened, read and closed panes and sent text and keys. No reviewer CLI reported an OSC 7501 status: Kimi Code 2.3.1, the Cursor agent CLI 2026.10.22 and Codex CLI 0.164.0 stayed empty, idle or working, while Claude Code reported `working`. Kimi took an Enter sent with the text as a new line, and the prompt sat unsent until a second Enter. Cursor stopped on a permission prompt until it ran with `herdr-review.sh`'s flags. Codex stopped on its hook-review prompt. Claude recommended adding Rex as a second host, chosen automatically, and the owner answered "And I like your recommendations." The pane layout is the owner's: "for Rex I want the first review pane to be a horizonta split pane in the current window. It should use a tab when there will be more than 2 panes in a window". "Horizontal" was read as side by side. The first review run through the script met Kimi's "Trust this folder?" for a new worktree, and the owner said: "it is okay to always trust the folder and continue. especially when you are driving work by yourself."
 
-## 1n. The enterprise-performance-model documents retro (2026-10-26)
+## 1n. A documents retro (2026-10-26)
 
-- **Link:** https://github.com/aadehamid/enterprise-performance-model PRs #382, #383, #385 and #386, issue #384, and this repo's #72 and #73.
+- **Source:** four pull requests and one issue in the ontology project of 1, and this repo's #72 and #73.
 - **What we took:** five lessons, three in scripts and two here. The stores runbook took four review rounds because its commands had not been run (`before-push.md`, item 5). The ontology guide and the generated pages linked each other across two PRs and cost a round (`changing.md`, "Files that link to each other ship in one PR"). `rex-review.sh` lost three reviews to Kimi's idle-session question, its usage limit and a busy reused pane; `merge-on-verdict.sh` reported a merge for another repository's PR; and a test that ran `git init` with a pre-push hook's `GIT_DIR` inherited made the shared checkout bare (`scripts/check.sh` now clears those variables and fails on `core.bare`).
 
-## 1o. The enterprise-performance-model Part 2 retro (2026-10-29)
+## 1o. A Part 2 retro in the ontology project (2026-10-29)
 
-- **Link:** https://github.com/aadehamid/enterprise-performance-model PRs #401 to #409, and this repo's #77 to #80.
+- **Source:** that part's pull requests in the ontology project of 1, and this repo's #77 to #80.
 - **What we took:** six rules, each from a review round on those PRs.
-  - `references/changing.md`, "Check each claim ... before any review starts": on #403 the Cursor bot held four times, two of them on one claim (every metric-view measure carries an identifier), restated in other words in the guide, the README, the runbook, DATA.md and two SQL headers, which those two holds and three of Pi's quick checks found one place at a time; on #405 two sentences written to fix Pi's first round described the lineage window and the PROV run shapes wrongly, and Pi's second round held them.
-  - `references/changing.md`, "After every rebase ...": the E5 branch (#405) was built on E4's head ba57340b, not its final 7eb04902, so it would have reverted the two dated sentences (ec787eac, 7eb04902) that closed E4's hold; Pi caught it and a rebase fixed it.
-  - `references/changing.md`, "Whether the code was refined": the owner asked on 2026-10-29 that ce-simplify-code run before every review ("can you /ce-simplify-code code that will write before review going forward"), after E1 and E2 (#401, #402) went to review without it.
-  - `references/before-push.md`, "Narrowing what a check claims is a redesign too": on #405 a regex scan of the projection's Cypher was held twice by the Cursor bot and once by Pi's quick check for reads it could not see; a test pinning the exact queries the counts, the hash and the round trip send, captured from a fake session, ended it.
-  - `references/documents.md`, "Dates": on #402 the E2 landing was dated 2026-10-28 in five places and 2026-10-29 in two, because the run crossed midnight in UTC; a quick check held it.
-  - `references/deciding.md`, "Save the owner's words before anything cites them": on #407 the README said use cases 19 to 21 were agreed with the owner, with no saved answer behind it; Pi's first round held it.
+  - `references/changing.md`, "Check each claim ... before any review starts": on one pull request the Cursor bot held four times, two of them on one claim (every metric-view measure carries an identifier), restated in other words in the guide, the README, the runbook, DATA.md and two SQL headers, which those two holds and three of Pi's quick checks found one place at a time; on another pull request, two sentences written to fix Pi's first round described the lineage window and the PROV run shapes wrongly, and Pi's second round held them.
+  - `references/changing.md`, "After every rebase ...": one stage's branch was built on the previous stage's reviewed head, not its final head, so it would have reverted the two dated sentences that closed that stage's hold; Pi caught it and a rebase fixed it.
+  - `references/changing.md`, "Whether the code was refined": the owner asked on 2026-10-29 that ce-simplify-code run before every review ("can you /ce-simplify-code code that will write before review going forward"), after the first two stages went to review without it.
+  - `references/before-push.md`, "Narrowing what a check claims is a redesign too": on one pull request a regex scan of the projection's Cypher was held twice by the Cursor bot and once by Pi's quick check for reads it could not see; a test pinning the exact queries the counts, the hash and the round trip send, captured from a fake session, ended it.
+  - `references/documents.md`, "Dates": on one pull request a stage's landing was dated 2026-10-28 in five places and 2026-10-29 in two, because the run crossed midnight in UTC; a quick check held it.
+  - `references/deciding.md`, "Save the owner's words before anything cites them": on one pull request the README said use cases 19 to 21 were agreed with the owner, with no saved answer behind it; Pi's first round held it.
 
 ## 1p. The check and review timing on personal-agent-skills (2026-11-22)
 

@@ -7,5 +7,5 @@
  ╭───────────────────────────────────────────────────────────────────────────────╮
  │ >                                                                             │
  ╰───────────────────────────────────────────────────────────────────────────────╯
- Ask When Needed  K3.1 Pro thinking: high  …/tmp/claude-501/wt-epm-guide  docs/ontology-guide [↑2]
+ Ask When Needed  K3.1 Pro thinking: high  …/tmp/claude-501/wt-guide  docs/ontology-guide [↑2]
                                                                     context: 22% (217k/1M)

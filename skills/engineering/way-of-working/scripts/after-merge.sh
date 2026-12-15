@@ -10,7 +10,7 @@
 #   lists the branch, and stay on the base if it is gone or the remote cannot be read (then they are named
 #   to check by hand); a pull request that cannot be moved back is named.
 # Just before the remote delete, every open pull request whose base is the branch is moved to the base:
-#   GitHub closed one when its base branch was deleted with git push --delete (enterprise-performance-model #328).
+#   GitHub closed one when its base branch was deleted with git push --delete (in another project, 2026-10-22).
 #   This needs gh, signed in.
 # Tests: test_pr_scripts.py, run by the repository's scripts/check.sh.
 set -euo pipefail
