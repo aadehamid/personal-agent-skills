@@ -279,7 +279,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("repo")
     parser.add_argument("--tests-dir", help="where test_memory.py goes (default: tests if it exists, else scripts)")
-    parser.add_argument("--decision-ref", help="short reference to the decision, such as 'D17' or 'ADR-0058'")
+    parser.add_argument("--decision-ref", help="short reference to the decision, such as 'ADR-0001'")
     parser.add_argument("--decision-records", help="where decisions live, such as '`docs/decisions.md`'")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--update", action="store_true", help="replace tool-owned files with the skill's version")

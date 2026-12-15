@@ -233,7 +233,7 @@ step="starting the reviewer"
 # Different model from the writer, no approval prompts, sandboxed with network
 # (Claude writing: Codex on gpt-6-luna at medium reasoning, the owner's choice;
 # --kind and --model pick another reviewer when the owner asks). Kimi has no sandbox
-# and no `--sandbox` flag; since 2026-11-08 (EPG-DEC-0001, the owner asked after its
+# and no `--sandbox` flag; since 2026-11-08 (this repository's decision record of that date; the owner asked after its
 # read-approval prompts blocked a review) it runs with --auto (Never Ask: everything
 # runs and is decided automatically), not -y, whose approval prompts block the pane
 # and stall the review; a question leaves the pane blocked, which the prompt step

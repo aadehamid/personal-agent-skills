@@ -475,7 +475,7 @@ class MergeOnVerdict(unittest.TestCase):
         self.assertEqual(merges, [])
 
     def test_a_bold_verdict_counts(self):
-        # The bot wrote "**MERGE**" on enterprise-performance-model #407 (2026-10-29).
+        # The bot wrote "**MERGE**" on a pull request in another project (2026-10-29).
         r, merges = self.run_merge([step(pr(checks=[PASSED]), [review("<!-- id -->\n**MERGE**  Head checked.")])])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(merges), 1)
@@ -692,7 +692,7 @@ class AfterMerge(unittest.TestCase):
         self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), self.git(self.repo, "rev-parse", "origin/main"))
 
     def test_a_pull_request_based_on_the_branch_is_moved_first(self):
-        # GitHub closed a pull request whose base branch was deleted with git push --delete (EPM #328).
+        # GitHub closed a pull request whose base branch was deleted with git push --delete (in another project).
         self.merge_on_origin()
         r = self.run_after("feat", FAKE_STACKED="12 15")
         self.assertEqual(r.returncode, 0, r.stderr)
