@@ -153,7 +153,7 @@ The sources below are described without naming the projects they came from, beca
 - **What we took:** the `lock=` line in `agy-review.sh`, passed on every run, and a prompt line against web search.
 - **What we left:** the owner's saved settings and allow rules, untouched. A wall for Pi, Kimi, Codex and the Cursor agent CLI, whose limit is still the prompt alone.
 
-## 1t. The KPI Store 1.2 night run retro (2026-11-24)
+## 1t. A release night run retro (2026-11-24)
 
 - **What it is:** the retro of a six-day night run in the downstream ontology release repository, read from its night log. Two costs led it. CI jobs were cancelled at their time limit about eight times, each costing a cancelled run of 45 minutes to three hours, because each limit was raised a small step after each cancel while the suite kept growing. And the agent edited a worktree while its check script ran five times, each time throwing away a run of 20 to 30 minutes, although the rule was already in its notes.
 - **What we took:** two bullets in `references/guardrails.md`, "One check script, run everywhere": leave a folder alone while its check runs, enforced in Claude Code by `scripts/guard-check-running.py`; and give each CI job a limit of about twice its longest recent run. The owner's words, in the session of 2026-11-24 that ran the retro: "can you address the high priority items", after the retro named these two as the costliest.

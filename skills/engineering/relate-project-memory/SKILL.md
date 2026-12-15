@@ -21,7 +21,7 @@ The project's rules win. Read its `AGENTS.md`, its decision records, its check s
 3. **Install:**
 
    ```bash
-   python3 <this skill>/scripts/install.py <repo> --decision-ref "<D17 or ADR-0058>" --decision-records "<\`docs/decisions.md\`>"
+   python3 <this skill>/scripts/install.py <repo> --decision-ref "<ADR-0001>" --decision-records "<\`docs/decisions.md\`>"
    ```
 
    `--decision-ref` names the decision record you write in step 5. `--decision-records` says where the project keeps decisions. The tests go in `tests/` when that folder exists, otherwise `scripts/`; `--tests-dir` overrides.
