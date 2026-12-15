@@ -46,7 +46,7 @@ Done when `install.py --check` exits 0, the project's checks pass, the first mem
 
 1. Branch, then run `install.py <repo> --update`. It replaces the tool-owned files and never touches the project's own files. To add a project file that is missing, such as the Gemini setting, run a plain install afterwards; it adds only what is missing.
 2. Compare the project skill with `templates/project-memory-SKILL.md` and port what changed in the template: new rules, commands or limits. Keep the project's adapted sections.
-3. A setup from before this skill may use another environment variable for the store path, such as `PPC_MEMORY_DB`. The script now reads `PROJECT_MEMORY_DB`. Search the project for the old name and update every mention.
+3. A setup from before this skill may use another environment variable for the store path, such as `<PREFIX>_MEMORY_DB`. The script now reads `PROJECT_MEMORY_DB`. Search the project for the old name and update every mention.
 4. Run `install.py <repo> --check`, then the project's checks, and ship through its PR process.
 
 Done when `install.py --check` exits 0, the project's checks pass, and the PR has merged.

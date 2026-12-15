@@ -11,7 +11,7 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
 | Path | Read by | What it does |
 |---|---|---|
 | `SKILL.md` | agent | The steps, from inventorying sources to making `check` a gate, and the hazards. |
-| `references/check-catalog.md` | agent, when choosing checks | The kinds of finding, each with a real case from PPC or tar-twin. |
+| `references/check-catalog.md` | agent, when choosing checks | The kinds of finding, each with a real case from one of the two projects that shaped the skill. |
 | `scripts/start.py` | agent runs it | Copies the template into a project under the tool's own name, and refuses to overwrite. |
 | `scripts/test_start.py` | `scripts/check.sh` | Tests that `start.py` renames the copy and that the copy passes its own tests. |
 | `templates/graph_tool.py` | copied into projects | The generic core (sources, clashes, checks, relate queries, command line) and an example PROJECT section to replace. |
@@ -25,5 +25,5 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
 
 ## Status
 
-- Drawn from two uses: PPC's `scripts/adr_graph.py` (PR #18, merged 2026-11-27), which found 18 disagreements in its decision records, and tar-twin's `twin_graph.py` design pass (2026-11-28, tool not yet built), which found five gaps before any code.
+- Drawn from two uses: one project's `scripts/adr_graph.py` (merged 2026-11-27), which found 18 disagreements in its decision records, and another project's `twin_graph.py` design pass (2026-11-28, tool not yet built), which found five gaps before any code.
 - Open: the template reads markdown tables; a project with other source forms writes its own parsers in the PROJECT section.
