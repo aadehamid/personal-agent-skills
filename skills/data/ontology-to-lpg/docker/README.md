@@ -5,8 +5,8 @@ Use the maintained checkout's local runner when your rehearsal needs the Neo4j a
 Run the maintained entry point with the same options as the portable runner. Set the mode, paths and checks in the projection run configuration.
 
 ```sh
-uv run --no-project --with rdflib python3 docker/run_managed_projection.py --config run.json --plan
-uv run --no-project --with rdflib python3 docker/run_managed_projection.py --config run.json
+uv run --no-project --with rdflib python docker/run_managed_projection.py --config run.json --plan
+uv run --no-project --with rdflib python docker/run_managed_projection.py --config run.json
 ```
 
 The runner creates and removes the local instances. Use these settings to change a port or keep a test instance. The rest of the configuration follows the [portable runner guide](../references/run-config.md).

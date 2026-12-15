@@ -43,8 +43,8 @@ Use `references/new-module.md` for every module's first release, including modul
 4. From Step 3, run the checks the agent runs:
 
    ```sh
-   uv run --with pyyaml python3 scripts/check_requirements.py requirements.yaml
-   uv run --with rdflib python3 scripts/check_taxonomy.py <your module>.ttl
+   uv run --no-project --with pyyaml python scripts/check_requirements.py requirements.yaml
+   uv run --no-project --with rdflib python scripts/check_taxonomy.py <your module>.ttl
    ```
 
    Each prints one line per failure and exits 1, or prints a pass line and exits 0.
@@ -113,11 +113,11 @@ The skill works on its own. If the `way-of-working` skill is installed too, the 
 | `scripts/test_build_catalog.py` | this repository's check script | Tests for `build_catalog.py`: two packages catalogued and verified, a byte-identical rebuild in another process, only the title and description added, and each break (a package added, a hand edit, a changed title, two catalog IRIs, a distribution naming no file or not described, two datasets, an unlisted dataset, a missing record) failing with its message. |
 | `scripts/check_changelogs.py` | agent and check script | Step 10: every release's changelog has a "Known gaps" section, each gap with a `Reason:` and a `Record:` value, or "None."; `--exempt` leaves out packages released before a project adopted the rule, and a releases folder with no package fails. Needs only Python. |
 | `scripts/test_changelogs.py` | this repository's check script | Tests for `check_changelogs.py`: a changelog with listed gaps or "None." passes, and each missing section, empty section, missing or empty `Reason:` or `Record:`, empty releases folder and non-version folder fails or is skipped as documented. Needs only Python. |
-| `scripts/build_docs.py` | agent, Step 10 | Builds each released package's documentation pages with Widoco (Java, local) beside the package, after checking the package against its manifest; replaces a page set only after the new one is built. Needs Java and a Widoco jar. |
+| `scripts/build_docs.py` | agent, Step 10 | Builds each released package's documentation pages with Widoco (Java, local) beside the package, after checking the package against its manifest; replaces a page set only after the new one is built. Needs Java (on PATH, or named with `--java`) and a Widoco jar. |
 | `scripts/check_docs.py` | agent and check script | Step 10: every released package has pages built from its current manifest (by the SHA-256 recorded in `docs-source.json`), and no pages exist for a package that is not released. Needs only Python. |
 | `scripts/run_regression.py` | agent and check script | Step 11: checks question status and result presence for RDF graph inputs. See `references/regression.md`, rule 13, for selecting the harness. Needs rdflib. |
 | `scripts/test_validation.py` | this repository's check script | Tests for the five Step 9 to 11 scripts: a clean case passes, and each planted error fails with its own message. Needs rdflib and pySHACL. |
-| `scripts/test_docs.py` | this repository's check script | Tests for `check_docs.py` and `build_docs.py`: each missing, stale, orphan or unreadable page set fails; a package that differs from its manifest stops the build; a failed build or promotion keeps the previous pages. One test runs Widoco when `WIDOCO_JAR` is set. Needs only Python. |
+| `scripts/test_docs.py` | this repository's check script | Tests for `check_docs.py` and `build_docs.py`: each missing, stale, orphan or unreadable page set fails; a package that differs from its manifest stops the build; a failed build or promotion keeps the previous pages; `--java` runs the Java program it names. One test runs Widoco when `WIDOCO_JAR` is set. Needs only Python. |
 | `scripts/test_sssom.py` | this repository's check script | Tests for `check_sssom.py`: the template passes, and each one-break change fails with only its own check. Needs PyYAML. |
 | `scripts/test_candidates.py` | this repository's check script | Tests for `check_candidates.py`: the worked example passes, each one-break change fails with its own check, and an unsupported definition beside a valid passage still passes, which documents the limit. Needs PyYAML. |
 | `scripts/test_tabular.py` | this repository's check script | Tests for `build_tabular.py`, run once per engine: each reproduces the committed output byte for byte, writes only governed triples, passes `check_taxonomy.py`, and a changed cell or hand edit fails `--verify`. Needs rdflib and Morph-KGC or maplib. |

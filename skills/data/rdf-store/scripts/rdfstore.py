@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Load RDF releases into a store and prove, by a round trip, that nothing was lost.
 
-Run: uv run --no-project --with pyoxigraph python3 rdfstore.py <command> ...
+Run: uv run --no-project --with pyoxigraph python rdfstore.py <command> ...
      (add --with databricks-sql-connector for --store databricks)
 
 Inputs: Turtle (.ttl), N-Triples (.nt) or N-Quads (.nq). A Turtle or N-Triples file is one named

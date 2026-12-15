@@ -29,7 +29,7 @@ export PYTHONDONTWRITEBYTECODE=1
 # only .git and the build output the commands below may write (.venv, __pycache__, .pytest_cache).
 # A failed read or stat raises, so the snapshot aborts instead of dropping the path from both sides.
 snapshot() {
-  python3 - <<'PY'
+  uv run --no-project python - <<'PY'
 import hashlib, os, stat, subprocess
 h = hashlib.sha256()
 BUILD_OUTPUT = {".git", ".venv", "__pycache__", ".pytest_cache"}
@@ -101,18 +101,18 @@ before="$(snapshot)"
 #    build_catalog.py for section 3, and check_shapes.py, check_cardinality.py, check_code_lists.py,
 #    check_packages.py, check_changelogs.py, check_docs.py and run_regression.py for sections 4, 4b, 4c
 #    and 5 below.
-# TODO: uv run --no-project --with pyyaml python3 scripts/ontology/check_requirements.py requirements.yaml
+# TODO: uv run --no-project --with pyyaml python scripts/ontology/check_requirements.py requirements.yaml
 
 # 2. Taxonomy, classes and properties: the mechanical checks (identity-taxonomy.md, Step 3, rule 13), on
 #    data files only: shapes files (*-shapes.ttl) may hold blank nodes (identity-taxonomy.md, Step 2, rule 5).
 # TODO: data=(); while IFS= read -r -d '' f; do data+=("$f"); done < <(find modules -name '*.ttl' ! -name '*-shapes.ttl' -print0)
 # TODO: [ "${#data[@]}" -gt 0 ] || { echo "no data Turtle under modules/" >&2; exit 1; }   # an empty set must fail, not pass
-# TODO: uv run --no-project --with rdflib python3 scripts/ontology/check_taxonomy.py "${data[@]}"
+# TODO: uv run --no-project --with rdflib python scripts/ontology/check_taxonomy.py "${data[@]}"
 
 # 2b. Mappings: every SSSOM mapping set the project keeps (external-ontologies.md, rules 9 to 12). A project
 #     with no mapping set yet runs nothing here.
 # TODO: mappings=(); while IFS= read -r -d '' f; do mappings+=("$f"); done < <(find modules -name '*.sssom.tsv' -print0)
-# TODO: [ "${#mappings[@]}" -eq 0 ] || uv run --no-project --with pyyaml python3 scripts/ontology/check_sssom.py "${mappings[@]}"
+# TODO: [ "${#mappings[@]}" -eq 0 ] || uv run --no-project --with pyyaml python scripts/ontology/check_sssom.py "${mappings[@]}"
 #     If using alignment suggestions, run the project's reviewed-disposition comparison here after check_sssom.py.
 #     Compare every published row with the independent review by ordered subject, predicate, object and disposition.
 # TODO: call the project's disposition check with its reviewed decisions and proposed publication tables.
@@ -121,8 +121,8 @@ before="$(snapshot)"
 #    (release.md, rules 9 and 19). One line per module package, then the combined catalog, which
 #    build_catalog.py builds from the packages' own catalog.ttl files plus the title and description
 #    given here.
-# TODO: uv run --no-project --with rdflib --with pyyaml --with pyshacl python3 scripts/ontology/build_package.py verify release/<module>-<version>.yaml --releases releases   # one per release (packaging-walkthrough.md)
-# TODO: uv run --no-project --with rdflib --with pyshacl python3 scripts/ontology/build_catalog.py verify --releases releases --title "<the catalog's title>" --description "<one sentence>"
+# TODO: uv run --no-project --with rdflib --with pyyaml --with pyshacl python scripts/ontology/build_package.py verify release/<module>-<version>.yaml --releases releases   # one per release (packaging-walkthrough.md)
+# TODO: uv run --no-project --with rdflib --with pyshacl python scripts/ontology/build_catalog.py verify --releases releases --title "<the catalog's title>" --description "<one sentence>"
 
 # 3b. Approved evidence and integration (shacl.md, rule 3, and new-module.md, rule 5).
 # TODO: run the project's approved evidence and required citation checks, including each cross-module citation's direct supplier pin and selected closure.
@@ -136,25 +136,25 @@ before="$(snapshot)"
 #    code-list value there, and the check fails rather than pass with nothing to test.
 # TODO: shapes=(); while IFS= read -r -d '' f; do shapes+=("$f"); done < <(find modules -name '*-shapes.ttl' -print0)
 # TODO: [ "${#shapes[@]}" -gt 0 ] || { echo "no *-shapes.ttl under modules/" >&2; exit 1; }   # an empty set must fail, not pass
-# TODO: uv run --no-project --with rdflib --with pyshacl python3 scripts/ontology/check_shapes.py --shapes "${shapes[@]}" --data "${data[@]}" --every-shapes-file-under modules
-# TODO: uv run --no-project --with rdflib python3 scripts/ontology/check_cardinality.py --shapes "${shapes[@]}" --data "${data[@]}"
-# TODO: uv run --no-project --with rdflib --with pyshacl python3 scripts/ontology/check_code_lists.py --shapes "${shapes[@]}" --data "${data[@]}" tests/illustration.ttl   # add --not-code-list=<scheme IRI> for each taxonomy scheme
-# TODO: uv run --no-project --with rdflib --with pyshacl python3 scripts/ontology/check_packages.py --releases releases --expect releases/packages.txt
+# TODO: uv run --no-project --with rdflib --with pyshacl python scripts/ontology/check_shapes.py --shapes "${shapes[@]}" --data "${data[@]}" --every-shapes-file-under modules
+# TODO: uv run --no-project --with rdflib python scripts/ontology/check_cardinality.py --shapes "${shapes[@]}" --data "${data[@]}"
+# TODO: uv run --no-project --with rdflib --with pyshacl python scripts/ontology/check_code_lists.py --shapes "${shapes[@]}" --data "${data[@]}" tests/illustration.ttl   # add --not-code-list=<scheme IRI> for each taxonomy scheme
+# TODO: uv run --no-project --with rdflib --with pyshacl python scripts/ontology/check_packages.py --releases releases --expect releases/packages.txt
 
 # 4b. Release notes: every package's changelog states its known gaps (release.md, rule 18). Add one --exempt
 #     <module>/<version> for each package released before the project adopted the rule.
-# TODO: python3 scripts/ontology/check_changelogs.py --releases releases
+# TODO: uv run --no-project python scripts/ontology/check_changelogs.py --releases releases
 
 # 4c. Documentation pages: every released package has current pages beside it (release.md, rules 24 to 27).
-# TODO: python3 scripts/ontology/check_docs.py --releases releases --docs docs/ontology
+# TODO: uv run --no-project python scripts/ontology/check_docs.py --releases releases --docs docs/ontology
 
 # 5. Regression: every competency question on the released packages, plus the example graph of each module under
 #    new-module.md, rule 9. Select the harness using regression.md, rule 13.
-# TODO: uv run --no-project --with rdflib python3 scripts/ontology/run_regression.py --expected regression/expected.csv --queries regression/queries <the newest release of each module's Turtle> <each new-module.md rule 9 example graph>
+# TODO: uv run --no-project --with rdflib python scripts/ontology/run_regression.py --expected regression/expected.csv --queries regression/queries <the newest release of each module's Turtle> <each new-module.md rule 9 example graph>
 
 # 6. Every test file (governance rule 15).
 # Include exact-result and counterexample tests from regression.md, rule 7.
-# TODO: python3 -m pytest -q -p no:cacheprovider tests/
+# TODO: uv run --no-project --with pytest python -m pytest -q -p no:cacheprovider tests/
 
 # 7. Records and privacy: quotes match the saved answers files (governance rule 7); no tracked file
 #    names the owner (governance rule 23); figures compute from committed code (governance rule 15).
