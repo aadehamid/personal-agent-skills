@@ -1,6 +1,6 @@
 # Guardrails
 
-Read this when a project lacks a shared tool, a check script, CI or a review standards file, or when you are about to write a one-off script to count or classify something.
+Read this when a project lacks a shared tool, a check script, CI or a review standards file, when you are about to write a one-off script to count or classify something, or when changing pure-Python parsing, boundary, or validation contracts.
 
 ## A project with nothing yet
 
@@ -59,9 +59,11 @@ Before writing any script to count or classify, check whether the shared tool al
 Use CrossHair on pure-Python functions that enforce contracts, parsing rules, boundary checks, or validation gates (dates, numeric bounds, allowlists, eligibility rules). Run it with no runtime dependency change:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with crosshair-tool --with z3-solver \
-  python3 -m crosshair check --per_condition_timeout=10 <module>
+PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 \
+  python -m crosshair check --per_condition_timeout=10 <module>
 ```
+
+Set `PYTHONPATH` (or pass a file path) when checking a `src/`-layout package, and pass extra `--with` packages only if the module imports them. CrossHair checks only functions with active contracts: write PEP 316 `pre:`/`post:`/`raises:` docstrings, or pass `--analysis_kind=asserts` for `assert`-based checks. Without them, `crosshair check` prints `WARNING: Targets found, but contain no checkable functions.` and exits `0`. Before trusting a passing run, confirm a deliberate violation exits `1` (and watch stderr for warnings or timeouts).
 
 Keep each checked module side-effect-free and bounded with a per-condition timeout. Pair CrossHair with example-based tests, property-based tests, and dedicated formal tools (such as Z3 or Quint); symbolic execution finds edge-case counterexamples such as `NaN`, `inf`, oversized integers, or whitespace bypasses rather than proving whole-system correctness. Skip CrossHair on non-Python code, I/O-heavy paths, and external solvers, and state the skip when it matters. Wire recurring CrossHair checks into `scripts/check.sh` once a repository has them.
 
@@ -71,4 +73,4 @@ Classify each rule. A rule a script can check (a figure, a status match, a requi
 
 ## Done when
 
-The project has the shared tool with tests, the check script running in CI and the hook, and a review standards file holding only judgement rules.
+The project has the shared tool with tests, the check script running in CI and the hook, a review standards file holding only judgement rules, and recurring CrossHair checks wired in where pure-Python contracts apply.
