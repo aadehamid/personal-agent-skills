@@ -1,7 +1,7 @@
 """`kb check`: structural Gate A for one bundle. Fails closed.
 
 Ported from scripts/check_ingest.py, then hardened after review:
-- citation matching uses exact filenames (vault.cite_regex), not substrings;
+- citation matching uses exact filenames (vault.cited_raw_files), not substrings;
 - a page that cites a source but is missing from its wiki_refs is a FAILURE;
 - a Learning Path stage in wiki_refs passes only if the stage links a Wiki page
   that itself cites the source (stages link summaries, not Raw files);
@@ -150,7 +150,37 @@ def check_wiki_refs(r: Report, b: Bundle) -> None:
     r.ok(f"wiki_refs: {consistent}/{listed} entries reciprocated")
 
 
+def parse_stamp(value: str) -> dt.datetime:
+    """Parse the fixed-width UTC clock format documented in references/ingest.md."""
+    if len(value) != 20 or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value, re.ASCII):
+        raise ValueError("expected YYYY-MM-DDTHH:MM:SSZ")
+    return dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+
+
+def updated_day(value: object) -> dt.date:
+    """Compare calendar days in UTC, including dates YAML left as strings."""
+    if isinstance(value, str):
+        match = re.fullmatch(
+            r"(\d{4})-(\d{1,2})-(\d{1,2})([Tt ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?)?",
+            value, re.ASCII)
+        if not match:
+            raise ValueError("expected a date or timestamp")
+        year, month, day, clock = match.groups()
+        date = dt.date(int(year), int(month), int(day))
+        if not clock:
+            return date
+        value = dt.datetime.fromisoformat(date.isoformat() + clock.replace("Z", "+00:00"))
+    if isinstance(value, dt.datetime):
+        if value.tzinfo is not None:
+            value = value.astimezone(dt.timezone.utc)
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    raise ValueError("expected a date or timestamp")
+
+
 def check_stamps(r: Report, b: Bundle, since: str | None) -> None:
+    cutoff = dt.date.fromisoformat(since) if since else None
     now = dt.datetime.now(dt.timezone.utc)
     stamped = 0
     for p in V.pages(b.path):
@@ -159,24 +189,37 @@ def check_stamps(r: Report, b: Bundle, since: str | None) -> None:
             continue
         rel = p.relative_to(b.path)
         try:
-            raw_updated = V.fm_data(fm).get("updated")
-        except V.VaultError:
-            continue  # reported by check_readable
-        updated = raw_updated.isoformat() if hasattr(raw_updated, "isoformat") else str(raw_updated or "")
-        gen = re.search(r'generated:\s*\{[^}]*at:\s*"?([0-9T:\-Z]+)"?', fm)
-        if since and updated and updated >= since and not gen:
-            r.fail(f"missing `generated` stamp on a page updated since {since}: {rel}")
-        if not gen:
+            data = V.fm_data(fm)
+        except V.VaultError as exc:
+            r.fail(f"{rel}: {exc}")
             continue
-        stamped += 1
+        updated = None
+        if cutoff and "updated" in data:
+            try:
+                updated = updated_day(data["updated"])
+            except (ValueError, OverflowError):
+                r.fail(f"invalid `updated` date: {rel}")
+        if "generated" not in data:
+            if cutoff and updated and updated >= cutoff:
+                r.fail(f"missing `generated` stamp on a page updated since {since}: {rel}")
+            continue
+        gen = data["generated"]
+        value = gen.get("at") if isinstance(gen, dict) else None
         try:
-            at = dt.datetime.strptime(gen.group(1), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+            # YAML discards the spelling of unquoted timestamps. Recover it
+            # only for the generated clock, never for the updated cutoff.
+            if isinstance(value, dt.datetime):
+                value = V.fm_data(fm, timestamp_text=True)["generated"]["at"]
+            if not isinstance(value, str):
+                raise ValueError
+            at = parse_stamp(value)
         except ValueError:
             r.fail(f"unparseable generated timestamp: {rel}")
             continue
+        stamped += 1
         mtime = dt.datetime.fromtimestamp(p.stat().st_mtime, dt.timezone.utc)
         if at > now + dt.timedelta(minutes=1):
-            r.fail(f"generated stamp is in the future: {rel} ({gen.group(1)})")
+            r.fail(f"generated stamp is in the future: {rel} ({value})")
         elif at > mtime + dt.timedelta(hours=1):
             r.warn(f"generated stamp is well after the file mtime (guessed?): {rel}")
     r.ok(f"{stamped} pages carry a generated stamp")

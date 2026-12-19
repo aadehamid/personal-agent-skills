@@ -4,10 +4,10 @@
 Answers: what is saved in an external tool that never entered this corpus?
 
     # from a file of URLs (one per line, or CSV/JSON containing URLs)
-    python3 scripts/compare_recall.py --recall recall_export.json
+    python3 scripts/url_identity.py --external recall_export.json --inventory inventory.tsv
 
     # or paste URLs on stdin
-    pbpaste | python3 scripts/compare_recall.py --recall -
+    pbpaste | python3 scripts/url_identity.py --external - --inventory inventory.tsv
 
 URL matching is deliberate, not naive. Stripping query strings collapses every
 YouTube link to "youtube.com/watch", which in this project once produced a
@@ -22,10 +22,6 @@ import sys
 import urllib.parse
 from collections import defaultdict
 from pathlib import Path
-
-# No project defaults live here. The reusable parts of this file are norm() and
-# the alias table; where a project keeps its inventory is the project's business,
-# so those paths are required arguments rather than baked-in guesses.
 
 # norm() and the alias tables live in the kb package (cli/kb/urls.py) so the kb CLI
 # and this script share one copy.

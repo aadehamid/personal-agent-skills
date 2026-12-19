@@ -26,7 +26,7 @@ points to.
 | `references/bootstrap.md` | agent, bootstrap mode | Setting up a new bundle: concept or catalog shape, and stub pages taken from the corpus's own terms. |
 | `references/audit.md` | agent, audit mode | Checking whether an existing bundle can be trusted: sample for fidelity and report an error rate. |
 | `cli/` | agent, through the `kb` command | The `kb` validation CLI (Python, Typer). Read-only. Subcommands: `check` (Gate A), `quotes` (every quotation verbatim in its sources), `coverage` (unprocessed sources), `dupes` (duplicate sources), `citers` (who cites a file), `sync-sim` (would the project's sync recreate a deleted file). `cli/README.md` has the rules for changing it. |
-| `cli/tests/test_kb.py` | you, when changing `kb` | 96 regression tests. Most reproduce a real bug from validating a live corpus, and the test names say which. |
+| `cli/tests/test_kb.py` | you, when changing `kb` | Regression tests for the CLI. The test names describe the cases they cover. |
 | `scripts/check_ingest.py` | agent, legacy | Old entry point for Gate A. It now forwards to `kb check`. |
 | `scripts/url_identity.py` | agent, route mode | Compares an external list of saved links against a corpus inventory, treating the same article under different URLs as one. It imports its URL rules from `cli/kb/urls.py`. |
 | `evals/evals.json` | you, when testing | Six test prompts with expected behavior. Three should use the skill: starting a 40-file backlog, resuming yesterday's ingest, and auditing a vault. Three should not: summarising one paper, bulk-fetching URLs, and answering a question from existing notes. |

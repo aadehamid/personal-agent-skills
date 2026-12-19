@@ -206,6 +206,88 @@ def test_check_wiki_refs_non_citing_wiki_page_fails(vault):
     assert any("not reciprocated" in f for f in r.failures)
 
 
+@pytest.mark.parametrize("stamp", [
+    "generated:\n  by: agent\n  at: '2026-01-01T00:00:00Z'",
+    "generated:\n  at: 2026-01-01T00:00:00Z",
+    'generated: {at: "2026-01-01T00:00:00Z"}',
+])
+def test_stamp_formats(vault, stamp):
+    write(vault / "Wiki/s.md", f"---\nupdated: 2026-01-01\n{stamp}\n---\n")
+    r = checks.Report("check")
+    checks.check_stamps(r, bundle(vault), "2026-01-01")
+    assert not r.failures
+
+
+@pytest.mark.parametrize("stamp,since", [
+    ("generated: {at: bad}", None),
+    ("generated: {at: 2026-02-31T00:00:00Z}", None),
+    ("generated: {at: '2026-01-01T00:00:00Zjunk'}", None),
+    ("generated: {by: agent}", None),
+    ("generated: null", None),
+    ("# generated: {at: 2026-01-01T00:00:00Z}", "2026-01-01"),
+    ("other:\n  generated: {at: 2026-01-01T00:00:00Z}", "2026-01-01"),
+])
+def test_bad_or_incidental_stamp(vault, stamp, since):
+    write(vault / "Wiki/s.md", f"---\nupdated: 2026-01-01\n{stamp}\n---\n")
+    r = checks.Report("check")
+    checks.check_stamps(r, bundle(vault), since)
+    expected = "missing `generated`" if since else (
+        "not valid YAML" if "02-31" in stamp else "unparseable generated timestamp")
+    assert len(r.failures) == 1 and expected in r.failures[0]
+
+
+@pytest.mark.parametrize("value", [
+    "2026-1-1T1:2:3Z", "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00.5Z",
+    "2026-01-01 00:00:00Z", "2026-01-01T00:00:00+01:00", "2026-01-01T00:00:00",
+    "2999-01-01T00:00:00Z", "2026-01- 1T00:00:00Z",
+])
+@pytest.mark.parametrize("quote", ["", "'"])
+def test_utc_format_independent_of_quoting(vault, value, quote):
+    write(vault / "Wiki/s.md", f"---\ngenerated:\n  at: {quote}{value}{quote}\n---\n")
+    r = checks.Report("check")
+    checks.check_stamps(r, bundle(vault), None)
+    expected = "in the future" if value.startswith("2999") else "unparseable generated timestamp"
+    assert len(r.failures) == 1 and expected in r.failures[0]
+
+
+@pytest.mark.parametrize("value", ["!!bool bad", "!!timestamp bad", "!!int ''", "!!float ''"])
+@pytest.mark.parametrize("timestamp_text", [True, False])
+def test_invalid_scalar_tags_raise_vault_error(value, timestamp_text):
+    with pytest.raises(V.VaultError, match="not valid YAML"):
+        V.fm_data(f"generated:\n  at: {value}", timestamp_text=timestamp_text)
+
+
+@pytest.mark.parametrize("updated,since", [
+    ("2026-2-01T00:00:00Z", "2026-10-01"),
+    ("2026-01-5T00:00:00Z", "2026-01-10"),
+    ("2026-10-1T00:00:00Z", "2026-10-10"),
+])
+def test_stamp_cutoff_uses_normalized_dates(vault, updated, since):
+    write(vault / "Wiki/s.md", f"---\nupdated: {updated}\n---\n")
+    r = checks.Report("check")
+    checks.check_stamps(r, bundle(vault), since)
+    assert not r.failures
+
+
+@pytest.mark.parametrize("updated,expected", [
+    ("2026-2-01", ""), ("'2026-2-01T00:00:00Z'", ""),
+    ("2026-10-01T00:30:00+02:00", ""), ("'2026-10-01T00:30:00+02:00'", ""),
+    ("2026-09-30T23:30:00-02:00", "missing `generated`"),
+    ("'2026-09-30T23:30:00-02:00'", "missing `generated`"),
+    ("2026-10-01", "missing `generated`"), ("'2026-10-02'", "missing `generated`"),
+    ("'2026-02-31'", "invalid `updated`"), ("'10/05/2026'", "invalid `updated`"),
+    ("false", "invalid `updated`"), ("0", "invalid `updated`"), ("null", "invalid `updated`"),
+])
+def test_stamp_cutoff_boundary(vault, updated, expected):
+    write(vault / "Wiki/s.md", f"---\nupdated: {updated}\n---\n")
+    r = checks.Report("check")
+    checks.check_stamps(r, bundle(vault), "2026-10-01")
+    if expected:
+        assert len(r.failures) == 1 and expected in r.failures[0]
+    else:
+        assert not r.failures
+
+
 def test_check_stamp_in_future_fails(vault):
     write(vault / "Wiki" / "summaries" / "s.md",
           '---\ntype: summary\nupdated: 2026-01-01\ngenerated: { by: "agent:x", at: "2999-01-01T00:00:00Z" }\n---\nx\n')
@@ -517,6 +599,8 @@ def test_citers_labels_mentions_vs_citations(vault):
     r = citers.run(bundle(vault), "r")
     assert r.data["citing_pages"] == ["Wiki/summaries/a.md"]
     assert r.data["mentioning_pages"] == ["Wiki/summaries/b.md"]
+    assert "Wiki/summaries/b.md mentions it without a citation form (link, resource:, [source: ...])" in r.warnings
+    assert "Wiki/summaries/a.md cites it but is not in its wiki_refs" in r.warnings
 
 
 def test_entry_json_on_typer_usage_error(monkeypatch, capsys, tmp_path, vault):

@@ -2,17 +2,10 @@
 
 ## Choosing a batch
 
-Find sources nothing cites yet:
-
-```python
-from pathlib import Path
-B = Path("<bundle>")
-cited = "".join(p.read_text(encoding="utf-8", errors="ignore")
-                for p in (B / "Wiki").rglob("*.md"))
-for r in sorted((B / "Raw").glob("*.md")):
-    if r.name not in cited:
-        print(len(r.read_text(encoding="utf-8", errors="ignore").split()), r.name)
-```
+Run `kb coverage <bundle>` with the configured bundle name. It lists uncited Raw
+files with word counts and fetch status. It matches exact filenames and sets
+aside entries in `uncited_ok`. Exit code 1 can mean there is a backlog. Read
+the report for errors before choosing sources.
 
 Take 8–12 on one topic. The word counts matter: a batch of 200-word shells produces a
 batch of thin pages, and it is better to know that before writing than after.
