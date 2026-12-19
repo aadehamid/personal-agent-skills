@@ -12,8 +12,8 @@ uv run --project <skill>/cli kb --help   # or run without installing
 
 Config is the project's `knowledge-ingest.config.json`, found via `--config`, `$KB_CONFIG`,
 the current directory or a parent, or `~/.config/kb/config.json` (usually a symlink to the
-project's file). Keys kb reads: `bundles[].name/path/shape`, `bundles[].uncited_ok`
-(`{file: reason}`), `validator`, `sync_simulator`.
+project's file). The CLI reads `vault_root`, `validator`, `sync_simulator` and
+each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reason}`).
 
 ## Rules for changes
 
@@ -33,7 +33,8 @@ project's file). Keys kb reads: `bundles[].name/path/shape`, `bundles[].uncited_
   boundaries, in order, and each needs at least 3 word characters. Changed punctuation
   is DRIFT.
 - **Parsing:** frontmatter is parsed with PyYAML. Invalid YAML or invalid UTF-8 is a
-  failure. Relative paths in the config resolve from the config file's folder.
+  failure. Relative bundle paths use the vault root when configured. See
+  [Config reference](../README.md#config-reference) for path precedence.
 - **Recurring low-severity patterns** are reported once per bundle with the full list in
   `--json` `details`, so they do not bury real failures.
 - **Project-specific logic stays in the project.** Sync behaviour is reached through the

@@ -32,7 +32,11 @@ def check_validator(r: Report, b: Bundle, cfg: Config, override: Path | None = N
     if not script.exists():
         r.fail(f"validator not found at {script}; schema conformance not checked")
         return
-    p = subprocess.run([sys.executable, str(script), str(b.path)], capture_output=True, text=True)
+    try:
+        p = subprocess.run([sys.executable, str(script), str(b.path)], capture_output=True, encoding="utf-8")
+    except UnicodeDecodeError:
+        r.fail("validator output is not valid UTF-8")
+        return
     out = (p.stdout.strip() or p.stderr.strip()).replace("\n", " | ")
     (r.ok if p.returncode == 0 else r.fail)(f"validator: {out}")
 

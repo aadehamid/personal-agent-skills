@@ -150,7 +150,7 @@ def bundle_problems(vault: Path) -> list[str]:
 # ---------------------------------------------------------------- markdown text
 
 _COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
-_STRIKE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~", re.S)
+_STRIKE = re.compile(r"~~(?=\S)((?:(?!~~).)+?)(?<=\S)~~", re.S)
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _HIDDEN_OPEN = re.compile(
     r"<(script|style|template|noscript)\b[^>]*>"

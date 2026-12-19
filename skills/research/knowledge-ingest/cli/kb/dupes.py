@@ -27,6 +27,9 @@ def _urls(b: Bundle, r: Report) -> dict[Path, str]:
     the scan would be incomplete: that is a FAIL, never a silent omission."""
     out = {}
     for raw in V.raw_files(b.path):
+        if V.undecodable(raw):
+            r.fail(f"not valid UTF-8: {raw.name}")
+            continue
         try:
             u = V.fm_value(V.frontmatter(raw)[0], "url")
         except V.VaultError as e:

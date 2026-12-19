@@ -77,8 +77,8 @@ def load(explicit: str | None = None) -> Config:
     real = path.resolve()  # the user default is usually a symlink into the project
     root = real.parent
     try:
-        data = json.loads(real.read_text())
-    except (OSError, json.JSONDecodeError) as e:
+        data = json.loads(real.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise ConfigError(f"cannot read config {real}: {e}") from e
     if not isinstance(data, dict) or not isinstance(data.get("bundles", []), list):
         raise ConfigError(f"config {real} must be an object with a `bundles` list")
