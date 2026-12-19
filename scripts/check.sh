@@ -49,17 +49,24 @@ export PYTHONDONTWRITEBYTECODE=1
 echo "== knowledge-ingest CLI =="
 (cd skills/research/knowledge-ingest/cli && uv run pytest -q -p no:cacheprovider)
 
-echo "== clear-writing reply length =="
-(
-  cd skills/writing/clear-writing/evals
+check_contract() (
+  cd "$1"
+  local target="$2" report
+  shift 2
   report=$(PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 \
-    python -m crosshair check --per_condition_timeout=10 --report_all grade.shorter_reply) || {
+    "$@" python -m crosshair check --per_condition_timeout=10 --report_all "$target") || {
     printf '%s\n' "$report" >&2
     exit 1
   }
   printf '%s\n' "$report"
   awk '!/: info: Confirmed over all paths\.$/ { exit 1 } END { if (!NR) exit 1 }' <<<"$report"
 )
+
+echo "== clear-writing reply length =="
+check_contract skills/writing/clear-writing/evals grade.shorter_reply
+echo "== ontology release date width =="
+check_contract skills/data/ontology/scripts test_yaml_inputs.wrong_width_release_date \
+  --with rdflib --with pyyaml --with pyshacl
 
 echo
 echo "== project-discovery validate =="

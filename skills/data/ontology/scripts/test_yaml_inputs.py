@@ -16,6 +16,15 @@ import check_sssom
 from yaml_inputs import load_yaml
 
 
+def wrong_width_release_date(value: str) -> bool:
+    """Check the width gate before the native date parser, which needs concrete strings.
+
+    pre: len(value) != 10
+    post: not __return__
+    """
+    return build_package.valid_release_date(value)
+
+
 class InvalidScalars(unittest.TestCase):
     def test_template_copy_can_load_the_readers(self):
         here = Path(__file__).resolve().parent
@@ -37,9 +46,10 @@ class InvalidScalars(unittest.TestCase):
         self.assertEqual(load_yaml("issued: 2024-02-29")["issued"].isoformat(), "2024-02-29")
 
     def test_release_dates(self):
-        for value in ("2024-02-29", "2026-12-31"):
+        for value in ("2000-02-29", "2024-02-29", "2026-12-31", "0001-01-01", "9999-12-31"):
             self.assertTrue(build_package.valid_release_date(value), value)
-        for value in ("2026-02-29", "2026-04-31", "0000-01-01", "20260101", "2026-W01-1", "2026-1-01"):
+        for value in ("1900-02-29", "2026-02-29", "2026-04-31", "0000-01-01", "20260101",
+                      "2026-W01-1", "2026-1-01", "\x00" * 10):
             self.assertFalse(build_package.valid_release_date(value), value)
 
     def test_reader_errors(self):

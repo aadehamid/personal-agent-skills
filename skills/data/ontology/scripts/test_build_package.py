@@ -242,9 +242,9 @@ class Build(Workspace):
         self.assertIn("a candidate has no issued date", out)
 
     def test_impossible_quoted_release_date_is_refused_before_writing(self):
-        path = self.write_answers(issued="2026-02-31")
-        with self.assertRaisesRegex(build_package.Refusal, "issued"):
-            build_package.read_answers(path)
+        code, output = self.build(issued="2026-02-31")
+        self.assertEqual(code, 2, output)
+        self.assertIn("a release needs issued: YYYY-MM-DD", output)
         self.assertFalse(os.path.exists(self.releases))
 
     def test_a_release_needs_its_approval_and_date(self):
