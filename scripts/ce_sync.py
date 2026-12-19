@@ -58,7 +58,7 @@ def points_to(link, expected):
 
 def install(source, dest):
     # Finish copying before touching the last usable version.
-    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+    with tempfile.TemporaryDirectory(prefix=".ce-stage-", dir=dest.parent) as tmp:
         stage = Path(tmp) / "new"
         shutil.copytree(source, stage, symlinks=True)
         with (stage / RECEIPT).open("x", encoding="utf-8") as stream:
@@ -69,13 +69,17 @@ def install(source, dest):
                 raise RuntimeError(f"copy changed during installation: {dest}")
             # Leave the backup on disk even if the rollback itself fails.
             backup = Path(tempfile.mkdtemp(prefix=".ce-backup-", dir=dest.parent))
-            dest.rename(backup / "old")
         try:
-            stage.rename(dest)
-        except OSError:
             if backup is not None:
-                (backup / "old").rename(dest)
-                backup.rmdir()
+                dest.rename(backup / "old")
+            stage.rename(dest)
+        except (OSError, KeyboardInterrupt):
+            if backup is not None:
+                old = backup / "old"
+                if old.exists() and not os.path.lexists(dest):
+                    old.rename(dest)
+                if not old.exists():
+                    backup.rmdir()
             raise
         if backup is not None:
             shutil.rmtree(backup)
@@ -86,12 +90,19 @@ def sync(src, shared, dry, agents):
         for folder in [shared, *agents]:
             folder.mkdir(parents=True, exist_ok=True)
     installed = 0
-    sources = {p.name: p for p in src.iterdir() if not p.name.startswith(".")}
-    for name, source in sorted(sources.items()):
+    active = set()
+    for source in sorted(src.iterdir()):
+        name = source.name
+        if name.startswith("."):
+            continue
         dest = shared / name
         skill = source / "SKILL.md"
-        if source.is_symlink() or skill.is_symlink() or not skill.is_file() or os.path.lexists(source / RECEIPT):
+        if source.is_symlink() or skill.is_symlink() or not skill.is_file():
             print(f"skip {source}: not a standalone CE skill")
+            continue
+        active.add(name)
+        if os.path.lexists(source / RECEIPT):
+            print(f"skip {source}: reserved receipt name")
             continue
         if os.path.lexists(dest) and not managed(dest):
             print(f"skip {dest}: unmarked, modified or owned elsewhere")
@@ -110,20 +121,20 @@ def sync(src, shared, dry, agents):
             if dry:
                 print(f"would link {link}")
             else:
-                link.symlink_to(os.path.relpath(dest, agent.resolve()))
+                link.symlink_to(os.path.relpath(dest.parent.resolve() / name, agent.resolve()))
 
     for dest in shared.iterdir() if shared.is_dir() else ():
-        if dest.name in sources or dest.name.startswith("."):
+        if dest.name in active or dest.name.startswith("."):
             continue
-        if points_to(dest, src / dest.name):
-            remove = dest.unlink
-        elif managed(dest):
-            remove = lambda: shutil.rmtree(dest)
-        else:
+        legacy_link = points_to(dest, src / dest.name)
+        if not legacy_link and not managed(dest):
             continue
         print(f"{'would remove' if dry else 'removing'} {dest}")
         if not dry:
-            remove()
+            if legacy_link:
+                dest.unlink()
+            else:
+                shutil.rmtree(dest)
         for agent in agents:
             link = agent / dest.name
             if points_to(link, dest):
@@ -134,4 +145,6 @@ def sync(src, shared, dry, agents):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 5 or sys.argv[3] not in ("true", "false"):
+        sys.exit("usage: ce_sync.py SOURCE SHARED true|false AGENT [AGENT ...]")
     sync(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] == "true", list(map(Path, sys.argv[4:])))

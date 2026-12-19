@@ -30,7 +30,12 @@ for p in "$HOME"/.hermes/profiles/*/skills; do
   [ -d "$p" ] && agent_dirs+=("$p")
 done
 dry=false
-[ "${1:-}" = "--dry-run" ] && dry=true
+if [ "$#" -eq 1 ] && [ "$1" = "--dry-run" ]; then
+  dry=true
+elif [ "$#" -ne 0 ]; then
+  echo "usage: $0 [--dry-run]" >&2
+  exit 2
+fi
 run() { if $dry; then echo "would: $*"; else "$@"; fi; }
 
 if [ -d "$repo/.git" ]; then

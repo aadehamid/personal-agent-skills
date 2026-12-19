@@ -92,6 +92,48 @@ class UpdateCE(unittest.TestCase):
         self.assertEqual(note.read_text(), "local")
         self.assertEqual(edited.read_text(), "custom")
 
+    def test_non_skill_entry_retires_managed_copy(self):
+        self.sync()
+        (self.src / "ce-plan/SKILL.md").unlink()
+        (self.src / "ce-plan/DEPRECATED.md").touch()
+        self.sync()
+        self.assertFalse((self.shared / "ce-plan").exists())
+        self.assertFalse((self.agent / "ce-plan").is_symlink())
+
+    def test_links_stay_relative_to_real_home(self):
+        alias = self.home / "alias"
+        alias.symlink_to(self.home)
+        self.home = alias
+        self.sync()
+        self.assertEqual(os.readlink(self.agent / "ce-plan"), "../../.agents/skills/ce-plan")
+
+    def test_reject_unknown_arguments_before_sync(self):
+        for args in [("--dryrun",), ("--help",), ("bad", "--dry-run"), ("--dry-run", "bad")]:
+            with self.subTest(args=args), self.assertRaises(subprocess.CalledProcessError):
+                self.sync(*args)
+        self.assertFalse((self.shared / "ce-plan").exists())
+
+    def test_restore_on_rename_error_or_interrupt(self):
+        from unittest.mock import patch
+        from ce_sync import install
+        self.sync()
+        dest = self.shared / "ce-plan"
+        source = self.src / "ce-plan"
+        before = (dest / "SKILL.md").read_bytes()
+        (source / "SKILL.md").write_text("replacement")
+        original = Path.rename
+        for name, failure in [("new", OSError), ("new", KeyboardInterrupt), ("ce-plan", OSError)]:
+            def fail_once(path, target):
+                if path.name == name:
+                    raise failure("injected")
+                return original(path, target)
+
+            with self.subTest(name=name, failure=failure):
+                with patch.object(Path, "rename", fail_once), self.assertRaisesRegex(failure, "injected"):
+                    install(source, dest)
+                self.assertEqual(list(self.shared.iterdir()), [dest])
+                self.assertEqual((dest / "SKILL.md").read_bytes(), before)
+
     def test_failed_swap_keeps_recoverable_copy(self):
         from unittest.mock import patch
         from ce_sync import install
@@ -103,9 +145,12 @@ class UpdateCE(unittest.TestCase):
                 raise OSError("simulated rename failure")
             return original(path, target)
 
+        before = (self.shared / "ce-plan/SKILL.md").read_bytes()
+        (self.src / "ce-plan/SKILL.md").write_text("replacement")
         with patch.object(Path, "rename", fail_after_backup), self.assertRaises(OSError):
             install(self.src / "ce-plan", self.shared / "ce-plan")
-        self.assertTrue(list(self.shared.rglob("SKILL.md")))
+        saved, = self.shared.glob(".ce-backup-*/old/SKILL.md")
+        self.assertEqual(saved.read_bytes(), before)
 
     def test_foreign_links_are_not_replaced_or_propagated(self):
         (self.shared / "ce-plan").symlink_to(self.home / "elsewhere")
