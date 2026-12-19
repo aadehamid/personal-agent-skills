@@ -49,6 +49,18 @@ export PYTHONDONTWRITEBYTECODE=1
 echo "== knowledge-ingest CLI =="
 (cd skills/research/knowledge-ingest/cli && uv run pytest -q -p no:cacheprovider)
 
+echo "== clear-writing reply length =="
+(
+  cd skills/writing/clear-writing/evals
+  report=$(PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 \
+    python -m crosshair check --per_condition_timeout=10 --report_all grade.shorter_reply) || {
+    printf '%s\n' "$report" >&2
+    exit 1
+  }
+  printf '%s\n' "$report"
+  awk '!/: info: Confirmed over all paths\.$/ { exit 1 } END { if (!NR) exit 1 }' <<<"$report"
+)
+
 echo
 echo "== project-discovery validate =="
 (cd skills/planning/project-discovery/scripts && python3 -m unittest test_validate test_subject_case)
@@ -67,6 +79,7 @@ suites=(
   scripts/test_playbook_html.py
   scripts/test_playbook_guide.py
   scripts/test_skill_file_tables.py
+  scripts/test_repitch.py
   scripts/test_skill_run_commands.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py
   skills/engineering/way-of-working/scripts/test_rex_review.py

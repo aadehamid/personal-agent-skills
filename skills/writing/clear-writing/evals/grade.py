@@ -23,7 +23,7 @@ def common(main, resp):
     n = main.count("\u2014") + len(re.findall(r"\s\u2013\s", main))
     out.append(("No em dashes or spaced en dashes in the deliverable", n == 0, f"{n} dashes"))
     hits = sorted(set(m.lower() for m in re.findall(AI_WORDS, main, re.I)))
-    out.append(("No AI-vocabulary words (delve, leverage, seamless, pivotal...)", not hits, f"found: {hits}"))
+    out.append(("No AI-vocabulary words", not hits, f"found: {hits}"))
     cb = re.findall(CHATBOT, resp, re.I)
     out.append(("Chat reply has no chatbot filler phrases", not cb, f"found: {cb}"))
     return out
@@ -57,7 +57,7 @@ def g_post(o):
     gen = re.search(r"(future|brighter|exciting times|journey|stay tuned)", " ".join(tail), re.I)
     r.append(("No generic closing line", not gen, f"tail: {tail}"))
     pct = re.findall(r"\d+\s?%", main)
-    r.append(("No invented percentages (none in source)", not pct, f"found: {pct}"))
+    r.append(("No invented percentages", not pct, f"found: {pct}"))
     return r
 
 def g_runbook(o):
@@ -79,12 +79,15 @@ def g_runbook(o):
 
 ORIGINAL_REPITCH_WORDS = 125  # word count of the previous message in repitch_context.md
 
+def shorter_reply(words: int) -> bool:
+    """post: __return__ == (1 <= words <= ORIGINAL_REPITCH_WORDS - 1)"""
+    return 0 < words < ORIGINAL_REPITCH_WORDS
+
 def g_repitch(o):
     main = read(f"{o}/reply.md")
     r = common(main, read(f"{o}/response.md") or main)
     wc = len(main.split())
-    # Plain words take more room than jargon, so allow up to 20% over the original.
-    r.append(("Reply is at most 20% longer than the original message", 0 < wc <= ORIGINAL_REPITCH_WORDS * 1.2, f"{wc} words vs {ORIGINAL_REPITCH_WORDS}"))
+    r.append(("Reply is shorter than the original message", shorter_reply(wc), f"{wc} words vs {ORIGINAL_REPITCH_WORDS}"))
     a = avg_len(main)
     r.append(("Average sentence length <= 20 words", a <= 20, f"avg {a:.1f}"))
     low = main.lower()
@@ -99,15 +102,16 @@ def g_repitch(o):
 
 GRADERS = {"mqtt-vs-opcua-explainer": g_explainer, "unslop-linkedin-post": g_post, "historian-runbook": g_runbook, "wait-what-repitch": g_repitch}
 
-it = sys.argv[1]
-for ev, fn in GRADERS.items():
-    for cfg in ("with_skill", "without_skill", "old_skill"):
-        import glob as _g; m = _g.glob(f"{it}/eval-*-{ev}"); d = f"{m[0]}/{cfg}/run-1" if m else ""
-        if not os.path.isdir(f"{d}/outputs"):
-            continue
-        res = fn(f"{d}/outputs")
-        exp = [{"text": t, "passed": bool(p), "evidence": e} for t, p, e in res]
-        passed = sum(x["passed"] for x in exp)
-        g = {"expectations": exp, "summary": {"passed": passed, "failed": len(exp) - passed, "total": len(exp), "pass_rate": round(passed / len(exp), 2)}}
-        json.dump(g, open(f"{d}/grading.json", "w"), indent=2)
-        print(f"{ev:28} {cfg:14} {passed}/{len(exp)}")
+if __name__ == "__main__":
+    it = sys.argv[1]
+    for ev, fn in GRADERS.items():
+        for cfg in ("with_skill", "without_skill", "old_skill"):
+            import glob as _g; m = _g.glob(f"{it}/eval-*-{ev}"); d = f"{m[0]}/{cfg}/run-1" if m else ""
+            if not os.path.isdir(f"{d}/outputs"):
+                continue
+            res = fn(f"{d}/outputs")
+            exp = [{"text": t, "passed": bool(p), "evidence": e} for t, p, e in res]
+            passed = sum(x["passed"] for x in exp)
+            g = {"expectations": exp, "summary": {"passed": passed, "failed": len(exp) - passed, "total": len(exp), "pass_rate": round(passed / len(exp), 2)}}
+            json.dump(g, open(f"{d}/grading.json", "w"), indent=2)
+            print(f"{ev:28} {cfg:14} {passed}/{len(exp)}")
