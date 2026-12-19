@@ -157,7 +157,30 @@ def parse_stamp(value: str) -> dt.datetime:
     return dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
 
 
+def updated_day(value: object) -> dt.date:
+    """Compare calendar days in UTC, including dates YAML left as strings."""
+    if isinstance(value, str):
+        match = re.fullmatch(
+            r"(\d{4})-(\d{1,2})-(\d{1,2})([Tt ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?)?",
+            value, re.ASCII)
+        if not match:
+            raise ValueError("expected a date or timestamp")
+        year, month, day, clock = match.groups()
+        date = dt.date(int(year), int(month), int(day))
+        if not clock:
+            return date
+        value = dt.datetime.fromisoformat(date.isoformat() + clock.replace("Z", "+00:00"))
+    if isinstance(value, dt.datetime):
+        if value.tzinfo is not None:
+            value = value.astimezone(dt.timezone.utc)
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    raise ValueError("expected a date or timestamp")
+
+
 def check_stamps(r: Report, b: Bundle, since: str | None) -> None:
+    cutoff = dt.date.fromisoformat(since) if since else None
     now = dt.datetime.now(dt.timezone.utc)
     stamped = 0
     for p in V.pages(b.path):
@@ -170,10 +193,14 @@ def check_stamps(r: Report, b: Bundle, since: str | None) -> None:
         except V.VaultError as exc:
             r.fail(f"{rel}: {exc}")
             continue
-        raw_updated = data.get("updated")
-        updated = raw_updated.isoformat() if hasattr(raw_updated, "isoformat") else str(raw_updated or "")
+        updated = None
+        if cutoff and "updated" in data:
+            try:
+                updated = updated_day(data["updated"])
+            except (ValueError, OverflowError):
+                r.fail(f"invalid `updated` date: {rel}")
         if "generated" not in data:
-            if since and updated and updated >= since:
+            if cutoff and updated and updated >= cutoff:
                 r.fail(f"missing `generated` stamp on a page updated since {since}: {rel}")
             continue
         gen = data["generated"]

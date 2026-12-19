@@ -269,6 +269,25 @@ def test_stamp_cutoff_uses_normalized_dates(vault, updated, since):
     assert not r.failures
 
 
+@pytest.mark.parametrize("updated,expected", [
+    ("2026-2-01", ""), ("'2026-2-01T00:00:00Z'", ""),
+    ("2026-10-01T00:30:00+02:00", ""), ("'2026-10-01T00:30:00+02:00'", ""),
+    ("2026-09-30T23:30:00-02:00", "missing `generated`"),
+    ("'2026-09-30T23:30:00-02:00'", "missing `generated`"),
+    ("2026-10-01", "missing `generated`"), ("'2026-10-02'", "missing `generated`"),
+    ("'2026-02-31'", "invalid `updated`"), ("'10/05/2026'", "invalid `updated`"),
+    ("false", "invalid `updated`"), ("0", "invalid `updated`"), ("null", "invalid `updated`"),
+])
+def test_stamp_cutoff_boundary(vault, updated, expected):
+    write(vault / "Wiki/s.md", f"---\nupdated: {updated}\n---\n")
+    r = checks.Report("check")
+    checks.check_stamps(r, bundle(vault), "2026-10-01")
+    if expected:
+        assert len(r.failures) == 1 and expected in r.failures[0]
+    else:
+        assert not r.failures
+
+
 def test_check_stamp_in_future_fails(vault):
     write(vault / "Wiki" / "summaries" / "s.md",
           '---\ntype: summary\nupdated: 2026-01-01\ngenerated: { by: "agent:x", at: "2999-01-01T00:00:00Z" }\n---\nx\n')
@@ -580,6 +599,8 @@ def test_citers_labels_mentions_vs_citations(vault):
     r = citers.run(bundle(vault), "r")
     assert r.data["citing_pages"] == ["Wiki/summaries/a.md"]
     assert r.data["mentioning_pages"] == ["Wiki/summaries/b.md"]
+    assert "Wiki/summaries/b.md mentions it without a citation form (link, resource:, [source: ...])" in r.warnings
+    assert "Wiki/summaries/a.md cites it but is not in its wiki_refs" in r.warnings
 
 
 def test_entry_json_on_typer_usage_error(monkeypatch, capsys, tmp_path, vault):
