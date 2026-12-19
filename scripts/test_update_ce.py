@@ -122,7 +122,7 @@ class UpdateCE(unittest.TestCase):
         before = (dest / "SKILL.md").read_bytes()
         (source / "SKILL.md").write_text("replacement")
         original = Path.rename
-        for name, failure in [("new", OSError), ("new", KeyboardInterrupt), ("ce-plan", OSError)]:
+        for name, failure in [("new", OSError), ("new", KeyboardInterrupt), ("ce-plan", OSError), ("new", SystemExit)]:
             def fail_once(path, target):
                 if path.name == name:
                     raise failure("injected")
@@ -133,6 +133,36 @@ class UpdateCE(unittest.TestCase):
                     install(source, dest)
                 self.assertEqual(list(self.shared.iterdir()), [dest])
                 self.assertEqual((dest / "SKILL.md").read_bytes(), before)
+
+    def test_interrupted_unlink_can_retry_retirement(self):
+        from unittest.mock import patch
+        from ce_sync import sync
+        self.sync()
+        shutil.rmtree(self.src / "ce-plan")
+        with patch.object(Path, "unlink", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            sync(self.src, self.shared, False, [self.agent])
+        self.assertTrue((self.agent / "ce-plan/SKILL.md").is_file())
+        self.sync()
+        self.assertFalse((self.agent / "ce-plan").is_symlink())
+
+    def test_partial_removal_never_blocks_reinstall(self):
+        from unittest.mock import patch
+        from ce_sync import sync, RECEIPT
+        self.sync()
+        shutil.rmtree(self.src / "ce-plan")
+
+        def interrupt(path):
+            for receipt in Path(path).rglob(RECEIPT):
+                receipt.unlink()
+            raise KeyboardInterrupt
+
+        with patch.object(shutil, "rmtree", interrupt), self.assertRaises(KeyboardInterrupt):
+            sync(self.src, self.shared, False, [self.agent])
+        self.assertFalse((self.shared / "ce-plan").exists())
+        self.assertFalse((self.agent / "ce-plan").is_symlink())
+        (self.skill(self.src, "ce-plan") / "new").touch()
+        self.sync()
+        self.assertTrue((self.agent / "ce-plan/new").is_file())
 
     def test_failed_swap_keeps_recoverable_copy(self):
         from unittest.mock import patch

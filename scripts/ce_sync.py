@@ -63,26 +63,34 @@ def install(source, dest):
         shutil.copytree(source, stage, symlinks=True)
         with (stage / RECEIPT).open("x", encoding="utf-8") as stream:
             json.dump({"skill": dest.name, "snapshot": snapshot(stage)}, stream, sort_keys=True)
-        backup = None
-        if os.path.lexists(dest):
-            if not managed(dest):
-                raise RuntimeError(f"copy changed during installation: {dest}")
-            # Leave the backup on disk even if the rollback itself fails.
-            backup = Path(tempfile.mkdtemp(prefix=".ce-backup-", dir=dest.parent))
-        try:
-            if backup is not None:
-                dest.rename(backup / "old")
+        replace_copy(dest, stage)
+
+
+def replace_copy(dest, stage=None):
+    """Move an unchanged copy out of service before replacing or retiring it."""
+    if not os.path.lexists(dest):
+        if stage is not None:
             stage.rename(dest)
-        except (OSError, KeyboardInterrupt):
-            if backup is not None:
-                old = backup / "old"
-                if old.exists() and not os.path.lexists(dest):
-                    old.rename(dest)
-                if not old.exists():
-                    backup.rmdir()
-            raise
+        return
+    if not managed(dest):
+        raise RuntimeError(f"copy changed during sync: {dest}")
+    backup = None
+    try:
+        backup = Path(tempfile.mkdtemp(prefix=".ce-backup-", dir=dest.parent))
+        dest.rename(backup / "old")
+        if stage is not None:
+            stage.rename(dest)
+    except BaseException:
+        # Even an interrupted rollback must leave the original recoverable.
         if backup is not None:
-            shutil.rmtree(backup)
+            old = backup / "old"
+            if os.path.lexists(old) and not os.path.lexists(dest):
+                old.rename(dest)
+            if not os.path.lexists(old):
+                backup.rmdir()
+        raise
+    # After commit, interrupted cleanup can only affect the hidden backup.
+    shutil.rmtree(backup)
 
 
 def sync(src, shared, dry, agents):
@@ -129,18 +137,18 @@ def sync(src, shared, dry, agents):
         legacy_link = points_to(dest, src / dest.name)
         if not legacy_link and not managed(dest):
             continue
-        print(f"{'would remove' if dry else 'removing'} {dest}")
-        if not dry:
-            if legacy_link:
-                dest.unlink()
-            else:
-                shutil.rmtree(dest)
         for agent in agents:
             link = agent / dest.name
             if points_to(link, dest):
                 print(f"{'would remove' if dry else 'removing'} {link}")
                 if not dry:
                     link.unlink()
+        print(f"{'would remove' if dry else 'removing'} {dest}")
+        if not dry:
+            if legacy_link:
+                dest.unlink()
+            else:
+                replace_copy(dest)
     print(f"{'would install' if dry else 'installed'} {installed} CE skills")
 
 
