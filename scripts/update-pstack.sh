@@ -107,9 +107,11 @@ for name in "${gone[@]}"; do
   if owned "$shared/$name" "$src/$name"; then run rm "$shared/$name"; fi
 done
 for l in "$HOME/.claude/agents"/*.md; do
-  [ ! -e "$l" ] && owned "$l" "$repo/pstack/agents/$(basename "$l")" && { run rm "$l"; echo "removed $l"; }
+  if [ ! -f "$l" ] && owned "$l" "$repo/pstack/agents/$(basename "$l")"; then
+    run rm "$l"
+  fi
 done
-echo "linked $linked pstack skills (excluded: ${EXCLUDE[*]})"
+if ! $dry; then echo "linked $linked pstack skills (excluded: ${EXCLUDE[*]})"; fi
 
 # Cursor keeps pstack as a plugin. Some pstack skills link to ../unslop/SKILL.md
 # by path, so point each cached copy's unslop folder at the clear-writing alias.
@@ -134,6 +136,6 @@ if [ -e "$alias_dir/SKILL.md" ]; then
     provider="$(basename "$(dirname "$(dirname "$copy")")")-$(basename "$(dirname "$copy")")"
     run mv "$u" "$backup/unslop-$provider-$ver-$(date +%Y%m%d%H%M%S)-$$"
     run ln -s "$alias_dir" "$u"
-    echo "cursor: pstack $ver unslop now points to the clear-writing alias"
+    if ! $dry; then echo "cursor: pstack $ver unslop now points to the clear-writing alias"; fi
   done
 fi

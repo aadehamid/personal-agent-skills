@@ -84,6 +84,23 @@ class Pstack(unittest.TestCase):
         self.assertTrue(self.agent.is_dir())
         self.assertEqual(os.readlink(self.profile), str(self.home / "other"))
 
+    def test_subagent_retirement_and_dry_run_output(self):
+        source = self.repo / "pstack/agents/example.md"
+        source.parent.mkdir()
+        source.write_text("test")
+        self.sync()
+        link = self.home / ".claude/agents/example.md"
+        self.assertTrue(link.samefile(source))
+        source.unlink()
+        preview = self.sync("--dry-run").stdout
+        self.assertIn(f"would: rm {link}", preview)
+        self.assertNotIn(f"removed {link}", preview)
+        self.assertNotIn("linked 1 pstack", preview)
+        self.assertTrue(link.is_symlink())
+        source.mkdir()
+        self.sync()
+        self.assertFalse(link.is_symlink())
+
     def test_missing_subagents_do_not_create_literal_glob(self):
         self.sync()
         self.assertFalse((self.home / ".claude/agents/*.md").is_symlink())

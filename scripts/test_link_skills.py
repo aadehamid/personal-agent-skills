@@ -67,9 +67,42 @@ class LinkSkillsGlobal(unittest.TestCase):
         self.assertTrue((home / ".agents/poteto-mode-split.md").samefile(
             Path(REPO) / "config/poteto-mode-split.md"))
 
+    def test_agent_is_rediscovered_after_linking_through_an_alias(self):
+        home = Path(self.home)
+        (home / "storage").mkdir()
+        (home / ".agents").symlink_to(home / "storage")
+        agent = home / ".gemini/skills"
+        agent.mkdir(parents=True)
+        target = agent.parent / "GEMINI.md"
+        target.touch()
+        (agent / "clear-writing").symlink_to("../../.agents/skills/clear-writing")
+        run(self.home, glob=False)
+        run(self.home)
+        self.assertIn(MARKERS[0], target.read_text())
+
+    def test_agent_and_shared_folder_can_be_the_same_directory(self):
+        home = Path(self.home)
+        shared = home / ".agents/skills"
+        shared.mkdir(parents=True)
+        (home / ".claude").mkdir()
+        (home / ".claude/skills").symlink_to(shared)
+        run(self.home, glob=False)
+        self.assertTrue((shared / "clear-writing/SKILL.md").is_file())
+
+    def test_discovered_folder_with_spaces_is_one_path(self):
+        target = Path(agent_root(self.home, ".agent profile", "AGENTS.md"))
+        unrelated = Path(self.home) / ".agent/AGENTS.md"
+        unrelated.parent.mkdir()
+        unrelated.write_text("leave alone")
+        run(self.home)
+        self.assertEqual(unrelated.read_text(), "leave alone")
+        self.assertIn(MARKERS[0], target.read_text())
+
     def test_dry_run_on_an_empty_home_changes_nothing(self):
         for glob in (True, False):
-            run(self.home, "--dry-run", glob=glob)
+            output = run(self.home, "--dry-run", "--tools", glob=glob)
+            self.assertNotIn("installed tool", output)
+            self.assertNotIn("linked clear-writing", output)
             self.assertEqual(tree(self.home), [], f"--global={glob}")
 
     def test_dry_run_on_a_configured_home_changes_nothing(self):

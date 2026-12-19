@@ -50,21 +50,37 @@ link() {
   rel="$(python3 -c 'import os, sys
 from pathlib import Path
 src, dst = map(Path, sys.argv[1:])
-print(os.path.relpath(src.parent.resolve() / src.name, dst.parent.resolve()))' "$src" "$dst")"
+source = src.parent.resolve() / src.name
+parent = dst.parent.resolve()
+if source != parent / dst.name:
+    print(os.path.relpath(source, parent))' "$src" "$dst")"
+  [ -n "$rel" ] || return 0
   run ln -sfn "$rel" "$dst"
 }
 
 agent_dirs() {
   {
     echo "$HOME/.claude/skills"
-    find "$HOME" -maxdepth 5 \
+    { find -H "$HOME" -maxdepth 5 \
       \( -path "$HOME/Dropbox" -o -path "$HOME/Library" -o -path "$HOME/.Trash" \
          -o -path "$shared" -o -name node_modules -o -name .git \) -prune \
-      -o -type l -lname '*.agents/skills/*' -print 2>/dev/null || true
-  } | while read -r p; do
-    # Lines from find are links. Keep their parent folder.
-    if [ "$p" = "$HOME/.claude/skills" ]; then echo "$p"; else dirname "$p"; fi
-  done | sort -u
+      -o -type l -print0 2>/dev/null || true; } | python3 -c '
+import os, sys
+shared = os.path.realpath(sys.argv[1])
+for raw in sys.stdin.buffer.read().split(b"\0"):
+    if not raw:
+        continue
+    link = os.fsdecode(raw)
+    folder = os.path.dirname(link)
+    try:
+        target = os.path.join(folder, os.readlink(link))
+    except OSError:
+        continue
+    # Link text may use the physical folder instead of the .agents alias.
+    if "\n" not in folder and os.path.realpath(os.path.dirname(target)) == shared:
+        print(folder)
+' "$shared"
+  } | sort -u
 }
 
 run mkdir -p "$shared" "$HOME/.claude/skills"
@@ -83,10 +99,10 @@ find "$repo/skills" -name SKILL.md -not -path '*/node_modules/*' -not -path '*/.
     continue
   fi
   run ln -sfn "$dir" "$shared/$name"
-  while read -r agent; do
+  while IFS= read -r agent; do
     link "$shared/$name" "$agent/$name"
   done <<< "$dirs"
-  echo "linked $name"
+  if ! $dry; then echo "linked $name"; fi
 done
 
 if $global; then
@@ -96,23 +112,28 @@ if $global; then
   # and any other agent root that already holds one of the names below (Gemini
   # reads GEMINI.md, Goose .goosehints). The agent_dirs() list is skills
   # folders; their parent is the agent root.
-  targets=""
-  for d in $dirs; do
-    root="$(dirname "$d")"
-    for f in CLAUDE.md AGENTS.md claude.md agents.md GEMINI.md .goosehints; do
-      [ -f "$root/$f" ] && targets="$targets $root/$f"
-    done
-  done
-  # Always include the two known global files even if no symlink exists yet.
-    targets="$targets $HOME/.claude/CLAUDE.md $HOME/.codex/AGENTS.md"
-    # Dedupe by inode: on a case-insensitive filesystem CLAUDE.md and claude.md
-    # are the same file, and appending to both would double the snippet.
-    targets="$(echo "$targets" | tr ' ' '\n' | grep -v '^$' | while read -r t; do
-      [ -e "$t" ] || continue
-      ino="$(ls -i "$t" | awk '{print $1}')"
-      echo "$ino $t"
-    done | sort -u -k1,1 | awk '{print $2}')"
-  for target in $targets; do
+  # Resolve aliases once, including case variants on case-insensitive disks.
+  targets="$(python3 -c '
+from pathlib import Path
+import sys
+home = Path(sys.argv[1])
+files = [home / ".claude/CLAUDE.md", home / ".codex/AGENTS.md"]
+for folder in sys.stdin:
+    root = Path(folder.rstrip("\n")).parent
+    for name in ("CLAUDE.md", "AGENTS.md", "claude.md", "agents.md", "GEMINI.md", ".goosehints"):
+        files.append(root / name)
+seen = set()
+for path in files:
+    if not path.is_file():
+        continue
+    info = path.stat()
+    key = info.st_dev, info.st_ino
+    if key not in seen:
+        print(path)
+        seen.add(key)
+' "$HOME" <<< "$dirs")"
+  while IFS= read -r target; do
+    [ -n "$target" ] || continue
     # Append only the sections the target does not already carry. A heading alone
     # proves nothing, because the target may hold a heading of the same name with
     # different text under it. Presence is the section's marker, or, for an
@@ -157,7 +178,7 @@ PY
       { [ -s "$target" ] && echo; printf '%s' "$missing"; } >> "$target"
       echo "added the missing section(s) to $target"
     fi
-  done
+  done <<< "$targets"
 fi
 
 if $tools; then
@@ -168,7 +189,7 @@ if $tools; then
       -not -path '*/.venv/*' -not -path '*/site-packages/*' | while read -r py; do
       cli="$(dirname "$py")"
       run uv tool install --editable --force "$cli"
-      echo "installed tool from ${cli#$repo/}"
+      if ! $dry; then echo "installed tool from ${cli#$repo/}"; fi
     done
   fi
 fi
