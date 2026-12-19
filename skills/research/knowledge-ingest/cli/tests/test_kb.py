@@ -661,6 +661,40 @@ def test_quotes_css_hidden_text_is_not_evidence(vault):
     assert_missing_quotes(p, "Invented promise here")
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("Use ``` for fences.", "Use ``` for fences."),
+    ("(`` `foo` ``)", "(`foo`)"),
+    (r"See \\`__init__`", r"See \__init__"),
+    ("## Example\n    Override __init__.", "## Example Override __init__."),
+    ("<!--\ncomment\n\n    -->\n\nReal text", "Real text"),
+    ("1. Item\n\n    **real** <span hidden>secret</span>", "1. Item real"),
+    ("```example```\n<span hidden>secret</span>", "example"),
+])
+def test_visible_markdown_boundaries(text, expected):
+    assert quotes.visible(text) == expected
+
+
+@pytest.mark.parametrize("prefix", [
+    "See `a and ", "Write `` to open, ", "```example```\n", "- Item\n\n    - ",
+])
+def test_prose_claim_not_swallowed(prefix):
+    tail = " and ``b``" if prefix.startswith("See") else " and `x`"
+    found, _ = quotes.extract(prefix + '"invented claim"' + tail)
+    assert [q.text for q in found] == ["invented claim"]
+
+
+def test_list_blockquote_and_inline_fence_citation():
+    found, _ = quotes.extract("1. Item\n\n    > Invented claim")
+    assert [q.text for q in found] == ["Invented claim"]
+    assert "real.md" in V.strip_fences("```example```\n[x](real.md)")
+
+
+@pytest.mark.parametrize("marker", ["~~~", "```"])
+def test_inline_fragments_are_not_blocks(marker):
+    assert quotes.classify("Older OCR was brittle ... " + marker + "invented",
+                           [("Older OCR was brittle.", "older ocr was brittle.")]) == "missing"
+
+
 def test_quotes_inline_code_content_can_be_quoted(vault):
     src = _src(vault, "ic.md", "Run `kb check` before review.")
     p = page(vault, "Wiki/summaries/ic.md", '"Run kb check before review"', sources=[src])

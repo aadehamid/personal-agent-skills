@@ -7,6 +7,7 @@ import urllib.parse
 from pathlib import Path
 
 import yaml
+from markdown_it import MarkdownIt
 
 # Exact vault-relative paths that mention files without citing them: the catalog,
 # the log, and the generated lint report. Matched by full path, not basename, so a
@@ -151,44 +152,41 @@ def bundle_problems(vault: Path) -> list[str]:
 
 _COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 _STRIKE = re.compile(r"~~(?=\S)((?:(?!~~).)+?)(?<=\S)~~", re.S)
-_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _HIDDEN_OPEN = re.compile(
     r"<(script|style|template|noscript)\b[^>]*>"
     r"|<([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*\b(?:hidden|aria-hidden=[\"']true[\"']"
     r"|style=[\"'][^\"']*(?:display\s*:\s*none|visibility\s*:\s*hidden)[^\"']*[\"'])[^>]*>", re.I)
 
 
-def markdown_lines(text: str):
-    """Keep line endings and distinguish fence markers, code and prose.
+MARKDOWN = MarkdownIt("commonmark").disable("inline")
 
-    An unclosed fence runs to the end. A shorter fence or a different
-    delimiter inside a block is literal code, not a closing marker.
-    """
-    fence = None
-    can_indent = True
-    for line in text.splitlines(keepends=True):
-        if fence is None:
-            m = _FENCE_OPEN.match(line)
-            if m:
-                fence = m.group(1)
-                yield "fence", line
-            elif can_indent and line.expandtabs(4).startswith("    "):
-                yield "indented", line
-            else:
-                can_indent = not line.strip()
-                yield "prose", line
-        else:
-            if re.match(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*$", line):
-                fence = None
-                can_indent = True
-                yield "fence", line
-            else:
-                yield "code", line
+
+def markdown_lines(text: str):
+    """Classify lines by CommonMark block ranges, keeping citation offsets."""
+    lines = re.split(r"(?<=\n)", text.replace("\r\n", "\n").replace("\r", "\n"))
+    if not lines[-1]:
+        lines.pop()
+    kinds = ["prose"] * len(lines)
+    for token in MARKDOWN.parse(text):
+        if not token.map:
+            continue
+        start, end = token.map
+        if token.type == "blockquote_open":
+            kinds[start:end] = ["blockquote"] * (end - start)
+        elif token.type == "code_block":
+            kinds[start:end] = ["indented"] * (end - start)
+        elif token.type == "fence":
+            kinds[start:end] = ["fence"] * (end - start)
+            content_lines = token.content.removesuffix("\n").split("\n") if token.content else []
+            for i, content in enumerate(content_lines, start + 1):
+                kinds[i] = "code"
+                lines[i] = content + "\n"
+    yield from zip(kinds, lines)
 
 
 def strip_fences(text: str) -> str:
     """Omit fenced blocks without changing the handling of indented citations."""
-    return "".join(line for kind, line in markdown_lines(text) if kind in ("prose", "indented"))
+    return "".join(line for kind, line in markdown_lines(text) if kind not in ("code", "fence"))
 
 
 def strip_hidden_html(text: str) -> str:

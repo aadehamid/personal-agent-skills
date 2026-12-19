@@ -22,6 +22,8 @@ need the independent review.
 from __future__ import annotations
 
 import re
+from markdown_it.rules_inline.backticks import backtick
+from markdown_it.rules_inline.state_inline import StateInline
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,7 +52,6 @@ _ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|~>])")
 _STRONG = re.compile(r"(?<!\ue000)(\*{2,3})(?=\S)([^*\n]+?)(?<=[^\s\ue000])\1")
 _STRONG_UNDERSCORE = re.compile(r"(?<![\w\ue000])__(?=\S)((?:(?!__).)+?)(?<=[^\s\ue000])__(?!\w)")
 _EM = re.compile(r"(?<![\w*\ue000])([*_])(?=\S)((?:(?!\1).)+?)(?<=[^\s\ue000])\1(?![\w*])")
-_INLINE_CODE = re.compile(r"(?<!\\)(`+)(.+?)\1")
 _ELLIPSIS = re.compile(r"\s*(?:\[\.\.\.\]|\[…\]|\.\.\.|…)\s*")
 _FOLD = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-"})
 _BLOCKQUOTE = re.compile(r"^ {0,3}>")
@@ -61,7 +62,29 @@ _OPEN_OK = "([{\"'‘“«—–"
 _CLOSE_OK = ".,;:!?)]}\"'’”»—–"
 
 
-def visible(text: str) -> str:
+def _inline(line, replace):
+    """Use the parser's backtick rule without rewriting surrounding prose."""
+    if "`" not in line:
+        return line
+    state = StateInline(line, V.MARKDOWN, {}, [])
+    parts = []
+    start = 0
+    while state.pos < state.posMax:
+        pos = state.pos
+        if line[pos] == "\\":
+            state.pos += 2
+        elif line[pos] == "`":
+            count = len(state.tokens)
+            backtick(state, False)
+            if len(state.tokens) > count:
+                parts.extend((line[start:pos], replace(state.tokens[-1].content, line[pos:state.pos])))
+                start = state.pos
+        else:
+            state.pos += 1
+    return "".join(parts) + line[start:]
+
+
+def visible(text: str, *, fragment=False) -> str:
     """Markdown/HTML reduced to the text a reader sees. Literal characters are kept.
 
     Escaped characters are protected before emphasis is parsed, so `\\*danger\\*`
@@ -80,9 +103,9 @@ def visible(text: str) -> str:
         return f"{marker}{len(literals) - 1}{marker}"
 
     parts = []
-    for kind, line in V.markdown_lines(text):
-        if kind == "prose":
-            parts.append(_INLINE_CODE.sub(lambda m: protect(m.group(2)), line))
+    for kind, line in ([("prose", text)] if fragment else V.markdown_lines(text)):
+        if kind in ("prose", "blockquote"):
+            parts.append(_inline(line, lambda code, raw: protect(code)))
         elif kind != "fence":
             parts.append(protect(line))
     t = "".join(parts)
@@ -163,12 +186,13 @@ def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
     """Quotations in a page body, plus failures for paragraphs whose quote marks do not pair."""
     clean = []
     for kind, line in V.markdown_lines(body):
-        if kind != "prose":
+        if kind == "blockquote":
+            line = line.lstrip()
+        elif kind != "prose":
             clean.append("")
             continue
         # Quote marks in code examples are not quotations.
-        ln = _INLINE_CODE.sub(lambda m: "" if re.search(r'["“”]', m.group(2)) else m.group(0),
-                              line.rstrip("\r\n"))
+        ln = _inline(line.rstrip("\r\n"), lambda code, raw: "" if re.search(r'["“”]', code) else raw)
         ln = _AUTOLINK.sub(lambda m: m.group(1), ln)
         clean.append(_TAG.sub("", ln))
 
@@ -261,7 +285,7 @@ def _curly_quotes(text: str) -> tuple[list[str], bool]:
 
 def classify(quote: str, sources: list[tuple[str, str]]) -> str:
     """verified | drift | missing | short, against [(visible_text, folded_text)] per source."""
-    frags = [f for f in (visible(x) for x in _ELLIPSIS.split(quote)) if f]
+    frags = [f for f in (visible(x, fragment=True) for x in _ELLIPSIS.split(quote)) if f]
     if not frags or any(len(re.findall(r"\w", f)) < MIN_WORD_CHARS for f in frags):
         return "short"
     if any(_in_order(frags, exact) for exact, _ in sources):
