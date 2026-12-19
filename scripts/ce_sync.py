@@ -94,6 +94,8 @@ def replace_copy(dest, stage=None):
 
 
 def sync(src, shared, dry, agents):
+    shared_root = shared.resolve()
+    agents = [agent for agent in agents if agent.resolve() != shared_root]
     if not dry:
         for folder in [shared, *agents]:
             folder.mkdir(parents=True, exist_ok=True)

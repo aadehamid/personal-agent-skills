@@ -101,6 +101,14 @@ class Pstack(unittest.TestCase):
         self.sync()
         self.assertFalse(link.is_symlink())
 
+    def test_agent_sharing_the_same_folder_needs_no_second_link(self):
+        self.shared.parent.mkdir(parents=True)
+        self.agent.parent.parent.mkdir()
+        self.agent.parent.symlink_to(self.shared.parent)
+        self.assertNotIn(str(self.agent), self.sync("--dry-run").stdout)
+        self.assertNotIn(f"skip {self.agent}", self.sync().stdout)
+        self.assertTrue(self.agent.samefile(self.source))
+
     def test_missing_subagents_do_not_create_literal_glob(self):
         self.sync()
         self.assertFalse((self.home / ".claude/agents/*.md").is_symlink())

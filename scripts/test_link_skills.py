@@ -14,8 +14,10 @@ SNIPPET = os.path.join(REPO, "config", "global-snippet.md")
 MARKERS = [line.strip() for line in Path(SNIPPET).read_text().splitlines() if line.startswith("<!-- way-of-working-snippet:")]
 
 
-def run(home, *args, glob=True):
+def run(home, *args, glob=True, tools=None):
     env = dict(os.environ, HOME=home)
+    if tools:
+        env["PATH"] = str(tools) + os.pathsep + env["PATH"]
     return subprocess.run(["bash", SCRIPT, *(["--global"] if glob else []), *args], env=env, capture_output=True, text=True,
                           stdin=subprocess.DEVNULL, check=True).stdout
 
@@ -89,10 +91,38 @@ class LinkSkillsGlobal(unittest.TestCase):
         run(self.home, glob=False)
         self.assertTrue((shared / "clear-writing/SKILL.md").is_file())
 
+    def test_shared_directory_link_does_not_make_parent_an_agent(self):
+        home = Path(self.home)
+        shared = home / ".agents/skills"
+        shared.mkdir(parents=True)
+        (home / ".claude").mkdir()
+        (home / ".claude/skills").symlink_to(str(shared) + "/")
+        (home / "AGENTS.md").write_text("unrelated")
+        run(self.home)
+        self.assertEqual((home / "AGENTS.md").read_text(), "unrelated")
+        self.assertFalse((home / ".claude/clear-writing").is_symlink())
+
+    def test_trailing_slash_on_a_skill_link_still_identifies_an_agent(self):
+        home = Path(self.home)
+        agent = home / ".test/skills"
+        agent.mkdir(parents=True)
+        (agent / "clear-writing").symlink_to("../../.agents/skills/clear-writing/")
+        run(self.home, glob=False)
+        self.assertTrue((agent / "ontology/SKILL.md").is_file())
+
+    def test_internal_alias_is_not_an_agent(self):
+        home = Path(self.home)
+        (home / ".agents").symlink_to(home / "storage")
+        shared = home / "storage/skills"
+        shared.mkdir(parents=True)
+        (shared / "alias").symlink_to("clear-writing")
+        (home / "storage/AGENTS.md").write_text("unrelated")
+        run(self.home)
+        self.assertEqual((home / "storage/AGENTS.md").read_text(), "unrelated")
+
     def test_discovered_folder_with_spaces_is_one_path(self):
         target = Path(agent_root(self.home, ".agent profile", "AGENTS.md"))
-        unrelated = Path(self.home) / ".agent/AGENTS.md"
-        unrelated.parent.mkdir()
+        unrelated = Path(self.home) / "AGENTS.md"
         unrelated.write_text("leave alone")
         run(self.home)
         self.assertEqual(unrelated.read_text(), "leave alone")
@@ -100,7 +130,12 @@ class LinkSkillsGlobal(unittest.TestCase):
 
     def test_dry_run_on_an_empty_home_changes_nothing(self):
         for glob in (True, False):
-            output = run(self.home, "--dry-run", "--tools", glob=glob)
+            with tempfile.TemporaryDirectory() as tools:
+                uv = Path(tools) / "uv"
+                uv.write_text("#!/bin/sh\nexit 99\n")
+                uv.chmod(0o755)
+                output = run(self.home, "--dry-run", "--tools", glob=glob, tools=tools)
+            self.assertIn("would: uv tool install", output)
             self.assertNotIn("installed tool", output)
             self.assertNotIn("linked clear-writing", output)
             self.assertEqual(tree(self.home), [], f"--global={glob}")

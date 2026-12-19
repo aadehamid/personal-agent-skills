@@ -61,6 +61,13 @@ class UpdateCE(unittest.TestCase):
         for name in ("ce-local", "lfg", "wtf"):
             self.assertTrue((self.agent / name / "SKILL.md").is_file())
 
+    def test_agent_sharing_the_same_folder_needs_no_second_link(self):
+        self.agent.rmdir()
+        self.agent.symlink_to(self.shared)
+        self.assertNotIn(f"would link {self.agent}/ce-plan", self.sync("--dry-run"))
+        self.assertNotIn(f"skip {self.agent}/ce-plan", self.sync())
+        self.assertTrue((self.agent / "ce-plan/SKILL.md").is_file())
+
     def test_managed_copy_updated_then_retired(self):
         self.sync("--dry-run")
         self.assertFalse((self.shared / "ce-plan").exists())

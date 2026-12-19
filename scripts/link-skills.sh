@@ -59,28 +59,38 @@ if source != parent / dst.name:
 }
 
 agent_dirs() {
-  {
-    echo "$HOME/.claude/skills"
-    { find -H "$HOME" -maxdepth 5 \
-      \( -path "$HOME/Dropbox" -o -path "$HOME/Library" -o -path "$HOME/.Trash" \
-         -o -path "$shared" -o -name node_modules -o -name .git \) -prune \
-      -o -type l -print0 2>/dev/null || true; } | python3 -c '
-import os, sys
-shared = os.path.realpath(sys.argv[1])
-for raw in sys.stdin.buffer.read().split(b"\0"):
-    if not raw:
+  python3 - "$HOME" "$shared" <<'PY'
+import os
+from pathlib import Path
+import sys
+
+home, shared = (Path(p).resolve() for p in sys.argv[1:])
+agents = {home / ".claude/skills"}
+skip = {home / name for name in ("Dropbox", "Library", ".Trash")} | {shared}
+for root, dirs, files in os.walk(home):
+    folder = Path(root)
+    if folder in skip or "\n" in root:
+        dirs.clear()
         continue
-    link = os.fsdecode(raw)
-    folder = os.path.dirname(link)
-    try:
-        target = os.path.join(folder, os.readlink(link))
-    except OSError:
-        continue
-    # Link text may use the physical folder instead of the .agents alias.
-    if "\n" not in folder and os.path.realpath(os.path.dirname(target)) == shared:
-        print(folder)
-' "$shared"
-  } | sort -u
+    dirs[:] = [d for d in dirs if d not in (".git", "node_modules")]
+    # os.walk does not descend through links, but directory links are in dirs.
+    for name in dirs + files:
+        link = folder / name
+        if not link.is_symlink():
+            continue
+        try:
+            target = folder / os.readlink(link)
+            # Path strips trailing slashes and dots. Never follow the skill itself.
+            if target.name != ".." and target.parent.resolve() == shared:
+                agents.add(folder)
+                break
+        except (OSError, RuntimeError):
+            continue  # inaccessible or cyclic link
+    if len(folder.relative_to(home).parts) >= 4:
+        dirs.clear()
+for folder in sorted(agents):
+    print(folder)
+PY
 }
 
 run mkdir -p "$shared" "$HOME/.claude/skills"

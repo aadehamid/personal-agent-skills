@@ -51,7 +51,7 @@ run mkdir -p "$shared" "${agent_dirs[@]}" "$HOME/.claude/agents"
 # canon PATH: PATH with every folder above its last part resolved through
 # symlinks. The last part is kept as is, so it works for dangling links and for
 # links that point at other links.
-canon() { python3 -c 'import os,sys;p=sys.argv[1];print(os.path.join(os.path.realpath(os.path.dirname(p)),os.path.basename(p)))' "$1"; }
+canon() { python3 -c 'from pathlib import Path; import sys; p=Path(sys.argv[1]); print(p.parent.resolve() / p.name)' "$1"; }
 # target LINK: where LINK points, as a canonical absolute path.
 target() { canon "$(python3 -c 'import os,sys;l=sys.argv[1];print(os.path.join(os.path.dirname(l),os.readlink(l)))' "$1")"; }
 # owned LINK EXPECTED: LINK is a link that points exactly at EXPECTED.
@@ -71,6 +71,7 @@ for dir in "$src"/*/; do
   if ! free "$shared/$name" "$src/$name"; then echo "skip $shared/$name: belongs to something else"; continue; fi
   run ln -sfn "${dir%/}" "$shared/$name"
   for agent in "${agent_dirs[@]}"; do
+    [ "$agent" -ef "$shared" ] && continue
     if ! free "$agent/$name" "$shared/$name"; then echo "skip $agent/$name: belongs to something else"; continue; fi
     run ln -sfn "$(python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1],os.path.realpath(sys.argv[2])))' "$(canon "$shared/$name")" "$agent")" "$agent/$name"
   done
@@ -101,6 +102,7 @@ for name in "${gone[@]}"; do
   free "$shared/$name" "$src/$name" || continue
   # Keep the shared link until every agent is done so a retry can find it.
   for d in "${agent_dirs[@]}"; do
+    [ "$d" -ef "$shared" ] && continue
     l="$d/$name"
     if owned "$l" "$shared/$name"; then run rm "$l"; fi
   done
