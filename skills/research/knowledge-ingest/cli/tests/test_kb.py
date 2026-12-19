@@ -206,6 +206,34 @@ def test_check_wiki_refs_non_citing_wiki_page_fails(vault):
     assert any("not reciprocated" in f for f in r.failures)
 
 
+@pytest.mark.parametrize("stamp", [
+    "generated:\n  by: agent\n  at: '2026-01-01T00:00:00Z'",
+    "generated:\n  at: 2026-01-01T00:00:00Z",
+    'generated: {at: "2026-01-01T00:00:00Z"}',
+])
+def test_stamp_formats(vault, stamp):
+    write(vault / "Wiki/s.md", f"---\nupdated: 2026-01-01\n{stamp}\n---\n")
+    r = checks.Report("check")
+    checks.check_stamps(r, bundle(vault), "2026-01-01")
+    assert not r.failures
+
+
+@pytest.mark.parametrize("stamp,since", [
+    ("generated: {at: bad}", None),
+    ("generated: {at: 2026-02-31T00:00:00Z}", None),
+    ("generated: {at: '2026-01-01T00:00:00Zjunk'}", None),
+    ("generated: {by: agent}", None),
+    ("generated: null", None),
+    ("# generated: {at: 2026-01-01T00:00:00Z}", "2026-01-01"),
+    ("other:\n  generated: {at: 2026-01-01T00:00:00Z}", "2026-01-01"),
+])
+def test_bad_or_incidental_stamp(vault, stamp, since):
+    write(vault / "Wiki/s.md", f"---\nupdated: 2026-01-01\n{stamp}\n---\n")
+    r = checks.Report("check")
+    checks.check_stamps(r, bundle(vault), since)
+    assert r.failures
+
+
 def test_check_stamp_in_future_fails(vault):
     write(vault / "Wiki" / "summaries" / "s.md",
           '---\ntype: summary\nupdated: 2026-01-01\ngenerated: { by: "agent:x", at: "2999-01-01T00:00:00Z" }\n---\nx\n')

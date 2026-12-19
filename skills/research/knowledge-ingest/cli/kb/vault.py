@@ -61,7 +61,7 @@ def fm_data(fm: str | None) -> dict:
         return {}
     try:
         data = yaml.safe_load(fm)
-    except yaml.YAMLError as e:
+    except (yaml.YAMLError, ValueError, OverflowError) as e:
         raise VaultError(f"frontmatter is not valid YAML: {str(e).splitlines()[0]}") from e
     if data is None:
         return {}

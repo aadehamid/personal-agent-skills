@@ -20,8 +20,8 @@ moves, `/short-courses/` renamed to `/courses/`, repo renames, docs-tree restruc
 tracking queries (`?utm_source=…` and friends), and drop GitHub `/tree/main` — the tree
 URL is the same repo page as the plain URL. A naive comparison once reported 123 sources
 missing when the true figure was 64 — nearly half the answer was noise, and acting on it
-would have duplicated three dozen sources. `scripts/url_identity.py` carries the alias
-handling; extend its table when you confirm a new alias, and **verify each alias on both
+would have duplicated three dozen sources. The script `scripts/url_identity.py` imports
+the alias tables from `cli/kb/urls.py`. Add confirmed aliases there and **verify each alias on both
 sides before adding it**. A wrong alias silently hides a genuinely new source, which is
 worse than a duplicate because nothing will ever surface it again.
 
