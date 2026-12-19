@@ -6,17 +6,15 @@ Answers: [2026-12-18-crosshair-symbolic-checks-answers.md](2026-12-18-crosshair-
 
 ## Context
 
-Pure-Python validation, parsing, and boundary functions can pass example-based unit tests while failing on `NaN`, `inf`, extreme integers, padded strings, and subtle boundary inequalities. On a consuming repository, a small CrossHair probe found two real release-gate defects in under two seconds using zero added runtime dependencies (`uv run --no-project --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0`).
+Pure-Python validation, parsing, and boundary functions can pass example-based unit tests while failing on `NaN`, `inf`, extreme integers, padded strings, and subtle boundary inequalities. On a consuming repository, a small CrossHair probe run unpinned (`uv run --no-project --with crosshair-tool --with z3-solver`, which resolved `crosshair 0.0.118` and `z3-solver 5.5.0`) found two real release-gate defects in under two seconds with zero added runtime dependencies.
 
 ## Decision
 
-The owner replied to the agent's Turn 1 and Turn 2 recommendations (quoted in full in the answers file):
-
-Turn 2 owner reply:
+Turn 2 owner reply (answering the Turn 1 recommendation quoted in full in the answers file, which asked whether to add an ADR and CrossHair step in the consuming repository):
 
 > yes please. also do yu think we should add it to the way of working skills so that it si available to all agents
 
-Turn 2 agent recommendation answered by Turn 3 (Markdown stripped):
+Turn 2 agent recommendation (inline Markdown formatting stripped; list markers retained):
 
 > Yes, as a short conditional guideline in way-of-working, not as a mandatory gate for every repository.
 >
@@ -27,7 +25,7 @@ Turn 2 agent recommendation answered by Turn 3 (Markdown stripped):
 >
 > That avoids burdening non-Python or ontology-only repos while making the tool discoverable to every agent. I will queue the PPC CrossHair ADR and scripts/check.sh PR after #128 and #129, and I can open the matching personal-agent-skills PR afterward too if you want.
 
-Turn 3 owner reply:
+Turn 3 owner reply (sent 63 minutes later, at `2026-12-19T03:49:03Z`):
 
 > please always use cross hari where appplicable
 
@@ -40,7 +38,8 @@ Turn 3 owner reply:
 
 - The owner's verbatim words and the full agent recommendations in the answers file.
 - CrossHair introduction documentation (`https://crosshair.readthedocs.io/en/latest/introduction.html`), checked 2026-12-18 alongside `crosshair-tool==0.0.118` and `z3-solver==5.5.0.0`.
-- Live fixture checks on 2026-12-18 confirming exit codes: contract-free and `assert`-only modules (without `--analysis_kind=asserts`) exit `0` with `WARNING: Targets found, but contain no checkable functions.`, whereas `--analysis_kind=asserts` and a broken PEP 316 `post:` contract exit `1` with counterexamples.
+- Live fixture checks on 2026-12-18 confirming exit codes: contract-free and `assert`-only modules (without `--analysis_kind=asserts`) exit `0` with `WARNING: Targets found, but contain no checkable functions.` on `stderr`; a timed-out condition exits `0` silently by default and prints `info: Not confirmed.` on `stdout` with `--report_all`; `--analysis_kind=asserts` and a broken PEP 316 `post:` contract exit `1` with counterexamples.
+- Verified PyPI latest versions on 2026-12-18: `crosshair-tool 0.0.118` and `z3-solver 5.5.0.0`.
 
 ## Implementation choices
 
