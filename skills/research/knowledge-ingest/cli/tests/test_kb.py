@@ -231,7 +231,29 @@ def test_bad_or_incidental_stamp(vault, stamp, since):
     write(vault / "Wiki/s.md", f"---\nupdated: 2026-01-01\n{stamp}\n---\n")
     r = checks.Report("check")
     checks.check_stamps(r, bundle(vault), since)
-    assert r.failures
+    expected = "missing `generated`" if since else (
+        "not valid YAML" if "02-31" in stamp else "unparseable generated timestamp")
+    assert len(r.failures) == 1 and expected in r.failures[0]
+
+
+@pytest.mark.parametrize("value", [
+    "2026-1-1T1:2:3Z", "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00.5Z",
+    "2026-01-01 00:00:00Z", "2026-01-01T00:00:00+01:00", "2026-01-01T00:00:00",
+    "2999-01-01T00:00:00Z", "2026-01- 1T00:00:00Z",
+])
+@pytest.mark.parametrize("quote", ["", "'"])
+def test_utc_format_independent_of_quoting(vault, value, quote):
+    write(vault / "Wiki/s.md", f"---\ngenerated:\n  at: {quote}{value}{quote}\n---\n")
+    r = checks.Report("check")
+    checks.check_stamps(r, bundle(vault), None)
+    expected = "in the future" if value.startswith("2999") else "unparseable generated timestamp"
+    assert len(r.failures) == 1 and expected in r.failures[0]
+
+
+@pytest.mark.parametrize("value", ["!!bool bad", "!!timestamp bad", "!!int ''", "!!float ''"])
+def test_invalid_scalar_tags_raise_vault_error(value):
+    with pytest.raises(V.VaultError, match="not valid YAML"):
+        V.fm_data(f"generated:\n  at: {value}")
 
 
 def test_check_stamp_in_future_fails(vault):

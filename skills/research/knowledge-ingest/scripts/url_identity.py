@@ -23,10 +23,6 @@ import urllib.parse
 from collections import defaultdict
 from pathlib import Path
 
-# No project defaults live here. The reusable parts of this file are norm() and
-# the alias table; where a project keeps its inventory is the project's business,
-# so those paths are required arguments rather than baked-in guesses.
-
 # norm() and the alias tables live in the kb package (cli/kb/urls.py) so the kb CLI
 # and this script share one copy.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cli"))

@@ -150,6 +150,13 @@ def check_wiki_refs(r: Report, b: Bundle) -> None:
     r.ok(f"wiki_refs: {consistent}/{listed} entries reciprocated")
 
 
+def parse_stamp(value: str) -> dt.datetime:
+    """Parse the fixed-width UTC clock format documented in references/ingest.md."""
+    if len(value) != 20 or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value, re.ASCII):
+        raise ValueError("expected YYYY-MM-DDTHH:MM:SSZ")
+    return dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+
+
 def check_stamps(r: Report, b: Bundle, since: str | None) -> None:
     now = dt.datetime.now(dt.timezone.utc)
     stamped = 0
@@ -159,7 +166,7 @@ def check_stamps(r: Report, b: Bundle, since: str | None) -> None:
             continue
         rel = p.relative_to(b.path)
         try:
-            data = V.fm_data(fm)
+            data = V.fm_data(fm, timestamp_text=True)
         except V.VaultError as exc:
             r.fail(f"{rel}: {exc}")
             continue
@@ -172,12 +179,9 @@ def check_stamps(r: Report, b: Bundle, since: str | None) -> None:
         gen = data["generated"]
         value = gen.get("at") if isinstance(gen, dict) else None
         try:
-            if isinstance(value, dt.datetime) and value.utcoffset() == dt.timedelta(0):
-                at = value
-            elif isinstance(value, str):
-                at = dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
-            else:
+            if not isinstance(value, str):
                 raise ValueError
+            at = parse_stamp(value)
         except ValueError:
             r.fail(f"unparseable generated timestamp: {rel}")
             continue

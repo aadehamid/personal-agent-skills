@@ -55,13 +55,25 @@ def frontmatter(path: Path) -> tuple[str | None, str]:
     return split_frontmatter(read(path))
 
 
-def fm_data(fm: str | None) -> dict:
+class _StampLoader(yaml.SafeLoader):
+    """Validate dates as usual but preserve timestamp spelling for the UTC format check."""
+
+
+def _timestamp_text(loader, node):
+    loader.construct_yaml_timestamp(node)
+    return node.value
+
+
+_StampLoader.add_constructor("tag:yaml.org,2002:timestamp", _timestamp_text)
+
+
+def fm_data(fm: str | None, *, timestamp_text: bool = False) -> dict:
     """Frontmatter parsed as YAML. Invalid YAML raises VaultError; never a silent guess."""
     if not fm:
         return {}
     try:
-        data = yaml.safe_load(fm)
-    except (yaml.YAMLError, ValueError, OverflowError) as e:
+        data = yaml.load(fm, Loader=_StampLoader) if timestamp_text else yaml.safe_load(fm)
+    except (yaml.YAMLError, ValueError, OverflowError, AttributeError, KeyError, IndexError) as e:
         raise VaultError(f"frontmatter is not valid YAML: {str(e).splitlines()[0]}") from e
     if data is None:
         return {}
