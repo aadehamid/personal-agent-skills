@@ -175,3 +175,15 @@ This skill serves every project, so the other projects these lessons came from a
 ## 3. clear-writing (this repo)
 
 - **What we took:** the rule that prose for people follows clear-writing. This skill points to it.
+
+## 4. CrossHair symbolic checks (2026-12-18)
+
+- **Source:** https://crosshair.readthedocs.io/en/latest/introduction.html (checked 2026-12-18), `crosshair-tool==0.0.118`, `z3-solver==5.5.0.0`, and this repository's `docs/decisions/2026-12-18-crosshair-symbolic-checks.md`.
+- **What we took:** the conditional CrossHair rule in `references/guardrails.md` (with routing pointers in `SKILL.md`, `references/before-push.md`, and `README.md`). On 2026-12-18, fixture tests confirmed that contract-free and `assert`-only modules (without `--analysis_kind=asserts`) exit `0` with `WARNING: Targets found, but contain no checkable functions.` on `stderr`; a timed-out condition exits `0` with empty `stdout` and `stderr` by default, and prints `info: Not confirmed.` on `stdout` with `--report_all`; `--analysis_kind=asserts` and a broken PEP 316 `post:` contract exit `1` with counterexamples.
+- **What we left out:** runtime contract decorators and mandatory CrossHair gates on non-Python, I/O-heavy, or solver-backed repositories.
+- **How to check for updates:** query PyPI JSON for both pinned packages:
+  ```bash
+  for pkg in crosshair-tool z3-solver; do
+    curl -fsS "https://pypi.org/pypi/${pkg}/json" | uv run --no-project python -c "import json,sys; print('$pkg', json.load(sys.stdin)['info']['version'])"
+  done
+  ```

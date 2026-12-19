@@ -1,6 +1,6 @@
 # Guardrails
 
-Read this when a project lacks a shared tool, a check script, CI or a review standards file, or when you are about to write a one-off script to count or classify something.
+Read this when a project lacks a shared tool, a check script, CI or a review standards file, when you are about to write a one-off script to count or classify something, or when changing pure-Python parsing, boundary, or validation contracts.
 
 ## A project with nothing yet
 
@@ -54,10 +54,23 @@ Before writing any script to count or classify, check whether the shared tool al
 - **Give each CI job a time limit of about twice its longest recent run.** When a job is cancelled at its limit, raise the limit to that level in one step, and find out why the job got slower. On one project the limits rose in small steps (check 45, 75, 120, 180 minutes; stores 120, 180, 300) while the test suite grew from 26 to 61 minutes, and each step cost another cancelled run of 45 minutes to three hours. A cancelled job reports no failure, so read which step it was in before you call it slow: every finished step may have passed.
 - Pin CI actions to tags that exist (check with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`).
 
+## Symbolic checks for pure Python (CrossHair)
+
+Use CrossHair on pure-Python functions that enforce contracts, parsing rules, boundary checks, or validation gates (dates, numeric bounds, allowlists, eligibility rules). Run it with no runtime dependency change:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 \
+  python -m crosshair check --per_condition_timeout=10 <module>
+```
+
+On Windows PowerShell or `cmd.exe`, set `PYTHONDONTWRITEBYTECODE=1` separately before the command. Set `PYTHONPATH` when checking a `src/`-layout package or file with intra-package imports, and pass extra `--with` packages only if the module imports them. CrossHair checks only functions with active contracts: write PEP 316 `pre:`/`post:`/`raises:` docstrings, or pass `--analysis_kind=asserts` for `assert`-based checks (note that `--analysis_kind=asserts` replaces the default PEP 316 kind unless both are listed, e.g. `--analysis_kind=PEP316,asserts`). Without active contracts, `crosshair check` prints `WARNING: Targets found, but contain no checkable functions.` to `stderr` and exits `0`. In default reporting mode, timed-out conditions also exit `0` silently (`stdout` and `stderr` empty); pass `--report_all` while tuning or checking coverage so timeouts appear on `stdout` as `info: Not confirmed.`. Before trusting a passing run, confirm a deliberate violation exits `1`.
+
+Keep each checked module side-effect-free and bounded with a per-condition timeout. Pair CrossHair with example-based tests, property-based tests, and dedicated formal tools (such as Z3 or Quint); symbolic execution finds edge-case counterexamples such as `NaN`, `inf`, oversized integers, or whitespace bypasses rather than proving whole-system correctness. Skip CrossHair on non-Python code, I/O-heavy paths, and external solvers, and state the skip when it matters. Wire recurring CrossHair checks into `scripts/check.sh` once a repository has them.
+
 ## Mechanical rules in code, judgement in a review file
 
 Classify each rule. A rule a script can check (a figure, a status match, a required section, a file pattern) goes in the check script. A rule that needs judgement (a claim matches its record, a change landed, the right population was counted) goes in a short review standards file the reviewer reads, each rule with the incident that taught it. The review file references the instruction file's requirements; it does not restate them.
 
 ## Done when
 
-The project has the shared tool with tests, the check script running in CI and the hook, and a review standards file holding only judgement rules.
+The project has the shared tool with tests, the check script running in CI and the hook, a review standards file holding only judgement rules, and recurring CrossHair checks wired in where pure-Python contracts apply.

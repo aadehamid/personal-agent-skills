@@ -12,7 +12,7 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
 | `references/deciding.md` | agent, before a decision | Decision interviews (grill-with-docs), decision records, Proposed vs Decided, amendments. |
 | `references/changing.md` | agent, before a PR | The PR flow, watching PRs, cross-repo changes, rules that save review rounds. |
 | `references/before-push.md` | agent, before every push | The six checks, the independent-review command and how to handle its findings, plus proving a new check fails. |
-| `references/guardrails.md` | agent, when a project lacks them | The order to build the guardrails in, the shared deterministic tool, the one check script run by CI and a pre-push hook, and the split between mechanical rules and judgement rules. |
+| `references/guardrails.md` | agent, when a project lacks them, before a one-off count script, or when changing pure-Python contracts | The order to build the guardrails in, the shared deterministic tool, the one check script run by CI and a pre-push hook, conditional CrossHair symbolic checks for pure Python, and the split between mechanical rules and judgement rules. |
 | `references/documents.md` | agent, when writing project docs | One place per meaning, method vs record, moving approved text, handover notes. |
 | `references/tools.md` | agent, when locating helper skills | Focused search of installed roots, then plugin caches if needed. |
 | `references/fast-path.md` | agent, before a small, low-risk change | The second path: which changes qualify, and how no-mistakes takes one to an open pull request. How `path-ledger.py` compares the two paths. |
