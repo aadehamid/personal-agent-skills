@@ -91,6 +91,34 @@ class LinkSkillsGlobal(unittest.TestCase):
         run(self.home, glob=False)
         self.assertTrue((shared / "clear-writing/SKILL.md").is_file())
 
+    def test_case_alias_cannot_overwrite_shared_link(self):
+        home = Path(self.home)
+        shared = home / ".agents/skills"
+        shared.mkdir(parents=True)
+        alias = home / ".AGENTS/skills"
+        if not alias.exists():
+            alias.parent.symlink_to(shared.parent)
+        (home / ".claude").mkdir()
+        (home / ".claude/skills").symlink_to(alias)
+        run(self.home, glob=False)
+        self.assertTrue((shared / "clear-writing/SKILL.md").is_file())
+
+    def test_real_agent_target_discovered_only_once(self):
+        home = Path(self.home)
+        agent_root(self.home, "elsewhere", "AGENTS.md")
+        (home / ".claude").symlink_to(home / "elsewhere")
+        self.assertIn("agent folders: 1\n", run(self.home, "--dry-run", glob=False))
+
+    def test_non_searchable_subfolder_does_not_abort_discovery(self):
+        folder = Path(self.home) / "private"
+        folder.mkdir()
+        (folder / "file").touch()
+        folder.chmod(0o400)
+        try:
+            self.assertIn("agent folders: 1\n", run(self.home, "--dry-run", glob=False))
+        finally:
+            folder.chmod(0o700)
+
     def test_shared_directory_link_does_not_make_parent_an_agent(self):
         home = Path(self.home)
         shared = home / ".agents/skills"

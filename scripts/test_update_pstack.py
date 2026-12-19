@@ -101,6 +101,14 @@ class Pstack(unittest.TestCase):
         self.sync()
         self.assertFalse(link.is_symlink())
 
+    def test_dangling_shared_alias_preview(self):
+        self.agent.parent.parent.mkdir()
+        self.agent.parent.symlink_to(self.shared.parent)
+        preview = self.sync("--dry-run").stdout
+        self.assertIn(str(self.shared), preview)
+        self.assertNotIn(str(self.agent), preview)
+        self.assertFalse(self.shared.parent.exists())
+
     def test_agent_sharing_the_same_folder_needs_no_second_link(self):
         self.shared.parent.mkdir(parents=True)
         self.agent.parent.parent.mkdir()

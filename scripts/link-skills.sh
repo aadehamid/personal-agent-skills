@@ -11,11 +11,11 @@
 # Safe to re-run. It never replaces a real folder, only symlinks.
 #
 # Usage: ./scripts/link-skills.sh [--dry-run] [--global] [--tools]
-#   --global     also add config/global-snippet.md to every agent's global
-#                instruction file (Claude's ~/.claude/CLAUDE.md, Codex's
-#                ~/.codex/AGENTS.md, and any other agent root that holds a
-#                CLAUDE.md, AGENTS.md, GEMINI.md or .goosehints), unless that
-#                file already contains it, and link config/poteto-mode-split.md
+#   --global     add missing sections of config/global-snippet.md to existing
+#                instruction files (Claude's ~/.claude/CLAUDE.md, Codex's
+#                ~/.codex/AGENTS.md, and any detected agent root that holds a
+#                CLAUDE.md, AGENTS.md, claude.md, agents.md, GEMINI.md or
+#                .goosehints), and link config/poteto-mode-split.md
 #                to ~/.agents/poteto-mode-split.md, where the snippet points.
 #                Without these lines, agents rarely load the writing skill on
 #                their own. --claude-md is kept as an alias for the same thing.
@@ -52,7 +52,8 @@ from pathlib import Path
 src, dst = map(Path, sys.argv[1:])
 source = src.parent.resolve() / src.name
 parent = dst.parent.resolve()
-if source != parent / dst.name:
+same_parent = source.parent == parent or (parent.exists() and source.parent.exists() and parent.samefile(source.parent))
+if not (same_parent and src.name == dst.name):
     print(os.path.relpath(source, parent))' "$src" "$dst")"
   [ -n "$rel" ] || return 0
   run ln -sfn "$rel" "$dst"
@@ -65,30 +66,40 @@ from pathlib import Path
 import sys
 
 home, shared = (Path(p).resolve() for p in sys.argv[1:])
-agents = {home / ".claude/skills"}
-skip = {home / name for name in ("Dropbox", "Library", ".Trash")} | {shared}
+def identity(path):
+    try:
+        stat = path.stat()
+        return stat.st_dev, stat.st_ino
+    except OSError:
+        return os.path.realpath(path)
+
+claude = home / ".claude/skills"
+agents = {identity(claude): claude}
+shared_id = identity(shared)
+skip = {identity(home / name) for name in ("Dropbox", "Library", ".Trash")} | {shared_id}
 for root, dirs, files in os.walk(home):
     folder = Path(root)
-    if folder in skip or "\n" in root:
+    if identity(folder) in skip or "\n" in root:
         dirs.clear()
         continue
-    dirs[:] = [d for d in dirs if d not in (".git", "node_modules")]
+    dirs[:] = [d for d in dirs if d not in (".git", "node_modules") and "\n" not in d
+               and identity(folder / d) not in skip]
     # os.walk does not descend through links, but directory links are in dirs.
     for name in dirs + files:
         link = folder / name
-        if not link.is_symlink():
-            continue
         try:
+            if not link.is_symlink():
+                continue
             target = folder / os.readlink(link)
             # Path strips trailing slashes and dots. Never follow the skill itself.
-            if target.name != ".." and target.parent.resolve() == shared:
-                agents.add(folder)
+            if target.name != ".." and identity(target.parent) == shared_id:
+                agents.setdefault(identity(folder), folder)
                 break
         except (OSError, RuntimeError):
             continue  # inaccessible or cyclic link
     if len(folder.relative_to(home).parts) >= 4:
         dirs.clear()
-for folder in sorted(agents):
+for folder in sorted(agents.values()):
     print(folder)
 PY
 }
@@ -118,7 +129,7 @@ done
 if $global; then
   snippet="$repo/config/global-snippet.md"
   link "$repo/config/poteto-mode-split.md" "$HOME/.agents/poteto-mode-split.md"
-  # Every agent's global instruction file: Claude's CLAUDE.md, Codex's AGENTS.md,
+  # Existing instruction files: Claude's CLAUDE.md, Codex's AGENTS.md,
   # and any other agent root that already holds one of the names below (Gemini
   # reads GEMINI.md, Goose .goosehints). The agent_dirs() list is skills
   # folders; their parent is the agent root.

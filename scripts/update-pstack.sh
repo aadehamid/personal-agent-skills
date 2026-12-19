@@ -63,6 +63,10 @@ owned() {
 # Anything else (a real file or folder, or another provider's link, live or
 # dangling) belongs to someone else and is left alone.
 free() { { [ ! -e "$1" ] && [ ! -L "$1" ]; } || owned "$1" "$2"; }
+shared_agent() {
+  [ "$1" -ef "$shared" ] || { $dry && python3 -c 'import os, sys
+sys.exit(os.path.realpath(sys.argv[1]) != os.path.realpath(sys.argv[2]))' "$1" "$shared"; }
+}
 linked=0
 for dir in "$src"/*/; do
   name="$(basename "$dir")"
@@ -71,7 +75,7 @@ for dir in "$src"/*/; do
   if ! free "$shared/$name" "$src/$name"; then echo "skip $shared/$name: belongs to something else"; continue; fi
   run ln -sfn "${dir%/}" "$shared/$name"
   for agent in "${agent_dirs[@]}"; do
-    [ "$agent" -ef "$shared" ] && continue
+    shared_agent "$agent" && continue
     if ! free "$agent/$name" "$shared/$name"; then echo "skip $agent/$name: belongs to something else"; continue; fi
     run ln -sfn "$(python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1],os.path.realpath(sys.argv[2])))' "$(canon "$shared/$name")" "$agent")" "$agent/$name"
   done
@@ -102,7 +106,7 @@ for name in "${gone[@]}"; do
   free "$shared/$name" "$src/$name" || continue
   # Keep the shared link until every agent is done so a retry can find it.
   for d in "${agent_dirs[@]}"; do
-    [ "$d" -ef "$shared" ] && continue
+    shared_agent "$d" && continue
     l="$d/$name"
     if owned "$l" "$shared/$name"; then run rm "$l"; fi
   done
