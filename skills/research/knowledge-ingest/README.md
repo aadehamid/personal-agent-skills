@@ -53,12 +53,11 @@ steps depends on your username or on where your home folder is.
    ```
 
 3. Get the project repo, which holds the config, the schema validator, the sync
-   simulator, the runbook and the ledger. Look it up in the Home Repo catalog in
-   `AGENTS.md`. If `AGENTS.local.md` (gitignored, at the root of this repo) maps
-   that name to a local path, use that checkout. Otherwise clone from the remote
-   in `AGENTS.md`. If the project is not in the catalog and the overlay has no
-   path, ask the owner for the path and remote. Below, `<project>` stands for that
-   path.
+   simulator, the runbook and the ledger. That project is the
+   knowledge-management repo. It is not in the Home Repo catalog in `AGENTS.md`.
+   If `AGENTS.local.md` (gitignored, at the root of this repo) maps that name to
+   a local path, use that checkout. Otherwise ask the owner for the path and
+   remote. Below, `<project>` stands for that path.
 4. Get the vaults. They are not in git. They live in `~/Documents/Knowledge Management`,
    which iCloud Drive syncs to any Mac signed into the same Apple ID with "Desktop &
    Documents" turned on. If you keep them somewhere else, add
