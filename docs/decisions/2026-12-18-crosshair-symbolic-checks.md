@@ -8,24 +8,9 @@ Answers: [2026-12-18-crosshair-symbolic-checks-answers.md](2026-12-18-crosshair-
 
 Pure-Python validation, parsing, and boundary functions can pass example-based unit tests while failing on `NaN`, `inf`, extreme integers, padded strings, and subtle boundary inequalities. On a consuming repository, a small CrossHair probe run unpinned (`uv run --no-project --with crosshair-tool --with z3-solver`, which resolved `crosshair 0.0.118` and `z3-solver 5.5.0`) found two real release-gate defects in under two seconds with zero added runtime dependencies.
 
+In Turn 2 of that session (`2026-12-19T02:45:26Z`), after the agent asked whether to add an ADR and CrossHair step in the consuming repository, the owner wrote: `"yes please. also do yu think we should add it to the way of working skills so that it si available to all agents"`. The agent recommended adding one short conditional paragraph to `references/guardrails.md` (quoted in full in the answers file). Sixty-three minutes later (`2026-12-19T03:49:03Z`), the owner sent the Turn 3 instruction quoted below.
+
 ## Decision
-
-Turn 2 owner reply (answering the Turn 1 recommendation quoted in full in the answers file, which asked whether to add an ADR and CrossHair step in the consuming repository):
-
-> yes please. also do yu think we should add it to the way of working skills so that it si available to all agents
-
-Turn 2 agent recommendation (inline Markdown formatting stripped; list markers retained):
-
-> Yes, as a short conditional guideline in way-of-working, not as a mandatory gate for every repository.
->
-> It fits best as one paragraph in references/guardrails.md (in personal-agent-skills/skills/engineering/way-of-working/) that tells agents:
-> - When to use it: On pure, deterministic, type-annotated Python contract functions such as release gates, timestamp parsers, policy predicates, and topology pin checks (uv run --no-project --with crosshair-tool --with z3-solver crosshair check).
-> - What it catches: Boundary floats, NaN, inf, and unexpected strings without hand-written edge cases.
-> - What it does not do: It does not prove correctness and works poorly with C extensions, I/O, or non-deterministic code, so keep Hypothesis, Z3, dReal4, and Quint where they already apply.
->
-> That avoids burdening non-Python or ontology-only repos while making the tool discoverable to every agent. I will queue the PPC CrossHair ADR and scripts/check.sh PR after #128 and #129, and I can open the matching personal-agent-skills PR afterward too if you want.
-
-Turn 3 owner reply (sent 63 minutes later, at `2026-12-19T03:49:03Z`):
 
 > please always use cross hari where appplicable
 
