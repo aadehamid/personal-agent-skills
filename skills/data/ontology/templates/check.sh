@@ -96,7 +96,7 @@ PY
 }
 before="$(snapshot)"
 
-# 1. Requirements: schema and conflicts (governance rule 2). Copy the skill's check_requirements.py and
+# 1. Requirements: schema and conflicts (governance rule 2). Copy yaml_inputs.py, check_requirements.py and
 #    check_taxonomy.py to scripts/ontology/, with check_sssom.py for section 2b, build_package.py and
 #    build_catalog.py for section 3, and check_shapes.py, check_cardinality.py, check_code_lists.py,
 #    check_packages.py, check_changelogs.py, check_docs.py and run_regression.py for sections 4, 4b, 4c

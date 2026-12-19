@@ -41,6 +41,7 @@ Nothing here pushes.
 Exit 0 on success, 1 when a check fails, 2 when the arguments or the answers are wrong.
 """
 import argparse
+from datetime import date
 import hashlib
 import json
 import os
@@ -56,9 +57,9 @@ from rdflib.namespace import DCTERMS, OWL, RDF, XSD
 
 import check_changelogs
 import check_packages
+from yaml_inputs import load_yaml
 
 DCAT = Namespace("http://www.w3.org/ns/dcat#")
-DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 HEADER_SET = (OWL.versionIRI, OWL.versionInfo, DCTERMS.title, DCTERMS.description, DCTERMS.requires,
               DCTERMS.issued, DCTERMS.modified)
 
@@ -78,11 +79,21 @@ def text(answers, key, required=True):
     return value.strip()
 
 
+def valid_release_date(value: str) -> bool:
+    """Accept only real calendar days written as YYYY-MM-DD."""
+    if len(value) != 10:
+        return False
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
 def read_answers(path):
     """The answers as a dict, checked for shape; raises Refusal."""
     try:
         with open(path, encoding="utf-8") as f:
-            answers = yaml.safe_load(f)
+            answers = load_yaml(f)
     except (OSError, yaml.YAMLError) as exc:
         raise Refusal(f"cannot read the answers file: {exc}")
     if not isinstance(answers, dict):
@@ -100,7 +111,7 @@ def read_answers(path):
     issued = issued.isoformat() if hasattr(issued, "isoformat") else (str(issued).strip() if issued else None)
     if candidate and issued:
         raise Refusal("a candidate has no issued date (release.md, rule 14)")
-    if not candidate and not (issued and DATE.match(issued)):
+    if not candidate and not (issued and valid_release_date(issued)):
         raise Refusal("a release needs issued: YYYY-MM-DD, the cut date (release.md, rule 15)")
     answers["issued"] = issued
     for key in ("sources", "shapes", "changes"):

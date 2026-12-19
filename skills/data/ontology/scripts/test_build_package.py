@@ -241,6 +241,12 @@ class Build(Workspace):
         self.assertEqual(code, 2)
         self.assertIn("a candidate has no issued date", out)
 
+    def test_impossible_quoted_release_date_is_refused_before_writing(self):
+        code, output = self.build(issued="2026-02-31")
+        self.assertEqual(code, 2, output)
+        self.assertIn("a release needs issued: YYYY-MM-DD", output)
+        self.assertFalse(os.path.exists(self.releases))
+
     def test_a_release_needs_its_approval_and_date(self):
         code, out = self.build(approval=None)
         self.assertEqual(code, 2)
