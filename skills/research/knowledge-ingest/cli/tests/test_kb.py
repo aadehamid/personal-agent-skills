@@ -159,7 +159,8 @@ def test_quotes_unbalanced_paragraph_fails_closed(vault):
 
 def test_quotes_unclosed_curly_fails_closed(vault):
     p = qpage(vault, "Claim: “invented guarantee")
-    assert quotes.run(p, None, []).exit_code == 1
+    r = quotes.run(p, None, [])
+    assert r.exit_code == 1 and any("curly quote marks in this paragraph are unpaired" in f for f in r.failures)
 
 
 def test_quotes_blockquote_checked_status_callout_skipped(vault):
@@ -179,8 +180,9 @@ def test_quotes_code_spans_ignored(vault):
 
 
 def test_quotes_no_sources_is_a_failure(vault):
-    p = page(vault, "Wiki/summaries/n.md", '"anything"')
-    assert quotes.run(p, None, []).exit_code == 1
+    p = page(vault, "Wiki/summaries/n.md", "No quotations here.")
+    r = quotes.run(p, None, [])
+    assert r.exit_code == 1 and any("no permitted sources" in f for f in r.failures)
 
 
 # -------------------------------------------------------- wiki_refs / check
@@ -360,23 +362,33 @@ def test_quotes_no_substring_inside_a_word(vault):
     assert c["verified"] == 0 and c["missing"] == 2
 
 
+def assert_missing_quotes(p, *expected):
+    r = quotes.run(p, None, [])
+    assert r.exit_code == 1
+    assert [(row["quote"], row["verdict"]) for row in r.data["quotes"]] == [
+        (text, "missing") for text in expected]
+    assert r.data["counts"]["missing"] == len(expected)
+    assert len(r.failures) == len(expected)
+    assert all("MISSING from permitted sources" in failure for failure in r.failures)
+
+
 def test_quotes_ellipsis_fragments_must_be_in_order(vault):
     write(vault / "Raw" / "o.md", "---\nurl: u\n---\nomega came first, then much later alpha.\n")
     p = page(vault, "Wiki/summaries/o.md", '"alpha ... omega"', sources=["../../Raw/o.md"])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "alpha ... omega")
 
 
 def test_quotes_never_span_two_sources(vault):
     write(vault / "Raw" / "a.md", "---\nurl: u\n---\nthe very last\n")
     write(vault / "Raw" / "b.md", "---\nurl: v\n---\nfirst of all\n")
     p = page(vault, "Wiki/summaries/ab.md", '"last first of"', sources=["../../Raw/a.md", "../../Raw/b.md"])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "last first of")
 
 
 def test_quotes_literal_underscore_and_asterisk_are_kept(vault):
     write(vault / "Raw" / "u.md", "---\nurl: u\n---\nset foo_bar to x*y now\n")
     p = page(vault, "Wiki/summaries/u.md", '"set foobar to" and "x y now"', sources=["../../Raw/u.md"])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "set foobar to", "x y now")
 
 
 def test_quotes_source_frontmatter_and_html_are_not_evidence(vault):
@@ -521,9 +533,9 @@ def _src(vault, name, body):
 
 
 def test_quotes_punctuation_ending_fragment_needs_boundary(vault):
-    src = _src(vault, "c.md", "This uses C++17 templates and foo-bar values.")
+    src = _src(vault, "c.md", "This uses C++17 templates and values foo-bar.")
     p = page(vault, "Wiki/summaries/c.md", '"uses C++" and "values foo-"', sources=[src])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "uses C++", "values foo-")
 
 
 def test_quotes_tiny_ellipsis_fragments_fail(vault):
@@ -534,21 +546,23 @@ def test_quotes_tiny_ellipsis_fragments_fail(vault):
 
 
 def test_quotes_short_quote_fails_not_warns(vault):
-    src = _src(vault, "s.md", "x*y")
+    src = _src(vault, "s.md", "xy")
     p = page(vault, "Wiki/summaries/s.md", '"xy"', sources=[src])
-    assert quotes.run(p, None, []).exit_code == 1
+    r = quotes.run(p, None, [])
+    assert r.exit_code == 1 and r.data["counts"]["short"] == 1
+    assert any("too short to verify" in f for f in r.failures)
 
 
 def test_quotes_escaped_emphasis_stays_literal(vault):
     src = _src(vault, "e.md", r"beware \*danger\* here")
     p = page(vault, "Wiki/summaries/e.md", '"beware danger here"', sources=[src])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "beware danger here")
 
 
 def test_quotes_autolinks_keep_their_url(vault):
     src = _src(vault, "l.md", "alpha <https://source.example> omega")
     p = page(vault, "Wiki/summaries/l.md", '"alpha <https://invented.example> omega"', sources=[src])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "alpha https://invented.example omega")
 
 
 def test_quotes_hidden_html_is_not_evidence(vault):
@@ -823,7 +837,8 @@ def test_quotes_sources_frontmatter_must_be_typed(vault):
 def test_quotes_undecodable_source_fails(vault):
     (vault / "Raw" / "bad.md").write_bytes(b"---\nurl: u\n---\nreal words here \xff\n")
     p = page(vault, "Wiki/summaries/b.md", '"real words here"', sources=["../../Raw/bad.md"])
-    assert quotes.run(p, None, []).exit_code == 1
+    r = quotes.run(p, None, [])
+    assert r.exit_code == 1 and any("not valid UTF-8" in f and "bad.md" in f for f in r.failures)
 
 
 def test_sync_sim_requested_drop_reported_missing_fails(tmp_path, vault):

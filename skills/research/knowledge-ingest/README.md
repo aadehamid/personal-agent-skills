@@ -25,7 +25,7 @@ points to.
 | `references/route.md` | agent, route mode | Sorting a URL list into subjects, and the test a new subject must pass before it gets its own bundle. |
 | `references/bootstrap.md` | agent, bootstrap mode | Setting up a new bundle: concept or catalog shape, and stub pages taken from the corpus's own terms. |
 | `references/audit.md` | agent, audit mode | Checking whether an existing bundle can be trusted: sample for fidelity and report an error rate. |
-| `cli/` | agent, through the `kb` command | The `kb` validation CLI (Python, Typer). Read-only. Subcommands: `check` (Gate A), `quotes` (every quotation verbatim in its sources), `coverage` (unprocessed sources), `dupes` (duplicate sources), `citers` (who cites a file), `sync-sim` (would the project's sync recreate a deleted file). `cli/README.md` has the rules for changing it. |
+| `cli/` | agent, through the `kb` command | The `kb` validation CLI (Python, Typer). Read-only. Subcommands: `bundles` (configured bundles), `check` (Gate A), `quotes` (every quotation verbatim in its sources), `coverage` (unprocessed sources), `dupes` (duplicate sources), `citers` (who cites a file), `sync-sim` (would the project's sync recreate a deleted file). `cli/README.md` has the rules for changing it. |
 | `cli/tests/test_kb.py` | you, when changing `kb` | Regression tests for the CLI. The test names describe the cases they cover. |
 | `scripts/check_ingest.py` | agent, legacy | Old entry point for Gate A. It now forwards to `kb check`. |
 | `scripts/url_identity.py` | agent, route mode | Compares an external list of saved links against a corpus inventory, treating the same article under different URLs as one. It imports its URL rules from `cli/kb/urls.py`. |
@@ -42,9 +42,11 @@ on another machine, it also needs the project repo and the vaults. Nothing in th
 steps depends on your username or on where your home folder is.
 
 1. Install [uv](https://docs.astral.sh/uv/), Python 3 and git.
-2. Clone this repo and run its install script with both options. It links
-   knowledge-ingest (and the other skills) into every agent on the machine, installs
-   `kb`, and adds the clear-writing pointer to `~/.claude/CLAUDE.md`.
+2. Clone the repo and run the installer. It links the skills into the shared
+   folder, Claude Code and other detected agent folders. `--tools` installs
+   the skills' CLIs, including `kb`. `--global` adds missing sections from
+   `config/global-snippet.md` to existing agent instruction files and links
+   the mode guide into `~/.agents/`. Omit `--global` to leave those files alone.
 
    ```bash
    git clone https://github.com/aadehamid/personal-agent-skills.git
@@ -105,14 +107,16 @@ for paths and conventions. Without one, the skill asks for paths and offers to w
 }
 ```
 
-Paths follow three rules, so a config works unchanged on any machine:
+How `kb` resolves paths:
 
-- A bundle `path` that is relative resolves against the vault root. The vault root is
-  `$KB_VAULT_ROOT` when that variable is set, and the config's `vault_root` otherwise.
-- Every other relative path (`validator`, `ledger`, `runbook`) resolves from the
-  config file's folder.
-- `~` and environment variables such as `$HOME` expand everywhere. An undefined
-  variable is an error, so a typo never resolves to the wrong folder.
+- A relative bundle `path` starts at the first available root: a nonempty
+  `$KB_VAULT_ROOT`, the config's `vault_root`, or the config file's folder.
+- A relative vault root or `validator` starts at the real config file's folder,
+  even when the config is a symlink. These paths and bundle paths support
+  `~` and environment variables. An unresolved variable raises an error.
+- `kb` keeps `sources` as text. It runs `sync_simulator` from the config folder
+  without shell expansion. The project, not `kb`, interprets `ledger`,
+  `runbook` and `reviewer`.
 
 Only `bundles` is required. `kb check` fails without a `validator`, which is any
 script that takes a bundle path and exits non-zero on a schema failure. A
