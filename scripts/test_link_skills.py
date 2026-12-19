@@ -3,6 +3,7 @@
 the snippet reaches GEMINI.md and .goosehints once, a real file where the split's link goes is kept, and an
 install made before the markers existed is not appended again."""
 import os
+from pathlib import Path
 import subprocess
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(REPO, "scripts", "link-skills.sh")
 SNIPPET = os.path.join(REPO, "config", "global-snippet.md")
-MARKERS = [line.strip() for line in open(SNIPPET) if line.startswith("<!-- way-of-working-snippet:")]
+MARKERS = [line.strip() for line in Path(SNIPPET).read_text().splitlines() if line.startswith("<!-- way-of-working-snippet:")]
 
 
 def run(home, *args, glob=True):
@@ -27,7 +28,7 @@ def tree(home):
             if os.path.islink(path):
                 state = ("link", os.readlink(path))
             elif os.path.isfile(path):
-                state = ("file", open(path, "rb").read(), os.stat(path).st_mode)
+                state = ("file", Path(path).read_bytes(), os.stat(path).st_mode)
             else:
                 state = ("dir", os.stat(path).st_mode)
             out.append((os.path.relpath(path, home), state))
@@ -48,12 +49,23 @@ def agent_root(home, root, filename, text=""):
 class LinkSkillsGlobal(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        # Resolved, because macOS temp folders sit under /var, a link to /private/var, and relative links
-        # built from the /var spelling climb out of /private. A real HOME has no such link in its path.
         self.home = os.path.realpath(self.tmp.name)
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_link_uses_physical_parents_but_keeps_shared_link(self):
+        home = Path(self.home)
+        physical = home / "storage/deep/agent"
+        physical.mkdir(parents=True)
+        (home / ".claude").symlink_to(physical)
+        (home / ".agents").symlink_to(home / "storage")
+        run(self.home)
+        link = physical / "skills/clear-writing"
+        self.assertTrue((link / "SKILL.md").is_file())
+        self.assertEqual(os.readlink(link), "../../../skills/clear-writing")
+        self.assertTrue((home / ".agents/poteto-mode-split.md").samefile(
+            Path(REPO) / "config/poteto-mode-split.md"))
 
     def test_dry_run_on_an_empty_home_changes_nothing(self):
         for glob in (True, False):
@@ -73,14 +85,14 @@ class LinkSkillsGlobal(unittest.TestCase):
         run(self.home)
         run(self.home)
         for path in (gemini, goose):
-            text = open(path).read()
+            text = Path(path).read_text()
             for marker in MARKERS:
                 self.assertEqual(text.count(marker), 1, f"{marker} in {path}")
 
     def test_an_agents_md_reachable_by_two_spellings_gets_each_section_once(self):
         path = agent_root(self.home, os.path.join(".pi", "agent"), "AGENTS.md")
         run(self.home)
-        text = open(path).read()
+        text = Path(path).read_text()
         for marker in MARKERS:
             self.assertEqual(text.count(marker), 1, marker)
 
@@ -94,14 +106,14 @@ class LinkSkillsGlobal(unittest.TestCase):
             f.write("mine\n")
         run(self.home)
         self.assertFalse(os.path.islink(link))
-        self.assertEqual(open(link).read(), "mine\n")
+        self.assertEqual(Path(link).read_text(), "mine\n")
 
     def test_an_install_without_markers_is_not_appended_again(self):
-        sections = open(SNIPPET).read()
+        sections = Path(SNIPPET).read_text()
         unmarked = "\n".join(line for line in sections.splitlines() if not line.startswith("<!-- way-of-working-snippet:"))
         path = agent_root(self.home, ".gemini", "GEMINI.md", unmarked + "\n")
         run(self.home)
-        self.assertEqual(open(path).read(), unmarked + "\n")
+        self.assertEqual(Path(path).read_text(), unmarked + "\n")
 
 
 if __name__ == "__main__":

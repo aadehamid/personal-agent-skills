@@ -15,6 +15,14 @@
 # Usage: ./scripts/update-pstack.sh [--dry-run]
 # Optional: ln -s "$PWD/scripts/update-pstack.sh" ~/.local/bin/update-pstack
 set -euo pipefail
+shopt -s nullglob
+dry=false
+if [ "$#" -eq 1 ] && [ "$1" = "--dry-run" ]; then
+  dry=true
+elif [ "$#" -ne 0 ]; then
+  echo "usage: $0 [--dry-run]" >&2
+  exit 2
+fi
 command -v python3 >/dev/null || { echo "update-pstack needs python3" >&2; exit 1; }
 EXCLUDE=(unslop)
 repo="$HOME/Projects/cursor-plugins"
@@ -27,8 +35,6 @@ agent_dirs=("$HOME/.claude/skills")
 for p in "$HOME"/.hermes/profiles/*/skills; do
   [ -d "$p" ] && agent_dirs+=("$p")
 done
-dry=false
-[ "${1:-}" = "--dry-run" ] && dry=true
 run() { if $dry; then echo "would: $*"; else "$@"; fi; }
 excluded() { local s; for s in "${EXCLUDE[@]}"; do [ "$1" = "$s" ] && return 0; done; return 1; }
 
@@ -72,6 +78,7 @@ for dir in "$src"/*/; do
 done
 
 for a in "$repo"/pstack/agents/*.md; do
+  [ -f "$a" ] || continue
   dest="$HOME/.claude/agents/$(basename "$a")"
   if ! free "$dest" "${a%/}"; then echo "skip $dest: belongs to something else"; continue; fi
   run ln -sfn "$a" "$dest"
@@ -82,18 +89,22 @@ done
 # but only where the link points at pstack or at the shared copy.
 gone=("${EXCLUDE[@]}")
 for l in "$shared"/*; do
-  [ ! -e "$l" ] && owned "$l" "$src/$(basename "$l")" && gone+=("$(basename "$l")")
+  name="$(basename "$l")"
+  excluded "$name" && continue
+  if [ ! -f "$src/$name/SKILL.md" ] && owned "$l" "$src/$name"; then
+    gone+=("$name")
+  fi
 done
 for name in "${gone[@]}"; do
   # Only touch a name whose shared link is pstack's (or already gone). Another
   # skill with the same name, such as the unslop alias, keeps its links.
-  if [ -L "$shared/$name" ] && ! owned "$shared/$name" "$src/$name"; then continue; fi
-  [ -L "$shared/$name" ] && { run rm "$shared/$name"; echo "removed $shared/$name"; }
-  [ -e "$shared/$name" ] && continue
+  free "$shared/$name" "$src/$name" || continue
+  # Keep the shared link until every agent is done so a retry can find it.
   for d in "${agent_dirs[@]}"; do
     l="$d/$name"
-    owned "$l" "$shared/$name" && { run rm "$l"; echo "removed $l"; }
+    if owned "$l" "$shared/$name"; then run rm "$l"; fi
   done
+  if owned "$shared/$name" "$src/$name"; then run rm "$shared/$name"; fi
 done
 for l in "$HOME/.claude/agents"/*.md; do
   [ ! -e "$l" ] && owned "$l" "$repo/pstack/agents/$(basename "$l")" && { run rm "$l"; echo "removed $l"; }

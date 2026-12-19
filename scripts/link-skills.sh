@@ -46,7 +46,11 @@ link() {
     echo "skip $dst: a real folder is already there"
     return
   fi
-  rel="$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], os.path.dirname(sys.argv[2])))' "$src" "$dst")"
+  # Resolve both parent directories, not the shared skill link itself.
+  rel="$(python3 -c 'import os, sys
+from pathlib import Path
+src, dst = map(Path, sys.argv[1:])
+print(os.path.relpath(src.parent.resolve() / src.name, dst.parent.resolve()))' "$src" "$dst")"
   run ln -sfn "$rel" "$dst"
 }
 
