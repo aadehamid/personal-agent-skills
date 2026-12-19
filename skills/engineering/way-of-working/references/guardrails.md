@@ -54,6 +54,17 @@ Before writing any script to count or classify, check whether the shared tool al
 - **Give each CI job a time limit of about twice its longest recent run.** When a job is cancelled at its limit, raise the limit to that level in one step, and find out why the job got slower. On one project the limits rose in small steps (check 45, 75, 120, 180 minutes; stores 120, 180, 300) while the test suite grew from 26 to 61 minutes, and each step cost another cancelled run of 45 minutes to three hours. A cancelled job reports no failure, so read which step it was in before you call it slow: every finished step may have passed.
 - Pin CI actions to tags that exist (check with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`).
 
+## Symbolic checks for pure Python (CrossHair)
+
+Use CrossHair on pure-Python functions that enforce contracts, parsing rules, boundary checks, or validation gates (dates, numeric bounds, allowlists, eligibility rules). Run it with no runtime dependency change:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with crosshair-tool --with z3-solver \
+  python3 -m crosshair check --per_condition_timeout=10 <module>
+```
+
+Keep each checked module side-effect-free and bounded with a per-condition timeout. Pair CrossHair with example-based tests, property-based tests, and dedicated formal tools (such as Z3 or Quint); symbolic execution finds edge-case counterexamples such as `NaN`, `inf`, oversized integers, or whitespace bypasses rather than proving whole-system correctness. Skip CrossHair on non-Python code, I/O-heavy paths, and external solvers, and state the skip when it matters. Wire recurring CrossHair checks into `scripts/check.sh` once a repository has them.
+
 ## Mechanical rules in code, judgement in a review file
 
 Classify each rule. A rule a script can check (a figure, a status match, a required section, a file pattern) goes in the check script. A rule that needs judgement (a claim matches its record, a change landed, the right population was counted) goes in a short review standards file the reviewer reads, each rule with the incident that taught it. The review file references the instruction file's requirements; it does not restate them.
