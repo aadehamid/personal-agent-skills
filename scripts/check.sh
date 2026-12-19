@@ -46,6 +46,9 @@ before="$(tree_state)"
 # the CLI package; that path is ignored and outside the guard's scope.
 export PYTHONDONTWRITEBYTECODE=1
 
+echo "== knowledge-ingest CLI =="
+(cd skills/research/knowledge-ingest/cli && uv run pytest -q -p no:cacheprovider)
+
 echo "== clear-writing reply length =="
 (
   cd skills/writing/clear-writing/evals
@@ -55,11 +58,8 @@ echo "== clear-writing reply length =="
     exit 1
   }
   printf '%s\n' "$report"
-  grep -Fq 'Confirmed over all paths.' <<<"$report" || exit 1
+  awk '!/: info: Confirmed over all paths\.$/ { exit 1 } END { if (!NR) exit 1 }' <<<"$report"
 )
-
-echo "== knowledge-ingest CLI =="
-(cd skills/research/knowledge-ingest/cli && uv run pytest -q -p no:cacheprovider)
 
 echo
 echo "== project-discovery validate =="

@@ -22,10 +22,12 @@ class Repitch(unittest.TestCase):
 
     def test_reply_must_be_shorter(self):
         context = (EVALS / "inputs/repitch_context.md").read_text()
-        message = context.split("**Claude (previous message):**", 1)[1].split("**User:**", 1)[0]
+        _, turn = context.split("**Claude (previous message):**")
+        message, _ = turn.split("**User:**")
         original = len(message.split())
         cases = [("", False), ("  \n\t ", False), ("word", True), ("word " * (original - 1), True),
-                 ("word " * original, False), ("word " * (original + 1), False), ("word " * 150, False)]
+                 ("word " * original, False), ("word " * (original + 1), False),
+                 ("word " * (original + original // 5), False)]
         for reply, expected in cases:
             with self.subTest(reply=repr(reply[:10]), words=len(reply.split())), tempfile.TemporaryDirectory() as tmp:
                 run = Path(tmp) / "eval-4-wait-what-repitch/with_skill/run-1"
