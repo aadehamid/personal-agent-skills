@@ -7,7 +7,7 @@
       "expected_output": "Short plain explanation, answer first, no jargon left undefined, no AI tells, persuade/explain register for a non-engineer.",
       "files": [],
       "assertions": [
-        "No em dashes in the deliverable",
+        "No em dashes or spaced en dashes in the deliverable",
         "No AI-vocabulary words",
         "Chat reply has no chatbot filler phrases",
         "Explanation is short (<350 words)",
@@ -25,7 +25,7 @@
         "evals/inputs/linkedin_draft.md"
       ],
       "assertions": [
-        "No em dashes in the deliverable",
+        "No em dashes or spaced en dashes in the deliverable",
         "No AI-vocabulary words",
         "Chat reply has no chatbot filler phrases",
         "No emoji",
@@ -44,7 +44,7 @@
         "evals/inputs/runbook_note.md"
       ],
       "assertions": [
-        "No em dashes in the deliverable",
+        "No em dashes or spaced en dashes in the deliverable",
         "No AI-vocabulary words",
         "Chat reply has no chatbot filler phrases",
         "Uses numbered steps (>=4)",

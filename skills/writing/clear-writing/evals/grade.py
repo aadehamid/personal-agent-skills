@@ -23,7 +23,7 @@ def common(main, resp):
     n = main.count("\u2014") + len(re.findall(r"\s\u2013\s", main))
     out.append(("No em dashes or spaced en dashes in the deliverable", n == 0, f"{n} dashes"))
     hits = sorted(set(m.lower() for m in re.findall(AI_WORDS, main, re.I)))
-    out.append(("No AI-vocabulary words (delve, leverage, seamless, pivotal...)", not hits, f"found: {hits}"))
+    out.append(("No AI-vocabulary words", not hits, f"found: {hits}"))
     cb = re.findall(CHATBOT, resp, re.I)
     out.append(("Chat reply has no chatbot filler phrases", not cb, f"found: {cb}"))
     return out
@@ -57,7 +57,7 @@ def g_post(o):
     gen = re.search(r"(future|brighter|exciting times|journey|stay tuned)", " ".join(tail), re.I)
     r.append(("No generic closing line", not gen, f"tail: {tail}"))
     pct = re.findall(r"\d+\s?%", main)
-    r.append(("No invented percentages (none in source)", not pct, f"found: {pct}"))
+    r.append(("No invented percentages", not pct, f"found: {pct}"))
     return r
 
 def g_runbook(o):

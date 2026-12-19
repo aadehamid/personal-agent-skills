@@ -46,6 +46,18 @@ before="$(tree_state)"
 # the CLI package; that path is ignored and outside the guard's scope.
 export PYTHONDONTWRITEBYTECODE=1
 
+echo "== clear-writing reply length =="
+(
+  cd skills/writing/clear-writing/evals
+  report=$(PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 \
+    python -m crosshair check --per_condition_timeout=10 --report_all grade.shorter_reply) || {
+    printf '%s\n' "$report" >&2
+    exit 1
+  }
+  printf '%s\n' "$report"
+  grep -Fq 'Confirmed over all paths.' <<<"$report" || exit 1
+)
+
 echo "== knowledge-ingest CLI =="
 (cd skills/research/knowledge-ingest/cli && uv run pytest -q -p no:cacheprovider)
 
