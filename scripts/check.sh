@@ -66,6 +66,7 @@ suites=(
   scripts/test_playbook_html.py
   scripts/test_playbook_guide.py
   scripts/test_skill_file_tables.py
+  scripts/test_repitch.py
   scripts/test_skill_run_commands.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py
   skills/engineering/way-of-working/scripts/test_rex_review.py
