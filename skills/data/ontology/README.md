@@ -47,7 +47,10 @@ Use `references/new-module.md` for every module's first release, including modul
    uv run --no-project --with rdflib python scripts/check_taxonomy.py <your module>.ttl
    ```
 
-   Each prints one line per failure and exits 1, or prints a pass line and exits 0.
+   Exit 0 means the checks passed. Exit 1 means a check failed. Exit 2
+   means the command or input could not be read. When copying the checks into
+   a project, follow the file list in `templates/check.sh`. Keep `yaml_inputs.py`
+   beside the requirements, candidates, SSSOM and package scripts.
 
 The skill works on its own. If the `way-of-working` skill is installed too, the agent follows it for decision records, the pull-request loop, the check script's design and a shared tool for figures; `references/governance.md` says what changes without it.
 
@@ -118,6 +121,8 @@ The skill works on its own. If the `way-of-working` skill is installed too, the 
 | `scripts/run_regression.py` | agent and check script | Step 11: checks question status and result presence for RDF graph inputs. See `references/regression.md`, rule 13, for selecting the harness. Needs rdflib. |
 | `scripts/test_validation.py` | this repository's check script | Tests for the five Step 9 to 11 scripts: a clean case passes, and each planted error fails with its own message. Needs rdflib and pySHACL. |
 | `scripts/test_docs.py` | this repository's check script | Tests for `check_docs.py` and `build_docs.py`: each missing, stale, orphan or unreadable page set fails; a package that differs from its manifest stops the build; a failed build or promotion keeps the previous pages; `--java` runs the Java program it names. One test runs Widoco when `WIDOCO_JAR` is set. Needs only Python. |
+| `scripts/yaml_inputs.py` | ontology scripts | Reads YAML for requirements, candidates, SSSOM metadata and package answers. Keeps OntoGPT scalars as text. |
+| `scripts/test_yaml_inputs.py` | this repository's check script | Tests how all four readers report malformed dates and explicit YAML tags. |
 | `scripts/test_sssom.py` | this repository's check script | Tests for `check_sssom.py`: the template passes, and each one-break change fails with only its own check. Needs PyYAML. |
 | `scripts/test_candidates.py` | this repository's check script | Tests for `check_candidates.py`: the worked example passes, each one-break change fails with its own check, and an unsupported definition beside a valid passage still passes, which documents the limit. Needs PyYAML. |
 | `scripts/test_tabular.py` | this repository's check script | Tests for `build_tabular.py`, run once per engine: each reproduces the committed output byte for byte, writes only governed triples, passes `check_taxonomy.py`, and a changed cell or hand edit fails `--verify`. Needs rdflib and Morph-KGC or maplib. |

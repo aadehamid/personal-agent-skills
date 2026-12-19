@@ -38,6 +38,8 @@ import sys
 
 import yaml
 
+from yaml_inputs import load_yaml
+
 FIELDS = ("term", "proposed_kind", "proposed_definition", "source_passage", "found_by", "status")
 
 
@@ -127,8 +129,7 @@ def main(argv):
                 with open(path, encoding="utf-8") as f:
                     # BaseLoader reads every scalar as text, so a span such as 21:24 stays "21:24" instead of
                     # YAML 1.1's sexagesimal integer 1284.
-                    loaded.append((kind, path, yaml.load(f, Loader=yaml.BaseLoader) if kind == "ontogpt"
-                                   else yaml.safe_load(f)))
+                    loaded.append((kind, path, load_yaml(f, text_only=kind == "ontogpt")))
     except (OSError, yaml.YAMLError) as exc:
         print(f"ERROR cannot read the input: {exc}", file=sys.stderr)
         return 2
