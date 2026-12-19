@@ -11,9 +11,9 @@
 # Safe to re-run. It never replaces a real folder, only symlinks.
 #
 # Usage: ./scripts/link-skills.sh [--dry-run] [--global] [--tools]
-#   --global     also add config/global-snippet.md to every agent's global
-#                instruction file (Claude's ~/.claude/CLAUDE.md, Codex's
-#                ~/.codex/AGENTS.md, and any other agent root that holds a
+#   --global     add missing sections of config/global-snippet.md to existing
+#                instruction files (Claude's ~/.claude/CLAUDE.md, Codex's
+#                ~/.codex/AGENTS.md, and any detected agent root that holds a
 #                CLAUDE.md, AGENTS.md, GEMINI.md or .goosehints), unless that
 #                file already contains it, and link config/poteto-mode-split.md
 #                to ~/.agents/poteto-mode-split.md, where the snippet points.

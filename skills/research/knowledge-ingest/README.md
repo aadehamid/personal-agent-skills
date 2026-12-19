@@ -46,7 +46,8 @@ steps depends on your username or on where your home folder is.
    folder, Claude Code and other detected agent folders. `--tools` installs
    the skills' CLIs, including `kb`. `--global` adds missing sections from
    `config/global-snippet.md` to existing agent instruction files and links
-   the mode guide into `~/.agents/`. Omit `--global` to leave those files alone.
+   `~/.agents/poteto-mode-split.md` to `config/poteto-mode-split.md`.
+   Omit `--global` to leave those files alone.
 
    ```bash
    git clone https://github.com/aadehamid/personal-agent-skills.git
