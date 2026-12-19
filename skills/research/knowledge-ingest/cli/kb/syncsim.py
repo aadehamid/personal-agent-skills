@@ -65,7 +65,9 @@ def run(cfg: Config, drops: list[str]) -> Report:
     cmd = (shlex.split(cfg.sync_simulator)
            + [a for d in drops for a in ("--drop", str(Path(d).expanduser()))] + ["--json"])
     try:
-        p = subprocess.run(cmd, cwd=cfg.root, capture_output=True, text=True)
+        p = subprocess.run(cmd, cwd=cfg.root, capture_output=True, encoding="utf-8")
+    except UnicodeDecodeError as e:
+        raise ConfigError("sync simulator output is not valid UTF-8") from e
     except OSError as e:
         raise ConfigError(f"cannot run sync simulator {cmd[0]!r}: {e}") from e
     if p.returncode != 0:

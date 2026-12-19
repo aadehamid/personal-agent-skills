@@ -872,6 +872,49 @@ def test_invalid_utf8_cannot_pass_as_clean(vault, command, bad_file):
     assert any("UTF-8" in f and bad.name in f for f in result.failures)
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("a __b__c __bold__", "a __b__c bold"),
+    ("cost is O(2**n) and **very fast**", "cost is O(2**n) and very fast"),
+    ("a _b_c _italic_", "a _b_c italic"),
+    ("Pass *args for *extra* options.", "Pass *args for extra options."),
+    ("***term***s", "terms"),
+    ("Override `__init__` and `__call__`.", "Override __init__ and __call__."),
+    ("Compute `x**2 + y**2`.", "Compute x**2 + y**2."),
+    ("\u0060\u0060\u0060py\n__init__\n\u0060\u0060\u0060", "__init__"),
+])
+def test_markup_does_not_change_literal_evidence(text, expected):
+    assert quotes.visible(text) == expected
+
+
+def test_literal_code_cannot_verify_a_changed_quote(vault):
+    src = _src(vault, "code.md", "Override `__init__` and `__call__`.")
+    p = page(vault, "Wiki/summaries/code.md",
+             '"Override init and call." and "Override `__init__` and `__call__`."', sources=[src])
+    r = quotes.run(p, None, [])
+    assert [item["verdict"] for item in r.data["quotes"]] == ["missing", "verified"]
+    assert r.exit_code == 1 and len(r.failures) == 1 and "Override init and call." in r.failures[0]
+
+
+def test_unclosed_strike_does_not_hide_a_live_citation():
+    text = V.citable_text("~~unclosed [x](../../Raw/foo.md) ~~struck~~")
+    assert "foo.md" in text and "struck" not in text
+
+
+@pytest.mark.parametrize("command", ["check", "sync-sim"])
+def test_non_utf8_command_output_is_reported_as_json(tmp_path, vault, command):
+    script = write(tmp_path / "tool.py", "import sys\nsys.stdout.buffer.write(bytes([255]))\n")
+    cfg = _cfg(tmp_path, vault)
+    data = json.loads(cfg.read_text())
+    data.update(validator=str(script), sync_simulator='python3 "tool.py"')
+    cfg.write_text(json.dumps(data))
+    args = ["check", "Test"] if command == "check" else ["sync-sim"]
+    result = CliRunner().invoke(app, ["--config", str(cfg), *args, "--json"])
+    assert result.exit_code == (1 if command == "check" else 2)
+    report = json.loads(result.stdout)
+    messages = report["reports"][0]["failures"] if command == "check" else [report["error"]]
+    assert any("utf-8" in message.lower() for message in messages)
+
+
 def test_invalid_utf8_config_is_a_json_usage_error(tmp_path):
     path = tmp_path / "bad-config.json"
     path.write_bytes(b'{"bundles": [], "name": "\xff"}')

@@ -56,7 +56,7 @@ skills/<category>/<skill-name>/
   scripts/        code the skill runs
   cli/            a command-line tool the skill uses (Python package with pyproject.toml), installed by --tools
   evals/          test prompts, inputs, and grader
-config/           global instruction sections and the poteto-mode guide
+config/           snippets to install outside the repo, such as the CLAUDE.md line
 workspaces/       eval run outputs (not tracked)
 ```
 
@@ -116,7 +116,7 @@ skill catalog.
 
 `--tools` installs each skill's command-line tool with `uv tool install --editable` (needs [uv](https://docs.astral.sh/uv/)). Today that is `kb`, the validation CLI for knowledge-ingest. A skill that needs per-project setup says so in the "Set up on a machine" section of its README.
 
-`--global` adds missing sections of `config/global-snippet.md` to existing instruction files. It checks Claude's `~/.claude/CLAUDE.md`, Codex's `~/.codex/AGENTS.md` and the instruction files in detected agent roots (`CLAUDE.md`, `AGENTS.md`, their lowercase variants, `GEMINI.md` or `.goosehints`). It does not create missing instruction files. The snippet tells agents to load clear-writing before writing prose and way-of-working before changing a repository. `--claude-md` remains an alias.
+`--global` adds `config/global-snippet.md` to every agent's global instruction file — Claude's `~/.claude/CLAUDE.md`, Codex's `~/.codex/AGENTS.md`, and any other agent root that holds a `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` or `.goosehints`. That tells each agent to load clear-writing whenever it writes prose, and way-of-working before changing a repo. Without it, agents rarely load the skills on their own. The script does not add the sections twice. `--claude-md` is kept as an alias.
 
 The snippet's third section is for pstack's poteto-mode. It points agents at `~/.agents/poteto-mode-split.md`, which `--global` links to `config/poteto-mode-split.md`. That file sets the workflow from deciding to shipping, sized to the change, and says which work poteto-mode leads and which belongs to clear-writing, way-of-working and night-run. Cursor keeps its global rules in its settings, so the script cannot reach it. Paste the poteto-mode section under Cursor Settings › Rules, or keep it in `~/.cursor/rules/`, where pstack puts its own rules.
 

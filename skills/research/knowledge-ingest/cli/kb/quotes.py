@@ -46,10 +46,11 @@ _AUTOLINK = re.compile(r"<((?:https?|mailto):[^>\s]+)>")
 _PROTECT = "\ue000"  # private-use marker: keeps an escaped character away from emphasis parsing
 _ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|~>])")
 # \ue000 marks an escaped character (see _PROTECT): it can never open or close emphasis.
-_STRONG = re.compile(r"(?<!\ue000)\*\*(?=\S)(.+?)(?<=[^\s\ue000])\*\*")
-# Unlike asterisks, paired underscores inside an identifier are literal.
-_STRONG_UNDERSCORE = re.compile(r"(?<![\w\ue000])__(?=\S)(.+?)(?<=[^\s\ue000])__(?!\w)")
-_EM = re.compile("(?<![\\w*\ue000])([*_])(?=\\S)(.+?)(?<=[^\\s\ue000])\\1(?![\\w*])")
+# Do not let an unmatched opener pair with the end of a later span.
+_STRONG = re.compile(r"(?<!\ue000)(\*{2,3})(?=\S)([^*\n]+?)(?<=[^\s\ue000])\1")
+_STRONG_UNDERSCORE = re.compile(r"(?<![\w\ue000])__(?=\S)((?:(?!__).)+?)(?<=[^\s\ue000])__(?!\w)")
+_EM = re.compile(r"(?<![\w*\ue000])([*_])(?=\S)((?:(?!\1).)+?)(?<=[^\s\ue000])\1(?![\w*])")
+_CODE = re.compile(r"^ {0,3}```[^\n]*\n(.*?)^ {0,3}```[ \t]*$|(?<!\\)`([^`\n]+)`", re.M | re.S)
 _ELLIPSIS = re.compile(r"\s*(?:\[\.\.\.\]|\[…\]|\.\.\.|…)\s*")
 _FOLD = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-"})
 _BLOCKQUOTE = re.compile(r"^ {0,3}>")
@@ -67,18 +68,31 @@ def visible(text: str) -> str:
     stays "*danger*". Hidden HTML (comments, script/style, `hidden` elements) is
     dropped with its content; autolinks keep their URL.
     """
-    t = _ESCAPE.sub(lambda m: _PROTECT + m.group(1), text)
+    # Hide literal code while stripping HTML and emphasis. Use a marker
+    # absent from the input so user text cannot stand in for a code span.
+    marker = "\ue001"
+    while marker in text:
+        marker += "\ue001"
+    literals = []
+
+    def protect(match):
+        literals.append(match.group(1) if match.group(1) is not None else match.group(2))
+        return f"{marker}{len(literals) - 1}{marker}"
+
+    t = _CODE.sub(protect, text)
+    t = _ESCAPE.sub(lambda m: _PROTECT + m.group(1), t)
     t = V.strip_hidden_html(re.sub(r"<!--.*?(?:-->|\Z)", "", t, flags=re.S))
     t = _IMAGE.sub("", t)
     t = _LINK.sub(lambda m: m.group(1), t)
     t = _AUTOLINK.sub(lambda m: m.group(1), t)
     t = _TAG.sub("", t)
     for _ in range(2):  # nested emphasis
-        t = _STRONG.sub(r"\1", t)
+        t = _STRONG.sub(r"\2", t)
         t = _STRONG_UNDERSCORE.sub(r"\1", t)
         t = _EM.sub(lambda m: m.group(2), t)
     t = t.replace(_PROTECT, "")
-    t = re.sub(r"`([^`\n]*)`", r"\1", t)  # inline code is visible text; keep its content
+    if literals:
+        t = re.sub(marker + r"([0-9]+)" + marker, lambda m: literals[int(m.group(1))], t)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -151,8 +165,8 @@ def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
             ln = ""
         else:
             # A code span holding a quote mark is an example (`--name "x"`), not a
-            # quotation: drop it. Other code spans are text: keep their content.
-            ln = re.sub(r"`([^`]*)`", lambda m: "" if re.search(r'["“”]', m.group(1)) else m.group(1), ln)
+            # quotation: drop it. Keep other delimiters until visible() protects the code.
+            ln = re.sub(r"`([^`]*)`", lambda m: "" if re.search(r'["“”]', m.group(1)) else m.group(0), ln)
         ln = _AUTOLINK.sub(lambda m: m.group(1), ln)
         clean.append(_TAG.sub("", ln))
 
