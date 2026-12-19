@@ -33,7 +33,7 @@ def run(b: Bundle, raw_ref: str) -> Report:
         r.ok(f"{rel}:{line}  [{'citation' if is_cite else 'mention'}]  {text[:110]}")
     mentions_only = sorted({h[0] for h in hits if not V.is_reserved(h[0])} - set(pages))
     for p in mentions_only:
-        r.warn(f"{p} mentions it without a citation form (link, resource:, [source: ...], Raw/ path)")
+        r.warn(f"{p} mentions it without a citation form (link, resource:, [source: ...])")
     for p in pages:
         if p not in refs:
             r.warn(f"{p} cites it but is not in its wiki_refs")

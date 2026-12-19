@@ -1,7 +1,7 @@
 """`kb check`: structural Gate A for one bundle. Fails closed.
 
 Ported from scripts/check_ingest.py, then hardened after review:
-- citation matching uses exact filenames (vault.cite_regex), not substrings;
+- citation matching uses exact filenames (vault.cited_raw_files), not substrings;
 - a page that cites a source but is missing from its wiki_refs is a FAILURE;
 - a Learning Path stage in wiki_refs passes only if the stage links a Wiki page
   that itself cites the source (stages link summaries, not Raw files);
@@ -166,7 +166,7 @@ def check_stamps(r: Report, b: Bundle, since: str | None) -> None:
             continue
         rel = p.relative_to(b.path)
         try:
-            data = V.fm_data(fm, timestamp_text=True)
+            data = V.fm_data(fm)
         except V.VaultError as exc:
             r.fail(f"{rel}: {exc}")
             continue
@@ -179,6 +179,10 @@ def check_stamps(r: Report, b: Bundle, since: str | None) -> None:
         gen = data["generated"]
         value = gen.get("at") if isinstance(gen, dict) else None
         try:
+            # YAML discards the spelling of unquoted timestamps. Recover it
+            # only for the generated clock, never for the updated cutoff.
+            if isinstance(value, dt.datetime):
+                value = V.fm_data(fm, timestamp_text=True)["generated"]["at"]
             if not isinstance(value, str):
                 raise ValueError
             at = parse_stamp(value)

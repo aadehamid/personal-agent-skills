@@ -251,9 +251,22 @@ def test_utc_format_independent_of_quoting(vault, value, quote):
 
 
 @pytest.mark.parametrize("value", ["!!bool bad", "!!timestamp bad", "!!int ''", "!!float ''"])
-def test_invalid_scalar_tags_raise_vault_error(value):
+@pytest.mark.parametrize("timestamp_text", [True, False])
+def test_invalid_scalar_tags_raise_vault_error(value, timestamp_text):
     with pytest.raises(V.VaultError, match="not valid YAML"):
-        V.fm_data(f"generated:\n  at: {value}")
+        V.fm_data(f"generated:\n  at: {value}", timestamp_text=timestamp_text)
+
+
+@pytest.mark.parametrize("updated,since", [
+    ("2026-2-01T00:00:00Z", "2026-10-01"),
+    ("2026-01-5T00:00:00Z", "2026-01-10"),
+    ("2026-10-1T00:00:00Z", "2026-10-10"),
+])
+def test_stamp_cutoff_uses_normalized_dates(vault, updated, since):
+    write(vault / "Wiki/s.md", f"---\nupdated: {updated}\n---\n")
+    r = checks.Report("check")
+    checks.check_stamps(r, bundle(vault), since)
+    assert not r.failures
 
 
 def test_check_stamp_in_future_fails(vault):
