@@ -50,7 +50,7 @@ _ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|~>])")
 _STRONG = re.compile(r"(?<!\ue000)(\*{2,3})(?=\S)([^*\n]+?)(?<=[^\s\ue000])\1")
 _STRONG_UNDERSCORE = re.compile(r"(?<![\w\ue000])__(?=\S)((?:(?!__).)+?)(?<=[^\s\ue000])__(?!\w)")
 _EM = re.compile(r"(?<![\w*\ue000])([*_])(?=\S)((?:(?!\1).)+?)(?<=[^\s\ue000])\1(?![\w*])")
-_CODE = re.compile(r"^ {0,3}```[^\n]*\n(.*?)^ {0,3}```[ \t]*$|(?<!\\)`([^`\n]+)`", re.M | re.S)
+_INLINE_CODE = re.compile(r"(?<!\\)(`+)(.+?)\1")
 _ELLIPSIS = re.compile(r"\s*(?:\[\.\.\.\]|\[…\]|\.\.\.|…)\s*")
 _FOLD = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-"})
 _BLOCKQUOTE = re.compile(r"^ {0,3}>")
@@ -75,11 +75,17 @@ def visible(text: str) -> str:
         marker += "\ue001"
     literals = []
 
-    def protect(match):
-        literals.append(match.group(1) if match.group(1) is not None else match.group(2))
+    def protect(literal):
+        literals.append(literal)
         return f"{marker}{len(literals) - 1}{marker}"
 
-    t = _CODE.sub(protect, text)
+    parts = []
+    for kind, line in V.markdown_lines(text):
+        if kind == "prose":
+            parts.append(_INLINE_CODE.sub(lambda m: protect(m.group(2)), line))
+        elif kind != "fence":
+            parts.append(protect(line))
+    t = "".join(parts)
     t = _ESCAPE.sub(lambda m: _PROTECT + m.group(1), t)
     t = V.strip_hidden_html(re.sub(r"<!--.*?(?:-->|\Z)", "", t, flags=re.S))
     t = _IMAGE.sub("", t)
@@ -155,18 +161,14 @@ class Quote:
 
 def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
     """Quotations in a page body, plus failures for paragraphs whose quote marks do not pair."""
-    clean, in_fence = [], False
-    for ln in body.splitlines():
-        if ln.lstrip().startswith("```"):
-            in_fence = not in_fence
+    clean = []
+    for kind, line in V.markdown_lines(body):
+        if kind != "prose":
             clean.append("")
             continue
-        if in_fence:
-            ln = ""
-        else:
-            # A code span holding a quote mark is an example (`--name "x"`), not a
-            # quotation: drop it. Keep other delimiters until visible() protects the code.
-            ln = re.sub(r"`([^`]*)`", lambda m: "" if re.search(r'["“”]', m.group(1)) else m.group(0), ln)
+        # Quote marks in code examples are not quotations.
+        ln = _INLINE_CODE.sub(lambda m: "" if re.search(r'["“”]', m.group(2)) else m.group(0),
+                              line.rstrip("\r\n"))
         ln = _AUTOLINK.sub(lambda m: m.group(1), ln)
         clean.append(_TAG.sub("", ln))
 

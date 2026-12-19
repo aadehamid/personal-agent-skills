@@ -886,6 +886,26 @@ def test_markup_does_not_change_literal_evidence(text, expected):
     assert quotes.visible(text) == expected
 
 
+@pytest.mark.parametrize("code", [
+    "~~~python\n{}\n~~~", "```\n{}", "    {}", "\t{}", "   ~~~~\n{}\n~~~~~",
+    "````python\n```\n{}\n````", "```\n~~~\n{}\n```", "```\n{}\n```",
+])
+def test_source_code_preserves_literal_evidence(vault, code):
+    literal = "Override __init__ and __call__."
+    source = _src(vault, "literal.md", code.format(literal))
+    changed = "Override init and call."
+    verbatim = "Override `__init__` and `__call__`."
+    p = page(vault, "Wiki/summaries/code.md", f'"{changed}" and "{verbatim}"', sources=[source])
+    assert_quote_results(p, (changed, "missing"), (verbatim, "verified"))
+
+
+@pytest.mark.parametrize("code", ["~~~\n{}\n~~~", "    {}", "````\n```\n{}\n````"])
+def test_page_code_does_not_create_a_quotation(code):
+    rows, failures = quotes.extract(code.format('"example only"') + '\n\n"real quotation"', 0)
+    assert not failures
+    assert [(q.text, q.line) for q in rows] == [("real quotation", len(code.splitlines()) + 2)]
+
+
 def test_literal_code_cannot_verify_a_changed_quote(vault):
     src = _src(vault, "code.md", "Override `__init__` and `__call__`.")
     p = page(vault, "Wiki/summaries/code.md",

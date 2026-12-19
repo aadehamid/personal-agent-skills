@@ -158,21 +158,37 @@ _HIDDEN_OPEN = re.compile(
     r"|style=[\"'][^\"']*(?:display\s*:\s*none|visibility\s*:\s*hidden)[^\"']*[\"'])[^>]*>", re.I)
 
 
-def strip_fences(text: str) -> str:
-    """Remove fenced code blocks: up to 3 spaces of indent, ``` or ~~~, closed by the same
-    character at least as long. An unclosed fence runs to the end, as in CommonMark."""
-    out, fence = [], None
+def markdown_lines(text: str):
+    """Keep line endings and distinguish fence markers, code and prose.
+
+    An unclosed fence runs to the end. A shorter fence or a different
+    delimiter inside a block is literal code, not a closing marker.
+    """
+    fence = None
+    can_indent = True
     for line in text.splitlines(keepends=True):
         if fence is None:
             m = _FENCE_OPEN.match(line)
             if m:
                 fence = m.group(1)
-                continue
-            out.append(line)
+                yield "fence", line
+            elif can_indent and line.expandtabs(4).startswith("    "):
+                yield "indented", line
+            else:
+                can_indent = not line.strip()
+                yield "prose", line
         else:
             if re.match(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*$", line):
                 fence = None
-    return "".join(out)
+                can_indent = True
+                yield "fence", line
+            else:
+                yield "code", line
+
+
+def strip_fences(text: str) -> str:
+    """Omit fenced blocks without changing the handling of indented citations."""
+    return "".join(line for kind, line in markdown_lines(text) if kind in ("prose", "indented"))
 
 
 def strip_hidden_html(text: str) -> str:
