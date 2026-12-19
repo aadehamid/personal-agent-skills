@@ -56,7 +56,7 @@ skills/<category>/<skill-name>/
   scripts/        code the skill runs
   cli/            a command-line tool the skill uses (Python package with pyproject.toml), installed by --tools
   evals/          test prompts, inputs, and grader
-config/           snippets to install outside the repo, such as the CLAUDE.md line
+config/           global instruction sections and the poteto-mode guide
 workspaces/       eval run outputs (not tracked)
 ```
 

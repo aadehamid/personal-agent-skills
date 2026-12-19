@@ -46,7 +46,9 @@ _AUTOLINK = re.compile(r"<((?:https?|mailto):[^>\s]+)>")
 _PROTECT = "\ue000"  # private-use marker: keeps an escaped character away from emphasis parsing
 _ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|~>])")
 # \ue000 marks an escaped character (see _PROTECT): it can never open or close emphasis.
-_STRONG = re.compile("(?<!\ue000)(\\*\\*|__)(?=\\S)(.+?)(?<=[^\\s\ue000])\\1")
+_STRONG = re.compile(r"(?<!\ue000)\*\*(?=\S)(.+?)(?<=[^\s\ue000])\*\*")
+# Unlike asterisks, paired underscores inside an identifier are literal.
+_STRONG_UNDERSCORE = re.compile(r"(?<![\w\ue000])__(?=\S)(.+?)(?<=[^\s\ue000])__(?!\w)")
 _EM = re.compile("(?<![\\w*\ue000])([*_])(?=\\S)(.+?)(?<=[^\\s\ue000])\\1(?![\\w*])")
 _ELLIPSIS = re.compile(r"\s*(?:\[\.\.\.\]|\[…\]|\.\.\.|…)\s*")
 _FOLD = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-"})
@@ -72,7 +74,8 @@ def visible(text: str) -> str:
     t = _AUTOLINK.sub(lambda m: m.group(1), t)
     t = _TAG.sub("", t)
     for _ in range(2):  # nested emphasis
-        t = _STRONG.sub(lambda m: m.group(2), t)
+        t = _STRONG.sub(r"\1", t)
+        t = _STRONG_UNDERSCORE.sub(r"\1", t)
         t = _EM.sub(lambda m: m.group(2), t)
     t = t.replace(_PROTECT, "")
     t = re.sub(r"`([^`\n]*)`", r"\1", t)  # inline code is visible text; keep its content
@@ -257,6 +260,9 @@ def classify(quote: str, sources: list[tuple[str, str]]) -> str:
 def run(page: Path, sources: list[Path] | None, ignore: list[str]) -> Report:
     r = Report("quotes", str(page))
     r.footer = False
+    if V.undecodable(page):
+        r.fail(f"page is not valid UTF-8: {page}")
+        return r
     try:
         srcs = sources if sources else page_sources(page)
     except V.VaultError as e:

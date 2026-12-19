@@ -21,9 +21,15 @@ def run(b: Bundle, raw_ref: str) -> Report:
         raise ConfigError(f"no Raw file {name} in {b.name}")
     r = Report("citers", f"{b.name}/Raw/{name}")
     r.footer = False
-    hits = V.citing_lines(name, V.pages(b.path, include_reserved=True), b.path)
-    pages = sorted(p.relative_to(b.path).as_posix() for p in V.pages(b.path)
-                   if name in V.cited_raw_files(b.path, p))
+    inputs = V.pages(b.path, include_reserved=True)
+    for path in [raw, *inputs]:
+        if V.undecodable(path):
+            r.fail(f"not valid UTF-8: {path.relative_to(b.path)}")
+    if r.failures:
+        return r
+    hits = V.citing_lines(name, inputs, b.path)
+    pages = sorted(p.relative_to(b.path).as_posix() for p in inputs
+                   if not V.is_reserved(p.relative_to(b.path).as_posix()) and name in V.cited_raw_files(b.path, p))
     try:
         refs = V.wiki_refs(V.frontmatter(raw)[0])
     except V.VaultError as e:

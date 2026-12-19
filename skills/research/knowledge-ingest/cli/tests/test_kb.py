@@ -832,6 +832,56 @@ def test_quotes_sources_frontmatter_must_be_typed(vault):
     assert r.exit_code == 1 and any("`sources` must be a list, got dict" in f for f in r.failures)
 
 
+@pytest.mark.parametrize("text", ["a_b_c", "x*y*z", "a__b__c"])
+def test_quotes_keep_paired_in_word_delimiters(text):
+    assert quotes.visible(text) == text
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("**term**s", "terms"), ("__term__", "term"), ("a__b__ c", "a__b__ c"),
+    ("a __b__c", "a __b__c"), ("a__b__c __bold__", "a__b__c bold"),
+])
+def test_quotes_strong_markup_respects_identifier_boundaries(text, expected):
+    assert quotes.visible(text) == expected
+
+
+def test_quotes_strip_markup_on_the_page(vault):
+    p = qpage(vault, '"Older **OCR** was brittle." and "[HTML](https://example.org) is one of the most popular"')
+    assert_quote_results(p, ("Older **OCR** was brittle.", "verified"),
+                         ("HTML is one of the most popular", "verified"))
+
+
+@pytest.mark.parametrize("command,bad_file", [
+    ("quotes", "page"), ("coverage", "page"), ("coverage", "raw"),
+    ("dupes", "raw"), ("citers", "page"), ("citers", "raw"),
+])
+def test_invalid_utf8_cannot_pass_as_clean(vault, command, bad_file):
+    raw(vault, "evidence.md", "https://example.org")
+    p = page(vault, "Wiki/summaries/example.md", "[source](../../Raw/evidence.md)",
+             sources=["../../Raw/evidence.md"])
+    bad = p if bad_file == "page" else vault / "Raw/evidence.md"
+    bad.write_bytes(bad.read_bytes() + b"\x93invented claim\x94")
+    b = bundle(vault)
+    result = {
+        "quotes": lambda: quotes.run(p, None, []),
+        "coverage": lambda: coverage.run(b),
+        "dupes": lambda: dupes.run([b])[0],
+        "citers": lambda: citers.run(b, "evidence"),
+    }[command]()
+    assert result.exit_code == 1
+    assert any("UTF-8" in f and bad.name in f for f in result.failures)
+
+
+def test_invalid_utf8_config_is_a_json_usage_error(tmp_path):
+    path = tmp_path / "bad-config.json"
+    path.write_bytes(b'{"bundles": [], "name": "\xff"}')
+    res = CliRunner().invoke(app, ["--config", str(path), "coverage", "--json"])
+    assert res.exit_code == 2
+    error = json.loads(res.stdout)
+    assert error["status"] == "error" and "bad-config.json" in error["error"]
+    assert "utf-8" in error["error"].lower()
+
+
 def test_quotes_undecodable_source_fails(vault):
     (vault / "Raw" / "bad.md").write_bytes(b"---\nurl: u\n---\nreal words here \xff\n")
     p = page(vault, "Wiki/summaries/b.md", '"real words here"', sources=["../../Raw/bad.md"])

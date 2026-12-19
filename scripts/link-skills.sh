@@ -14,8 +14,8 @@
 #   --global     add missing sections of config/global-snippet.md to existing
 #                instruction files (Claude's ~/.claude/CLAUDE.md, Codex's
 #                ~/.codex/AGENTS.md, and any detected agent root that holds a
-#                CLAUDE.md, AGENTS.md, GEMINI.md or .goosehints), unless that
-#                file already contains it, and link config/poteto-mode-split.md
+#                CLAUDE.md, AGENTS.md, claude.md, agents.md, GEMINI.md or
+#                .goosehints), and link config/poteto-mode-split.md
 #                to ~/.agents/poteto-mode-split.md, where the snippet points.
 #                Without these lines, agents rarely load the writing skill on
 #                their own. --claude-md is kept as an alias for the same thing.
@@ -88,7 +88,7 @@ done
 if $global; then
   snippet="$repo/config/global-snippet.md"
   link "$repo/config/poteto-mode-split.md" "$HOME/.agents/poteto-mode-split.md"
-  # Every agent's global instruction file: Claude's CLAUDE.md, Codex's AGENTS.md,
+  # Existing instruction files: Claude's CLAUDE.md, Codex's AGENTS.md,
   # and any other agent root that already holds one of the names below (Gemini
   # reads GEMINI.md, Goose .goosehints). The agent_dirs() list is skills
   # folders; their parent is the agent root.
