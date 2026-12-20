@@ -30,7 +30,8 @@ Any other multiplicity, comparison, graph scope or inference mode is not evaluat
 passed. A candidate with named-graph triples, a query with GRAPH, FROM or FROM NAMED, and a query that calls a
 remote endpoint with SERVICE are BLOCKED for the same reason. The check reads the candidates and writes nothing but
 the report, and the report may not be, or be another name for, an input.
-It hashes each candidate before and after, and fails if a candidate changed while it ran.
+It parses each candidate from the bytes it hashed, hashes the file again after the queries, and fails if a candidate
+changed while it ran.
 
 Prints one line per contract (PASS, FAIL or BLOCKED, the diagnostic and the typed terms), then one line per
 candidate with its SHA-256. --report writes the same results as JSON, with the remedy for each diagnostic.
@@ -52,6 +53,7 @@ from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.plugins.sparql.algebra import translateQuery
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
+from rdflib.util import guess_format
 
 CONTRACT_VERSION = "exact-answer/1"
 REPORT_VERSION = "exact-answer-report/1"
@@ -249,14 +251,23 @@ def sha256(path):
 
 
 def load(paths):
-    """The merged default graph, and whether any file held named-graph triples."""
-    graph = Graph()
+    """The merged default graph, whether any file held named-graph triples, and each file's SHA-256.
+
+    Each file is read once, and the graph is parsed from the bytes that were hashed, so the verdict comes from
+    exactly the content the hash names. The format and base IRI are the ones rdflib picks when given the path.
+    """
+    graph, hashes = Graph(), {}
     for path in paths:
         try:
-            graph.parse(path)
+            data = Path(path).read_bytes()
+        except OSError as exc:
+            raise Invalid(f"cannot read candidate {path}: {exc}") from None
+        hashes[path] = hashlib.sha256(data).hexdigest()
+        try:
+            graph.parse(data=data, format=guess_format(str(path)) or "turtle", publicID=Path(path).absolute().as_uri())
         except Exception as exc:
             raise Invalid(f"cannot read candidate {path}: {exc}") from None
-    return graph, any(c.identifier != graph.identifier and len(c) for c in graph.store.contexts())
+    return graph, any(c.identifier != graph.identifier and len(c) for c in graph.store.contexts()), hashes
 
 
 def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
@@ -328,8 +339,7 @@ def main(argv):
         inputs |= {(Path(c).parent / fields["query"]).resolve() for c, fields, *_ in contracts}
         if args.report:
             check_report_path(args.report, inputs)
-        before = {f: sha256(f) for f in args.files}
-        graph, named = load(args.files)
+        graph, named, before = load(args.files)
         results = [evaluate(*contract, graph, named) for contract in contracts]
         after = {f: sha256(f) for f in args.files}
     except Invalid as exc:

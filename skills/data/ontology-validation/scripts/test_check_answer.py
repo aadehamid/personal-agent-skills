@@ -338,6 +338,41 @@ class Evidence(Case):
         self.assertEqual((code, result["status"], result["diagnostic"]), (1, "fail", "candidate-changed"), out)
         self.assertNotEqual(result["candidates"][0]["sha256_before"], result["candidates"][0]["sha256_after"])
 
+    def test_the_verdict_comes_from_the_bytes_that_were_hashed(self):
+        # Another process swaps the file to 11 after the first hash and restores it before the second, so both
+        # hashes match. The verdict must come from the bytes that were hashed: exactly 10.
+        data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
+        original, real_parse, real_select = data.read_bytes(), check_answer.Graph.parse, check_answer.select_bindings
+
+        def swap_then_parse(graph, *args, **kwargs):
+            if "urn:x-check:" not in str(kwargs.get("data", "")):   # the candidate, not the contract's expected term
+                data.write_text("<urn:example:item> <urn:example:amount> 11 .\n")
+            return real_parse(graph, *args, **kwargs)
+
+        def select_then_restore(*args):
+            rows = real_select(*args)
+            data.write_bytes(original)
+            return rows
+
+        with mock.patch.object(check_answer.Graph, "parse", swap_then_parse), \
+                mock.patch.object(check_answer, "select_bindings", select_then_restore):
+            code, out, result = self.check(data)
+        self.assertEqual((code, result["status"]), (0, "pass"), out)
+        self.assertEqual(result["candidates"][0]["sha256_before"], sha256(data))
+
+    def test_parsing_from_bytes_reads_each_format_and_base_as_parsing_the_path_does(self):
+        files = {"relative.ttl": "<item> <amount> 10 .\n",
+                 "plain.nt": "<urn:example:item> <urn:example:amount> \"10\" .\n",
+                 "doc.rdf": '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:example:">'
+                            '<rdf:Description rdf:about="item"><e:amount>10</e:amount></rdf:Description></rdf:RDF>\n',
+                 "no-extension": "<item> <urn:example:amount> 10 .\n"}
+        for name, text in files.items():
+            with self.subTest(file=name):
+                path = self.candidate(text, name)
+                graph = check_answer.load([path])[0]
+                self.assertEqual(set(graph), set(check_answer.Graph().parse(path)))
+                self.assertEqual(len(graph), 1)
+
     def test_a_blocked_contract_on_a_changed_candidate_says_it_was_not_evaluated(self):
         data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
         real = check_answer.load
