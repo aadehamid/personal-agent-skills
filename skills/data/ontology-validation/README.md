@@ -16,6 +16,7 @@ This README is for people. Agents read `SKILL.md`.
 | `scripts/check_answer.py` | the agent | The exact-answer check. Its docstring gives the command line, the contract fields, the comparison rules and the exit codes. Needs rdflib. |
 | `scripts/test_check_answer.py` | the check script | Tests for `check_answer.py`, run beside the ontology skill's presence runner on the same candidates, plus every short list of observations and a bounded CrossHair contract for the verdict logic. |
 | `templates/answer-contract.toml` | the agent and the person who supplies the expected answer | The contract to copy for each question, with each field explained. |
+| `SOURCES.md` | maintainers | The standards and tools the check relies on, their versions, and how to check for updates. |
 | `README.md` | you | This page. |
 
 ## Status

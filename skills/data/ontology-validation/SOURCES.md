@@ -1,0 +1,31 @@
+# Sources
+
+This file lists what the ontology-validation skill draws on: what the skill took from each, the version or date used, and how to check for a newer one. Agents do not read it. All text in the skill is our own wording.
+
+## 1. The owner's decision
+
+- **What it is:** `docs/decisions/2026-12-20-ontology-validation-skill.md` in this repository, with the owner's words and the recommendations they approved in its answers file.
+- **What the skill took:** a separately callable companion that keeps presence checks, adds typed answer comparisons, and holds no release authority.
+- **How to check for an update:** read `docs/decisions/README.md` for a later record that changes the skill's scope.
+
+## 2. The ontology skill's presence runner
+
+- **What it is:** `skills/data/ontology/scripts/run_regression.py` and `skills/data/ontology/references/regression.md` in this repository.
+- **What the skill took:** `uses_dataset`, imported unchanged, for queries that name a dataset; the question inventory format; and rule 13, which now points here for one exact term. The runner itself runs unchanged for presence and absence.
+- **How to check for an update:** when a pull request changes `run_regression.py`, run `test_check_answer.py`, which imports the runner and runs it on the same candidates. The files are in this repository, so there is no `upstream/` snapshot.
+
+## 3. Standards
+
+| Source | Version | Where used | What was taken |
+|---|---|---|---|
+| RDF 1.1 N-Triples, https://www.w3.org/TR/n-triples/ | W3C Recommendation, 25 February 2014 | `scripts/check_answer.py`, `N_TRIPLES_TERM` and `show` | The grammar of one term: `IRIREF`, `BLANK_NODE_LABEL`, `STRING_LITERAL_QUOTE` with `ECHAR` and `UCHAR`, `LANGTAG`, and a datatype IRI. The expected term must match it whole; printed terms use its escapes. Restated as a regular expression. |
+| RDF 1.1 Concepts and Abstract Syntax, https://www.w3.org/TR/rdf11-concepts/ | W3C Recommendation, 25 February 2014 | `scripts/check_answer.py`, `term_key` | Term equality: a literal is its lexical form with a datatype or a language tag, and a literal with no datatype is an `xsd:string`. |
+| SPARQL 1.1 Query Language, https://www.w3.org/TR/sparql11-query/ | W3C Recommendation, 21 March 2013 | `scripts/check_answer.py`, `read_query` and `select_bindings` | SELECT solutions and unbound variables (§16.1); the dataset, `FROM`, `FROM NAMED` and `GRAPH` (§13), which the default graph scope blocks. |
+| SPARQL 1.1 Federated Query, https://www.w3.org/TR/sparql11-federated-query/ | W3C Recommendation, 21 March 2013 | `scripts/check_answer.py`, `uses_service` | `SERVICE` and `SERVICE SILENT` call a remote endpoint, so a query that uses them is blocked. |
+
+How to check for updates: open each URL and compare its date with the one above. RDF 1.2 and SPARQL 1.2 are in progress at the W3C; when they become Recommendations, check the term grammar and the `GRAPH` and `SERVICE` forms against them.
+
+## 4. Tools
+
+- **rdflib 7.6.0** (https://github.com/RDFLib/rdflib), with pyparsing 3.3.3, on Python 3.12.13, checked on 2026-12-20. The skill reads candidates, parses the expected term and runs queries with it. Behaviour the tests pin, so a change shows: a valid integer literal is rewritten as rdflib reads it (`"010"` reads as `"10"`) while a decimal keeps its trailing zeros (a double, `"1.0E1"` reading as `"10.0"`, was checked by hand and is not pinned); a result row in which every projected variable is unbound is dropped; and the JSON-LD parser fetches a remote `@context`, which is why the check refuses JSON-LD candidates. How to check for an update: `uv run --no-project --with rdflib python -c "import rdflib; print(rdflib.__version__)"`, then run `test_check_answer.py`.
+- **CrossHair 0.0.118 with z3-solver 5.5.0.0** (https://crosshair.readthedocs.io/). It checks the verdict logic's contract, `judge_up_to_three`, in `scripts/check.sh`, as `docs/decisions/2026-12-18-crosshair-symbolic-checks.md` asks. How to check for an update: the versions pinned in `scripts/check.sh`.
