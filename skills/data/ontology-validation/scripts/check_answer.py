@@ -23,8 +23,9 @@ A contract is a TOML file with exactly these fields, all strings:
 rdflib reads every term on both sides and may rewrite a lexical form as it reads it: "010"^^xsd:integer reads as
 "10" and "1.0E1"^^xsd:double as "10.0", but "10.00"^^xsd:decimal keeps its trailing zeros and differs from "10.0".
 A literal with no datatype is an xsd:string, and a language tag is compared in lower case.
-rdflib drops a row in which every projected variable is unbound, so project a second variable, such as the subject,
-when an unbound value must be told apart from a missing row.
+A candidate value that rdflib marks ill-typed, such as "yes"^^xsd:boolean (which rdflib reads as false), fails as
+invalid-value whatever it reads as. Every solution counts as a row, including one in which no projected variable is
+bound.
 
 Any other multiplicity, comparison, graph scope or inference mode is not evaluated: the contract is BLOCKED, never
 passed. A candidate with named-graph triples, a query with GRAPH, FROM or FROM NAMED, and a query that calls a
@@ -43,15 +44,17 @@ The report is written before anything is printed, so a report that cannot be wri
 import argparse
 import hashlib
 import json
+import os
 import platform
 import re
+import tempfile
 import sys
 import tomllib
 from pathlib import Path
 from typing import Optional
 
 import rdflib
-from rdflib import BNode, Graph, Literal, URIRef
+from rdflib import BNode, Graph, Literal, URIRef, Variable
 from rdflib.plugins.sparql.algebra import translateQuery
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
@@ -74,6 +77,8 @@ REMEDIES = {
                  "path to the value; exactly-one requires one row.",
     "multiple-values": "The query returned more than one row with different values. Narrow the query to the one "
                        "answer the question asks for, or correct the extra statements in the candidate.",
+    "invalid-value": "The candidate's value is not a valid value of its datatype, so rdflib reads it as something "
+                     "else. Correct the value in the candidate.",
     "unbound": "The query returned at least one row with the variable unbound. Supply the value, or correct the "
                "OPTIONAL pattern that leaves it empty.",
     "candidate-changed": "A candidate file changed while the check ran. Re-run on a copy that nothing else writes.",
@@ -247,12 +252,12 @@ def read_query(path, variable):
 
 
 def select_bindings(graph, query, variable):
-    """The variable's binding in each row, None where it is unbound.
+    """The variable's binding in each solution, None where it is unbound.
 
-    rdflib returns no row at all when every projected variable of that row is unbound, so a query that projects
-    only the compared variable reports such a row as missing rather than unbound. Both fail.
+    Iterating an rdflib result skips a solution in which no projected variable is bound, so a query that projects
+    only the compared variable would hide an unbound row beside a bound one. Result.bindings keeps every solution.
     """
-    return [row.asdict().get(variable) for row in graph.query(query)]
+    return [solution.get(Variable(variable)) for solution in graph.query(query).bindings]
 
 
 def sha256(path):
@@ -303,7 +308,10 @@ def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
     except Exception as exc:
         raise Invalid(f"cannot run query {query_path}: {exc}") from None
     observed = [observed_key(t) for t in bindings]
-    status, diagnostic = judge(expected, observed)
+    if any(isinstance(t, Literal) and t.ill_typed for t in bindings):
+        status, diagnostic = "fail", "invalid-value"   # rdflib has already rewritten the value it could not read
+    else:
+        status, diagnostic = judge(expected, observed)
     result.update(status=status, diagnostic=diagnostic, observed=[show(o) for o in observed])
     return result
 
@@ -349,6 +357,37 @@ def refuse_report_path(path, inputs):
         raise Invalid(f"report folder does not exist: {path.parent}")
 
 
+def refuse_repeated_candidates(files):
+    """Each candidate once: a file read twice could change between the reads while one hash hides it."""
+    for i, first in enumerate(files):
+        for second in files[i + 1:]:
+            try:
+                same = Path(first).resolve() == Path(second).resolve() or os.path.samefile(first, second)
+            except (OSError, ValueError):
+                same = False
+            if same:
+                raise Invalid(f"candidate named twice: {first} and {second}")
+
+
+def write_report(report, inputs, text):
+    """Check the report path again, then write a temporary file beside it and rename it into place.
+
+    The rename replaces the report's own directory entry, so a link to an input that appeared at the report path
+    while the check ran is replaced, not written through.
+    """
+    check_report_path(report, inputs)
+    path = Path(report)
+    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.",
+                                         delete=False)
+    try:
+        with handle:
+            handle.write(text)
+        os.replace(handle.name, path)
+    except BaseException:
+        Path(handle.name).unlink(missing_ok=True)
+        raise
+
+
 def main(argv):
     p = argparse.ArgumentParser(prog="check_answer.py", exit_on_error=False)
     p.add_argument("--contract", action="append", required=True)
@@ -359,6 +398,7 @@ def main(argv):
             args = p.parse_args(argv)
         except (argparse.ArgumentError, SystemExit) as exc:
             raise Invalid(f"usage: {p.format_usage().strip()}") from exc
+        refuse_repeated_candidates(args.files)
         contracts = [(path, *read_contract(path)) for path in args.contract]
         inputs = {Path(f).resolve() for f in args.files} | {Path(c).resolve() for c in args.contract}
         inputs |= {(Path(c).parent / fields["query"]).resolve() for c, fields, *_ in contracts}
@@ -380,8 +420,10 @@ def main(argv):
     code = 1 if "fail" in statuses else 3 if "blocked" in statuses else 0
     if args.report is not None:
         try:
-            Path(args.report).write_text(json.dumps({"report": REPORT_VERSION, "exit": code, "results": results},
-                                                    indent=2) + "\n", encoding="utf-8")
+            write_report(args.report, inputs, json.dumps({"report": REPORT_VERSION, "exit": code, "results": results},
+                                                         indent=2) + "\n")
+        except Invalid as exc:
+            return error(exc)
         except OSError as exc:
             return error(f"cannot write report {args.report}: {exc}")
     for result in results:

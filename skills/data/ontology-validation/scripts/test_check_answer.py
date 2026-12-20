@@ -21,6 +21,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -219,18 +220,31 @@ class RowDiagnostics(Case):
                 code, out, result = self.check(self.candidate(triples))
                 self.assertEqual((code, result["diagnostic"]), (1, "unbound"), out)
 
-    def test_rdflib_drops_a_row_whose_only_projected_variable_is_unbound(self):
-        # Upstream behaviour, recorded so a change in rdflib shows here: the row reads as missing. Both fail.
+    def test_an_unbound_row_counts_when_only_the_compared_variable_is_projected(self):
+        # Iterating an rdflib result skips a solution with no projected variable bound; the check must not.
         self.write("queries/amount.rq",
                    "SELECT ?amount WHERE { ?item a <urn:example:Item> OPTIONAL { ?item <urn:example:amount> ?amount } }\n")
-        code, out, result = self.check(self.candidate("<urn:example:item> a <urn:example:Item> .\n"))
-        self.assertEqual((code, result["diagnostic"]), (1, "missing"), out)
+        for triples in ("<urn:example:item> a <urn:example:Item> .\n",
+                        "<urn:example:a> a <urn:example:Item> .\n<urn:example:b> a <urn:example:Item> .\n"
+                        "<urn:example:b> <urn:example:amount> 10 .\n"):
+            with self.subTest(triples=triples):
+                code, out, result = self.check(self.candidate(triples))
+                self.assertEqual((code, result["diagnostic"]), (1, "unbound"), out)
+
+    def test_an_invalid_value_fails_whatever_rdflib_reads_it_as(self):
+        boolean = "<http://www.w3.org/2001/XMLSchema#boolean>"
+        self.write("queries/amount.rq", "SELECT ?amount WHERE { <urn:example:item> <urn:example:flag> ?amount }\n")
+        data = self.candidate(f'<urn:example:item> <urn:example:flag> "yes"^^{boolean} .\n')
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")   # rdflib warns that "yes" is not a boolean
+            code, out, result = self.check(data, contract=self.contract(expected=f'"false"^^{boolean}'))
+        self.assertEqual((code, result["status"], result["diagnostic"]), (1, "fail", "invalid-value"), out)
 
     def test_each_diagnostic_is_distinct(self):
         self.assertEqual(len(set(check_answer.REMEDIES)), len(check_answer.REMEDIES))
         self.assertTrue({"missing", "duplicate", "multiple-values", "unbound", "wrong-value", "wrong-datatype",
                          "unsupported-graph-scope", "unsupported-inference", "named-graph-input",
-                         "dataset-query", "service-query"} <= set(check_answer.REMEDIES))
+                         "dataset-query", "service-query", "invalid-value"} <= set(check_answer.REMEDIES))
 
     def test_a_value_with_a_line_break_is_reported_on_one_line(self):
         # The candidate's label holds a line feed, a carriage return, a backslash and two double quotes.
@@ -523,6 +537,37 @@ class InvalidInput(Case):
                 self.assertIn("report would overwrite an input", out)
                 self.assertEqual(data.read_bytes(), before)
 
+    def test_a_link_to_an_input_made_at_the_report_path_during_the_run_is_not_written_through(self):
+        data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
+        before, report, real = data.read_bytes(), self.dir / "report.json", check_answer.select_bindings
+
+        def link_then_select(*args):
+            report.hardlink_to(data)
+            return real(*args)
+
+        with mock.patch.object(check_answer, "select_bindings", link_then_select):
+            code, out = run_main(["--contract", str(self.contract()), "--report", str(report), str(data)])
+        self.assertEqual(code, 2, out)
+        self.assertIn("report would overwrite an input", out)
+        self.assertNotIn("PASS", out)
+        self.assertEqual(data.read_bytes(), before)
+        # Had the check missed the link, the rename would still replace the link, not the candidate.
+        report.unlink()
+        report.symlink_to(data)
+        with mock.patch.object(check_answer, "check_report_path"):
+            check_answer.write_report(str(report), set(), "{}\n")
+        self.assertEqual(data.read_bytes(), before)
+        self.assertFalse(report.is_symlink())
+
+    def test_a_candidate_named_twice_is_refused(self):
+        data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
+        link = self.dir / "same.ttl"
+        link.hardlink_to(data)
+        for second in (data, self.dir / "queries" / ".." / "candidate.ttl", link):
+            with self.subTest(second=str(second.relative_to(self.dir))):
+                self.assert_invalid(["--contract", str(self.contract()), str(data), str(second)],
+                                    "candidate named twice", data=data)
+
     def test_a_report_that_cannot_be_written_prints_no_verdict(self):
         data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
         self.assert_invalid(["--contract", str(self.contract()), "--report", "", str(data)], "report path is empty",
@@ -542,8 +587,9 @@ class InvalidInput(Case):
             with self.subTest(report=report.name):
                 self.assert_invalid(["--contract", str(self.contract()), "--report", str(report), str(data)], needle)
         argv = ["--contract", str(self.contract()), "--report", str(self.dir / "r.json"), str(data)]
-        with mock.patch.object(Path, "write_text", side_effect=PermissionError("read-only")):
+        with mock.patch.object(check_answer.os, "replace", side_effect=PermissionError("read-only")):
             self.assert_invalid(argv, "cannot write report", data=data)
+        self.assertEqual([p.name for p in self.dir.glob(".r.json.*")], [])   # the temporary file is removed
 
 
 # A small alphabet: the expected term, another value of its datatype, the same lexical form with another datatype,
