@@ -22,5 +22,6 @@ skipped question as agreement is recorded here.
 | 2026-11-28 | [A fast path through no-mistakes, measured against the full path](2026-11-28-fast-path.md) | Decided |
 | 2026-12-14 | [The ontology skills serve any domain](2026-12-14-domain-neutral-ontology-skills.md) | Decided |
 | 2026-12-18 | [Use CrossHair for pure-Python contract checks where applicable](2026-12-18-crosshair-symbolic-checks.md) | Decided |
+| 2026-12-20 | [An ontology-validation skill](2026-12-20-ontology-validation-skill.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.

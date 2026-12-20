@@ -64,6 +64,8 @@ check_contract() (
 
 echo "== clear-writing reply length =="
 check_contract skills/writing/clear-writing/evals grade.shorter_reply
+echo "== ontology-validation exact-answer verdict =="
+check_contract skills/data/ontology-validation/scripts test_check_answer.judge_up_to_three --with rdflib
 echo "== ontology release date width =="
 check_contract skills/data/ontology/scripts test_yaml_inputs.wrong_width_release_date \
   --with rdflib --with pyyaml --with pyshacl
@@ -121,6 +123,10 @@ echo "== ontology skill scripts =="
 # The two tabular engines need different rdflib versions, so each runs in its own environment.
 (cd skills/data/ontology/scripts && TABULAR_ENGINE=morph-kgc uv run --no-project --with morph-kgc==2.10.0 --with rdflib python3 -m unittest -q test_tabular)
 (cd skills/data/ontology/scripts && TABULAR_ENGINE=maplib uv run --no-project --with maplib==0.20.26 --with polars --with rdflib python3 -m unittest -q test_tabular)
+
+echo
+echo "== ontology-validation skill scripts =="
+(cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python3 -m unittest -q test_check_answer)
 
 echo
 echo "== ontology-to-lpg skill scripts =="
