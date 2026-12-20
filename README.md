@@ -5,10 +5,14 @@ My own skills for Claude Code and other agents. Each skill is a folder with a `S
 ## Home Repo
 
 This repository is also my Home Repo: the place I start an agent session when a
-task spans more than one repo. `AGENTS.md` holds an "Other Repos" section that
-maps each repo to its local path, with a "clone from <remote> if missing"
-fallback, so an agent started here can reach any of them without duplicating
-skills or steering.
+task spans more than one repo.
+
+`AGENTS.md` holds the shared catalog of those repos: each name, what it is for,
+its GitHub remote, branch notes, and whether to read that repo's own
+`AGENTS.md` first. Local checkout paths stay in `AGENTS.local.md`, a gitignored
+overlay on each machine. An agent looks in that overlay first when the file
+exists, including in the main checkout when the session is a secondary git
+worktree. If there is no local path, it clones from the remote in `AGENTS.md`.
 
 Start a session here for cross-repo work, or when I want the full shared context
 in one place. For work in a single repo, start in that repo as usual. The
