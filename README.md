@@ -19,6 +19,15 @@ in one place. For work in a single repo, start in that repo as usual. The
 skills install globally, so this repo is a map and a shared home, not a daily
 requirement.
 
+Open `home-repo.code-workspace` in Cursor to work in this repo and the catalog
+siblings in one window. Clone each catalog remote as a sibling of this checkout
+(`../<name>`), matching the paths in that file. Keep non-sibling local paths in
+`AGENTS.local.md`. Do not commit those paths into the workspace file.
+
+To have new Cloud Agent sessions clone every catalog remote as a workspace
+folder, add those remotes on the Cloud environment named
+`personal-agent-skills`.
+
 ## Skills
 
 | Category | Skill | What it does |

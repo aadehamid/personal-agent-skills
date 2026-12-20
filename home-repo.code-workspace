@@ -1,0 +1,44 @@
+{
+  "folders": [
+    {
+      "name": "personal-agent-skills",
+      "path": "."
+    },
+    {
+      "name": "downstream_oil_and_gas_ontology_release",
+      "path": "../downstream_oil_and_gas_ontology_release"
+    },
+    {
+      "name": "enterprise-performance-model",
+      "path": "../enterprise-performance-model"
+    },
+    {
+      "name": "industrial-context-engineering",
+      "path": "../industrial-context-engineering"
+    },
+    {
+      "name": "enterprise-people-graph",
+      "path": "../enterprise-people-graph"
+    },
+    {
+      "name": "engineering-drawing-intelligence",
+      "path": "../engineering-drawing-intelligence"
+    },
+    {
+      "name": "enterprise-context-engineering",
+      "path": "../enterprise-context-engineering"
+    },
+    {
+      "name": "pearland-petroleum-corporation",
+      "path": "../pearland-petroleum-corporation"
+    },
+    {
+      "name": "tar-twin-frozen-worklist-demo",
+      "path": "../tar-twin-frozen-worklist-demo"
+    },
+    {
+      "name": "downstream-backcasting",
+      "path": "../downstream-backcasting"
+    }
+  ]
+}

@@ -34,13 +34,19 @@ Two files map the other repos:
   those names to local checkout paths. Keep local filesystem paths in that
   overlay. `.gitignore` lists the file, so a fresh clone does not have it.
 
+`home-repo.code-workspace` opens this checkout plus every catalog repo as
+sibling folders (`../<name>`).
+
 ### Reach a repo
 
 1. If `AGENTS.local.md` exists next to this file, look up the repo name there.
    In a secondary `git worktree` the overlay is missing, so read it from the
    main checkout. If the overlay maps the name to a path that exists, use that
    checkout.
-2. Otherwise clone from the remote URL in the catalog below.
+2. Otherwise clone from the remote URL in the catalog below. On a Cursor Cloud
+   agent, clone into `/agent/repos/<name>` and register that folder as a
+   workspace folder. On a laptop, clone as a sibling of this checkout
+   (`../<name>`) unless the overlay already gave a path.
 3. If the name is in neither file, ask the owner for the repo.
 4. Use a `git worktree` when several agents work the same repo at once.
 
