@@ -20,20 +20,23 @@ A contract is a TOML file with exactly these fields, all strings:
   inference     "none": the query runs on the asserted triples only
   basis         where the expected answer comes from, written before the candidate was checked
 
-rdflib reads every term on both sides, so a valid numeric literal is compared in its canonical lexical form ("010"
-reads as "10"). A literal with no datatype is an xsd:string, and a language tag is compared in lower case.
+rdflib reads every term on both sides and may rewrite a lexical form as it reads it: "010"^^xsd:integer reads as
+"10" and "1.0E1"^^xsd:double as "10.0", but "10.00"^^xsd:decimal keeps its trailing zeros and differs from "10.0".
+A literal with no datatype is an xsd:string, and a language tag is compared in lower case.
 rdflib drops a row in which every projected variable is unbound, so project a second variable, such as the subject,
 when an unbound value must be told apart from a missing row.
 
 Any other multiplicity, comparison, graph scope or inference mode is not evaluated: the contract is BLOCKED, never
-passed. A candidate with named-graph triples, or a query with GRAPH, FROM or FROM NAMED, is BLOCKED for the same
-reason. The check reads the candidates and writes nothing but the report, and the report may not replace an input.
+passed. A candidate with named-graph triples, a query with GRAPH, FROM or FROM NAMED, and a query that calls a
+remote endpoint with SERVICE are BLOCKED for the same reason. The check reads the candidates and writes nothing but
+the report, and the report may not be, or be another name for, an input.
 It hashes each candidate before and after, and fails if a candidate changed while it ran.
 
 Prints one line per contract (PASS, FAIL or BLOCKED, the diagnostic and the typed terms), then one line per
 candidate with its SHA-256. --report writes the same results as JSON, with the remedy for each diagnostic.
 Exit 0 when every contract passes, 1 when any fails, 3 when none fails but any is blocked, 2 when the arguments
-are invalid or a contract, query or candidate cannot be read.
+are invalid, a contract, query or candidate cannot be read, a query cannot run, or the report cannot be written.
+The report is written before anything is printed, so a report that cannot be written prints no verdict.
 """
 import argparse
 import hashlib
@@ -48,6 +51,7 @@ import rdflib
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.plugins.sparql.algebra import translateQuery
 from rdflib.plugins.sparql.parser import parseQuery
+from rdflib.plugins.sparql.parserutils import CompValue
 
 CONTRACT_VERSION = "exact-answer/1"
 REPORT_VERSION = "exact-answer-report/1"
@@ -66,8 +70,8 @@ REMEDIES = {
                  "path to the value; exactly-one requires one row.",
     "multiple-values": "The query returned more than one row with different values. Narrow the query to the one "
                        "answer the question asks for, or correct the extra statements in the candidate.",
-    "unbound": "The query returned a row with the variable unbound. Supply the value, or correct the OPTIONAL "
-               "pattern that leaves it empty.",
+    "unbound": "The query returned at least one row with the variable unbound. Supply the value, or correct the "
+               "OPTIONAL pattern that leaves it empty.",
     "candidate-changed": "A candidate file changed while the check ran. Re-run on a copy that nothing else writes.",
     "unsupported-multiplicity": "This version checks exactly one row only. The contract was not evaluated.",
     "unsupported-comparison": "This version compares RDF terms only. The contract was not evaluated.",
@@ -77,6 +81,8 @@ REMEDIES = {
                          "The contract was not evaluated.",
     "dataset-query": "The query names a dataset (GRAPH, FROM or FROM NAMED), which the default graph scope cannot "
                      "evaluate. The contract was not evaluated.",
+    "service-query": "The query calls a remote endpoint (SERVICE), which is outside the pinned candidates. The "
+                     "contract was not evaluated.",
 }
 
 Term = tuple[str, str]   # (lexical form, kind): the datatype IRI, "@" and the language, or "iri"
@@ -106,11 +112,11 @@ def judge(expected: Term, observed: list[Optional[Term]]) -> tuple[str, Optional
     """
     if not observed:
         return "fail", "missing"
+    if None in observed:
+        return "fail", "unbound"
     if len(observed) > 1:
         return "fail", "duplicate" if all(o == observed[0] for o in observed) else "multiple-values"
     [term] = observed
-    if term is None:
-        return "fail", "unbound"
     if term == expected:
         return "pass", None
     return "fail", "wrong-datatype" if term[0] == expected[0] else "wrong-value"
@@ -135,8 +141,8 @@ def show(key: Optional[Term]) -> Optional[str]:
         return f"<{lexical}>"
     if kind == "bnode":
         return lexical
-    body = Literal(lexical).n3()
-    return body + (kind if kind.startswith("@") else "^^" + kind)
+    body = lexical.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
+    return f'"{body}"' + (kind if kind.startswith("@") else "^^" + kind)
 
 
 def observed_key(term) -> Optional[Term]:
@@ -149,6 +155,8 @@ def observed_key(term) -> Optional[Term]:
 
 
 def read_expected(text):
+    if "\n" in text or "\r" in text:
+        raise Invalid(f"expected must be one N-Triples term on one line, got {text!r}")
     graph = Graph()
     try:
         graph.parse(data=f"<urn:x-check:s> <urn:x-check:p> {text} .\n", format="nt")
@@ -195,12 +203,22 @@ def uses_dataset(parsed):
     return presence_runner().uses_dataset(parsed)
 
 
+def uses_service(node):
+    """A SERVICE call to a remote endpoint anywhere in the query, including inside expressions."""
+    if isinstance(node, CompValue):
+        return node.name == "ServiceGraphPattern" or any(uses_service(part) for part in node.values())
+    if isinstance(node, (list, tuple)) or type(node).__name__ == "ParseResults":
+        return any(uses_service(part) for part in node)
+    return False
+
+
 def read_query(path, variable):
-    """The translated query, whether it names a dataset, and the SHA-256 of the bytes that were parsed."""
+    """The translated query, the reason its scope blocks it (or None), and the SHA-256 of the bytes parsed."""
     try:
         data = Path(path).read_bytes()
         parsed = parseQuery(data.decode("utf-8"))
-        dataset = uses_dataset(parsed)   # before translateQuery, which rewrites the parse tree it is given
+        # Both tests read the parse tree, so they run before translateQuery, which rewrites the tree it is given.
+        scope = "dataset-query" if uses_dataset(parsed) else "service-query" if uses_service(parsed) else None
         query = translateQuery(parsed)
     except Invalid:
         raise
@@ -210,7 +228,7 @@ def read_query(path, variable):
         raise Invalid(f"{path} must be a SELECT query")
     if variable not in {str(v) for v in query.algebra.get("PV", [])}:
         raise Invalid(f"{path} does not project ?{variable}")
-    return query, dataset, hashlib.sha256(data).hexdigest()
+    return query, scope, hashlib.sha256(data).hexdigest()
 
 
 def select_bindings(graph, query, variable):
@@ -243,17 +261,21 @@ def load(paths):
 
 def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
     query_path = Path(contract_path).parent / fields["query"]
-    query, dataset, query_sha256 = read_query(query_path, fields["variable"])
+    query, scope, query_sha256 = read_query(query_path, fields["variable"])
     result = {key: fields[key] for key in FIELDS}
     result.update(contract_file=str(contract_path), contract_sha256=contract_sha256, query=str(query_path),
                   query_sha256=query_sha256, expected=show(expected), observed=None)
     blocked = next((f"unsupported-{key.replace('_', '-')}" for key, value in SUPPORTED.items()
                     if fields[key] != value), None)
-    blocked = blocked or ("named-graph-input" if named else None) or ("dataset-query" if dataset else None)
+    blocked = blocked or ("named-graph-input" if named else None) or scope
     if blocked:
         result.update(status="blocked", diagnostic=blocked)
         return result
-    observed = [observed_key(t) for t in select_bindings(graph, query, fields["variable"])]
+    try:
+        bindings = select_bindings(graph, query, fields["variable"])
+    except Exception as exc:
+        raise Invalid(f"cannot run query {query_path}: {exc}") from None
+    observed = [observed_key(t) for t in bindings]
     status, diagnostic = judge(expected, observed)
     result.update(status=status, diagnostic=diagnostic, observed=[show(o) for o in observed])
     return result
@@ -265,8 +287,30 @@ def line(result):
         return f"PASS {q} ?{var}: exactly {result['expected']}"
     if result["status"] == "blocked":
         return f"BLOCKED {q} {result['diagnostic']}: not evaluated; no verdict. {REMEDIES[result['diagnostic']]}"
-    observed = ", ".join(o or "unbound" for o in result["observed"] or []) or "no rows"
+    if result["observed"] is None:
+        observed = "not evaluated"
+    else:
+        observed = ", ".join(o or "unbound" for o in result["observed"]) or "no rows"
     return f"FAIL {q} ?{var} {result['diagnostic']}: expected {result['expected']}, observed {observed}"
+
+
+def check_report_path(report, inputs):
+    """Refuse a report that is, or is another name for, an input, or that cannot be written where it is named."""
+    path = Path(report)
+    if path.resolve() in inputs:
+        raise Invalid(f"report would overwrite an input: {report}")
+    if path.exists():
+        for name in inputs:
+            try:
+                same = path.samefile(name)   # a hard link or a case or Unicode variant of an input's name
+            except OSError:
+                same = False
+            if same:
+                raise Invalid(f"report would overwrite an input: {report}")
+        if path.is_dir():
+            raise Invalid(f"report is a folder: {report}")
+    elif not path.parent.is_dir():
+        raise Invalid(f"report folder does not exist: {path.parent}")
 
 
 def main(argv):
@@ -282,15 +326,14 @@ def main(argv):
         contracts = [(path, *read_contract(path)) for path in args.contract]
         inputs = {Path(f).resolve() for f in args.files} | {Path(c).resolve() for c in args.contract}
         inputs |= {(Path(c).parent / fields["query"]).resolve() for c, fields, *_ in contracts}
-        if args.report and Path(args.report).resolve() in inputs:
-            raise Invalid(f"report would overwrite an input: {args.report}")
+        if args.report:
+            check_report_path(args.report, inputs)
         before = {f: sha256(f) for f in args.files}
         graph, named = load(args.files)
         results = [evaluate(*contract, graph, named) for contract in contracts]
         after = {f: sha256(f) for f in args.files}
     except Invalid as exc:
-        print(f"ERROR {exc}", file=sys.stderr)
-        return 2
+        return error(exc)
     candidates = [{"path": f, "sha256_before": before[f], "sha256_after": after[f]} for f in args.files]
     changed = before != after
     tools = {"check_answer": CONTRACT_VERSION, "python": platform.python_version(), "rdflib": rdflib.__version__}
@@ -298,16 +341,25 @@ def main(argv):
         if changed:
             result.update(status="fail", diagnostic="candidate-changed")
         result.update(remedy=REMEDIES.get(result["diagnostic"]), candidates=candidates, tools=tools)
+    statuses = {r["status"] for r in results}
+    code = 1 if "fail" in statuses else 3 if "blocked" in statuses else 0
+    if args.report:
+        try:
+            Path(args.report).write_text(json.dumps({"report": REPORT_VERSION, "exit": code, "results": results},
+                                                    indent=2) + "\n", encoding="utf-8")
+        except OSError as exc:
+            return error(f"cannot write report {args.report}: {exc}")
+    for result in results:
         print(line(result))
     for c in candidates:
         state = "unchanged" if c["sha256_before"] == c["sha256_after"] else f"CHANGED to {c['sha256_after']}"
         print(f"candidate {c['path']} sha256 {c['sha256_before']} {state}")
-    statuses = {r["status"] for r in results}
-    code = 1 if "fail" in statuses else 3 if "blocked" in statuses else 0
-    if args.report:
-        Path(args.report).write_text(json.dumps({"report": REPORT_VERSION, "exit": code, "results": results},
-                                                indent=2) + "\n", encoding="utf-8")
     return code
+
+
+def error(message):
+    print(f"ERROR {message}", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

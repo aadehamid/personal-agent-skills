@@ -43,10 +43,11 @@ comparison rules and the exit codes.
 
 - **BLOCKED means not evaluated.** Version 1 evaluates one row, one variable, RDF term equality, the merged default
   graph and no inference. Anything else (a multi-row answer set, a unit or precision tolerance, named graphs,
-  inference) is BLOCKED. Report it as a missing check, never as a pass.
+  inference, a SERVICE call to a remote endpoint) is BLOCKED. Report it as a missing check, never as a pass.
 - **The expectation follows its basis.** When a check fails, the remedy is in the candidate or the query. Change
   an expected term only when its basis changes, and say so with the new basis in the contract.
 - **A candidate that changed during the run fails.** The report then shows both hashes. Run again on a copy that
   nothing else writes.
-- **Write only the report.** The script refuses a report path that would overwrite a candidate, a contract or a
-  query.
+- **Write only the report.** The script refuses a report path that is a candidate, a contract or a query, or
+  another name for one (a link, or a name that differs only in case). It writes the report before it prints, so a
+  report it cannot write prints no verdict and exits 2.

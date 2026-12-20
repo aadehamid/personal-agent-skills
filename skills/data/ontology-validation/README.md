@@ -21,7 +21,9 @@ This README is for people. Agents read `SKILL.md`.
 ## Status
 
 - Added on 2026-12-20. Decided in `docs/decisions/2026-12-20-ontology-validation-skill.md`.
-- Version 1 of the contract (`exact-answer/1`) checks one row and one variable by RDF term equality, on the merged default graph, without inference. The tests cover a wrong value, a wrong datatype or language, a missing row, a duplicate row, several values, an unbound variable, each unsupported mode, named-graph input, a query that names a dataset, a candidate changed during the run, and a run with the network refused.
+- Version 1 of the contract (`exact-answer/1`) checks one row and one variable by RDF term equality, on the merged default graph, without inference. The tests cover a wrong value, a wrong datatype or language, a missing row, a duplicate row, several values, an unbound variable, each unsupported mode, named-graph input, a query that names a dataset or calls a remote endpoint, a candidate changed during the run, a report path that names an input by another name or cannot be written, and a run with the network refused.
+- rdflib may rewrite a lexical form as it reads it: `"010"^^xsd:integer` reads as `"10"`, but `"10.00"^^xsd:decimal` keeps its trailing zeros. The comparison uses the forms rdflib reads, so write the expected term in that form.
+- The check hashes each candidate before loading it and again after the queries run. It cannot see a file that another process changes and restores between those two reads; run it on a copy that nothing else writes.
 - rdflib drops a result row in which every projected variable is unbound. When the compared variable is the only one projected, such a row reads as missing rather than unbound. Both fail. A test records the behaviour, so a change in rdflib shows.
 - CrossHair confirms the verdict logic over all paths with integers standing in for terms. A symbolic string has unbounded lengths and never confirms, so the reading of terms is covered by the tests through the command line instead.
 - Open, each with what it needs:

@@ -12,13 +12,17 @@ The owner's design interview for the ontology skills settled the skill inventory
 
 ## Decision
 
-The owner approved both recommendations as written (see the answers file).
+The owner approved the round that holds both questions, numbered 86 and 90, as recommended:
 
-On "Should we preserve the five existing data skills and add four entry points?":
+> Approve Round 14 Q86 to Q94 as recommended and update the architecture and graph
+
+The agent's recommendations it approved, quoted from the answers file:
+
+86. Should we preserve the five existing data skills and add four entry points?
 
 > Yes. Retain ontology, ontology-change, rdf-store, ontology-to-lpg and ontology-visualization. Add ontology-engineering, ontology-discovery, ontology-validation and ontology-lifecycle. Keep every specialist callable independently. One distribution does not mean every run requires all tools.
 
-On "Should ontology-validation be a separately callable companion?":
+90. Should ontology-validation be a separately callable companion?
 
 > Yes. Reuse existing checks and add typed answer comparisons, named graph and inference profiles where required, consumer replay and a use-specific evidence report. Preserve presence checks for questions that only ask about existence. No independent release authority.
 
@@ -32,12 +36,14 @@ These are the agent's summary, not the owner's words.
 ## Evidence
 
 - The answers file holds the questions, the recommendations and the owner's words.
-- On 20 December 2026 the owner instructed the implementation to begin, and asked for the failing case first, the existing upstream tools, backward compatibility, and CrossHair where relevant (quoted in the answers file).
+- On 20 December 2026 the owner instructed the implementation to begin, in these words among others (all quoted in the answers file):
+
+  > Demonstrate the failing case before implementing the solution. Use the existing upstream tools and preserve backward compatibility. Apply formal verification and CrossHair where relevant.
 
 ## Implementation choices
 
 These are the agent's choices, not the owner's words.
 
 - The first increment is `skills/data/ontology-validation/scripts/check_answer.py`: one row, one variable, RDF term equality, the merged default graph and no inference, under a versioned TOML contract (`exact-answer/1`). Any other mode is reported as BLOCKED, never as a pass. Named graph and inference profiles, multi-row answer sets, consumer replay and the use-specific report are later increments.
-- The skill reuses the ontology skill's presence runner: it imports `run_regression.uses_dataset` for queries that name a dataset, and its tests run the unchanged runner on the same candidates. The ontology skill must therefore sit beside it.
+- The skill reuses the ontology skill's presence runner: it imports `run_regression.uses_dataset` for queries that name a dataset, and its tests run the unchanged runner on the same candidates. The ontology skill must therefore sit beside it. The runner's test does not look for SERVICE calls, so this skill checks for them itself and leaves the runner unchanged.
 - rdflib reads and queries the candidate and the expected term. CrossHair checks the verdict logic, with integers standing in for terms (`scripts/test_check_answer.py`, `judge_up_to_three`).

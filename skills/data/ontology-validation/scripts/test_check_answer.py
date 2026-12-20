@@ -199,6 +199,17 @@ class RowDiagnostics(Case):
         self.assertEqual(result["observed"], [None])
         self.assertIn("observed unbound", out)
 
+    def test_rows_with_the_variable_unbound_are_unbound_however_many_there_are(self):
+        self.write("queries/amount.rq",
+                   "SELECT ?item ?amount WHERE { ?item a <urn:example:Item> "
+                   "OPTIONAL { ?item <urn:example:amount> ?amount } }\n")
+        for triples in ("<urn:example:a> a <urn:example:Item> .\n<urn:example:b> a <urn:example:Item> .\n",
+                        "<urn:example:a> a <urn:example:Item> .\n<urn:example:b> a <urn:example:Item> .\n"
+                        "<urn:example:b> <urn:example:amount> 10 .\n"):
+            with self.subTest(triples=triples):
+                code, out, result = self.check(self.candidate(triples))
+                self.assertEqual((code, result["diagnostic"]), (1, "unbound"), out)
+
     def test_rdflib_drops_a_row_whose_only_projected_variable_is_unbound(self):
         # Upstream behaviour, recorded so a change in rdflib shows here: the row reads as missing. Both fail.
         self.write("queries/amount.rq",
@@ -210,7 +221,17 @@ class RowDiagnostics(Case):
         self.assertEqual(len(set(check_answer.REMEDIES)), len(check_answer.REMEDIES))
         self.assertTrue({"missing", "duplicate", "multiple-values", "unbound", "wrong-value", "wrong-datatype",
                          "unsupported-graph-scope", "unsupported-inference", "named-graph-input",
-                         "dataset-query"} <= set(check_answer.REMEDIES))
+                         "dataset-query", "service-query"} <= set(check_answer.REMEDIES))
+
+    def test_a_value_with_a_line_break_is_reported_on_one_line(self):
+        self.write("queries/amount.rq", "SELECT ?amount WHERE { <urn:example:item> <urn:example:label> ?amount }\n")
+        data = self.candidate('<urn:example:item> <urn:example:label> "a\\nb \\"c\\"" .\n')
+        code, out, result = self.check(data, contract=self.contract(expected='"a b"'))
+        self.assertEqual((code, result["diagnostic"]), (1, "wrong-value"), out)
+        self.assertEqual(result["observed"], ['"a\\nb \\"c\\""^^<http://www.w3.org/2001/XMLSchema#string>'])
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL")]), 1, out)
+        self.assertEqual(check_answer.term_key(check_answer.read_expected(result["observed"][0].split("^^")[0])),
+                         ("a\nb \"c\"", check_answer.XSD_STRING))
 
 
 class Blocked(Case):
@@ -258,6 +279,22 @@ class Blocked(Case):
                 self.write("queries/amount.rq", query)
                 self.assert_blocked(*self.check(data), "dataset-query")
 
+    def test_a_query_calling_a_remote_endpoint_is_blocked_without_a_connection(self):
+        data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
+
+        def refuse(*args, **kwargs):
+            raise AssertionError("the check opened a network connection")
+
+        for query in ("SELECT ?amount WHERE { SERVICE <http://example.invalid/sparql> "
+                      "{ <urn:example:item> <urn:example:amount> ?amount } }\n",
+                      "SELECT ?amount WHERE { <urn:example:item> <urn:example:amount> ?amount "
+                      "OPTIONAL { SERVICE SILENT <http://example.invalid/sparql> { ?x ?y ?z } } }\n"):
+            with self.subTest(query=query):
+                self.write("queries/amount.rq", query)
+                with mock.patch.object(socket, "socket", refuse), \
+                        mock.patch.object(socket, "create_connection", refuse):
+                    self.assert_blocked(*self.check(data), "service-query")
+
     def test_a_blocked_contract_outranks_nothing_a_failure_reports(self):
         data = self.candidate("<urn:example:item> <urn:example:amount> 11 .\n")
         blocked = self.contract("blocked.toml", question="CQ2", inference="rdfs")
@@ -300,6 +337,20 @@ class Evidence(Case):
             code, out, result = self.check(data)
         self.assertEqual((code, result["status"], result["diagnostic"]), (1, "fail", "candidate-changed"), out)
         self.assertNotEqual(result["candidates"][0]["sha256_before"], result["candidates"][0]["sha256_after"])
+
+    def test_a_blocked_contract_on_a_changed_candidate_says_it_was_not_evaluated(self):
+        data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
+        real = check_answer.load
+
+        def tamper(paths):
+            loaded = real(paths)
+            data.write_text(data.read_text() + "# edited\n")
+            return loaded
+
+        with mock.patch.object(check_answer, "load", tamper):
+            code, out, result = self.check(data, contract=self.contract(inference="rdfs"))
+        self.assertEqual((code, result["diagnostic"]), (1, "candidate-changed"), out)
+        self.assertIn("observed not evaluated", out)
 
     def test_the_check_needs_no_network(self):
         data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
@@ -371,6 +422,9 @@ class InvalidInput(Case):
                                  (f'"ten"^^{XSD_INTEGER}', "expected is not a valid value of its datatype")):
             with self.subTest(expected=expected):
                 self.assert_invalid(self.contract(expected=expected), needle)
+        # A second line could repeat the same statement, which a graph would merge into one; it is refused instead.
+        with self.assertRaisesRegex(check_answer.Invalid, "on one line"):
+            check_answer.read_expected(f"{TEN} .\n<urn:x-check:s> <urn:x-check:p> {TEN}")
 
     def test_the_query_must_be_a_select_that_projects_the_variable(self):
         self.write("queries/ask.rq", "ASK { ?s ?p ?o }\n")
@@ -379,6 +433,10 @@ class InvalidInput(Case):
         self.assert_invalid(self.contract(query="queries/none.rq"), "cannot read query")
         self.write("queries/broken.rq", "SELECT ?amount WHERE {\n")
         self.assert_invalid(self.contract(query="queries/broken.rq"), "cannot read query")
+
+    def test_a_query_that_fails_while_running_is_invalid_input(self):
+        with mock.patch.object(check_answer.Graph, "query", side_effect=RuntimeError("engine stopped")):
+            self.assert_invalid(self.contract(), "cannot run query")
 
     def test_unreadable_candidates_and_arguments(self):
         self.assert_invalid(self.contract(), "cannot read candidate", data=self.dir / "absent.ttl")
@@ -395,6 +453,30 @@ class InvalidInput(Case):
                 self.assertEqual(code, 2, out)
                 self.assertIn("report would overwrite an input", out)
         self.assertEqual(data.read_bytes(), before)
+
+    def test_the_report_cannot_be_another_name_for_an_input(self):
+        data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
+        before = data.read_bytes()
+        aliases = [self.dir / "link.ttl"]
+        aliases[0].hardlink_to(data)
+        if (self.dir / "CANDIDATE.TTL").exists():   # a case-insensitive file system
+            aliases.append(self.dir / "CANDIDATE.TTL")
+        for alias in aliases:
+            with self.subTest(alias=alias.name):
+                code, out = run_main(["--contract", str(self.contract()), "--report", str(alias), str(data)])
+                self.assertEqual(code, 2, out)
+                self.assertIn("report would overwrite an input", out)
+                self.assertEqual(data.read_bytes(), before)
+
+    def test_a_report_that_cannot_be_written_prints_no_verdict(self):
+        data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
+        for report, needle in ((self.dir / "absent" / "report.json", "report folder does not exist"),
+                               (self.dir / "queries", "report is a folder")):
+            with self.subTest(report=report.name):
+                self.assert_invalid(["--contract", str(self.contract()), "--report", str(report), str(data)], needle)
+        argv = ["--contract", str(self.contract()), "--report", str(self.dir / "r.json"), str(data)]
+        with mock.patch.object(Path, "write_text", side_effect=PermissionError("read-only")):
+            self.assert_invalid(argv, "cannot write report", data=data)
 
 
 # A small alphabet: the expected term, another value of its datatype, the same lexical form with another datatype,
@@ -413,35 +495,37 @@ class JudgeProperties(unittest.TestCase):
                     self.assertEqual(status == "pass", observed == [EXPECTED])
                     self.assertEqual(diagnostic is None, status == "pass")
                     self.assertEqual(diagnostic == "missing", n == 0)
-                    self.assertEqual(diagnostic == "duplicate", n > 1 and len(set(observed)) == 1)
-                    self.assertEqual(diagnostic == "multiple-values", n > 1 and len(set(observed)) > 1)
-                    self.assertEqual(diagnostic == "unbound", observed == [None])
+                    bound = None not in observed
+                    self.assertEqual(diagnostic == "unbound", n > 0 and not bound)
+                    self.assertEqual(diagnostic == "duplicate", n > 1 and bound and len(set(observed)) == 1)
+                    self.assertEqual(diagnostic == "multiple-values", n > 1 and bound and len(set(observed)) > 1)
                     self.assertEqual(diagnostic == "wrong-value", n == 1 and observed[0] == ALPHABET[1])
                     self.assertEqual(diagnostic == "wrong-datatype", n == 1 and observed[0] == ALPHABET[2])
                     self.assertIn(status, ("pass", "fail"))
 
 
-def judge_up_to_three(lexical: int, kind: int, a: int, a_kind: int, b: int, b_kind: int, c: int, c_kind: int,
-                      a_unbound: bool, n: int) -> str:
-    """Bounded symbolic check of judge: any expected term against zero to three rows, the first maybe unbound.
+def judge_up_to_three(lexical: int, kind: int, a: int, a_kind: int, a_unbound: bool, b: int, b_kind: int,
+                      b_unbound: bool, c: int, c_kind: int, c_unbound: bool, n: int) -> tuple:
+    """Bounded symbolic check of judge: any expected term against zero to three rows, any of them unbound.
 
     judge compares terms only with ==, so integers stand in for lexical forms and kinds: CrossHair can cover
     every integer path, while a symbolic string has unbounded lengths and never confirms. The check covers judge's
-    logic, not the reading of terms, which the tests above exercise through main.
+    logic, not the reading of terms, which the tests above exercise through main. It returns judge's whole verdict,
+    so a failing diagnostic paired with a passing status breaks a condition.
 
     pre: 0 <= n <= 3
-    post: (__return__ == "pass") == (n == 1 and not a_unbound and (a, a_kind) == (lexical, kind))
-    post: (__return__ == "missing") == (n == 0)
-    post: (__return__ == "unbound") == (n == 1 and a_unbound)
-    post: (__return__ == "duplicate") == (not a_unbound and ((n == 2 and (a, a_kind) == (b, b_kind)) or (n == 3 and (a, a_kind) == (b, b_kind) == (c, c_kind))))
-    post: (__return__ == "multiple-values") == (n > 1 and __return__ != "duplicate")
-    post: (__return__ == "wrong-datatype") == (n == 1 and not a_unbound and a == lexical and a_kind != kind)
-    post: (__return__ == "wrong-value") == (n == 1 and not a_unbound and a != lexical)
+    post: __return__[0] in ("pass", "fail")
+    post: (__return__[0] == "pass") == (__return__[1] is None)
+    post: (__return__[0] == "pass") == (n == 1 and not a_unbound and (a, a_kind) == (lexical, kind))
+    post: (__return__[1] == "missing") == (n == 0)
+    post: (__return__[1] == "unbound") == ((n >= 1 and a_unbound) or (n >= 2 and b_unbound) or (n == 3 and c_unbound))
+    post: (__return__[1] == "duplicate") == (__return__[1] != "unbound" and ((n == 2 and (a, a_kind) == (b, b_kind)) or (n == 3 and (a, a_kind) == (b, b_kind) == (c, c_kind))))
+    post: (__return__[1] == "multiple-values") == (n > 1 and __return__[1] not in ("unbound", "duplicate"))
+    post: (__return__[1] == "wrong-datatype") == (n == 1 and not a_unbound and a == lexical and a_kind != kind)
+    post: (__return__[1] == "wrong-value") == (n == 1 and not a_unbound and a != lexical)
     """
-    first = None if a_unbound else (a, a_kind)
-    status, diagnostic = judge((lexical, kind), [first, (b, b_kind), (c, c_kind)][:n])
-    return diagnostic or status
-
+    rows = [None if a_unbound else (a, a_kind), None if b_unbound else (b, b_kind), None if c_unbound else (c, c_kind)]
+    return judge((lexical, kind), rows[:n])
 
 if __name__ == "__main__":
     unittest.main()
