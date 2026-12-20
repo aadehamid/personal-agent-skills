@@ -1,8 +1,8 @@
 # ontology-validation
 
-An agent skill that checks, without editing anything, whether an RDF ontology candidate returns the exact answer a question requires. The ontology skill's `run_regression.py` asks whether a query returns a row. This skill asks whether the one row it returns holds exactly the expected term: the right value, datatype and language. A query that returns 11 where the answer is 10 passes a presence check and fails here.
+An agent skill that checks, without editing anything, whether an RDF ontology candidate returns the exact answer a question requires. The ontology skill's `run_regression.py` asks whether a query returns a row. This skill asks whether the rows it returns hold exactly the expected terms: the right values, datatypes, languages and units, each answer once. A query that returns 11 where the answer is 10 passes a presence check and fails here.
 
-Each question gets an answer contract, a small TOML file written from an independent basis before the check runs. It names the query, the variable, the expected term in N-Triples, and the scope the check may assume: one row, RDF term equality, the default graph, no inference. A contract that asks for anything else is reported as BLOCKED (not evaluated), never as a pass. The script hashes every candidate file before and after the run and fails if one changed.
+Each question gets an answer contract, a small TOML file written from an independent basis before the check runs. An exact-answer contract names the query, one variable and one expected term in N-Triples. An answer-set contract names several variables and every expected row, and may add a numeric tolerance, a unit variable, a fixed order or the named graphs the answer depends on. Both state the scope the check may assume, and neither runs inference. A contract that asks for anything else is reported as BLOCKED (not evaluated), never as a pass. The script hashes every candidate file before and after the run and fails if one changed.
 
 The skill reuses the ontology skill's presence runner. It runs that runner unchanged for presence and absence questions, and borrows its test for queries that name a dataset. So the ontology skill must sit beside this one, at `../ontology`.
 
@@ -13,9 +13,12 @@ This README is for people. Agents read `SKILL.md`.
 | Path | Who reads it | What it does |
 |---|---|---|
 | `SKILL.md` | the agent | The steps from pinning a candidate to reporting each verdict, and the rules for BLOCKED results and expectations. |
-| `scripts/check_answer.py` | the agent | The exact-answer check. Its docstring gives the command line, the contract fields, the comparison rules and the exit codes. Needs rdflib. |
-| `scripts/test_check_answer.py` | the check script | Tests for `check_answer.py`, run beside the ontology skill's presence runner on the same candidates, plus every short list of observations and a bounded CrossHair contract for the verdict logic. |
-| `templates/answer-contract.toml` | the agent and the person who supplies the expected answer | The contract to copy for each question, with each field explained. |
+| `scripts/check_answer.py` | the agent | The check, for both kinds of contract. Its docstring gives the command line, the contract fields, the comparison rules and the exit codes. Needs rdflib. |
+| `scripts/answer_set.py` | `check_answer.py` | The answer-set logic that reads no RDF: the exact tolerance comparison, the cell diagnostics, the row pairing and the verdict. |
+| `scripts/test_check_answer.py` | the check script | Tests for exact-answer contracts, run beside the ontology skill's presence runner on the same candidates, plus every short list of observations and a bounded CrossHair contract for the verdict logic. |
+| `scripts/test_answer_set.py` | the check script | Tests for answer-set contracts through the command line, every pairing of up to three by three rows, every small answer set, and a bounded CrossHair contract for the pairing. |
+| `templates/answer-contract.toml` | the agent and the person who supplies the expected answer | The exact-answer contract to copy for a question whose answer is one term, with each field explained. |
+| `templates/answer-set-contract.toml` | the agent and the person who supplies the expected answer | The answer-set contract to copy for a question whose answer is a set of rows. |
 | `SOURCES.md` | maintainers | The standards and tools the check relies on, their versions, and how to check for updates. |
 | `README.md` | you | This page. |
 
@@ -28,9 +31,12 @@ This README is for people. Agents read `SKILL.md`.
 - The check reads each candidate once and parses the graph from the bytes it hashed, so the verdict always comes from the content its hash names. It hashes the file again after the queries and fails if the file changed.
 - Iterating an rdflib result skips a solution in which no projected variable is bound. The check reads `Result.bindings`, which keeps every solution, so such a row counts as unbound.
 - rdflib reads a value invalid for its datatype as something else (`"yes"^^xsd:boolean` reads as false) and marks it ill-typed. The check fails it as `invalid-value`.
+- Answer-set contracts (`answer-set/1`) were added on 2026-12-20 beside version 1, which runs unchanged. They compare every row as a multiset, in any order or as listed (`as-listed` needs `ORDER BY` in the query). A tolerance compares values of one datatype in exact rational arithmetic from their lexical forms, so a value on the boundary passes and one just past it fails. A unit variable is checked before the value it qualifies, so a wrong unit is reported as `wrong-unit`. With `graph_scope = 'named'` the candidates are read as a dataset, and a listed named graph that is missing or empty fails as `missing-graph` even when every row still matches. The tests cover each diagnostic at an identical row count, a permitted reorder, the precision boundary and one step past it, and every blocked mode.
+- Rows pair by a maximum bipartite matching, because a tolerance makes acceptance non-transitive: pairing each expected row with its first acceptable row can strand a later one that a full pairing would serve. CrossHair confirms the pairing over all paths against every one-to-one pairing of three by three rows, and a test tries every such relation.
 - CrossHair confirms the verdict logic over all paths for zero to three rows, with integers standing in for terms. A property test judges every list of up to four observations over four terms. Longer lists are not checked. A symbolic string has unbounded lengths and never confirms, so the reading of terms is covered by the tests through the command line instead.
 - Open, each with what it needs:
-  - Multi-row answer sets, units, numeric precision, ordering and named-graph scope: new contract fields and their tests.
+  - Inference profiles: only `none` is evaluated; any other profile is BLOCKED until a reasoner and its tests are chosen.
+  - Relative tolerances and unit conversion: an answer-set contract compares absolute differences and units as written.
   - A readiness verdict per intended use, built from several contracts and held-out cases.
   - `scripts/stage_ontology_skills.py` does not stage this skill yet. Add it with the ontology skill as its dependency, and test the staged copy.
   - No fresh agent has rehearsed `SKILL.md` yet.

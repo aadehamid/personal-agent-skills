@@ -1,0 +1,38 @@
+# Answer-set contract for one question, read by scripts/check_answer.py. Write it from the basis below before you
+# run the check, and keep it beside the question's query. Fields without "optional" are required.
+# Single-quoted TOML strings keep the double quotes inside an RDF literal as written.
+
+contract = 'answer-set/1'
+
+# The question's ID, as the question inventory writes it.
+question = 'CQ2'
+
+# The SELECT query, relative to this file. It must project every variable below.
+query = 'queries/cq2.rq'
+variables = ['item', 'amount', 'unit']
+
+# One row per expected answer, one N-Triples term per variable: full IRIs in angle brackets, no prefixes, no blank
+# nodes. Write [] when the basis says the answer is empty.
+expected = [
+  ['<https://id.example.org/item/1>', '"10.00"^^<http://www.w3.org/2001/XMLSchema#decimal>', '<https://id.example.org/unit/kg>'],
+  ['<https://id.example.org/item/2>', '"2.5"^^<http://www.w3.org/2001/XMLSchema#decimal>', '<https://id.example.org/unit/kg>'],
+]
+
+# Version 1 evaluates only these values. Any other value blocks the contract; it never passes.
+multiplicity = 'multiset'   # each expected row pairs with exactly one observed row
+order = 'any'               # or 'as-listed', which needs ORDER BY in the query
+comparison = 'rdf-term'
+graph_scope = 'default'     # or 'named', with graphs below
+inference = 'none'
+
+# Optional: an absolute tolerance for a numeric variable, as a decimal string. The datatype must still match.
+tolerance = { amount = '0.005' }
+
+# Optional: the variable that holds each value's unit. Units compare as RDF terms, before the value.
+units = { amount = 'unit' }
+
+# Optional, only with graph_scope = 'named': the named graphs the answer depends on. Each must hold triples.
+# graphs = ['<https://id.example.org/graph/1>']
+
+# Where the expected answer comes from: the source, the person or role who agreed it, and when.
+basis = 'Replace with the source of the expected answer, who agreed it and when.'

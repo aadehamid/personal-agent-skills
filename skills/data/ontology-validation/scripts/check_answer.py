@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Check that a SPARQL SELECT returns exactly the expected RDF term, under a frozen answer contract.
+"""Check that a SPARQL SELECT returns exactly the expected answer, under a frozen answer contract.
 
 Run: uv run --no-project --with rdflib python check_answer.py --contract <contract.toml> [--contract ...]
      [--report <report.json>] <candidate.ttl>...
 
 The ontology skill's run_regression.py asks whether a query returns a row (presence) or none (absence). This
-script asks a different question of the same candidate: is the sole binding of one variable exactly the expected
-term? Keep running run_regression.py for presence and absence. Neither script replaces the other.
+script asks a different question of the same candidate: are the bindings exactly the expected terms? Keep running
+run_regression.py for presence and absence. Neither script replaces the other.
 
-A contract is a TOML file with exactly these fields, all strings:
+There are two kinds of contract, told apart by their contract field. An exact-answer contract checks one term in one
+row; an answer-set contract checks every row of a typed answer set. Both kinds can run together in one call.
+
+An exact-answer contract is a TOML file with exactly these fields, all strings:
   contract      "exact-answer/1"
   question      the question's ID, as written in the question inventory
   query         the .rq file, relative to the contract file; a SELECT that projects the variable
@@ -29,13 +32,39 @@ bound.
 
 Any other multiplicity, comparison, graph scope or inference mode is not evaluated: the contract is BLOCKED, never
 passed. A candidate with named-graph triples, a query with GRAPH, FROM or FROM NAMED, and a query that calls a
-remote endpoint with SERVICE are BLOCKED for the same reason. The check reads the candidates and writes nothing but
-the report, and the report may not be, or be another name for, an input.
+remote endpoint with SERVICE are BLOCKED for the same reason.
+
+An answer-set contract has these fields; tolerance, units and graphs are optional:
+  contract      "answer-set/1"
+  question, query, basis  as above
+  variables     the projected variables to compare, in column order: an array of names without "?"
+  expected      the expected rows: an array of arrays, one N-Triples term per variable; [] expects no rows
+  multiplicity  "multiset": each expected row pairs with exactly one observed row, and no observed row is left over
+  order         "any": rows may come in any order; "as-listed": row n must pair with expected row n, and the query
+                must have ORDER BY, because SPARQL gives no order without one
+  comparison    "rdf-term", as above, except for a variable with a tolerance
+  tolerance     a table from a variable to an absolute tolerance, written as a decimal such as "0.005". That
+                variable's terms must have the same datatype, and their values differ by at most the tolerance,
+                computed exactly from the lexical forms as rdflib reads them. Its expected terms must be numeric.
+  units         a table from a value variable to the variable holding its unit. Units compare as RDF terms and are
+                checked before the values they qualify, so a wrong unit is reported as wrong-unit.
+  graph_scope   "default", as above, or "named": the candidates are read as a dataset (TriG or N-Quads), the query
+                may use GRAPH, and each IRI in graphs must name a named graph that holds at least one triple
+  graphs        the named graphs the answer depends on, as N-Triples IRIs; only with "named"
+  inference     "none", as above
+The first difference is reported with its expected and observed rows, the variable and the policy that failed.
+Rows pair by a maximum matching, so a tolerance cannot make the verdict depend on the order rows arrive in. An
+unknown multiplicity, order, comparison, graph scope or inference mode is BLOCKED, and so are FROM, FROM NAMED and
+SERVICE in any scope, and GRAPH or named-graph triples in the default scope.
+
+The check reads the candidates and writes nothing but the report, and the report may not be, or be another name
+for, an input.
 It parses each candidate from the bytes it hashed, hashes the file again after the queries, and fails if a candidate
 changed while it ran.
 
 Prints one line per contract (PASS, FAIL or BLOCKED, the diagnostic and the typed terms), then one line per
-candidate with its SHA-256. --report writes the same results as JSON, with the remedy for each diagnostic.
+candidate with its SHA-256. --report writes the same results as JSON, with the remedy for each diagnostic; an
+answer-set result also holds every observed row and, when it fails, the mismatch.
 Exit 0 when every contract passes, 1 when any fails, 3 when none fails but any is blocked, 2 when the arguments
 are invalid, a contract, query or candidate cannot be read (a JSON-LD candidate is refused, because rdflib would
 fetch its remote @context), a query cannot run, or the report cannot be written.
@@ -50,22 +79,42 @@ import re
 import tempfile
 import sys
 import tomllib
+from dataclasses import dataclass
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Optional
 
 import rdflib
-from rdflib import BNode, Graph, Literal, URIRef, Variable
+from rdflib import BNode, Dataset, Graph, Literal, URIRef, Variable
+from rdflib.graph import DATASET_DEFAULT_GRAPH_ID
 from rdflib.plugins.sparql.algebra import translateQuery
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.util import guess_format
 
+from answer_set import cell_diagnostic, judge_set
+
 CONTRACT_VERSION = "exact-answer/1"
+SET_VERSION = "answer-set/1"
 REPORT_VERSION = "exact-answer-report/1"
 FIELDS = ("contract", "question", "query", "variable", "expected", "multiplicity", "comparison", "graph_scope",
           "inference", "basis")
 SUPPORTED = {"multiplicity": "exactly-one", "comparison": "rdf-term", "graph_scope": "default", "inference": "none"}
-XSD_STRING = "<http://www.w3.org/2001/XMLSchema#string>"
+SET_FIELDS = ("contract", "question", "query", "variables", "expected", "multiplicity", "order", "comparison",
+              "graph_scope", "inference", "basis")
+SET_OPTIONAL = ("tolerance", "units", "graphs")
+SET_SUPPORTED = {"multiplicity": ("multiset",), "order": ("any", "as-listed"), "comparison": ("rdf-term",),
+                 "graph_scope": ("default", "named"), "inference": ("none",)}
+XSD = "http://www.w3.org/2001/XMLSchema#"
+XSD_STRING = f"<{XSD}string>"
+NUMERIC = {f"<{XSD}{name}>" for name in (
+    "integer", "decimal", "double", "float", "long", "int", "short", "byte", "nonNegativeInteger",
+    "positiveInteger", "nonPositiveInteger", "negativeInteger", "unsignedLong", "unsignedInt", "unsignedShort",
+    "unsignedByte")}
+VARIABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+DECIMAL_LEXICAL = re.compile(r"\+?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")   # xsd:decimal, not negative, no exponent
+MULTISET_POLICY = "multiset: each expected row pairs with one observed row"
 
 REMEDIES = {
     "wrong-value": "The candidate returns another value. Correct the data or the model that produces it. If the "
@@ -73,8 +122,8 @@ REMEDIES = {
     "wrong-datatype": "The lexical form matches but the datatype or language differs. Type the value as the "
                       "contract requires; rdf-term comparison does not convert between datatypes.",
     "missing": "The query returned no rows. Check that the candidate holds the fact and that the query asks for it.",
-    "duplicate": "The query returned the expected count of distinct values but more than one row. Find the second "
-                 "path to the value; exactly-one requires one row.",
+    "duplicate": "The query returned the same answer in more than one row. Find the second path to it; the contract "
+                 "expects each answer once.",
     "multiple-values": "The query returned more than one row with different values. Narrow the query to the one "
                        "answer the question asks for, or correct the extra statements in the candidate.",
     "invalid-value": "The candidate's value is not a valid value of its datatype, so rdflib reads it as something "
@@ -92,6 +141,25 @@ REMEDIES = {
                      "evaluate. The contract was not evaluated.",
     "service-query": "The query calls a remote endpoint (SERVICE), which is outside the pinned candidates. The "
                      "contract was not evaluated.",
+    "wrong-unit": "A value carries another unit than the contract expects. Correct the unit in the candidate, or "
+                  "convert the value; this check never converts between units.",
+    "outside-tolerance": "A value has the expected datatype but differs by more than the declared tolerance. Correct "
+                         "the value; revise the tolerance only from the contract's basis.",
+    "missing-row": "An expected row has no observed row. Check that the candidate holds that answer and that the "
+                   "query reaches it.",
+    "unexpected-row": "The query returned a row the contract does not expect. Narrow the query or correct the extra "
+                      "statements in the candidate.",
+    "wrong-order": "Every row pairs, but not in the listed order. Correct the query's ORDER BY, or set order to "
+                   "'any' if the basis does not fix an order.",
+    "missing-graph": "A named graph the answer depends on is missing or empty, even if the rows still match. Restore "
+                     "the graph in the candidate.",
+    "unsupported-order": "This version checks the orders 'any' and 'as-listed' only. The contract was not "
+                         "evaluated.",
+}
+SET_REMEDIES = {   # the same diagnostic, said for an answer set
+    "unsupported-multiplicity": "This version checks a multiset of rows only. The contract was not evaluated.",
+    "unsupported-graph-scope": "This version checks the default graph or listed named graphs only. The contract "
+                               "was not evaluated.",
 }
 
 Term = tuple[str, str]   # (lexical form, kind): the datatype IRI, "@" and the language, or "iri"
@@ -193,12 +261,17 @@ def read_expected(text):
 
 
 def read_contract(path):
-    """The contract's fields, its expected term and the SHA-256 of the bytes that were parsed."""
+    """The contract's fields, its expectation and the SHA-256 of the bytes that were parsed.
+
+    The expectation is the expected term for an exact-answer contract and a SetSpec for an answer-set contract.
+    """
     try:
         data = Path(path).read_bytes()
         fields = tomllib.loads(data.decode("utf-8"))
     except Exception as exc:
         raise Invalid(f"cannot read contract {path}: {exc}") from None
+    if fields.get("contract") == SET_VERSION:
+        return fields, read_set_spec(path, fields), hashlib.sha256(data).hexdigest()
     for key in fields:
         if key not in FIELDS:
             raise Invalid(f"{path}: unknown {key}")
@@ -208,7 +281,7 @@ def read_contract(path):
         if not isinstance(fields[key], str):
             raise Invalid(f"{path}: {key} must be a string")
     if fields["contract"] != CONTRACT_VERSION:
-        raise Invalid(f"{path}: contract must be {CONTRACT_VERSION!r}, got {fields['contract']!r}")
+        raise Invalid(f"{path}: contract must be {CONTRACT_VERSION!r} or {SET_VERSION!r}, got {fields['contract']!r}")
     if not fields["basis"].strip():
         raise Invalid(f"{path}: basis must not be empty")
     try:
@@ -218,27 +291,119 @@ def read_contract(path):
     return fields, term_key(expected), hashlib.sha256(data).hexdigest()
 
 
+@dataclass
+class SetSpec:
+    """An answer-set contract's expectation, read and checked."""
+    expected: list           # rows of compared terms, one per variable
+    tolerances: dict         # variable -> (Fraction, the tolerance as written)
+    units: dict              # value variable -> unit variable
+    graphs: list             # required named graphs, as IRIs
+
+
+def string_table(path, fields, key):
+    table = fields.get(key, {})
+    if not isinstance(table, dict) or not all(isinstance(v, str) for v in table.values()):
+        raise Invalid(f"{path}: {key} must be a table of strings")
+    return table
+
+
+def read_set_spec(path, fields):
+    for key in fields:
+        if key not in SET_FIELDS + SET_OPTIONAL:
+            raise Invalid(f"{path}: unknown {key}")
+    for key in SET_FIELDS:
+        if key not in fields:
+            raise Invalid(f"{path}: missing {key}")
+        if key not in ("variables", "expected") and not isinstance(fields[key], str):
+            raise Invalid(f"{path}: {key} must be a string")
+    if not fields["basis"].strip():
+        raise Invalid(f"{path}: basis must not be empty")
+    variables = fields["variables"]
+    if (not isinstance(variables, list) or not variables or len(set(variables)) != len(variables)
+            or not all(isinstance(v, str) and VARIABLE_NAME.fullmatch(v) for v in variables)):
+        raise Invalid(f"{path}: variables must be a non-empty array of distinct variable names, without '?'")
+    rows = fields["expected"]
+    if not isinstance(rows, list) or not all(isinstance(row, list) for row in rows):
+        raise Invalid(f"{path}: expected must be an array of rows, each an array of N-Triples terms")
+    expected = []
+    for n, row in enumerate(rows, 1):
+        if len(row) != len(variables):
+            raise Invalid(f"{path}: expected row {n} has {len(row)} terms, variables has {len(variables)}")
+        if not all(isinstance(t, str) for t in row):
+            raise Invalid(f"{path}: expected row {n}: every term must be a string in N-Triples form")
+        try:
+            expected.append([term_key(read_expected(t)) for t in row])
+        except Invalid as exc:
+            raise Invalid(f"{path}: expected row {n}: {exc}") from None
+    units = string_table(path, fields, "units")
+    for value, unit in units.items():
+        for name in (value, unit):
+            if name not in variables:
+                raise Invalid(f"{path}: units names {name}, which is not in variables")
+        if value == unit:
+            raise Invalid(f"{path}: units maps {value} to itself")
+    tolerances = {}
+    for name, text in string_table(path, fields, "tolerance").items():
+        if name not in variables:
+            raise Invalid(f"{path}: tolerance names {name}, which is not in variables")
+        if name in units.values():
+            raise Invalid(f"{path}: tolerance for {name}: {name} holds a unit, and units compare as RDF terms")
+        if not DECIMAL_LEXICAL.fullmatch(text):
+            raise Invalid(f"{path}: tolerance for {name} must be a non-negative decimal such as '0.005', got {text!r}")
+        column = variables.index(name)
+        for n, row in enumerate(expected, 1):
+            if row[column][1] not in NUMERIC:
+                raise Invalid(f"{path}: tolerance for {name} needs numeric expected terms; row {n} has "
+                              f"{show(row[column])}")
+        tolerances[name] = (Fraction(Decimal(text)), text)
+    graphs = fields.get("graphs", [])
+    if not isinstance(graphs, list) or not all(isinstance(g, str) for g in graphs):
+        raise Invalid(f"{path}: graphs must be an array of N-Triples IRIs")
+    if fields["graph_scope"] == "named" and not graphs:
+        raise Invalid(f"{path}: graph_scope 'named' needs graphs: the named graphs the answer depends on")
+    if fields["graph_scope"] == "default" and graphs:
+        raise Invalid(f"{path}: graphs is for graph_scope 'named' only")
+    try:
+        iris = [read_expected(g) for g in graphs]
+    except Invalid:
+        iris = None
+    if iris is None or not all(isinstance(g, URIRef) for g in iris):
+        raise Invalid(f"{path}: graphs must be IRIs in N-Triples form, such as '<https://id.example.org/graph>'")
+    return SetSpec(expected, tolerances, units, [str(g) for g in iris])
+
+
 def uses_dataset(parsed):
     """GRAPH, FROM or FROM NAMED anywhere in the query, by the presence runner's own test."""
     return presence_runner().uses_dataset(parsed)
 
 
-def uses_service(node):
-    """A SERVICE call to a remote endpoint anywhere in the query, including inside expressions."""
+def contains(node, names):
+    """A parse-tree part with one of these names anywhere in the query, including inside expressions."""
     if isinstance(node, CompValue):
-        return node.name == "ServiceGraphPattern" or any(uses_service(part) for part in node.values())
+        return node.name in names or any(contains(part, names) for part in node.values())
     if isinstance(node, (list, tuple)) or type(node).__name__ == "ParseResults":
-        return any(uses_service(part) for part in node)
+        return any(contains(part, names) for part in node)
     return False
 
 
-def read_query(path, variable):
-    """The translated query, the reason its scope blocks it (or None), and the SHA-256 of the bytes parsed."""
+def uses_service(node):
+    """A SERVICE call to a remote endpoint anywhere in the query."""
+    return contains(node, {"ServiceGraphPattern"})
+
+
+def read_query(path, variables):
+    """The translated query, what its parse tree uses, and the SHA-256 of the bytes parsed.
+
+    The uses are dataset (GRAPH, FROM or FROM NAMED, by the presence runner's test), from (FROM or FROM NAMED),
+    service (SERVICE) and ordered (a top-level ORDER BY).
+    """
     try:
         data = Path(path).read_bytes()
         parsed = parseQuery(data.decode("utf-8"))
-        # Both tests read the parse tree, so they run before translateQuery, which rewrites the tree it is given.
-        scope = "dataset-query" if uses_dataset(parsed) else "service-query" if uses_service(parsed) else None
+        # The tests read the parse tree, so they run before translateQuery, which rewrites the tree it is given.
+        uses = {"dataset": uses_dataset(parsed), "from": contains(parsed, {"DatasetClause"}),
+                # CompValue.get returns the key's own name for a missing key, so test membership instead.
+                "service": uses_service(parsed), "ordered": "orderby" in parsed[1]}
         query = translateQuery(parsed)
     except Invalid:
         raise
@@ -246,18 +411,25 @@ def read_query(path, variable):
         raise Invalid(f"cannot read query {path}: {exc}") from None
     if query.algebra.name != "SelectQuery":
         raise Invalid(f"{path} must be a SELECT query")
-    if variable not in {str(v) for v in query.algebra.get("PV", [])}:
-        raise Invalid(f"{path} does not project ?{variable}")
-    return query, scope, hashlib.sha256(data).hexdigest()
+    projected = {str(v) for v in query.algebra.get("PV", [])}
+    for variable in variables:
+        if variable not in projected:
+            raise Invalid(f"{path} does not project ?{variable}")
+    return query, uses, hashlib.sha256(data).hexdigest()
+
+
+def select_rows(graph, query, variables):
+    """Each solution's bindings of the variables, None where one is unbound.
+
+    Iterating an rdflib result skips a solution in which no projected variable is bound, so a query that projects
+    only the compared variables would hide an unbound row beside a bound one. Result.bindings keeps every solution.
+    """
+    return [[solution.get(Variable(v)) for v in variables] for solution in graph.query(query).bindings]
 
 
 def select_bindings(graph, query, variable):
-    """The variable's binding in each solution, None where it is unbound.
-
-    Iterating an rdflib result skips a solution in which no projected variable is bound, so a query that projects
-    only the compared variable would hide an unbound row beside a bound one. Result.bindings keeps every solution.
-    """
-    return [solution.get(Variable(variable)) for solution in graph.query(query).bindings]
+    """The one variable's binding in each solution, None where it is unbound: an exact-answer contract's rows."""
+    return [row[0] for row in select_rows(graph, query, [variable])]
 
 
 def sha256(path):
@@ -269,12 +441,13 @@ def sha256(path):
 
 
 def load(paths):
-    """The merged default graph, whether any file held named-graph triples, and each file's SHA-256.
+    """The candidates as one dataset, whether any file held named-graph triples, and each file's SHA-256.
 
-    Each file is read once, and the graph is parsed from the bytes that were hashed, so the verdict comes from
+    Triples outside any named graph go to the dataset's default graph, which a query reads unless it uses GRAPH.
+    Each file is read once, and the dataset is parsed from the bytes that were hashed, so the verdict comes from
     exactly the content the hash names. The format and base IRI are the ones rdflib picks when given the path.
     """
-    graph, hashes = Graph(), {}
+    graph, hashes = Dataset(), {}
     for path in paths:
         try:
             data = Path(path).read_bytes()
@@ -288,12 +461,20 @@ def load(paths):
             graph.parse(data=data, format=rdf_format, publicID=Path(path).absolute().as_uri())
         except Exception as exc:
             raise Invalid(f"cannot read candidate {path}: {exc}") from None
-    return graph, any(c.identifier != graph.identifier and len(c) for c in graph.store.contexts()), hashes
+    return graph, bool(named_graphs(graph)), hashes
+
+
+def named_graphs(dataset):
+    """The IRIs of the dataset's named graphs that hold at least one triple."""
+    return {str(g.identifier) for g in dataset.graphs() if g.identifier != DATASET_DEFAULT_GRAPH_ID and len(g)}
 
 
 def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
+    if fields["contract"] == SET_VERSION:
+        return evaluate_set(contract_path, fields, expected, contract_sha256, graph, named)
     query_path = Path(contract_path).parent / fields["query"]
-    query, scope, query_sha256 = read_query(query_path, fields["variable"])
+    query, uses, query_sha256 = read_query(query_path, [fields["variable"]])
+    scope = "dataset-query" if uses["dataset"] else "service-query" if uses["service"] else None
     result = {key: fields[key] for key in FIELDS}
     result.update(contract_file=str(contract_path), contract_sha256=contract_sha256, query=str(query_path),
                   query_sha256=query_sha256, expected=show(expected), observed=None)
@@ -316,12 +497,117 @@ def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
     return result
 
 
+def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named):
+    variables, scope = fields["variables"], fields["graph_scope"]
+    query_path = Path(contract_path).parent / fields["query"]
+    query, uses, query_sha256 = read_query(query_path, variables)
+    if fields["order"] == "as-listed" and not uses["ordered"]:
+        raise Invalid(f"{query_path}: order 'as-listed' needs a query with ORDER BY; without one SPARQL gives no order")
+    result = dict(fields)
+    result.update(contract_file=str(contract_path), contract_sha256=contract_sha256, query=str(query_path),
+                  query_sha256=query_sha256, expected=[[show(t) for t in row] for row in spec.expected],
+                  observed=None, mismatch=None)
+    blocked = next((f"unsupported-{key.replace('_', '-')}" for key, allowed in SET_SUPPORTED.items()
+                    if fields[key] not in allowed), None)
+    if not blocked and scope == "default":
+        blocked = "named-graph-input" if named else "dataset-query" if uses["dataset"] else None
+    blocked = blocked or ("dataset-query" if uses["from"] else "service-query" if uses["service"] else None)
+    if blocked:
+        result.update(status="blocked", diagnostic=blocked)
+        return result
+    try:
+        rows = select_rows(dataset, query, variables)
+    except Exception as exc:
+        raise Invalid(f"cannot run query {query_path}: {exc}") from None
+    observed = [[observed_key(t) for t in row] for row in rows]
+    result["observed"] = [[show(cell) for cell in row] for row in observed]
+    unit_of = {unit: value for value, unit in spec.units.items()}
+    checked = sorted(range(len(variables)), key=lambda c: variables[c] not in unit_of)   # units first
+
+    def cells(expected_row, observed_row):
+        return [(c, cell_diagnostic(expected_row[c], observed_row[c], spec.tolerances.get(variables[c], (None,))[0],
+                                    variables[c] in unit_of)) for c in checked]
+
+    def policy(diagnostic, column):
+        name = variables[column] if column is not None else None
+        if diagnostic == "unbound":
+            return "every compared variable bound"
+        if diagnostic == "wrong-order":
+            return "order as-listed: observed row n pairs with expected row n"
+        if column is None:
+            return MULTISET_POLICY
+        if name in unit_of:
+            return f"unit of ?{unit_of[name]}, rdf-term"
+        if name in spec.tolerances:
+            return f"same datatype, within {spec.tolerances[name][1]}"
+        return "rdf-term"
+
+    present = named_graphs(dataset)
+    lost_graph = next((g for g in spec.graphs if g not in present), None)
+    ill_typed = next(((j, c) for j, row in enumerate(rows) for c, t in enumerate(row)
+                      if isinstance(t, Literal) and t.ill_typed), None)
+    if lost_graph is not None:
+        result.update(status="fail", diagnostic="missing-graph",
+                      mismatch={"graph": f"<{lost_graph}>", "policy": "each listed named graph holds triples"})
+        return result
+    if ill_typed is not None:
+        status, diagnostic, detail = "fail", "invalid-value", {"observed_row": ill_typed[0], "column": ill_typed[1]}
+    else:
+        status, diagnostic, detail = judge_set(spec.expected, observed, cells, fields["order"] == "as-listed")
+    result.update(status=status, diagnostic=diagnostic)
+    if status == "fail":
+        result["mismatch"] = mismatch(detail, spec.expected, observed, variables,
+                                      "values valid for their datatype" if diagnostic == "invalid-value"
+                                      else policy(diagnostic, detail.get("column")))
+    return result
+
+
+def mismatch(detail, expected, observed, variables, policy):
+    """The rows (counted from 1), the variable and the terms a failing answer-set verdict is about."""
+    i, j, column = detail.get("expected_row"), detail.get("observed_row"), detail.get("column")
+
+    def pick(rows, index):
+        if index is None:
+            return None
+        return show(rows[index][column]) if column is not None else [show(cell) for cell in rows[index]]
+    return {"expected_row": None if i is None else i + 1, "observed_row": None if j is None else j + 1,
+            "variable": None if column is None else variables[column], "expected": pick(expected, i),
+            "observed": pick(observed, j), "policy": policy}
+
+
+def set_line(result):
+    q, m = result["question"], result["mismatch"]
+    if result["status"] == "pass":
+        return f"PASS {q}: {len(result['expected'])} rows match ({result['order']} order, multiset)"
+    if "graph" in m:
+        return f"FAIL {q} missing-graph: named graph {m['graph']} is missing or empty (policy: {m['policy']})"
+    variable = f" ?{m['variable']}" if m["variable"] else ""
+
+    def side(name, row, term):
+        if row is None:
+            return f"no {name} row"
+        if isinstance(term, list):
+            term = "(" + ", ".join(t or "unbound" for t in term) + ")"
+        return f"{name} row {row}{variable} {term or 'unbound'}"
+    return (f"FAIL {q} {result['diagnostic']}: {side('expected', m['expected_row'], m['expected'])}; "
+            f"{side('observed', m['observed_row'], m['observed'])} (policy: {m['policy']})")
+
+
+def remedy(result):
+    diagnostic = result["diagnostic"]
+    if result["contract"] == SET_VERSION and diagnostic in SET_REMEDIES:
+        return SET_REMEDIES[diagnostic]
+    return REMEDIES.get(diagnostic)
+
+
 def line(result):
+    if result["contract"] == SET_VERSION and result["status"] != "blocked":
+        return set_line(result)
+    if result["status"] == "blocked":
+        return f"BLOCKED {result['question']} {result['diagnostic']}: not evaluated; no verdict. {remedy(result)}"
     q, var = result["question"], result["variable"]
     if result["status"] == "pass":
         return f"PASS {q} ?{var}: exactly {result['expected']}"
-    if result["status"] == "blocked":
-        return f"BLOCKED {q} {result['diagnostic']}: not evaluated; no verdict. {REMEDIES[result['diagnostic']]}"
     if result["observed"] is None:
         observed = "not evaluated"
     else:
@@ -415,7 +701,7 @@ def main(argv):
     for result in results:
         if changed:
             result.update(status="fail", diagnostic="candidate-changed")
-        result.update(remedy=REMEDIES.get(result["diagnostic"]), candidates=candidates, tools=tools)
+        result.update(remedy=remedy(result), candidates=candidates, tools=tools)
     statuses = {r["status"] for r in results}
     code = 1 if "fail" in statuses else 3 if "blocked" in statuses else 0
     if args.report is not None:

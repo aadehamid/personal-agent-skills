@@ -2,10 +2,10 @@
 name: ontology-validation
 description: >-
   Read-only check that an RDF ontology candidate returns the exact answer a question requires, not just a row:
-  one typed term per question, under an answer contract frozen before the run, with graph scope and inference
-  stated. Use when someone asks whether a query returns exactly an expected value; when a reviewer must validate
-  a candidate or a third-party package without editing it; or when writing an answer contract for a competency
-  question. Not for building or releasing an ontology (the ontology skill), loading stores (rdf-store), or
+  one typed term, or every row of a typed answer set with its units, tolerances, order and named graphs, under an
+  answer contract frozen before the run. Use when someone asks whether a query returns exactly an expected value
+  or set of rows; when a reviewer must validate a candidate or a third-party package without editing it; or when
+  writing an answer contract for a competency question. Not for building or releasing an ontology (the ontology skill), loading stores (rdf-store), or
   presence and absence regression alone (the ontology skill's run_regression.py).
 ---
 
@@ -20,11 +20,12 @@ comparison rules and the exit codes.
 1. **Pin the candidate.** List every RDF file the questions run on: the released packages, or the files the
    reviewer was handed. Treat them as read-only.
    Done when you can name every candidate file, and each sits outside the folder you will write the report to.
-2. **Freeze each expectation before any run.** For each question that needs an exact answer, copy
-   `templates/answer-contract.toml` beside its query and fill it from the **basis**: the source of the expected
-   answer, written before you look at what the candidate returns. Write the expected term in N-Triples, with its
-   datatype or language.
-   Done when every contract names its basis, its expected term, its graph scope and its inference mode. A question
+2. **Freeze each expectation before any run.** For each question that needs an exact answer, copy a template
+   beside its query and fill it from the **basis**: the source of the expected answer, written before you look at
+   what the candidate returns. Use `templates/answer-contract.toml` when the answer is one term, and
+   `templates/answer-set-contract.toml` when it is a set of rows; state there any unit variable, numeric tolerance,
+   fixed order or named graph the basis gives. Write every expected term in N-Triples, with its datatype or language.
+   Done when every contract names its basis, its expected terms, its graph scope and its inference mode. A question
    with no basis has no contract; tell the person which ones and why.
 3. **Run presence and absence as they are.** Questions that only ask whether a row exists, or that none does,
    stay with the ontology skill's runner, unchanged:
@@ -35,15 +36,19 @@ comparison rules and the exit codes.
    `uv run --no-project --with rdflib python scripts/check_answer.py --contract <contract.toml> [--contract ...] --report <report.json> <candidate>...`
    Done when the run ended with exit 0, 1 or 3 and the report file exists. Exit 2 is an input you must fix: read
    its ERROR line, correct the contract, query or path, and run again.
-5. **Report each contract's verdict.** Give PASS, FAIL or BLOCKED, the diagnostic, the expected and observed terms,
-   the remedy from the report, and each candidate's SHA-256 before and after. Give the person the report path.
+5. **Report each contract's verdict.** Give PASS, FAIL or BLOCKED, the diagnostic, the expected and observed terms
+   (for an answer set, the mismatch: its rows, variable and policy), the remedy from the report, and each
+   candidate's SHA-256 before and after. Give the person the report path.
    Done when every contract has its verdict and every BLOCKED names what blocked it.
 
 ## Rules
 
-- **BLOCKED means not evaluated.** Version 1 evaluates one row, one variable, RDF term equality, the merged default
-  graph and no inference. Anything else (a multi-row answer set, a unit or precision tolerance, named graphs,
-  inference, a SERVICE call to a remote endpoint) is BLOCKED. Report it as a missing check, never as a pass.
+- **BLOCKED means not evaluated.** An exact-answer contract evaluates one row and one variable on the merged default
+  graph. An answer-set contract evaluates a multiset of rows, in any order or as listed, with tolerances and units,
+  on the default graph or listed named graphs. Neither evaluates inference, FROM, FROM NAMED or a SERVICE call to a
+  remote endpoint: those are BLOCKED. Report a blocked contract as a missing check, never as a pass.
+- **A tolerance or a unit comes from the basis.** Declare a tolerance only when the basis states the precision, and
+  a unit variable whenever the answer carries units. The check never converts between units or datatypes.
 - **The expectation follows its basis.** When a check fails, the remedy is in the candidate or the query. Change
   an expected term only when its basis changes, and say so with the new basis in the contract.
 - **A candidate that changed during the run fails.** The report then shows both hashes. Run again on a copy that

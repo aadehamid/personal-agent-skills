@@ -396,7 +396,7 @@ class Evidence(Case):
         for name, text in files.items():
             with self.subTest(file=name):
                 path = self.candidate(text, name)
-                graph = check_answer.load([path])[0]
+                graph = check_answer.load([path])[0].default_graph   # load reads into a dataset
                 self.assertEqual(set(graph), set(check_answer.Graph().parse(path)))
                 self.assertEqual(len(graph), 1)
 
