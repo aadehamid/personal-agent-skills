@@ -36,13 +36,15 @@ changed while it ran.
 Prints one line per contract (PASS, FAIL or BLOCKED, the diagnostic and the typed terms), then one line per
 candidate with its SHA-256. --report writes the same results as JSON, with the remedy for each diagnostic.
 Exit 0 when every contract passes, 1 when any fails, 3 when none fails but any is blocked, 2 when the arguments
-are invalid, a contract, query or candidate cannot be read, a query cannot run, or the report cannot be written.
+are invalid, a contract, query or candidate cannot be read (a JSON-LD candidate is refused, because rdflib would
+fetch its remote @context), a query cannot run, or the report cannot be written.
 The report is written before anything is printed, so a report that cannot be written prints no verdict.
 """
 import argparse
 import hashlib
 import json
 import platform
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -156,9 +158,20 @@ def observed_key(term) -> Optional[Term]:
     return term_key(term)
 
 
+# One N-Triples term and nothing else, from the W3C N-Triples grammar: an IRI, a blank node label, or a literal
+# with an optional language tag or datatype. Matching the whole text first keeps a comment or a second statement
+# out of the synthetic triple that rdflib then parses.
+_UCHAR = r"\\u[0-9A-Fa-f]{4}|\\U[0-9A-Fa-f]{8}"
+_IRI = rf'<(?:[^\x00-\x20<>"{{}}|^`\\]|{_UCHAR})*>'
+N_TRIPLES_TERM = re.compile(rf'{_IRI}|_:\S+|"(?:[^"\\\n\r]|\\[tbnrf"\'\\]|{_UCHAR})*"'
+                            rf'(?:@[a-zA-Z]+(?:-[a-zA-Z0-9]+)*|\^\^{_IRI})?')
+
+
 def read_expected(text):
     if "\n" in text or "\r" in text:
         raise Invalid(f"expected must be one N-Triples term on one line, got {text!r}")
+    if not N_TRIPLES_TERM.fullmatch(text):
+        raise Invalid(f"expected must be one N-Triples term, got {text!r}")
     graph = Graph()
     try:
         graph.parse(data=f"<urn:x-check:s> <urn:x-check:p> {text} .\n", format="nt")
@@ -263,8 +276,11 @@ def load(paths):
         except OSError as exc:
             raise Invalid(f"cannot read candidate {path}: {exc}") from None
         hashes[path] = hashlib.sha256(data).hexdigest()
+        rdf_format = guess_format(str(path)) or "turtle"
+        if rdf_format == "json-ld":   # rdflib fetches a remote @context while parsing: content outside the hash
+            raise Invalid(f"cannot read candidate {path}: JSON-LD is not accepted; convert it to Turtle or N-Triples")
         try:
-            graph.parse(data=data, format=guess_format(str(path)) or "turtle", publicID=Path(path).absolute().as_uri())
+            graph.parse(data=data, format=rdf_format, publicID=Path(path).absolute().as_uri())
         except Exception as exc:
             raise Invalid(f"cannot read candidate {path}: {exc}") from None
     return graph, any(c.identifier != graph.identifier and len(c) for c in graph.store.contexts()), hashes
@@ -307,7 +323,16 @@ def line(result):
 
 def check_report_path(report, inputs):
     """Refuse a report that is, or is another name for, an input, or that cannot be written where it is named."""
-    path = Path(report)
+    if not report:
+        raise Invalid("report path is empty")
+    try:
+        refuse_report_path(Path(report), inputs)
+    except (OSError, ValueError) as exc:
+        raise Invalid(f"cannot use report path {report}: {exc}") from None
+
+
+def refuse_report_path(path, inputs):
+    report = str(path)
     if path.resolve() in inputs:
         raise Invalid(f"report would overwrite an input: {report}")
     if path.exists():
@@ -337,7 +362,7 @@ def main(argv):
         contracts = [(path, *read_contract(path)) for path in args.contract]
         inputs = {Path(f).resolve() for f in args.files} | {Path(c).resolve() for c in args.contract}
         inputs |= {(Path(c).parent / fields["query"]).resolve() for c, fields, *_ in contracts}
-        if args.report:
+        if args.report is not None:
             check_report_path(args.report, inputs)
         graph, named, before = load(args.files)
         results = [evaluate(*contract, graph, named) for contract in contracts]
@@ -353,7 +378,7 @@ def main(argv):
         result.update(remedy=REMEDIES.get(result["diagnostic"]), candidates=candidates, tools=tools)
     statuses = {r["status"] for r in results}
     code = 1 if "fail" in statuses else 3 if "blocked" in statuses else 0
-    if args.report:
+    if args.report is not None:
         try:
             Path(args.report).write_text(json.dumps({"report": REPORT_VERSION, "exit": code, "results": results},
                                                     indent=2) + "\n", encoding="utf-8")

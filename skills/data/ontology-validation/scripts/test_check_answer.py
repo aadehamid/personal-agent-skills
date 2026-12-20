@@ -13,6 +13,7 @@ import hashlib
 import io
 import itertools
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -159,6 +160,14 @@ class ExactInteger(Case):
                                        contract=self.contract(expected=f'"010"^^{XSD_INTEGER}'))
         self.assertEqual((code, result["expected"]), (0, TEN), out)
 
+    def test_a_decimal_keeps_its_trailing_zeros(self):
+        # Upstream behaviour, recorded so a change in rdflib shows: unlike an integer, a decimal is not rewritten.
+        decimal = "<http://www.w3.org/2001/XMLSchema#decimal>"
+        data = self.candidate(f'<urn:example:item> <urn:example:amount> "10.00"^^{decimal} .\n')
+        code, out, result = self.check(data, contract=self.contract(expected=f'"10.0"^^{decimal}'))
+        self.assertEqual((code, result["diagnostic"]), (1, "wrong-value"), out)
+        self.assertEqual(result["observed"], [f'"10.00"^^{decimal}'])
+
     def test_an_expected_iri_matches_only_that_iri(self):
         contract = self.contract(expected="<urn:example:ten>")
         data = self.candidate("<urn:example:item> <urn:example:amount> <urn:example:ten> .\n")
@@ -224,14 +233,16 @@ class RowDiagnostics(Case):
                          "dataset-query", "service-query"} <= set(check_answer.REMEDIES))
 
     def test_a_value_with_a_line_break_is_reported_on_one_line(self):
+        # The candidate's label holds a line feed, a carriage return, a backslash and two double quotes.
         self.write("queries/amount.rq", "SELECT ?amount WHERE { <urn:example:item> <urn:example:label> ?amount }\n")
-        data = self.candidate('<urn:example:item> <urn:example:label> "a\\nb \\"c\\"" .\n')
+        data = self.candidate('<urn:example:item> <urn:example:label> "a\\nb\\rc \\\\ \\"d\\"" .\n')
         code, out, result = self.check(data, contract=self.contract(expected='"a b"'))
         self.assertEqual((code, result["diagnostic"]), (1, "wrong-value"), out)
-        self.assertEqual(result["observed"], ['"a\\nb \\"c\\""^^<http://www.w3.org/2001/XMLSchema#string>'])
-        self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL")]), 1, out)
-        self.assertEqual(check_answer.term_key(check_answer.read_expected(result["observed"][0].split("^^")[0])),
-                         ("a\nb \"c\"", check_answer.XSD_STRING))
+        [observed] = result["observed"]
+        self.assertEqual(observed, '"a\\nb\\rc \\\\ \\"d\\""^^<http://www.w3.org/2001/XMLSchema#string>')
+        self.assertEqual(len(out.splitlines()), 2, out)   # one verdict line and one candidate line
+        self.assertEqual(check_answer.term_key(check_answer.read_expected(observed)),
+                         ("a\nb\rc \\ \"d\"", check_answer.XSD_STRING))
 
 
 class Blocked(Case):
@@ -288,7 +299,9 @@ class Blocked(Case):
         for query in ("SELECT ?amount WHERE { SERVICE <http://example.invalid/sparql> "
                       "{ <urn:example:item> <urn:example:amount> ?amount } }\n",
                       "SELECT ?amount WHERE { <urn:example:item> <urn:example:amount> ?amount "
-                      "OPTIONAL { SERVICE SILENT <http://example.invalid/sparql> { ?x ?y ?z } } }\n"):
+                      "OPTIONAL { SERVICE SILENT <http://example.invalid/sparql> { ?x ?y ?z } } }\n",
+                      "SELECT ?amount WHERE { <urn:example:item> <urn:example:amount> ?amount "
+                      "FILTER EXISTS { SERVICE <http://example.invalid/sparql> { ?x ?y ?z } } }\n"):
             with self.subTest(query=query):
                 self.write("queries/amount.rq", query)
                 with mock.patch.object(socket, "socket", refuse), \
@@ -457,6 +470,10 @@ class InvalidInput(Case):
                                  (f'"ten"^^{XSD_INTEGER}', "expected is not a valid value of its datatype")):
             with self.subTest(expected=expected):
                 self.assert_invalid(self.contract(expected=expected), needle)
+        # A trailing comment would end the synthetic statement early and hide what follows; it is refused.
+        for expected in (f"{TEN} . # {ELEVEN}", '"10" . # note', f"{TEN} <urn:x-check:p> {TEN}"):
+            with self.subTest(expected=expected):
+                self.assert_invalid(self.contract(expected=expected), "expected must be one N-Triples term")
         # A second line could repeat the same statement, which a graph would merge into one; it is refused instead.
         with self.assertRaisesRegex(check_answer.Invalid, "on one line"):
             check_answer.read_expected(f"{TEN} .\n<urn:x-check:s> <urn:x-check:p> {TEN}")
@@ -477,6 +494,9 @@ class InvalidInput(Case):
         self.assert_invalid(self.contract(), "cannot read candidate", data=self.dir / "absent.ttl")
         self.assert_invalid(self.contract(), "cannot read candidate", data=self.candidate("not turtle", "bad.ttl"))
         self.assert_invalid(["--contract"], "usage")
+        remote = self.candidate('{"@context": "http://example.invalid/ctx.jsonld", "@id": "urn:example:item"}\n',
+                                "candidate.jsonld")
+        self.assert_invalid(self.contract(), "JSON-LD is not accepted", data=remote)
 
     def test_the_report_cannot_overwrite_an_input(self):
         data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
@@ -505,6 +525,18 @@ class InvalidInput(Case):
 
     def test_a_report_that_cannot_be_written_prints_no_verdict(self):
         data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
+        self.assert_invalid(["--contract", str(self.contract()), "--report", "", str(data)], "report path is empty",
+                            data=data)
+        if os.geteuid() != 0:   # root can read a folder whatever its mode
+            locked = self.dir / "locked"
+            locked.mkdir()
+            locked.chmod(0)
+            self.addCleanup(locked.chmod, 0o755)
+            for report in (locked / "report.json", locked / "sub" / "report.json"):
+                with self.subTest(report=str(report.relative_to(self.dir))):
+                    code, out = run_main(["--contract", str(self.contract()), "--report", str(report), str(data)])
+                    self.assertEqual(code, 2, out)
+                    self.assertNotIn("PASS", out)
         for report, needle in ((self.dir / "absent" / "report.json", "report folder does not exist"),
                                (self.dir / "queries", "report is a folder")):
             with self.subTest(report=report.name):
