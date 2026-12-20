@@ -1,0 +1,25 @@
+# Answer contract for one question, read by scripts/check_answer.py. Write it from the basis below before you
+# run the check, and keep it beside the question's query. Every field is required and every value is a string.
+# Single-quoted TOML strings keep the double quotes inside an RDF literal as written.
+
+contract = 'exact-answer/1'
+
+# The question's ID, as the question inventory writes it.
+question = 'CQ1'
+
+# The SELECT query, relative to this file. It must project the variable below.
+query = 'queries/cq1.rq'
+variable = 'value'
+
+# One RDF term in N-Triples syntax: full IRIs in angle brackets, no prefixes, no blank nodes.
+# Examples: '"10"^^<http://www.w3.org/2001/XMLSchema#integer>'  '"Paris"@en'  '<https://id.example.org/item/1>'
+expected = '"10"^^<http://www.w3.org/2001/XMLSchema#integer>'
+
+# Version 1 evaluates only these values. Any other value blocks the contract; it never passes.
+multiplicity = 'exactly-one'
+comparison = 'rdf-term'
+graph_scope = 'default'
+inference = 'none'
+
+# Where the expected answer comes from: the source, the person or role who agreed it, and when.
+basis = 'Replace with the source of the expected answer, who agreed it and when.'
