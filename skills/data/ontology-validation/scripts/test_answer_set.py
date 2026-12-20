@@ -260,6 +260,12 @@ class Blocked(SetCase):
         self.assertVerdict(self.run_set(comparison="numeric"), 3, "blocked", "unsupported-comparison")
         self.assertVerdict(self.run_set(graph_scope="union"), 3, "blocked", "unsupported-graph-scope")
 
+    def test_every_blocked_diagnostic_has_a_remedy(self):
+        names = {f"unsupported-{key.replace('_', '-')}" for key in check_answer.SET_SUPPORTED}
+        names |= {"named-graph-input", "dataset-query", "service-query"}
+        for name in names:
+            self.assertTrue(check_answer.remedy({"contract": "answer-set/1", "diagnostic": name}), name)
+
     def test_named_graph_input_blocks_the_default_scope(self):
         candidate = self.candidate(f"{G1} {{ {triples(ROWS)} }}\n", name="candidate.trig")
         self.assertVerdict(self.run_set(candidate=candidate), 3, "blocked", "named-graph-input")

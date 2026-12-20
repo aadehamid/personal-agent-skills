@@ -80,7 +80,6 @@ import tempfile
 import sys
 import tomllib
 from dataclasses import dataclass
-from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Optional
@@ -156,7 +155,7 @@ REMEDIES = {
     "unsupported-order": "This version checks the orders 'any' and 'as-listed' only. The contract was not "
                          "evaluated.",
 }
-SET_REMEDIES = {   # the same diagnostic, said for an answer set
+SET_REMEDIES = {   # diagnostics both kinds of contract use, whose remedy differs for an answer set
     "unsupported-multiplicity": "This version checks a multiset of rows only. The contract was not evaluated.",
     "unsupported-graph-scope": "This version checks the default graph or listed named graphs only. The contract "
                                "was not evaluated.",
@@ -295,7 +294,8 @@ def read_contract(path):
 class SetSpec:
     """An answer-set contract's expectation, read and checked."""
     expected: list           # rows of compared terms, one per variable
-    tolerances: dict         # variable -> (Fraction, the tolerance as written)
+    tolerances: dict         # variable -> the tolerance, exactly
+    tolerance_text: dict     # variable -> the tolerance as the contract writes it
     units: dict              # value variable -> unit variable
     graphs: list             # required named graphs, as IRIs
 
@@ -342,7 +342,7 @@ def read_set_spec(path, fields):
                 raise Invalid(f"{path}: units names {name}, which is not in variables")
         if value == unit:
             raise Invalid(f"{path}: units maps {value} to itself")
-    tolerances = {}
+    tolerances, tolerance_text = {}, {}
     for name, text in string_table(path, fields, "tolerance").items():
         if name not in variables:
             raise Invalid(f"{path}: tolerance names {name}, which is not in variables")
@@ -355,7 +355,7 @@ def read_set_spec(path, fields):
             if row[column][1] not in NUMERIC:
                 raise Invalid(f"{path}: tolerance for {name} needs numeric expected terms; row {n} has "
                               f"{show(row[column])}")
-        tolerances[name] = (Fraction(Decimal(text)), text)
+        tolerances[name], tolerance_text[name] = Fraction(text), text
     graphs = fields.get("graphs", [])
     if not isinstance(graphs, list) or not all(isinstance(g, str) for g in graphs):
         raise Invalid(f"{path}: graphs must be an array of N-Triples IRIs")
@@ -369,7 +369,7 @@ def read_set_spec(path, fields):
         iris = None
     if iris is None or not all(isinstance(g, URIRef) for g in iris):
         raise Invalid(f"{path}: graphs must be IRIs in N-Triples form, such as '<https://id.example.org/graph>'")
-    return SetSpec(expected, tolerances, units, [str(g) for g in iris])
+    return SetSpec(expected, tolerances, tolerance_text, units, [str(g) for g in iris])
 
 
 def uses_dataset(parsed):
@@ -461,7 +461,8 @@ def load(paths):
             graph.parse(data=data, format=rdf_format, publicID=Path(path).absolute().as_uri())
         except Exception as exc:
             raise Invalid(f"cannot read candidate {path}: {exc}") from None
-    return graph, bool(named_graphs(graph)), hashes
+    named = any(g.identifier != DATASET_DEFAULT_GRAPH_ID and len(g) for g in graph.graphs())
+    return graph, named, hashes
 
 
 def named_graphs(dataset):
@@ -498,7 +499,7 @@ def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
 
 
 def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named):
-    variables, scope = fields["variables"], fields["graph_scope"]
+    variables = fields["variables"]
     query_path = Path(contract_path).parent / fields["query"]
     query, uses, query_sha256 = read_query(query_path, variables)
     if fields["order"] == "as-listed" and not uses["ordered"]:
@@ -507,11 +508,7 @@ def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named):
     result.update(contract_file=str(contract_path), contract_sha256=contract_sha256, query=str(query_path),
                   query_sha256=query_sha256, expected=[[show(t) for t in row] for row in spec.expected],
                   observed=None, mismatch=None)
-    blocked = next((f"unsupported-{key.replace('_', '-')}" for key, allowed in SET_SUPPORTED.items()
-                    if fields[key] not in allowed), None)
-    if not blocked and scope == "default":
-        blocked = "named-graph-input" if named else "dataset-query" if uses["dataset"] else None
-    blocked = blocked or ("dataset-query" if uses["from"] else "service-query" if uses["service"] else None)
+    blocked = set_blocked_reason(fields, uses, named)
     if blocked:
         result.update(status="blocked", diagnostic=blocked)
         return result
@@ -521,45 +518,68 @@ def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named):
         raise Invalid(f"cannot run query {query_path}: {exc}") from None
     observed = [[observed_key(t) for t in row] for row in rows]
     result["observed"] = [[show(cell) for cell in row] for row in observed]
-    unit_of = {unit: value for value, unit in spec.units.items()}
-    checked = sorted(range(len(variables)), key=lambda c: variables[c] not in unit_of)   # units first
-
-    def cells(expected_row, observed_row):
-        return [(c, cell_diagnostic(expected_row[c], observed_row[c], spec.tolerances.get(variables[c], (None,))[0],
-                                    variables[c] in unit_of)) for c in checked]
-
-    def policy(diagnostic, column):
-        name = variables[column] if column is not None else None
-        if diagnostic == "unbound":
-            return "every compared variable bound"
-        if diagnostic == "wrong-order":
-            return "order as-listed: observed row n pairs with expected row n"
-        if column is None:
-            return MULTISET_POLICY
-        if name in unit_of:
-            return f"unit of ?{unit_of[name]}, rdf-term"
-        if name in spec.tolerances:
-            return f"same datatype, within {spec.tolerances[name][1]}"
-        return "rdf-term"
-
-    present = named_graphs(dataset)
+    present = named_graphs(dataset) if spec.graphs else set()
     lost_graph = next((g for g in spec.graphs if g not in present), None)
-    ill_typed = next(((j, c) for j, row in enumerate(rows) for c, t in enumerate(row)
-                      if isinstance(t, Literal) and t.ill_typed), None)
     if lost_graph is not None:
         result.update(status="fail", diagnostic="missing-graph",
                       mismatch={"graph": f"<{lost_graph}>", "policy": "each listed named graph holds triples"})
         return result
+    ill_typed = next(((j, c) for j, row in enumerate(rows) for c, t in enumerate(row)
+                      if isinstance(t, Literal) and t.ill_typed), None)
     if ill_typed is not None:
         status, diagnostic, detail = "fail", "invalid-value", {"observed_row": ill_typed[0], "column": ill_typed[1]}
     else:
-        status, diagnostic, detail = judge_set(spec.expected, observed, cells, fields["order"] == "as-listed")
+        status, diagnostic, detail = judge_set(spec.expected, observed, set_cells(spec, variables),
+                                               fields["order"] == "as-listed")
     result.update(status=status, diagnostic=diagnostic)
     if status == "fail":
         result["mismatch"] = mismatch(detail, spec.expected, observed, variables,
-                                      "values valid for their datatype" if diagnostic == "invalid-value"
-                                      else policy(diagnostic, detail.get("column")))
+                                      set_policy(diagnostic, detail.get("column"), spec, variables))
     return result
+
+
+def set_blocked_reason(fields, uses, named):
+    """Why an answer-set contract cannot be evaluated, or None."""
+    for key, allowed in SET_SUPPORTED.items():
+        if fields[key] not in allowed:
+            return f"unsupported-{key.replace('_', '-')}"
+    if fields["graph_scope"] == "default" and named:
+        return "named-graph-input"
+    if uses["from"] or (fields["graph_scope"] == "default" and uses["dataset"]):
+        return "dataset-query"
+    if uses["service"]:
+        return "service-query"
+    return None
+
+
+def set_cells(spec, variables):
+    """The cells function judge_set calls: each column's diagnostic, unit columns first."""
+    unit_of = {unit: value for value, unit in spec.units.items()}
+    checked = sorted(range(len(variables)), key=lambda c: variables[c] not in unit_of)
+
+    def cells(expected_row, observed_row):
+        return [(c, cell_diagnostic(expected_row[c], observed_row[c], spec.tolerances.get(variables[c]),
+                                    variables[c] in unit_of)) for c in checked]
+    return cells
+
+
+def set_policy(diagnostic, column, spec, variables):
+    """The rule a failing answer-set verdict broke, as the report and the printed line state it."""
+    if diagnostic == "invalid-value":
+        return "values valid for their datatype"
+    if diagnostic == "unbound":
+        return "every compared variable bound"
+    if diagnostic == "wrong-order":
+        return "order as-listed: observed row n pairs with expected row n"
+    if column is None:
+        return MULTISET_POLICY
+    name = variables[column]
+    unit_of = {unit: value for value, unit in spec.units.items()}
+    if name in unit_of:
+        return f"unit of ?{unit_of[name]}, rdf-term"
+    if name in spec.tolerances:
+        return f"same datatype, within {spec.tolerance_text[name]}"
+    return "rdf-term"
 
 
 def mismatch(detail, expected, observed, variables, policy):
