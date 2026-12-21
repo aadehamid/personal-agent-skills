@@ -7,7 +7,8 @@ description: >-
   unresolved and withholds restricted evidence. Use when new ontology work starts from a document or an expert
   interview; when someone asks what a source actually says about a term or rule; when terms, claims and
   exceptions should be found in a document locally with spaCy rules and no model; when a workbook's cells are
-  evidence and must keep their types, units and references; or when a proposed claim needs its evidence checked
+  evidence and must keep their types, units and references; when a document and a workbook may disagree and both
+  accounts must be shown; or when a proposed claim needs its evidence checked
   before review. Not for formal modeling, validation or release (the ontology and
   ontology-validation skills); it never approves a claim.
 ---
@@ -17,7 +18,7 @@ description: >-
 You propose; people decide. You read sources the owner permits, propose a claim in your own words, and prove each
 word you quote from them. `scripts/trace_claim.py` opens every cited passage and writes the review packet.
 `scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules. `scripts/workbook.py`
-reads a permitted workbook's cells as typed evidence. Each docstring holds its file formats, rules and exit codes.
+reads a permitted workbook's cells as typed evidence, and `scripts/reconcile.py` puts a clause beside a cell. Each docstring holds its file formats, rules and exit codes.
 
 ## The steps
 
@@ -39,7 +40,7 @@ reads a permitted workbook's cells as typed evidence. Each docstring holds its f
    on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
    against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
    place in the original file. Check the offsets with `--replay <report> --sources sources.toml`. Exit 3 means
-   spaCy or its language data is missing: say so, and continue by hand from step 4. When the report says a person
+   spaCy or its language data is missing: say so, and continue by hand from step 5. When the report says a person
    with access must check the candidates, say so before anyone shares them.
    Done when the report exists and replays with exit 0, or exit 3 is reported.
 3. **Read a workbook, when one is evidence.** Copy `templates/workbook-profile.toml`, fill in the sheet, its key
@@ -49,7 +50,15 @@ reads a permitted workbook's cells as typed evidence. Each docstring holds its f
    report has it: an `empty` cell is empty, not zero, and a `held` record is not one row or the other. Exit 3 means
    openpyxl is missing: say so, and record the cells by hand as the report describes.
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
-4. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
+4. **Compare a clause with a cell, when a document and a workbook speak of the same thing.** Copy
+   `templates/identifiers.toml`. Propose each link from the two reports, and have someone who knows both sources
+   check it: the record, the column and, where given, what the clause states. Then run
+   `uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/reconcile.py --sources sources.toml --extraction <candidates>.json --profile workbook-profile.toml --identifiers identifiers.toml --report <new-file>.json`
+   Add `--previous <earlier-report>.json` when you have reconciled these sources before, and keep the earlier report.
+   Show both accounts for every pair that is not `agrees`, and leave the choice to their owners. Exit 3 means
+   openpyxl is missing: say so, and set the two accounts side by side by hand.
+   Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
+5. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
    relies on, give the lines and copy the words exactly. Put what you conclude beyond those words in `inference`.
    Record the exception the source states, if it states one, with its own passages, and each passage that
    contradicts the claim under `contrary` with a note. Cite the original document; cite a compiled copy only when
@@ -57,17 +66,17 @@ reads a permitted workbook's cells as typed evidence. Each docstring holds its f
    Start from the draft claim when step 2 wrote one, and put it in your own words.
    Done when every quotation is copied from the lines you cite, and nothing in the claim's own words repeats a
    restricted passage, title or path.
-5. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
+6. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
    the caller and run it only after an explicit yes; it adds no action. Without it, write the transcript by hand,
    from `templates/interview-record.md` in ontology-engineering. Record the transcript as an `interview` source
    with the speaker, the attribution the speaker agreed to (named or withheld), the date and the scope. Link the
    claim to its glossary entry and decision record.
    Done when the transcript is recorded as a source and the claim names both links.
-6. **Trace the claim.**
+7. **Trace the claim.**
    `uv run --no-project python scripts/trace_claim.py --sources sources.toml --claim claim.toml --report <new-file>.json`
    Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read its ERROR line, correct the
    record or the claim, and run again with a new report path.
-7. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
+8. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
    quotation with its locator, the inference, the exception, each unresolved or rejected passage with its reason,
    the number withheld, and every `to_review` line.
    If the record holds restricted material, say that a person with access must confirm the claim's own wording
@@ -91,6 +100,8 @@ reads a permitted workbook's cells as typed evidence. Each docstring holds its f
   its `restricted_lines` with the owner; never lift the restriction to get past the refusal.
 - **A cell is what the sheet says.** Never convert a type, fill an empty cell, pick between held rows, or work out a
   value the report withholds. When a protected column blocks a formula's result, ask the owner for the value.
+- **A disagreement stays visible.** Never change, drop or average an account because another differs. An agreement is
+  not an approval, and `not compared` or `no value` is not an agreement.
 - **An interview is evidence, never approval.** A claim that rests only on interviews needs an authoritative
   source before anyone accepts it. Keep the speaker's words, your interpretation and contrary evidence apart, and
   leave a disagreement open for its owner.

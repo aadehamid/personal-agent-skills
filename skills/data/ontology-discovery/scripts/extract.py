@@ -530,21 +530,25 @@ def one_each(pairs):
     return dict(pairs)
 
 
-def replay(report_path, sources_path):
-    """Check every item of a report against the file it names. Returns (exit code, lines to print)."""
-    sources = tc.read_sources(sources_path)
+def read_json(path, what):
+    """A report's bytes and data. An error never quotes the file."""
     try:
-        raw = tc.read_regular(report_path, REPORT_LIMIT)
+        raw = tc.read_regular(path, REPORT_LIMIT)
     except OSError:
-        raise Invalid("cannot read the report: the file is missing or cannot be opened") from None
+        raise Invalid(f"cannot read the {what}: the file is missing or cannot be opened") from None
     except ValueError:
-        raise Invalid(f"cannot read the report: it is not a regular file of at most {REPORT_LIMIT} bytes") from None
+        raise Invalid(f"cannot read the {what}: it is not a regular file of at most {REPORT_LIMIT} bytes") from None
     try:
-        report = json.loads(raw.decode("utf-8"), object_pairs_hook=one_each)
+        return raw, json.loads(raw.decode("utf-8"), object_pairs_hook=one_each)
     except Repeated:
-        raise Invalid("cannot read the report: it gives a field twice, so its meaning is not certain") from None
+        raise Invalid(f"cannot read the {what}: it gives a field twice, so its meaning is not certain") from None
     except (ValueError, RecursionError):   # UnicodeDecodeError and JSONDecodeError are ValueErrors
-        raise Invalid("cannot read the report: it is not UTF-8 JSON") from None
+        raise Invalid(f"cannot read the {what}: it is not UTF-8 JSON") from None
+
+
+def read_candidates(report_path, sources):
+    """The permitted original a report names, the digest it gives for it, and its items, not yet checked."""
+    _, report = read_json(report_path, "report")
     if not isinstance(report, dict) or report.get("candidates") != CANDIDATES_VERSION:
         raise Invalid(f"the report must say candidates = \"{CANDIDATES_VERSION}\"")
     named = report.get("source") if isinstance(report.get("source"), dict) else {}
@@ -557,14 +561,23 @@ def replay(report_path, sources_path):
     if source["kind"] != "original":
         raise Invalid("the report's source is not an original document: offsets in a compiled copy or a transcript "
                       "record are not the original's")
+    return source, named.get("sha256"), items
+
+
+def replay(report_path, sources_path):
+    """Check every item of a report against the file it names. Returns (exit code, lines to print)."""
+    return check_items(*read_candidates(report_path, tc.read_sources(sources_path)))
+
+
+def check_items(source, sha256, items):
     try:
         raw = tc.read_regular(source["real"], tc.SOURCE_LIMIT)
     except (OSError, ValueError) as exc:
         return 1, [f"FAILED the file cannot be read ({type(exc).__name__})"]
-    if named.get("sha256") != source["sha256"]:
+    if sha256 != source["sha256"]:
         return 1, ["FAILED the sources record names another version of the file than the report (sha256): every "
                    "offset is unchecked"]
-    if hashlib.sha256(raw).hexdigest() != named.get("sha256"):
+    if hashlib.sha256(raw).hexdigest() != sha256:
         return 1, ["FAILED the file is not the version the report names (sha256): every offset is unchecked"]
     try:
         text = raw.decode("utf-8")

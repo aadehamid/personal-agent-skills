@@ -1,0 +1,21 @@
+# Which clause and which cell speak of the same thing (contract ontology-identifiers/1). A person who knows both
+# sources writes or checks every link: reconcile.py joins nothing by itself. Copy the three sha256 values from the
+# reports that were read: source.sha256 in the extraction report, and source.sha256 and profile.sha256 in the workbook
+# report. When one of them changes, the list must be reviewed again.
+identifiers = 'ontology-identifiers/1'
+reviewed_by = 'the role or person who checked every link'
+document_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+workbook_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+profile_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+
+# One table per pair. chars and text: copied from the candidate in the extraction report. record: the row's identifier,
+# exactly as the workbook report gives it, leading zeros included. column: the column's letter.
+[[link]]
+chars = [17, 70]
+text = 'The limit for account 00123 is five thousand dollars.'
+record = '00123'
+column = 'B'
+# Optional: what the clause states, in the reviewer's reading, as a number, text, true or false, a date or a time, with
+# its unit when the profile gives the column one. Without it the pair is shown, and nothing is compared.
+states = 5000
+unit = 'USD'

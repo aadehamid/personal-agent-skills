@@ -118,6 +118,15 @@ def sections(number_format, value):
     return [parts[1] if value < 0 and len(parts) > 1 else parts[2] if value == 0 and len(parts) > 2 else parts[0]]
 
 
+SCALING_COMMA = re.compile(r"[0#?][^0#?]*,[^0#?]*$")
+
+
+def rescales(number_format, value):
+    """Whether the format can show this number multiplied or divided: a percentage, thousands or millions."""
+    return any("%" in part or SCALING_COMMA.search(part.split(".")[0]) or SCALING_COMMA.search(part)
+               for part in sections(number_format, value))
+
+
 def pads(number_format, value):
     """Whether the format can show this number with leading zeros the stored number does not have."""
     for part in sections(number_format, value):
@@ -125,7 +134,7 @@ def pads(number_format, value):
         # From its first 0 on, each digit code shows a digit. A comma after the last code, or an exponent, shows the
         # number scaled, so its stored digits do not say how many are shown.
         codes = len(re.findall("[0#?]", whole[whole.find("0"):] if "0" in whole else ""))
-        scaled = re.search(r"[0#?][^0#?]*,[^0#?]*$", whole) or re.search("e[+-]", part)
+        scaled = SCALING_COMMA.search(whole) or re.search("e[+-]", part)
         if WRITTEN_ZERO in re.split("[0#?]", whole)[0] or codes > (1 if scaled else len(str(int(abs(value))))):
             return True
     return False
@@ -655,6 +664,13 @@ def console(report):
 def run(sources_path, profile_path, report_path):
     sources = tc.read_sources(sources_path)
     profile = read_profile(profile_path)
+    permitted_workbook(sources, profile)
+    if os.path.lexists(report_path):
+        raise Invalid("the report path already exists; nothing is replaced")
+    return finish(*take_in(sources, profile), report_path)
+
+
+def permitted_workbook(sources, profile):
     source = sources.get(profile["source"]) if isinstance(profile["source"], str) else None
     if source is None or source["kind"] != "workbook":
         raise Invalid("the workbook profile's source must be a workbook in the sources record")
@@ -662,8 +678,12 @@ def run(sources_path, profile_path, report_path):
         raise Invalid("the workbook is restricted: it was not read, and nothing was written")
     if profile["key"] in source["protected"]:
         raise Invalid("the workbook profile's key column is protected, so no row can be identified")
-    if os.path.lexists(report_path):
-        raise Invalid("the report path already exists; nothing is replaced")
+    return source
+
+
+def take_in(sources, profile):
+    """What one sheet says: the report, what no string in it may repeat (names, runs), and the exit code."""
+    source = permitted_workbook(sources, profile)
     raw = read_bytes(source)
     others = {sid: s for sid, s in sources.items() if sid != source["id"]}
     docs = tc.restricted_docs(others, sources)
@@ -688,7 +708,7 @@ def run(sources_path, profile_path, report_path):
     except ImportError:
         skipped = f"openpyxl is not installed, so the workbook was not read: {MANUAL}"
         report.update({"intake": "skipped", "skipped": skipped, "records": [], "to_review": [skipped] + notes})
-        return finish(report, names, runs, report_path, 3)
+        return report, names, runs, 3
     index = openpyxl.utils.cell.column_index_from_string
     # From here on only these columns are read, so a protected one reaches nothing below.
     allowed = [{**c, "n": index(c["column"])} for c in profile["columns"] if c["column"] not in source["protected"]]
@@ -706,10 +726,10 @@ def run(sources_path, profile_path, report_path):
     report.update({"intake": "done", "tool": {"openpyxl": openpyxl.__version__}, "columns": columns,
                    "denied_columns": len(source["protected"]), "unread_columns": unread, "records": records,
                    "to_review": to_review + notes})
-    return finish(report, names, runs, report_path, 1 if report["to_review"] else 0)
+    return report, names, runs, 1 if report["to_review"] else 0
 
 
-def finish(report, names, runs, report_path, code):
+def finish(report, names, runs, code, report_path):
     summary = console(report)
     tc.refuse_repeats("report", [*tc.strings(report), summary], names, runs)
     data = (json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
