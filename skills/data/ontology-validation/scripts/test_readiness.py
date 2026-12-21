@@ -414,6 +414,10 @@ class InvalidInputs(ReadinessCase):
             ("records a remedy this script does not give", "CQ1", dict(remedy="not a real remedy")),
             ("records tolerance", "HO1", dict(tolerance={"match": "1"})),
             ("records order", "HO1", dict(order="as-listed")),
+            ("records graphs '(absent)', but the contract gives nothing", "HO1", dict(graphs="(absent)")),
+            ("records a candidate format its path does not select", "CQ1",
+             dict(candidates=[{"path": "x.jsonld", "format": "turtle", "base_iri": "file:///x.ttl",
+                               "sha256_before": "0" * 64, "sha256_after": "0" * 64}])),
             ("names its contract or query by something other than a path", "CQ1", dict(contract_file=None)),
             ("give fail (unexpected-row)", "HO1", dict(observed=[[VENDOR], [OTHER_VENDOR]])),
             ("give fail (wrong-value)", "HO1", dict(observed=[[OTHER_VENDOR]])),
@@ -426,6 +430,17 @@ class InvalidInputs(ReadinessCase):
                 edited = self.write("evidence/edited.json", json.dumps(data))
                 self.refused(self.readiness(evidence=[edited], extra=["--authorization", self.authorization()]),
                              words)
+
+    def test_a_report_whose_results_name_different_candidates_is_refused(self):
+        """One run of check_answer.py reads one list of candidates and writes it on every result."""
+        data = json.loads(Path(self.answer()).read_text())
+        extra = json.loads(json.dumps(data["results"][0]))
+        for c in extra["candidates"]:
+            c.update(sha256_before="0" * 64, sha256_after="0" * 64)
+        data["results"].append(extra)
+        edited = self.write("evidence/edited.json", json.dumps(data))
+        self.refused(self.readiness(evidence=[edited], extra=["--authorization", self.authorization()]),
+                     "gives its results different candidates")
 
     def test_every_term_show_writes_reads_back_exactly(self):
         """recorded_term inverts show over every string of up to three awkward characters, as a lexical form, an

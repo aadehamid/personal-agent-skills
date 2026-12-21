@@ -871,11 +871,13 @@ def report_problem(data):
     if not isinstance(results, list) or not results:
         return "has no results"
     for result in results:
-        if not isinstance(result, dict) or not isinstance(result.get("question"), str) or not result["question"]:
-            return "has a result with no question"
+        if not isinstance(result, dict) or not isinstance(result.get("question"), str):
+            return "has a result with no question"   # a contract may name the empty question, so the report may
         problem = result_problem(result)
         if problem:
             return f"the result for {result['question']} {problem}"
+    if any(result["candidates"] != results[0]["candidates"] for result in results):
+        return "gives its results different candidates, but one run reads one list of candidates"
     if type(data["exit"]) is not int or data["exit"] != exit_code(results):
         return f"gives exit {data['exit']!r}, but its results give {exit_code(results)}"
     return None
@@ -897,6 +899,8 @@ def result_problem(result):
             isinstance(c, dict) and set(c) == set(CANDIDATE_KEYS) and all(isinstance(c[k], str) for k in CANDIDATE_KEYS)
             and SHA256.fullmatch(c["sha256_before"]) and SHA256.fullmatch(c["sha256_after"]) for c in candidates):
         return "has no candidate digests and parse contexts"
+    if any(c["format"] != parse_context(c["path"])[0] or c["format"] == "json-ld" for c in candidates):
+        return "records a candidate format its path does not select, or one this script refuses"
     if version == CONTRACT_VERSION:
         keys = {*FIELDS, *RESULT_KEYS}
         rows_ok = result.get("observed") is None or (
@@ -922,7 +926,7 @@ def result_problem(result):
     return None
 
 
-ABSENT = "(absent)"
+ABSENT = object()   # no JSON value equals it, so a field given in a report never matches a missing one
 SHOWN_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"(@.+|\^\^<.*>)', re.S)
 
 
@@ -958,20 +962,21 @@ def recorded_problem(fields, expectation, query_path, result):
     """Why a report result, from the contract and query as they now read, is not one this script could have
     written for them, or None.
 
-    Every field of such a result is one of three kinds. The fields copied from the contract (written_fields) and
-    the remedy must be what this script writes for that contract and diagnostic. A pass must be the verdict this
-    script's own judgement gives for the observations the result records: the functions evaluate and evaluate_set
-    call, on the terms read back from the report, so a contract or query this script would block never passes,
-    nor does an ill-typed value. The rest is informational and the readiness check never reads it: the contract
-    and query paths as they were named, the Python and rdflib versions. The digests and candidates are checked
-    where evidence is matched. Whether a candidate held named graphs is not recorded, so a pass is taken as given
+    The fields copied from the contract (written_fields) and the remedy must be what this script writes for that
+    contract and diagnostic. A pass must be the verdict this script's own judgement gives for the observations the
+    result records: the functions evaluate and evaluate_set call, on the terms read back from the report, so a
+    contract or query this script would block never passes, nor does an ill-typed value. report_problem checks
+    the shape, one candidate list per report and each candidate's format against its path. A report edited so
+    that the fields the readiness check relies on agree with each other cannot be detected; fields it never reads
+    (the paths as named, the tool versions) are checked for type only. Whether a candidate held named graphs is not recorded, so a pass is taken as given
     on that; a fail or a blocked result can only hold a use back, so its verdict is not judged again.
     """
     is_set = fields["contract"] == SET_VERSION
     written = written_fields(fields, expectation)
     for name in (SET_FIELDS + SET_OPTIONAL if is_set else FIELDS):
         if name != "query" and result.get(name, ABSENT) != written.get(name, ABSENT):   # query: named by its path
-            return f"records {name} {result.get(name, ABSENT)!r}, but the contract gives {written.get(name, ABSENT)!r}"
+            shown = [repr(d[name]) if name in d else "nothing" for d in (result, written)]
+            return f"records {name} {shown[0]}, but the contract gives {shown[1]}"
     if result["remedy"] != remedy(result):
         return f"records a remedy this script does not give for {result['diagnostic']!r}"
     if result["status"] != "pass":

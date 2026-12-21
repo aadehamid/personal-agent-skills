@@ -662,6 +662,12 @@ def judge_up_to_three(lexical: int, kind: int, a: int, a_kind: int, a_unbound: b
 
 
 class ReadBack(Case):
+    def test_a_report_for_the_empty_question_reads_back(self):
+        """A contract may name the empty question; its report must still read back cleanly."""
+        data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
+        code, out, result = self.check(data, contract=self.contract(question=""))
+        self.assertEqual((code, result["question"]), (0, ""), out)
+
     def test_a_report_with_an_iri_rdflib_decoded_reads_back(self):
         """rdflib decodes \\u escapes in an IRI, a space included, and check_answer.py writes the IRI as rdflib
         holds it; the report must still read back cleanly (check runs assertReadsBack)."""
