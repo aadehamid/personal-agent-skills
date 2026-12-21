@@ -6,7 +6,7 @@ Answers: [2026-12-20-ontology-validation-skill-answers.md](2026-12-20-ontology-v
 
 ## Context
 
-The ontology skill's `scripts/run_regression.py` checks presence and absence: a query returns at least one row, or none. It cannot say whether the row holds the right value. A query that returns 11 where the answer is 10 passes it. Before this decision, the ontology skill's `references/regression.md`, rule 13, sent exact results to a project harness, and no skill provided one. Rule 13 now points to this skill's check for one exact term.
+The ontology skill's `scripts/run_regression.py` checks presence and absence: a query returns at least one row, or none. It cannot say whether the row holds the right value. A query that returns 11 where the answer is 10 passes it. Before this decision, the ontology skill's `references/regression.md`, rule 13, sent exact results to a project harness, and no skill provided one. Rule 13 now points to this skill's check for one exact term or an exact answer set.
 
 The owner's design interview for the ontology skills settled the skill inventory on 20 December 2026. Two of its questions, quoted in the answers file, bear on this repository's data skills.
 

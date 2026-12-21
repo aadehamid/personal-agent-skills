@@ -41,21 +41,26 @@ An answer-set contract has these fields; tolerance, units and graphs are optiona
   expected      the expected rows: an array of arrays, one N-Triples term per variable; [] expects no rows
   multiplicity  "multiset": each expected row pairs with exactly one observed row, and no observed row is left over
   order         "any": rows may come in any order; "as-listed": row n must pair with expected row n, and the query
-                must have ORDER BY, because SPARQL gives no order without one
+                must have ORDER BY, because SPARQL gives no order without one. The ORDER BY must give every row its
+                own place: rows that tie come in an order the check cannot rely on, and it cannot detect the tie.
   comparison    "rdf-term", as above, except for a variable with a tolerance
   tolerance     a table from a variable to an absolute tolerance, written as a decimal such as "0.005". That
                 variable's terms must have the same datatype, and their values differ by at most the tolerance,
                 computed exactly from the lexical forms as rdflib reads them. Its expected terms must be numeric.
-  units         a table from a value variable to the variable holding its unit. Units compare as RDF terms and are
-                checked before the values they qualify, so a wrong unit is reported as wrong-unit.
-  graph_scope   "default", as above, or "named": the candidates are read as a dataset (TriG or N-Quads), the query
-                may use GRAPH, and each IRI in graphs must name a named graph that holds at least one triple
-  graphs        the named graphs the answer depends on, as N-Triples IRIs; only with "named"
+                A value that is not finite matches only the same value (NaN, or an infinity of the same sign).
+  units         a table from a value variable to the variable holding its unit; two values may share one unit, and
+                a unit has no unit of its own. Units compare as RDF terms, and each is checked just before the value
+                it qualifies, so a wrong unit is reported as wrong-unit instead of as a wrong value.
+  graph_scope   "default", as above, or "named": the candidates are read as a dataset (TriG or N-Quads), each IRI in
+                graphs must name a named graph that holds at least one triple, and the query reads a dataset of those
+                graphs only, with an empty default graph, so it must reach them with GRAPH
+  graphs        the named graphs the answer depends on, as absolute N-Triples IRIs; only with "named"
   inference     "none", as above
 The first difference is reported with its expected and observed rows, the variable and the policy that failed.
 Rows pair by a maximum matching, so a tolerance cannot make the verdict depend on the order rows arrive in. An
 unknown multiplicity, order, comparison, graph scope or inference mode is BLOCKED, and so are FROM, FROM NAMED and
-SERVICE in any scope, and GRAPH or named-graph triples in the default scope.
+SERVICE in any scope, and GRAPH or named-graph triples in the default scope. A candidate that names a graph
+urn:x-rdflib:default is refused, because rdflib would fold that graph into the default graph.
 
 The check reads the candidates and writes nothing but the report, and the report may not be, or be another name
 for, an input.
@@ -111,6 +116,7 @@ NUMERIC = {f"<{XSD}{name}>" for name in (
     "integer", "decimal", "double", "float", "long", "int", "short", "byte", "nonNegativeInteger",
     "positiveInteger", "nonPositiveInteger", "negativeInteger", "unsignedLong", "unsignedInt", "unsignedShort",
     "unsignedByte")}
+ABSOLUTE_IRI = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")   # a scheme: a relative name would resolve per file
 VARIABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DECIMAL_LEXICAL = re.compile(r"\+?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")   # xsd:decimal, not negative, no exponent
 MULTISET_POLICY = "multiset: each expected row pairs with one observed row"
@@ -121,8 +127,8 @@ REMEDIES = {
     "wrong-datatype": "The lexical form matches but the datatype or language differs. Type the value as the "
                       "contract requires; rdf-term comparison does not convert between datatypes.",
     "missing": "The query returned no rows. Check that the candidate holds the fact and that the query asks for it.",
-    "duplicate": "The query returned the same answer in more than one row. Find the second path to it; the contract "
-                 "expects each answer once.",
+    "duplicate": "The query returned an answer in more rows than the contract expects it. Find the extra path to it, "
+                 "or correct the extra statements in the candidate.",
     "multiple-values": "The query returned more than one row with different values. Narrow the query to the one "
                        "answer the question asks for, or correct the extra statements in the candidate.",
     "invalid-value": "The candidate's value is not a valid value of its datatype, so rdflib reads it as something "
@@ -156,6 +162,10 @@ REMEDIES = {
                          "evaluated.",
 }
 SET_REMEDIES = {   # diagnostics both kinds of contract use, whose remedy differs for an answer set
+    "wrong-datatype": "The datatype or language differs from the expected term's. A tolerance compares values only "
+                      "within one datatype. Type the value as the contract requires; the check never converts.",
+    "dataset-query": "The query uses FROM or FROM NAMED, which rdflib would load from outside the candidates, or GRAPH "
+                     "in the default graph scope, which reads only the default graph. The contract was not evaluated.",
     "unsupported-multiplicity": "This version checks a multiset of rows only. The contract was not evaluated.",
     "unsupported-graph-scope": "This version checks the default graph or listed named graphs only. The contract "
                                "was not evaluated.",
@@ -342,6 +352,8 @@ def read_set_spec(path, fields):
                 raise Invalid(f"{path}: units names {name}, which is not in variables")
         if value == unit:
             raise Invalid(f"{path}: units maps {value} to itself")
+        if unit in units:
+            raise Invalid(f"{path}: units maps {value} to {unit}, which has a unit of its own")
     tolerances, tolerance_text = {}, {}
     for name, text in string_table(path, fields, "tolerance").items():
         if name not in variables:
@@ -367,8 +379,10 @@ def read_set_spec(path, fields):
         iris = [read_expected(g) for g in graphs]
     except Invalid:
         iris = None
-    if iris is None or not all(isinstance(g, URIRef) for g in iris):
-        raise Invalid(f"{path}: graphs must be IRIs in N-Triples form, such as '<https://id.example.org/graph>'")
+    if iris is None or not all(isinstance(g, URIRef) and ABSOLUTE_IRI.match(g) for g in iris):
+        raise Invalid(f"{path}: graphs must be absolute IRIs in N-Triples form, such as '<https://id.example.org/graph>'")
+    if str(DATASET_DEFAULT_GRAPH_ID) in {str(g) for g in iris}:   # a URIRef never equals a plain string
+        raise Invalid(f"{path}: graphs may not name {DATASET_DEFAULT_GRAPH_ID}, rdflib's own name for the default graph")
     return SetSpec(expected, tolerances, tolerance_text, units, [str(g) for g in iris])
 
 
@@ -457,6 +471,9 @@ def load(paths):
         rdf_format = guess_format(str(path)) or "turtle"
         if rdf_format == "json-ld":   # rdflib fetches a remote @context while parsing: content outside the hash
             raise Invalid(f"cannot read candidate {path}: JSON-LD is not accepted; convert it to Turtle or N-Triples")
+        if str(DATASET_DEFAULT_GRAPH_ID).encode() in data:   # rdflib would fold a graph of that name into the default
+            raise Invalid(f"cannot read candidate {path}: it names {DATASET_DEFAULT_GRAPH_ID}, rdflib's own name for "
+                          "the default graph")
         try:
             graph.parse(data=data, format=rdf_format, publicID=Path(path).absolute().as_uri())
         except Exception as exc:
@@ -466,8 +483,19 @@ def load(paths):
 
 
 def named_graphs(dataset):
-    """The IRIs of the dataset's named graphs that hold at least one triple."""
-    return {str(g.identifier) for g in dataset.graphs() if g.identifier != DATASET_DEFAULT_GRAPH_ID and len(g)}
+    """The dataset's named graphs that hold at least one triple, by IRI. A blank-node graph name is never listed."""
+    return {str(g.identifier): g for g in dataset.graphs()
+            if isinstance(g.identifier, URIRef) and g.identifier != DATASET_DEFAULT_GRAPH_ID and len(g)}
+
+
+def listed_graphs(present, iris):
+    """A dataset holding only the listed named graphs and an empty default graph: what a named-scope query reads."""
+    scoped = Dataset()
+    for iri in iris:
+        target = scoped.graph(URIRef(iri))
+        for triple in present[iri]:
+            target.add(triple)
+    return scoped
 
 
 def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
@@ -512,14 +540,16 @@ def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named):
     if blocked:
         result.update(status="blocked", diagnostic=blocked)
         return result
+    present = named_graphs(dataset) if spec.graphs else {}
+    lost_graph = next((g for g in spec.graphs if g not in present), None)
+    if fields["graph_scope"] == "named" and lost_graph is None:
+        dataset = listed_graphs(present, spec.graphs)
     try:
         rows = select_rows(dataset, query, variables)
     except Exception as exc:
         raise Invalid(f"cannot run query {query_path}: {exc}") from None
     observed = [[observed_key(t) for t in row] for row in rows]
     result["observed"] = [[show(cell) for cell in row] for row in observed]
-    present = named_graphs(dataset) if spec.graphs else set()
-    lost_graph = next((g for g in spec.graphs if g not in present), None)
     if lost_graph is not None:
         result.update(status="fail", diagnostic="missing-graph",
                       mismatch={"graph": f"<{lost_graph}>", "policy": "each listed named graph holds triples"})
@@ -552,10 +582,24 @@ def set_blocked_reason(fields, uses, named):
     return None
 
 
+def values_of(spec):
+    """Each unit variable and the value variables it qualifies, in contract order."""
+    values = {}
+    for value, unit in spec.units.items():
+        values.setdefault(unit, []).append(value)
+    return values
+
+
 def set_cells(spec, variables):
-    """The cells function judge_set calls: each column's diagnostic, unit columns first."""
-    unit_of = {unit: value for value, unit in spec.units.items()}
-    checked = sorted(range(len(variables)), key=lambda c: variables[c] not in unit_of)
+    """The cells function judge_set calls: each column's diagnostic, in column order, except that a value's unit is
+    checked just before the value, so a wrong unit is reported instead of the value it makes meaningless."""
+    unit_of = values_of(spec)
+    checked = []
+    for c, name in enumerate(variables):
+        unit = spec.units.get(name)
+        for column in ([variables.index(unit)] if unit else []) + [c]:
+            if column not in checked:
+                checked.append(column)
 
     def cells(expected_row, observed_row):
         return [(c, cell_diagnostic(expected_row[c], observed_row[c], spec.tolerances.get(variables[c]),
@@ -574,9 +618,9 @@ def set_policy(diagnostic, column, spec, variables):
     if column is None:
         return MULTISET_POLICY
     name = variables[column]
-    unit_of = {unit: value for value, unit in spec.units.items()}
+    unit_of = values_of(spec)
     if name in unit_of:
-        return f"unit of ?{unit_of[name]}, rdf-term"
+        return "unit of " + ", ".join(f"?{value}" for value in unit_of[name]) + ", rdf-term"
     if name in spec.tolerances:
         return f"same datatype, within {spec.tolerance_text[name]}"
     return "rdf-term"
@@ -599,6 +643,8 @@ def set_line(result):
     q, m = result["question"], result["mismatch"]
     if result["status"] == "pass":
         return f"PASS {q}: {len(result['expected'])} rows match ({result['order']} order, multiset)"
+    if result["diagnostic"] == "candidate-changed":
+        return f"FAIL {q} candidate-changed: a candidate changed while the check ran; no verdict on its content"
     if "graph" in m:
         return f"FAIL {q} missing-graph: named graph {m['graph']} is missing or empty (policy: {m['policy']})"
     variable = f" ?{m['variable']}" if m["variable"] else ""
@@ -721,7 +767,9 @@ def main(argv):
     for result in results:
         if changed:
             result.update(status="fail", diagnostic="candidate-changed")
-        result.update(remedy=remedy(result), candidates=candidates, tools=tools)
+            if result["contract"] == SET_VERSION:
+                result["mismatch"] = None   # a verdict on content that changed is no verdict
+        result.update(remedy=remedy(result), candidates=candidates, tools={**tools, "check_answer": result["contract"]})
     statuses = {r["status"] for r in results}
     code = 1 if "fail" in statuses else 3 if "blocked" in statuses else 0
     if args.report is not None:

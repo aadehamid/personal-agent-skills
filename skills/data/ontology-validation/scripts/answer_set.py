@@ -14,15 +14,16 @@ Row = list[Optional[Term]]
 def within(expected: str, observed: str, tolerance: Fraction) -> Optional[bool]:
     """Whether two numeric lexical forms differ by at most the tolerance, in exact rational arithmetic.
 
-    None when either is not a finite number (NaN, INF), which a tolerance cannot bound. Exact arithmetic keeps the
-    boundary exact: 10.005 against 10.00 within 0.005 passes, where binary floating point can round either way.
+    A value that is not finite matches only the same value: NaN matches NaN, whatever case rdflib writes it in, and
+    an infinity matches the infinity of the same sign. None when either form is not a number. Exact arithmetic keeps
+    the boundary exact: 10.005 against 10.00 within 0.005 passes, where binary floating point can round either way.
     """
     try:
         e, o = Decimal(expected), Decimal(observed)
     except InvalidOperation:
         return None
     if not (e.is_finite() and o.is_finite()):
-        return None
+        return (e.is_nan() and o.is_nan()) or (e.is_infinite() and e == o)
     return abs(Fraction(o) - Fraction(e)) <= tolerance
 
 

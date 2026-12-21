@@ -45,10 +45,12 @@ comparison rules and the exit codes.
 
 - **BLOCKED means not evaluated.** An exact-answer contract evaluates one row and one variable on the merged default
   graph. An answer-set contract evaluates a multiset of rows, in any order or as listed, with tolerances and units,
-  on the default graph or listed named graphs. Neither evaluates inference, FROM, FROM NAMED or a SERVICE call to a
+  on the default graph or on the listed named graphs alone. Neither evaluates inference, FROM, FROM NAMED or a SERVICE call to a
   remote endpoint: those are BLOCKED. Report a blocked contract as a missing check, never as a pass.
 - **A tolerance or a unit comes from the basis.** Declare a tolerance only when the basis states the precision, and
   a unit variable whenever the answer carries units. The check never converts between units or datatypes.
+- **A fixed order needs a total order.** Use `order = 'as-listed'` only when the basis fixes the order, and give the
+  query an ORDER BY that puts every row in its own place; the check cannot detect rows that tie.
 - **The expectation follows its basis.** When a check fails, the remedy is in the candidate or the query. Change
   an expected term only when its basis changes, and say so with the new basis in the contract.
 - **A candidate that changed during the run fails.** The report then shows both hashes. Run again on a copy that

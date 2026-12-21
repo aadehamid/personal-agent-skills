@@ -20,7 +20,7 @@ expected = [
 
 # Version 1 evaluates only these values. Any other value blocks the contract; it never passes.
 multiplicity = 'multiset'   # each expected row pairs with exactly one observed row
-order = 'any'               # or 'as-listed', which needs ORDER BY in the query
+order = 'any'               # or 'as-listed', which needs an ORDER BY that puts every row in its own place
 comparison = 'rdf-term'
 graph_scope = 'default'     # or 'named', with graphs below
 inference = 'none'
@@ -31,7 +31,8 @@ tolerance = { amount = '0.005' }
 # Optional: the variable that holds each value's unit. Units compare as RDF terms, before the value.
 units = { amount = 'unit' }
 
-# Optional, only with graph_scope = 'named': the named graphs the answer depends on. Each must hold triples.
+# Optional, only with graph_scope = 'named': the named graphs the answer depends on, as absolute IRIs. Each must
+# hold triples, and the query reads these graphs alone, through GRAPH.
 # graphs = ['<https://id.example.org/graph/1>']
 
 # Where the expected answer comes from: the source, the person or role who agreed it, and when.

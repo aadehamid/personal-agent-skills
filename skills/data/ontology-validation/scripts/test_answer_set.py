@@ -11,11 +11,13 @@ each with an amount and the unit of that amount.
 import itertools
 import json
 import shutil
+import socket
 import subprocess
 import sys
 import unittest
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 import check_answer
 from answer_set import judge_set, match
@@ -124,6 +126,16 @@ class Permitted(SetCase):
         result = self.assertVerdict(self.run_set(rows=rows, tolerance={"amount": "0.5"}), 1, "fail", "wrong-datatype")
         self.assertEqual(result["mismatch"]["variable"], "amount")
 
+    def test_doubles_under_a_tolerance(self):
+        cases = [('"1.0E1"', '"10.004"', 0, "pass", None), ('"NaN"', '"NaN"', 0, "pass", None),
+                 ('"INF"', '"1.0E308"', 1, "fail", "outside-tolerance"), ('"-0.0"', '"0.004"', 0, "pass", None)]
+        for observed, expected, code, status, diagnostic in cases:
+            with self.subTest(observed=observed, expected=expected):
+                self.write("set-queries/double.rq", "SELECT ?item ?amount ?unit WHERE { VALUES (?item ?amount ?unit) "
+                                                    f"{{ ({A} {observed}^^{DOUBLE} {KG}) }} }}\n")
+                self.assertVerdict(self.run_set(query="set-queries/double.rq", tolerance={"amount": "0.005"},
+                                                expected=[[A, f"{expected}^^{DOUBLE}", KG]]), code, status, diagnostic)
+
     def test_tolerance_matches_do_not_depend_on_which_row_is_tried_first(self):
         # Expected 10.00 accepts both observed amounts, expected 10.02 only 10.01: pairing 10.00 with the first
         # acceptable row (10.01) leaves 10.02 nothing, though a full pairing exists.
@@ -161,6 +173,19 @@ class FailsAtTheSameRowCount(SetCase):
         result = self.assertVerdict(self.run_set(rows=rows, tolerance={"amount": "0.5"}), 1, "fail", "wrong-unit")
         self.assertEqual(result["mismatch"]["variable"], "unit")
 
+    def test_a_unit_takes_precedence_only_over_the_value_it_qualifies(self):
+        rows = [[A, dec("10.00"), KG], [C, dec("2.5"), G]]
+        result = self.assertVerdict(self.run_set(rows=rows), 1, "fail", "wrong-value")
+        self.assertEqual(result["mismatch"]["variable"], "item")
+
+    def test_two_values_may_share_one_unit(self):
+        self.write("set-queries/range.rq", "SELECT ?item ?low ?high ?unit WHERE { VALUES (?item ?low ?high ?unit) { "
+                                           f"({A} {dec('1')} {dec('2')} {G}) }} }}\n")
+        result = self.assertVerdict(self.run_set(query="set-queries/range.rq", variables=["item", "low", "high", "unit"],
+                                                 expected=[[A, dec("1"), dec("2"), KG]],
+                                                 units={"low": "unit", "high": "unit"}), 1, "fail", "wrong-unit")
+        self.assertEqual(result["mismatch"]["policy"], "unit of ?low, ?high, rdf-term")
+
     def test_an_extra_duplicate_fails_at_an_identical_row_count(self):
         self.write("set-queries/listed.rq", "SELECT ?item ?amount ?unit WHERE { ?item <urn:example:listedIn> ?list ; "
                                         "<urn:example:amount> ?amount ; <urn:example:unit> ?unit }\n")
@@ -190,6 +215,25 @@ class FailsAtTheSameRowCount(SetCase):
         result = self.assertVerdict(self.run_set(candidate=candidate, graph_scope="named", graphs=[G1, G2],
                                                  query="set-queries/graph.rq"), 0, "pass", None)
         self.assertNotIn(C, [row[0] for row in result["observed"]])
+
+    def test_rows_in_an_unlisted_graph_do_not_satisfy_the_named_scope(self):
+        candidate = self.candidate(f"{G1} {{ <urn:x> <urn:y> <urn:z> . }}\n{G2} {{ {triples(ROWS)} }}\n",
+                                   name="candidate.trig")
+        self.assertVerdict(self.run_set(candidate=candidate, graph_scope="named", graphs=[G1],
+                                        query="set-queries/graph.rq"), 1, "fail", "missing")
+
+    def test_rows_in_the_default_graph_do_not_satisfy_the_named_scope(self):
+        candidate = self.candidate(triples(ROWS) + f"{G1} {{ <urn:x> <urn:y> <urn:z> . }}\n", name="candidate.trig")
+        self.assertVerdict(self.run_set(candidate=candidate, graph_scope="named", graphs=[G1]), 1, "fail", "missing")
+
+    def test_a_blank_node_graph_is_not_a_listed_graph_and_the_reserved_name_is_refused(self):
+        candidate = self.candidate(f"_:g {{ {triples(ROWS)} }}\n", name="candidate.trig")
+        self.assertVerdict(self.run_set(candidate=candidate, graph_scope="named", graphs=[G1],
+                                        query="set-queries/graph.rq"), 1, "fail", "missing-graph")
+        candidate = self.candidate(f"<urn:x-rdflib:default> {{ {triples(ROWS)} }}\n", name="candidate.trig")
+        code, out, result = self.run_set(candidate=candidate)
+        self.assertEqual((code, result), (2, None), out)
+        self.assertIn("rdflib's own name for the default graph", out)
 
     def test_an_empty_graph_counts_as_missing(self):
         candidate = self.candidate(f"{G1} {{ {triples(ROWS)} }}\n{G2} {{ }}\n", name="candidate.trig")
@@ -231,6 +275,47 @@ class OtherDiagnostics(SetCase):
         self.assertEqual(len(result["contract_sha256"]), 64)
         self.assertEqual(len(result["query_sha256"]), 64)
         self.assertIn("unchanged", out)
+
+    def test_a_candidate_changed_during_the_check_fails_with_no_verdict(self):
+        for changes in ({}, {"inference": "rdfs"}, {"units": {}, "expected": [[A, dec("1"), KG], ROWS[1]]}):
+            with self.subTest(changes=changes):
+                data = self.candidate(triples(ROWS))
+                real = check_answer.sha256
+
+                def edit_then_hash(path):
+                    Path(path).write_text(Path(path).read_text() + "# edited\n")
+                    return real(path)
+
+                with mock.patch.object(check_answer, "sha256", edit_then_hash):
+                    code, out, result = self.check(data, contract=self.set_contract(**changes))
+                self.assertEqual((code, result["status"], result["diagnostic"], result["mismatch"]),
+                                 (1, "fail", "candidate-changed", None), out)
+                self.assertIn("FAIL CQ2 candidate-changed: a candidate changed while the check ran", out)
+
+    def test_the_report_names_the_contract_version_and_the_right_remedy(self):
+        result = self.assertVerdict(self.run_set(rows=[[A, f'"10.0"^^{DOUBLE}', KG], ROWS[1]],
+                                                 tolerance={"amount": "0.5"}), 1, "fail", "wrong-datatype")
+        self.assertEqual(result["tools"]["check_answer"], "answer-set/1")
+        self.assertIn("within one datatype", result["remedy"])
+
+    def test_the_check_needs_no_network_even_when_the_query_names_one(self):
+        def refuse(*args, **kwargs):
+            raise AssertionError("the check opened a network connection")
+
+        for query in ("from-named", "service"):
+            with self.subTest(query=query), mock.patch.object(socket, "socket", refuse), \
+                    mock.patch.object(socket, "create_connection", refuse):
+                self.write(f"set-queries/{query}.rq", ("SELECT ?item ?amount ?unit FROM NAMED <http://192.0.2.1/g> "
+                                                       if query == "from-named" else
+                                                       "SELECT ?item ?amount ?unit WHERE { SERVICE "
+                                                       "<http://192.0.2.1/sparql> ") + GRAPH_QUERY.split("WHERE", 1)[1]
+                           + ("" if query == "from-named" else "}\n"))
+                candidate = self.candidate(f"{G1} {{ {triples(ROWS)} }}\n", name="candidate.trig")
+                self.assertVerdict(self.run_set(candidate=candidate, graph_scope="named", graphs=[G1],
+                                                query=f"set-queries/{query}.rq"), 3, "blocked",
+                                   "dataset-query" if query == "from-named" else "service-query")
+        self.assertIn("FROM or FROM NAMED", check_answer.remedy({"contract": "answer-set/1",
+                                                                 "diagnostic": "dataset-query"}))
 
     def test_exact_answer_and_answer_set_contracts_run_together(self):
         candidate = self.candidate(triples(ROWS) + "<urn:example:item> <urn:example:amount> 10 .\n")
@@ -313,11 +398,15 @@ class InvalidContracts(SetCase):
         self.invalid("units names colour", units={"colour": "unit"})
         self.invalid("units names colour", units={"amount": "colour"})
         self.invalid("units maps amount to itself", units={"amount": "amount"})
+        self.invalid("which has a unit of its own", units={"amount": "unit", "unit": "item"})
 
     def test_graphs_match_the_scope(self):
         self.invalid("graphs", graph_scope="named", query="set-queries/graph.rq")
         self.invalid("graphs", graphs=[G1])
-        self.invalid("graphs must be IRIs", graph_scope="named", graphs=[dec("1")], query="set-queries/graph.rq")
+        self.invalid("graphs must be absolute IRIs", graph_scope="named", graphs=[dec("1")], query="set-queries/graph.rq")
+        self.invalid("graphs must be absolute IRIs", graph_scope="named", graphs=["<g1>"], query="set-queries/graph.rq")
+        self.invalid("rdflib's own name", graph_scope="named", graphs=["<urn:x-rdflib:default>"],
+                     query="set-queries/graph.rq")
 
     def test_a_fixed_order_needs_an_ordered_query(self):
         self.invalid("ORDER BY", order="as-listed")
@@ -408,7 +497,9 @@ def match_up_to_three(e00: bool, e01: bool, e02: bool, e10: bool, e11: bool, e12
     """
     bits = (e00, e01, e02, e10, e11, e12, e20, e21, e22)
     owner = match(3, [[j for j in range(3) if bits[i * 3 + j]] for i in range(3)])
-    if any(not bits[i * 3 + j] for j, i in owner.items()) or len(set(owner.values())) != len(owner):
+    if any(not (0 <= i < 3 and 0 <= j < 3 and bits[i * 3 + j]) for j, i in owner.items()):
+        return -1
+    if len(set(owner.values())) != len(owner):
         return -1
     return len(owner)
 
