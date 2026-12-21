@@ -1,0 +1,446 @@
+"""Tests for extract.py: local extraction with spaCy's blank pipeline and rules, and its replay.
+
+Run from this folder. With spaCy (the pinned version in ../SOURCES.md):
+    uv run --no-project --with spacy==3.8.21 python -m unittest test_extract
+Without it, the tests that need spaCy skip and the rest run; REQUIRE_SPACY=1 turns that skip into a failure.
+"""
+import hashlib
+import importlib.util
+import itertools
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unicodedata
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import extract  # noqa: E402
+
+HAVE_SPACY = importlib.util.find_spec("spacy") is not None
+NEEDS_SPACY = unittest.skipUnless(HAVE_SPACY or os.environ.get("REQUIRE_SPACY") == "1",
+                                  "spaCy is not installed (set REQUIRE_SPACY=1 to fail instead)")
+
+SECRET = "The chairman alone signs every secured loan for his own projects."
+POLICY = "\n".join([
+    "# Credit policy, issue 7",
+    "A secured loan needs two approvals, unless the café board waives it.",
+    "A secured loan to a public body needs one approval.",
+    "",
+    SECRET,
+    "The cafe\u0301 board meets monthly.",
+]) + "\n"
+PATTERNS = [("term-secured-loan", "term", "secured loan"), ("term-cafe-board", "term", "café board"),
+            ("term-chairman", "term", "chairman"), ("claim-needs", "claim", "needs"),
+            ("exception-unless", "exception", "unless")]
+
+# Each run of extract.py goes through this wrapper: it makes every network attempt fail and says so on stderr,
+# and, when SPY is set, writes each text spaCy is given to that file.
+WRAPPER = r"""
+import os, runpy, socket, sys
+def refuse(*args, **kwargs):
+    sys.stderr.write("NETWORK ATTEMPT\n")
+    raise OSError("network denied by the test")
+socket.socket.connect = refuse
+socket.create_connection = refuse
+socket.getaddrinfo = refuse
+if os.environ.get("BLOCK_SPACY"):
+    sys.modules["spacy"] = None
+if os.environ.get("SPY"):
+    import spacy.language
+    original = spacy.language.Language.__call__
+    def spy(self, text, *args, **kwargs):
+        with open(os.environ["SPY"], "a", encoding="utf-8") as f:
+            f.write(text + "\n<<END>>\n")
+        return original(self, text, *args, **kwargs)
+    spacy.language.Language.__call__ = spy
+script = sys.argv[1]
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(script))
+runpy.run_path(script, run_name="__main__")
+"""
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def toml_value(v):
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False)
+    if isinstance(v, list):
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    return str(v)
+
+
+class Project:
+    """A temporary folder with documents, a sources record and a patterns file."""
+
+    def __init__(self, case):
+        self.case = case
+        self.dir = Path(tempfile.mkdtemp())
+        case.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.sources = []
+
+    def file(self, name, data):
+        path = self.dir / name
+        path.write_bytes(data.encode("utf-8") if isinstance(data, str) else data)
+        return path
+
+    def source(self, sid, name, data, **extra):
+        path = self.file(name, data)
+        entry = {"id": sid, "path": name, "sha256": sha(path.read_bytes()), "version": f"{sid} issue 7",
+                 "title": f"{sid} credit policy", "kind": "original", "access": "permitted", **extra}
+        self.sources.append({k: v for k, v in entry.items() if v is not None})
+        return entry
+
+    def write_sources(self):
+        body = 'sources = "ontology-sources/1"\n'
+        for s in self.sources:
+            body += "\n[[source]]\n" + "".join(f"{k} = {toml_value(v)}\n" for k, v in s.items())
+        return self.file("sources.toml", body)
+
+    def patterns(self, patterns=PATTERNS, language="en", extra=""):
+        body = f'patterns = "ontology-patterns/1"\nlanguage = "{language}"\napproved_by = "credit steward"\n{extra}'
+        for pid, label, phrase in patterns:
+            body += f"\n[[pattern]]\nid = {toml_value(pid)}\nlabel = {toml_value(label)}\nphrase = {toml_value(phrase)}\n"
+        return self.file("patterns.toml", body)
+
+    def run(self, *args, env=None):
+        r = subprocess.run([sys.executable, "-c", WRAPPER, str(HERE / "extract.py"), *map(str, args)],
+                           capture_output=True, text=True, cwd=self.dir,
+                           env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1",
+                                **(env or {})})
+        self.case.assertNotIn("NETWORK ATTEMPT", r.stderr)
+        return r.returncode, r.stdout + r.stderr
+
+    def extract(self, source="S1", report="candidates.json", draft=None, env=None):
+        args = ["--sources", self.write_sources(), "--patterns", self.dir / "patterns.toml", "--source", source,
+                "--report", self.dir / report]
+        if draft:
+            args += ["--draft-claim", self.dir / draft]
+        code, out = self.run(*args, env=env)
+        path = self.dir / report
+        report_data = json.loads(path.read_text(encoding="utf-8")) if code != 2 and path.exists() else None
+        return code, out, report_data
+
+    def replay(self, report="candidates.json"):
+        return self.run("--replay", self.dir / report, "--sources", self.dir / "sources.toml")
+
+
+def policy_project(case, **extra):
+    p = Project(case)
+    p.source("S1", "policy.md", POLICY, restricted_lines=[[5, 5]], **extra)
+    p.patterns()
+    return p
+
+
+def items(report, label):
+    return [i for i in report["items"] if i["label"] == label]
+
+
+@NEEDS_SPACY
+class Extraction(unittest.TestCase):
+    def test_a_term_a_claim_and_an_exception_come_with_original_offsets(self):
+        p = policy_project(self)
+        code, out, report = p.extract()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(report["extraction"], "done")
+        raw = (p.dir / "policy.md").read_bytes()
+        text = raw.decode("utf-8")
+        for item in report["items"]:
+            a, b = item["chars"]
+            self.assertEqual(text[a:b], item["text"], item)
+            a, b = item["bytes"]
+            self.assertEqual(raw[a:b].decode("utf-8"), item["text"], item)
+            self.assertEqual(item["status"], "candidate")
+        self.assertEqual([i["text"] for i in items(report, "claim")],
+                         ["A secured loan needs two approvals, unless the café board waives it.",
+                          "A secured loan to a public body needs one approval."])
+        self.assertEqual([i["text"] for i in items(report, "exception")], ["unless the café board waives it."])
+        self.assertEqual([i["lines"] for i in items(report, "claim")], [[2, 2], [3, 3]])
+        self.assertEqual(items(report, "exception")[0]["patterns"], ["exception-unless"])
+
+    def test_a_repeated_mention_keeps_each_place(self):
+        p = policy_project(self)
+        code, out, report = p.extract()
+        loans = [i for i in items(report, "term") if i["patterns"] == ["term-secured-loan"]]
+        self.assertEqual([i["lines"] for i in loans], [[2, 2], [3, 3]])
+        self.assertNotEqual(loans[0]["chars"], loans[1]["chars"])
+        self.assertEqual(p.replay()[0], 0)
+
+    def test_a_decomposed_accent_matches_and_the_offsets_stay_original(self):
+        p = policy_project(self)
+        code, out, report = p.extract()
+        boards = [i for i in items(report, "term") if i["patterns"] == ["term-cafe-board"]]
+        self.assertEqual([i["lines"] for i in boards], [[2, 2], [6, 6]])
+        self.assertEqual(boards[0]["text"], "café board")
+        self.assertNotIn("normalized", boards[0])
+        self.assertEqual(boards[1]["text"], "cafe\u0301 board")
+        self.assertEqual(boards[1]["normalized"], "café board")
+        self.assertEqual(boards[1]["chars"][1] - boards[1]["chars"][0], 11)
+        self.assertEqual(boards[1]["bytes"][1] - boards[1]["bytes"][0], 12)
+        code, out = p.replay()
+        self.assertEqual(code, 0, out)
+
+    def test_restricted_lines_never_reach_spacy_or_the_report(self):
+        p = policy_project(self)
+        spy = p.dir / "spy.txt"
+        code, out, report = p.extract(env={"SPY": str(spy)})
+        self.assertEqual(code, 0, out)
+        seen = spy.read_text(encoding="utf-8")
+        self.assertIn("A secured loan needs two approvals", seen)
+        self.assertNotIn("chairman", seen)
+        written = (p.dir / "candidates.json").read_text(encoding="utf-8") + out
+        self.assertNotIn("chairman", written)
+        self.assertNotIn("for his own projects", written)
+        self.assertEqual(report["skipped"], ["1 restricted passage was withheld before processing"])
+        self.assertNotIn("5", json.dumps(report["skipped"]))
+
+    def test_a_restricted_source_is_refused_unread(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("Board", "minutes.md", SECRET + "\n", access="restricted", title="Board minutes")
+        p.patterns()
+        spy = p.dir / "spy.txt"
+        code, out, report = p.extract(source="Board", env={"SPY": str(spy)})
+        self.assertEqual(code, 2, out)
+        self.assertIsNone(report)
+        self.assertFalse(spy.exists())
+        self.assertIn("the chosen source is restricted", out)
+        self.assertNotIn("Board minutes", out)
+        self.assertFalse((p.dir / "candidates.json").exists())
+
+    def test_a_line_that_repeats_another_restricted_source_is_withheld_before_processing(self):
+        for memo in ("Memo\nWe heard that " + SECRET + "\nA secured loan needs two approvals.\n",
+                     # the restricted words wrapped across two lines
+                     "Memo\nWe heard that The chairman alone signs\nevery secured loan for his own projects.\n"
+                     "A secured loan needs two approvals.\n"):
+            with self.subTest(memo=memo):
+                p = Project(self)
+                p.source("S1", "memo.md", memo)
+                p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted")
+                p.patterns()
+                spy = p.dir / "spy.txt"
+                code, out, report = p.extract(env={"SPY": str(spy)})
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("chairman", spy.read_text(encoding="utf-8"))
+                written = (p.dir / "candidates.json").read_text(encoding="utf-8") + out
+                self.assertNotIn("chairman", written)
+                lines = memo.count("\n") - 2
+                self.assertIn(f"{lines} line{'s were' if lines > 1 else ' was'} withheld before processing: it "
+                              "repeats restricted material; a person with access must check it", report["to_review"])
+                self.assertEqual([i["text"] for i in items(report, "claim")], ["A secured loan needs two approvals."])
+
+    def test_an_ambiguous_match_is_listed_and_not_merged(self):
+        p = Project(self)
+        p.source("S1", "policy.md", "Holds\nA loan on hold needs a second review.\n")
+        p.patterns([("term-hold", "term", "hold"), ("exception-hold", "exception", "on hold"),
+                    ("claim-needs", "claim", "needs")])
+        code, out, report = p.extract()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(sorted(i["label"] for i in report["items"]), ["claim", "exception", "term"])
+        ambiguous = [line for line in report["to_review"] if "ambiguous" in line]
+        self.assertEqual(len(ambiguous), 1, report["to_review"])
+        self.assertIn("term", ambiguous[0])
+        self.assertIn("exception", ambiguous[0])
+
+    def test_no_claim_found_is_not_a_finding_of_absence(self):
+        p = Project(self)
+        p.source("S1", "policy.md", "Glossary\nA secured loan is a loan backed by collateral.\n")
+        p.patterns()
+        code, out, report = p.extract()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(items(report, "claim"), [])
+        self.assertIn("no claim candidate was found; this does not show the source makes no claim",
+                      report["to_review"])
+
+    def test_the_draft_claim_is_checked_by_the_tracer(self):
+        p = policy_project(self)
+        code, out, report = p.extract(draft="claim.toml")
+        self.assertEqual(code, 0, out)
+        draft = (p.dir / "claim.toml").read_text(encoding="utf-8")
+        self.assertIn('disposition = "open"', draft)
+        trace = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", p.dir / "sources.toml",
+                                "--claim", p.dir / "claim.toml", "--report", p.dir / "packet.json"],
+                               capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+        self.assertEqual(trace.returncode, 0, trace.stdout + trace.stderr)
+        packet = json.loads((p.dir / "packet.json").read_text(encoding="utf-8"))
+        self.assertEqual(packet["basis"][0]["status"], "verified")
+        self.assertEqual(packet["exception"]["basis"][0]["status"], "verified")
+        self.assertEqual(packet["claim"]["statement_is"], "proposed wording, not a quotation")
+
+    def test_replay_fails_on_a_changed_file_or_a_moved_offset(self):
+        p = policy_project(self)
+        p.extract()
+        self.assertEqual(p.replay()[0], 0)
+        report_path = p.dir / "candidates.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        report["items"][0]["chars"] = [report["items"][0]["chars"][0] + 1, report["items"][0]["chars"][1] + 1]
+        p.file("moved.json", json.dumps(report, ensure_ascii=False))
+        code, out = p.replay("moved.json")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAILED item 1", out)
+        p.file("policy.md", POLICY.replace("two approvals", "three approvals"))
+        code, out = p.replay()
+        self.assertEqual(code, 1, out)
+        self.assertIn("not the version", out)
+
+    def test_the_profile_names_the_pipeline_and_no_trained_component(self):
+        import spacy
+        p = policy_project(self)
+        code, out, report = p.extract()
+        profile = report["profile"]
+        self.assertEqual(profile["tool"], "spaCy")
+        self.assertEqual(profile["version"], spacy.__version__)
+        self.assertEqual(profile["language"], "en")
+        self.assertEqual(profile["pipeline"], ["sentencizer", "span_ruler"])
+        self.assertEqual(profile["trained_components"], [])
+        self.assertEqual(profile["patterns"]["sha256"], sha((p.dir / "patterns.toml").read_bytes()))
+        self.assertEqual(profile["patterns"]["approved_by"], "credit steward")
+        self.assertEqual(report["source"], {"id": "S1", "title": "S1 credit policy", "version": "S1 issue 7",
+                                            "sha256": sha((p.dir / "policy.md").read_bytes())})
+
+    def test_a_language_spacy_does_not_have_is_skipped_and_reported(self):
+        p = policy_project(self)
+        p.patterns(language="zz")
+        code, out, report = p.extract()
+        self.assertEqual(code, 3, out)
+        self.assertEqual(report["extraction"], "skipped")
+        self.assertIn("zz", report["reason"])
+        self.assertEqual(report["items"], [])
+
+    def test_an_existing_report_is_not_replaced(self):
+        p = policy_project(self)
+        p.file("candidates.json", "keep me")
+        code, out, report = p.extract()
+        self.assertEqual(code, 2, out)
+        self.assertEqual((p.dir / "candidates.json").read_text(), "keep me")
+
+
+@NEEDS_SPACY
+class Template(unittest.TestCase):
+    def test_the_patterns_template_finds_a_term_a_claim_and_an_exception(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY, restricted_lines=[[5, 5]])
+        shutil.copy(HERE.parent / "templates" / "patterns.toml", p.dir / "patterns.toml")
+        code, out, report = p.extract()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted({i["label"] for i in report["items"]}), ["claim", "exception", "term"])
+        self.assertEqual(report["profile"]["patterns"]["approved_by"], "the credit policy steward")
+
+
+class WithoutSpacy(unittest.TestCase):
+    """The optional component missing: blocked even where it is installed."""
+
+    def test_extraction_is_skipped_reported_and_the_manual_route_given(self):
+        p = policy_project(self)
+        code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+        self.assertEqual(code, 3, out)
+        self.assertEqual(report["extraction"], "skipped")
+        self.assertEqual(report["items"], [])
+        self.assertIn("spaCy is not installed", report["reason"])
+        self.assertIn("trace_claim.py", " ".join(report["to_review"]))
+        self.assertEqual(report["skipped"], ["1 restricted passage was withheld before processing"])
+        self.assertNotIn("chairman", (p.dir / "candidates.json").read_text(encoding="utf-8") + out)
+
+    def test_inputs_are_checked_before_spacy_is_needed(self):
+        cases = {
+            "an approve label": ([("p1", "approved", "loan")], 'label must be one of'),
+            "a repeated pattern id": ([("p1", "term", "loan"), ("p1", "term", "bank")], "given twice"),
+            "an empty phrase": ([("p1", "term", "  ")], "phrase"),
+        }
+        for name, (patterns, message) in cases.items():
+            with self.subTest(name):
+                p = policy_project(self)
+                p.patterns(patterns)
+                code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+                self.assertEqual(code, 2, out)
+                self.assertIn(message, out)
+                self.assertFalse((p.dir / "candidates.json").exists())
+
+    def test_a_file_that_is_not_the_recorded_version_is_refused(self):
+        p = policy_project(self)
+        p.file("policy.md", POLICY + "Added later.\n")
+        code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("not the version recorded", out)
+
+    def test_a_file_that_is_not_text_is_refused(self):
+        p = Project(self)
+        p.source("S1", "scan.txt", POLICY.encode() + b"caf\xe9\n")
+        p.patterns()
+        code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("not UTF-8 text", out)
+
+    def test_only_an_original_document_is_read(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "policy.txt", POLICY, kind="compiled", compiled_from="S1", method="converter")
+        p.patterns()
+        code, out, report = p.extract(source="S2", env={"BLOCK_SPACY": "1"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("extract from an original document", out)
+
+    def test_replay_needs_no_spacy(self):
+        p = policy_project(self)
+        p.extract(env={"BLOCK_SPACY": "1"})
+        code, out = p.run("--replay", p.dir / "candidates.json", "--sources", p.dir / "sources.toml",
+                          env={"BLOCK_SPACY": "1"})
+        self.assertEqual(code, 0, out)
+
+
+# The pure rules, over every small case.
+
+class Rules(unittest.TestCase):
+    def test_permitted_runs_cover_every_line_but_the_restricted_ones(self):
+        spans = [(a, b) for a in range(1, 8) for b in range(a, 8)]
+        for n in range(0, 7):
+            for ranges in itertools.chain([[]], ([r] for r in spans), itertools.combinations(spans, 2)):
+                runs = extract.permitted_runs(n, list(ranges))
+                covered = [line for first, last in runs for line in range(first, last + 1)]
+                blocked = {line for a, b in ranges for line in range(a, b + 1)}
+                self.assertEqual(covered, [line for line in range(1, n + 1) if line not in blocked], (n, ranges))
+                for (f1, l1), (f2, l2) in zip(runs, runs[1:]):
+                    self.assertLess(l1 + 1, f2, (n, ranges, runs))
+
+    def test_the_normalization_map_points_back_to_the_original(self):
+        alphabet = ["e", "\u0301", "é", "c", "\u0327", " ", "A"]
+        for length in range(0, 5):
+            for chars in itertools.product(alphabet, repeat=length):
+                original = "".join(chars)
+                normalized, starts, ends = extract.normalize(original)
+                self.assertEqual(normalized, unicodedata.normalize("NFC", original))
+                # A unit is a character with its combining marks. A span on unit boundaries maps back exactly;
+                # one that cuts a unit maps to the whole units it touches, which hold it.
+                edges = {0, len(normalized)} | {k for k in range(1, len(normalized)) if starts[k] != starts[k - 1]}
+                for a in range(len(normalized)):
+                    for b in range(a + 1, len(normalized) + 1):
+                        piece = unicodedata.normalize("NFC", original[starts[a]:ends[b - 1]])
+                        if a in edges and b in edges:
+                            self.assertEqual(piece, normalized[a:b], (original, a, b))
+                        else:
+                            self.assertIn(normalized[a:b], piece, (original, a, b))
+
+
+# CrossHair contracts, checked by the repository's scripts/check.sh.
+
+def permitted_rule(n: int, a: int, b: int) -> bool:
+    """
+    pre: 0 <= n <= 6 and 1 <= a <= b <= 8
+    post: __return__
+    """
+    runs = extract.permitted_runs(n, [(a, b)])
+    inside = all(1 <= first <= last <= n for first, last in runs)
+    apart = all(last < a or first > b for first, last in runs)
+    count = sum(last - first + 1 for first, last in runs)
+    return inside and apart and count == n - max(0, min(b, n) - a + 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

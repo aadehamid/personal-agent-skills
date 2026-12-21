@@ -1,0 +1,31 @@
+# Finding ontology candidates locally with spaCy rules
+
+Status: Decided  
+Date: 2026-12-21
+
+## Context
+
+[Tracing a proposed ontology claim to its evidence](2026-12-21-ontology-claim-trace.md) checks a claim that a person or an agent has already written. Finding the candidate terms, claims and exceptions in a document was left to the person or to a model. A team should be able to find them on its own machine, with deterministic rules, no model and no network, and still keep each candidate tied to the exact place in the original file. spaCy's blank pipeline offers this: a tokenizer, a sentence splitter and rule matchers that need no trained weights. Using it means fetching a package the repository did not use before.
+
+## Decision
+
+The owner approved fetching spaCy on 21 December 2026:
+
+> yes, fetch a pinned spaCy through uv
+
+The pin is spaCy 3.8.21, the release current on that date (MIT licence). uv fetches it on the command line, as the repository already fetches CrossHair; nothing is installed into a project.
+
+The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
+
+- `ontology-discovery/scripts/extract.py` runs `spacy.blank(language)` with a sentencizer and a span ruler, and nothing else. Patterns are phrases a named person approved, in a patterns file whose digest the report records.
+- Permission comes before processing. Only a permitted original is read. Its restricted lines, and any line whose words repeat restricted material from any source in the record, are withheld before spaCy sees the text, and reported only as counts.
+- Each candidate keeps its code-point and byte offsets in the original file. Text is matched in NFC form built one character and its combining marks at a time, so a match maps back to the original characters. `--replay` checks every offset against the file version the report names.
+- Nested and competing matches are all kept. Overlapping matches with different labels are listed as ambiguous for the steward, never merged. A match, or the absence of one, establishes nothing.
+- A draft claim from the first candidate goes through `trace_claim.py`, so extraction never checks itself.
+- spaCy is optional. Without it, or without the language's data, the tool writes a report saying extraction was skipped and gives the manual route; tracing needs no spaCy.
+- The rule for which lines spaCy may read is a pure function, confirmed with CrossHair over a bounded domain. Claims about language understanding are not formally checked; the tests cover them by example.
+
+## Consequences
+
+- CI fetches spaCy 3.8.21 for the extraction tests. The other tests run without it, and the tests that need it fail rather than skip when `REQUIRE_SPACY=1`.
+- Trained spaCy components, other local models, and a measured comparison of extraction routes are separate decisions.

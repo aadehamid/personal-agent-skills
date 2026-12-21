@@ -5,7 +5,8 @@ description: >-
   identity, then trace a proposed claim, its exception and any contrary evidence to the exact passages they
   cite, in a review packet that keeps original wording apart from inference, keeps unreadable material
   unresolved and withholds restricted evidence. Use when new ontology work starts from a document or an expert
-  interview; when someone asks what a source actually says about a term or rule; or when a proposed claim needs
+  interview; when someone asks what a source actually says about a term or rule; when terms, claims and
+  exceptions should be found in a document locally with spaCy rules and no model; or when a proposed claim needs
   its evidence checked before review. Not for formal modeling, validation or release (the ontology and
   ontology-validation skills); it never approves a claim.
 ---
@@ -13,8 +14,9 @@ description: >-
 # Ontology discovery
 
 You propose; people decide. You read sources the owner permits, propose a claim in your own words, and prove each
-word you quote from them. `scripts/trace_claim.py` opens every cited passage and writes the review packet. Its
-docstring holds the file formats, the status rules and the exit codes.
+word you quote from them. `scripts/trace_claim.py` opens every cited passage and writes the review packet.
+`scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules. Each docstring holds
+its file formats, rules and exit codes.
 
 ## The steps
 
@@ -29,24 +31,32 @@ docstring holds the file formats, the status rules and the exit codes.
    access you do not know stays restricted.
    Done when every file you will cite has an entry, and each permitted one names who permitted it in the request
    or the project record.
-2. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
+2. **Optionally, find candidates locally.** When the owner has approved patterns, copy `templates/patterns.toml`
+   and run
+   `uv run --no-project --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --report <new-file>.json --draft-claim <new-file>.toml`
+   on one permitted original. It reads only the permitted lines and gives each term, claim and exception with
+   its place in the original file. Check the offsets with `--replay <report> --sources sources.toml`. Exit 3
+   means spaCy or its language data is missing: say so, and continue by hand from step 3.
+   Done when the report exists and replays with exit 0, or exit 3 is reported.
+3. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
    relies on, give the lines and copy the words exactly. Put what you conclude beyond those words in `inference`.
    Record the exception the source states, if it states one, with its own passages, and each passage that
    contradicts the claim under `contrary` with a note. Cite the original document; cite a compiled copy only when
    you have no original to open.
+   Start from the draft claim when step 2 wrote one, and put it in your own words.
    Done when every quotation is copied from the lines you cite, and nothing in the claim's own words repeats a
    restricted passage, title or path.
-3. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
+4. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
    the caller and run it only after an explicit yes; it adds no action. Without it, write the transcript by hand,
    from `templates/interview-record.md` in ontology-engineering. Record the transcript as an `interview` source
    with the speaker, the attribution the speaker agreed to (named or withheld), the date and the scope. Link the
    claim to its glossary entry and decision record.
    Done when the transcript is recorded as a source and the claim names both links.
-4. **Trace the claim.**
+5. **Trace the claim.**
    `uv run --no-project python scripts/trace_claim.py --sources sources.toml --claim claim.toml --report <new-file>.json`
    Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read its ERROR line, correct the
    record or the claim, and run again with a new report path.
-5. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
+6. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
    quotation with its locator, the inference, the exception, each unresolved or rejected passage with its reason,
    the number withheld, and every `to_review` line.
    If the record holds restricted material, say that a person with access must confirm the claim's own wording
@@ -71,5 +81,7 @@ docstring holds the file formats, the status rules and the exit codes.
 - **An interview is evidence, never approval.** A claim that rests only on interviews needs an authoritative
   source before anyone accepts it. Keep the speaker's words, your interpretation and contrary evidence apart, and
   leave a disagreement open for its owner.
+- **A match is a candidate, not a fact.** A pattern match, or its absence, establishes nothing. List every
+  ambiguous match for the steward, and never merge two readings of one passage.
 - **Nothing here approves.** A claim's disposition is open, disputed, accepted-for-review or rejected. Approval
   belongs to the claim's owner, through the ontology skill's change and release steps.

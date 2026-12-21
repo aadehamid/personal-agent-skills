@@ -8,24 +8,31 @@ This file lists what the ontology-discovery skill draws on: what the skill took 
 - **What the skill took:** discovery proposes and never approves; a proposal keeps source locations, conflicting interpretations and unsupported claims; source statements stay apart from inference; originals stay authoritative over compiled copies; permissions apply to excerpts, with denial when authority is unknown; a claim shows its permitted evidence and counterevidence without exposing restricted information.
 - **How to check for an update:** read `docs/decisions/README.md` for a later record that changes the skill's scope.
 
-## 2. The coordinator's request checks
+## 2. The owner's approval of spaCy
+
+- **What it is:** `docs/decisions/2026-12-21-ontology-local-extraction.md` in this repository.
+- **What the skill took:** the approval to fetch a pinned spaCy through uv, and the design of `scripts/extract.py`: spaCy's blank pipeline with rules only, permission before processing, offsets in the original file, and the manual route without spaCy.
+- **How to check for an update:** read `docs/decisions/README.md` for a later record that changes local extraction.
+
+## 3. The coordinator's request checks
 
 - **What it is:** `skills/data/ontology-engineering/scripts/request.py` and `route.py` in this repository, and the routing decision `docs/decisions/2026-12-21-ontology-request-routing.md`.
 - **What the skill took:** `scripts/request.py`, copied byte for byte, so `check_request.py` routes a request exactly as the coordinator does; the interview companion offer (`grill-with-docs` with consent, a manual record without it); and `templates/interview-record.md` for a transcript written by hand.
 - **How to check for an update:** the repository's `scripts/test_shared_request.py` fails when the copy differs from the master. After editing the master, copy it here.
 
-## 3. Quotation matching
+## 4. Quotation matching
 
 - **What it is:** the knowledge-ingest skill's `cli/kb/quotes.py` in this repository.
 - **What the skill took:** the rule that a quotation starts and ends on word boundaries, with the same opening and closing punctuation (`OPEN_OK`, `CLOSE_OK` in `trace_claim.py`, `_OPEN_OK` and `_CLOSE_OK` there). `kb quotes` searches a whole source; `trace_claim.py` looks only at the cited lines, because a reviewer opens the locator. It does not fold case or punctuation: a changed character is a mismatch.
 - **How to check for an update:** when a pull request changes the boundary characters in `quotes.py`, compare them with `trace_claim.py`.
 
-## 4. Tools
+## 5. Tools
 
 | Tool | Version | Where used | What was taken |
 |---|---|---|---|
 | Python, https://www.python.org/ | 3.11 or later (`tomllib`) | `scripts/trace_claim.py`, `scripts/check_request.py` | The standard library only: `tomllib`, `hashlib`, `json`, `unicodedata`. |
 | CrossHair, https://crosshair.readthedocs.io/ | 0.0.118, with z3-solver 5.5.0.0, the pins in the repository's CrossHair decision record | `scripts/test_trace_claim.py`, `status_rule` and `overlap_rule` | The checker that confirms both contracts over all paths, run by the repository's `scripts/check.sh`. |
+| spaCy, https://spacy.io/ | 3.8.21 (released 9 December 2026), MIT licence; wheels for Python 3.10 to 3.15 | `scripts/extract.py`, `scripts/test_extract.py` | `spacy.blank`, the `sentencizer` and the `span_ruler` with phrase patterns matched on lower case. No trained pipeline or model download. Optional: without it, `extract.py` reports that extraction was skipped. |
 | grill-with-docs, https://github.com/mattpocock/skills | not pinned; a route pins the version the tools profile lists | offered by `scripts/check_request.py` through `request.py` | The interview companion offered for a focused expert interview. Optional: the skill works without it. |
 
-How to check for updates: read the CrossHair decision record for a new pin, and the routing decision for a change to the companions offered.
+How to check for updates: read the CrossHair decision record for a new pin, and the routing decision for a change to the companions offered. For spaCy, read its release notes (https://pypi.org/project/spacy/#history); a new pin changes the version here, in `extract.py`'s docstring, in `SKILL.md`, in `templates/patterns.toml` and in the repository's `scripts/check.sh`, and the tests must pass with it.
