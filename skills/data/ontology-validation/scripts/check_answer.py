@@ -721,6 +721,9 @@ def check_report_path(report, inputs):
 
 def refuse_report_path(path, inputs):
     report = str(path)
+    if path.is_symlink() and not path.exists():
+        # A loop or a link to nothing. Python 3.13 and later resolve a loop without raising, so test it directly.
+        raise Invalid(f"report is a symbolic link that leads nowhere (a loop or a missing target): {report}")
     if path.resolve() in inputs:
         raise Invalid(f"report would overwrite an input: {report}")
     if path.exists():

@@ -510,8 +510,14 @@ class InvalidInputs(ReadinessCase):
         loop = self.dir / "loop.ttl"
         loop.symlink_to(loop)
         self.refused(self.readiness(candidates=[loop]), "")
-        code, out, report = self.readiness(extra=["--report", str(loop)])
-        self.assertEqual(code, 2, out)
+        broken = self.dir / "broken.json"
+        broken.symlink_to(self.dir / "nowhere" / "report.json")
+        for link in (loop, broken):   # Python 3.13 and later resolve a loop without raising
+            with self.subTest(report=link.name):
+                code, out, report = self.readiness(extra=["--report", str(link)])
+                self.assertEqual(code, 2, out)
+                self.assertIn("symbolic link that leads nowhere", out)
+                self.assertTrue(link.is_symlink())
         for argv in (["--contract", str(self.dir / "contracts/cq1.toml"), str(loop)],
                      ["--contract", str(self.dir / "contracts/cq1.toml"), "--report", str(loop), str(self.cand)]):
             with self.subTest(argv=argv):
@@ -519,7 +525,9 @@ class InvalidInputs(ReadinessCase):
                 self.assertEqual(code, 2, out)
                 self.assertNotIn("Traceback", out)
         deep = self.write("evidence/deep.json", "[" * 100000 + "]" * 100000)
-        self.refused(self.readiness(evidence=[deep]), "is not JSON")
+        outcome = self.readiness(evidence=[deep])
+        self.refused(outcome, "evidence")   # Python 3.12 stops at its recursion limit; 3.14 parses it, then the
+        self.assertNotIn("Traceback", outcome[1])   # shape check refuses it. Either way an input error, no crash.
 
     def test_evidence_with_a_key_given_twice_or_a_non_number_is_refused(self):
         """json.loads keeps the last of two values for one key, so a failed run could read as a pass."""
