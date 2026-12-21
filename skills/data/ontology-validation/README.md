@@ -28,6 +28,9 @@ This README is for people. Agents read `SKILL.md`.
 | `templates/readiness-profile.toml` | the agent and the people accountable for each use | The readiness profile to copy: each intended use and its critical, held-out and noncritical contracts. |
 | `templates/readiness-exceptions.toml` | the owner of an exception | An exception for one noncritical check that did not pass, with its owner, mitigation, expiry, retest trigger and digests. |
 | `templates/readiness-authorization.toml` | the release owner or delegate | An authorization of named uses for exact profile and candidate digests. |
+| `scripts/check_request.py` | the agent | Checks a request before a review starts without the coordinator: the same route, allowed actions and stops as ontology-engineering's `route.py`. |
+| `scripts/request.py` | `check_request.py` | A byte-identical copy of ontology-engineering's `request.py`, which holds the request formats, rules and exit codes. The repository's `scripts/test_shared_request.py` keeps it equal to the master. |
+| `scripts/test_check_request.py` | the check script | A real read-only review through the specialist's entry: the request routes, the answer check passes, and nothing but the report is written. |
 | `SOURCES.md` | maintainers | The standards and tools the check relies on, their versions, and how to check for updates. |
 | `README.md` | you | This page. |
 
@@ -59,6 +62,7 @@ CrossHair could not exhaust part 4 within 300 seconds per condition, so it is en
 ## Status
 
 - Added on 2026-12-20. Decided in `docs/decisions/2026-12-20-ontology-validation-skill.md`.
+- Requests: on 2026-12-21 the skill gained `check_request.py`, its entry for a review that starts without the coordinator. Decided in `docs/decisions/2026-12-21-ontology-request-routing.md`.
 - Version 1 of the contract (`exact-answer/1`) checks one row and one variable by RDF term equality, on the merged default graph, without inference. The tests cover a wrong value, a wrong datatype or language, a missing row, a duplicate row, several values, an unbound variable (also when it is the only variable projected), a value invalid for its datatype, each unsupported mode, named-graph input, a query that names a dataset or calls a remote endpoint, a candidate changed during the run or named twice, a report path that names an input by another name (before or during the run) or cannot be written, and a run with the network refused.
 - rdflib may rewrite a lexical form as it reads it: `"010"^^xsd:integer` reads as `"10"`, but `"10.00"^^xsd:decimal` keeps its trailing zeros. The comparison uses the forms rdflib reads, so write the expected term in that form.
 - JSON-LD candidates are refused: rdflib fetches a remote `@context` while parsing, which would put content outside the pinned files and their hashes into the verdict. Convert them to Turtle or N-Triples first.

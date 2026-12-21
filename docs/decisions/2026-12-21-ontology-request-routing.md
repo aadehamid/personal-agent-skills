@@ -1,0 +1,70 @@
+# Routing an ontology request without widening authority
+
+Status: Decided  
+Date: 2026-12-21
+
+## Context
+
+The ontology skills have one coordinator, ontology-engineering, and specialists that each own their methods: ontology (construction), ontology-validation (checks), ontology-change (changes to a release), and, still to build, ontology-discovery and ontology-lifecycle. A request can arrive at the coordinator or straight at a specialist. Until now nothing decided which skill takes a request, which actions it may take, or who may allow them, so a specialist started directly and the coordinator could treat the same request differently, and drafting work could drift into approving or releasing it.
+
+The owner's design interview for the ontology skills settled the rules on 19 and 20 December 2026. The 2026-12-21 project record decision's answers file holds the 19 December round.
+
+## Decision
+
+The owner approved Round 2, which holds questions 2 and 5, as recommended (19 December 2026):
+
+> Yes, agree with all four recommendations (Q2 through Q5)
+
+2. Should a dedicated coordinator guide the workflow while each specialist skill remains directly callable?
+
+> Yes. The coordinator reads project status, identifies the next unmet requirement and routes work. Specialists own their methods and checks.
+
+5. Should agents proceed through reversible work but stop for owner decisions about meaning and release?
+
+> Yes. Allow extraction, drafting and testing within the authorized scope. Require owner approval for scope, disputed meanings, rule changes and release unless explicitly delegated.
+
+The owner approved Round 12, which holds questions 69 and 70, as recommended (20 December 2026):
+
+> Approve Round 12 Q68 to Q76 as recommended and update the architecture and graph
+
+69. Should the system use deterministic tools before asking a model?
+
+> Yes. Use parsers, queries, reasoners and validators for work with explicit rules. Use models for interpretation and proposals. A model cannot waive a failed check or approve its own proposal.
+
+70. Should routing depend on the task and data policy rather than a fixed model for each skill?
+
+> Yes. First exclude destinations that lack permission, locality, capability or validation. Then choose the least costly route that meets the task's quality and latency requirements. Pin the actual tool, model and policy versions. Stop if no route qualifies.
+
+The owner approved Round 14, which holds questions 86, 87 and 90, as recommended (20 December 2026):
+
+> Approve Round 14 Q86 to Q94 as recommended and update the architecture and graph
+
+86. Should we preserve the five existing data skills and add four entry points?
+
+> Yes. Retain ontology, ontology-change, rdf-store, ontology-to-lpg and ontology-visualization. Add ontology-engineering, ontology-discovery, ontology-validation and ontology-lifecycle. Keep every specialist callable independently. One distribution does not mean every run requires all tools.
+
+87. Should the coordinator and specialists share one versioned project record?
+
+> Yes. Give ontology-engineering responsibility for planning, routing, limits, prerequisites and resume. Let specialists own their checks. Use versioned files, not chat or Relate alone, for authoritative state. Keep the consumer register separate from conversational memory.
+
+90. Should ontology-validation be a separately callable companion?
+
+> Yes. Reuse existing checks and add typed answer comparisons, named graph and inference profiles where required, consumer replay and a use-specific evidence report. Preserve presence checks for questions that only ask about existence. No independent release authority.
+
+## How it is carried out
+
+This is the agent's design, made under a standing delegation from the owner for this work; the owner can reverse it.
+
+- A request is a TOML file (`ontology-request/1`) with its kind (new work, review, change or incident), who asks, who owns the outcome, the pinned targets and each grant with who gave it. An authority roster (`ontology-authority/1`) says who may grant which actions; a tools profile (`ontology-tools/1`) pins what a host has installed. ontology-engineering's `route.py` reads the three and prints the route. It writes nothing and opens no network connection.
+- Each kind needs some actions and permits a fixed set. A review only reads and tests, so it never edits, releases or deploys (question 90: no release authority). An action is allowed only when asked for, permitted for the kind, and granted by someone the roster lets grant it; drafting never grants approval (question 5). Installing, network fetches, tracker writes, delegation and paid calls need their own grant. Any stop allows nothing (question 70: stop if no route qualifies).
+- Each kind has its own entry: ontology-discovery, then ontology, for new work; ontology-validation for a review; ontology-change for a change; ontology-lifecycle for an incident. A missing skill stops only its own kinds (question 86).
+- The routing rules live in one file, `request.py`. Each specialist that can start directly ships a byte-identical copy, so it gives a request it serves the same answer as the coordinator (question 2); a repository test compares the copies and runs both entries on the same requests. Code cannot be imported across skills, since each is installed on its own.
+- Interview companions (grill-with-docs, wayfinder), formal checkers (CrossHair, TLC, Lean) and pstack workflows are offered by name with a reason, invoked only after the caller says yes, and add no action. A missing checker blocks its claim; a fallback test is not a formal pass.
+
+## Alternatives considered
+
+These are the agent's summary, not the owner's words.
+
+- **Import the coordinator's module from each specialist.** One copy, but a specialist would then need ontology-engineering installed, against question 86.
+- **Let each specialist write its own request check.** Each stays small, but the checks drift, and the same request could be allowed by one entry and refused by another.
+- **Treat a grant as the permission itself.** Simpler, but anyone could write a grant; the roster makes unknown authority detectable.

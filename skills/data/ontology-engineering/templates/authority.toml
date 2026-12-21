@@ -1,0 +1,13 @@
+# Who may grant which actions (contract ontology-authority/1). The project's owner keeps it; a grant from someone
+# not listed here, or for an action not in their may_grant, is unknown authority and stops the route.
+# Actions: read, extract, draft, test, contain, propose-change, approve, release, deploy, install, network,
+# tracker-write, delegate, paid-call. Granting draft never grants approve: list each action a holder may grant.
+authority = 'ontology-authority/1'
+
+[[holder]]
+who = 'steward'
+may_grant = ['read', 'extract', 'draft', 'test', 'contain', 'propose-change', 'approve', 'release']
+
+[[holder]]
+who = 'lead'
+may_grant = ['read', 'extract', 'draft', 'test']

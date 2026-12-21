@@ -1,23 +1,50 @@
 ---
 name: ontology-engineering
 description: >-
-  Resume an ontology project from its portable project record, on any POSIX host, without the conversation that
-  produced it or a memory store: the approved baseline, the next action and whether it is ready, the open
-  decisions and who must answer them, the unresolved approvals, and every recorded result that a changed or
-  missing file has made stale. Use when picking up ontology work after an interruption or on another machine,
-  when writing or updating a project's record, or when checking a memory summary against the records. Not for
-  checking answers or readiness (ontology-validation), building or releasing an ontology (ontology), or loading
-  stores (rdf-store).
+  Coordinate ontology work: route a request to one entry point without widening anyone's authority, and resume
+  a project from its portable record without the conversation that produced it. Use when a request arrives for
+  new work, a read-only review, a change to a released ontology or an incident, and you must decide which skill
+  takes it, what it may do and what stops it; when asked whether drafting, approving, releasing, installing or a
+  network fetch is allowed; when choosing an interview companion or a formal checker; when picking up ontology
+  work after an interruption or on another machine; or when checking a memory summary against the records. Not
+  for checking answers or readiness (ontology-validation), building or releasing an ontology (ontology), or
+  loading stores (rdf-store).
 ---
 
 # Ontology engineering
 
-You keep a project resumable. The **project record** (`project.toml`) links to the project's authoritative files
+You coordinate. You route each request to the skill that serves it, with exactly the actions its grants allow,
+and you keep the project resumable. Specialists own their methods and checks; you decide only where work goes
+and what it may do. Approval stays with the people the authority roster names.
+
+## Route a request
+
+1. **Write the request.** Copy `templates/request.toml`: its kind (new work, review, change or incident), who
+   asks and who owns the outcome, the scope, each target pinned by path and sha256, and each grant with who gave
+   it. Keep `templates/authority.toml` (who may grant what) and `templates/tools.toml` (what this host has
+   installed, with versions) with the project.
+   Done when every target carries the digest of the file the work will act on.
+2. **Route it.** Run this from the skill folder:
+   `uv run --no-project python scripts/route.py request.toml --authority authority.toml --tools tools.toml`
+   It reads the three files and nothing else, and writes nothing. Its docstring, in
+   `scripts/request.py`, holds the formats, the rules and the exit codes.
+   Done when you can name the entry point and its version, the allowed actions, and each stop.
+3. **Stop on a stop.** Exit 1 lists each reason: an action the kind never allows (a review never edits,
+   releases or deploys), missing authority, unknown authority (a giver outside the roster, or one who may not
+   grant that action), or no installed skill for the kind. Report each to the owner; never work around one.
+   Done when the route exits 0, or the owner has each stop with its reason.
+4. **Hand over the route.** Start the entry point's first step with the allowed actions only. Offer the interview
+   companion or pstack workflow the route names, say why, and invoke it only after the caller says yes. If it is
+   not installed, say so and keep a manual record from `templates/interview-record.md`. A blocked verification
+   claim stays blocked: a fallback test is not a formal pass.
+   Done when the specialist has the route, and every offer is accepted, declined or recorded as unavailable.
+
+## Resume a project
+
+The **project record** (`project.toml`) links to the project's authoritative files
 by path and digest; `scripts/resume.py` hashes them again and reports what still holds. The record is the source
 of truth. Memory is a convenience: it points at decisions, never overrides them. The docstring of `resume.py`
 holds the record format, the report format and the exit codes.
-
-## The steps
 
 1. **Keep the record current.** When work stops, or when a decision, approval or check lands, copy
    `templates/project.toml` to the project folder's root as `project.toml` (or open the one there) and update it.
@@ -49,7 +76,17 @@ holds the record format, the report format and the exit codes.
    may keep.
    Done when the report says memory agrees with the records, or every disagreement is replaced in the store.
 
-## Rules
+## Rules for routing
+
+- **Authority never widens.** Every allowed action is one the request asks for, the kind permits and someone
+  in the roster may grant and did. Drafting permission never grants approval; a route allows nothing while any
+  stop stands.
+- **The same checks, whoever starts.** A specialist that starts directly runs a byte-identical copy of
+  `request.py` and gives a request it serves the same route; any other request goes back to `route.py`.
+- **Offers add nothing.** An interview companion, a checker or a pstack workflow is offered by name with its
+  reason, invoked only on an explicit yes, and never installed for the caller.
+
+## Rules for resuming
 
 - **One file, one role.** Evidence (sources), definitions (the ontology and candidates for approval), instances
   (operational facts) and memory (a pointer to a store) stay separate. A file listed twice, or listed again
