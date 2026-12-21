@@ -432,14 +432,11 @@ class Intake(unittest.TestCase):
         self.assertTrue(any("row 2" in line and "identifier" in line for line in report["to_review"]))
 
     def test_a_cell_repeating_another_restricted_source_is_withheld(self):
-        rows = [ROWS[0], ("00123", 5000, True, None, 1, "x")]
         p = Project(self)
-        p.workbook(rows=[*rows, ("00999", 1, True, None, 1, "y")])
+        # The note on the last row repeats the restricted document's words.
+        p.workbook(rows=[ROWS[0], ("00123", 5000, True, None, 1, "x"), ("00999", 1, True, None, 1, SECRET)])
         p.document("S9", "private.md", SECRET + "\n", access="restricted")
         p.profile(columns=[*COLUMNS[:4], ("F", "notes", "text", None)])
-        # The note on the last row repeats the restricted document's words.
-        make_workbook(p.dir / "limits.xlsx", rows=[*rows, ("00999", 1, True, None, 1, SECRET)])
-        p.sources[0]["sha256"] = sha((p.dir / "limits.xlsx").read_bytes())
         code, out, report = p.intake()
         self.assertEqual(code, 1, out)
         self.assertNotIn("chairman", json.dumps(report) + out)
@@ -498,8 +495,21 @@ class Intake(unittest.TestCase):
         p.profile(columns=[COLUMNS[0], ("B", "salary ledger", "number", None)])
         code, out, _ = p.intake()
         self.assertEqual(code, 2, out)
+        self.assertIn("the report would repeat a restricted source's title", out)
         self.assertNotIn("alary ledger", out)
         self.assertFalse((p.dir / "cells.json").exists())
+
+    def test_a_profile_that_repeats_a_restricted_workbooks_title_is_refused(self):
+        # The other workbook gives names to protect but no words, because its cells are not read.
+        p = Project(self)
+        p.workbook()
+        make_workbook(p.dir / "pay.xlsx", rows=[ROWS[0], ("00001", 1, True, None, 1, "z")])
+        p.entry("W9", "pay.xlsx", "workbook", access="restricted", title="Salary ledger")
+        p.profile(columns=[COLUMNS[0], ("B", "salary ledger", "number", None)])
+        code, out, _ = p.intake()
+        self.assertEqual(code, 2, out)
+        self.assertIn("the report would repeat a restricted source's title", out)
+        self.assertNotIn("alary ledger", out)
 
     def test_a_protected_column_the_profile_leaves_out_is_counted_as_protected(self):
         p = Project(self)
@@ -610,6 +620,13 @@ class WithoutOpenpyxl(unittest.TestCase):
         sources = workbook.tc.read_sources(p.write_sources())
         self.assertEqual(sources["W1"]["kind"], "workbook")
         self.assertEqual(sources["W1"]["protected"], [])
+
+    def test_a_wrong_command_line_names_this_tools_options(self):
+        r = subprocess.run([sys.executable, str(HERE / "workbook.py"), "--sources", "salary-91000.toml"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("give --sources, --profile and --report", r.stderr)
+        self.assertNotIn("91000", r.stderr)
 
     def test_a_column_or_a_name_given_twice_is_refused(self):
         for second in (("A", "other", "text", None), ("B", "account", "text", None)):

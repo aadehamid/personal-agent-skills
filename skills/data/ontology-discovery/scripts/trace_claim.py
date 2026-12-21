@@ -65,6 +65,7 @@ restricted material that cannot be checked, or a claim that repeats restricted m
 system refuses to remove a file the run created, the error says that it was left).
 """
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -130,9 +131,12 @@ def windows(passage):
 
 
 def repeats(text, runs):
-    """Whether the text holds any of the runs of words, as whole words."""
+    """Whether the text holds any of the runs of words, as whole words. The runs come from windows, so none is longer
+    than WINDOW; a large record holds too many to measure on each call."""
+    if not runs:
+        return False
     ws = words(text)
-    for k in {len(run) for run in runs}:
+    for k in range(1, min(WINDOW, len(ws)) + 1):
         for i in range(len(ws) - k + 1):
             if tuple(ws[i:i + k]) in runs:
                 return True
@@ -589,6 +593,11 @@ def withheld_whole(source, sources):
     return origin is not None and (origin["restricted"] or bool(origin["ranges"]))
 
 
+def restricted_docs(sources, record):
+    """The text of each of these sources that holds restricted material, by the whole record's restrictions."""
+    return {sid: Document(s) for sid, s in sources.items() if withheld_whole(s, record) or s["ranges"]}
+
+
 def repeated(value, names, runs):
     """What the value repeats of the restricted material, or None."""
     text = folded(value)
@@ -598,6 +607,17 @@ def repeated(value, names, runs):
     return "restricted text" if repeats(value, runs) else None
 
 
+def refuse_repeats(what, values, names, runs):
+    """Refuse to write a packet or report when any of its strings repeats restricted material."""
+    if not (names or runs):
+        return
+    for value in dict.fromkeys(values):
+        hit = repeated(value, names, runs)
+        if hit:
+            raise Invalid(f"the {what} would repeat {hit}; nothing was written")
+
+
+@functools.lru_cache(maxsize=1024)
 def bounded(name):
     """The name, folded, where it stands as a whole word: no letter, digit, '_' or '-' just before an end of the name
     that is a letter or digit, or just after one. A restricted id S1 is found in "see S1." but not in a permitted id
@@ -776,10 +796,7 @@ def run(sources_path, claim_path, report_path):
             raise Invalid(f"the claim's {where} repeats {hit}; rewrite it without the restricted material")
     packet = build(claim, sources, docs, runs)
     summary = console(packet)
-    for value in [*strings(packet), summary]:
-        hit = repeated(value, names, runs)
-        if hit:
-            raise Invalid(f"the packet would repeat {hit}; nothing was written")
+    refuse_repeats("packet", [*strings(packet), summary], names, runs)
     data = (json.dumps(packet, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     try:
         fd = os.open(report_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -799,9 +816,10 @@ def run(sources_path, claim_path, report_path):
 class Arguments(argparse.ArgumentParser):
     """The command line parser, whose error never repeats an argument."""
 
+    needs = "--sources, --claim and --report, each with one path"
+
     def error(self, message):
-        print("ERROR the command line is not valid: give --sources, --claim and --report, each with one path; "
-              "see --help", file=sys.stderr)
+        print(f"ERROR the command line is not valid: give {self.needs}; see --help", file=sys.stderr)
         sys.exit(2)
 
 

@@ -36,6 +36,7 @@ the manual route.
 import bisect
 import contextlib
 import datetime
+import functools
 import hashlib
 import io
 import json
@@ -60,6 +61,9 @@ SCREEN_NOTE = ("the sources record holds restricted material from other sources;
 MANUAL = ("record the cells by hand, each with its sheet, cell reference, type, value, number format and unit, or "
           "run again with openpyxl (the command is in SKILL.md)")
 HELD = "held: the identifier repeats"
+FORMULA_WITHHELD = ("formulas in a workbook with protected columns, whose results can come from one; ask the owner for "
+                    "the values")
+REPEAT_WITHHELD = "repeats restricted material and is withheld; a person with access must check it"
 
 
 # The rules.
@@ -199,7 +203,9 @@ class Sheet:
                 if left <= n <= right:
                     spans[n].append((top, bottom))
         self.filled = {n: merged_spans(s) for n, s in spans.items()}
-        self.results = self._open(raw, name, data_only=True)
+        # The saved results are a second reading of the file, needed only when a cell holds a formula.
+        formulas = any(cell.data_type == "f" for cell in self.cells._cells.values())
+        self.results = self._open(raw, name, data_only=True) if formulas else self.cells
 
     def _open(self, raw, name, data_only):
         book = self.openpyxl.load_workbook(io.BytesIO(raw), data_only=data_only, keep_links=False)
@@ -267,31 +273,30 @@ def listed(items):
 class Intake:
     """Reads the profile's columns row by row, and gathers what a person must settle."""
 
-    def __init__(self, sheet, source, profile, names, runs):
-        self.sheet, self.source, self.profile, self.names, self.runs = sheet, source, profile, names, runs
-        index = sheet.openpyxl.utils.cell.column_index_from_string
-        self.columns = [{**c, "n": index(c["column"])} for c in profile["columns"]
-                        if c["column"] not in source["protected"]]
-        self.key = next(c for c in self.columns if c["column"] == profile["key"])
-        self.found = {}        # what to settle: (order, reason) -> the cells or rows
+    def __init__(self, sheet, source, profile, columns, names, runs):
+        self.sheet, self.source, self.profile, self.columns = sheet, source, profile, columns
+        self.key = next(c for c in columns if c["column"] == profile["key"])
+        # Most cells share a few strings, such as their number format.
+        self.repeats = functools.lru_cache(maxsize=4096)(lambda text: tc.repeated(text, names, runs))
+        self.found = {}          # cells to settle: (order, reason) -> their references
+        self.unidentified = []   # rows without an identifier
+        self.shared = []         # lists of rows that share one
 
-    def note(self, order, reason, where):
-        self.found.setdefault((order, reason), []).append(where)
+    def note(self, order, reason, ref):
+        self.found.setdefault((order, reason), []).append(ref)
 
     def cell(self, row, column):
         """The report's entry for one cell."""
         kind, value, number_format, formula = self.sheet.read(row, column["n"])
         ref = f"{column['column']}{row}"
-        repeats = any(tc.repeated(s, self.names, self.runs) for s in (value, formula, number_format)
-                      if isinstance(s, str) and s)
+        repeats = any(self.repeats(s) for s in (value, formula, number_format) if isinstance(s, str) and s)
         outcome = treatment(False, bool(self.source["protected"]), formula is not None, repeats,
                             kind == "merged", kind != "unresolved")
         unit = {"unit": column["unit"]} if "unit" in column else {}
         if outcome != "shown":
             if outcome == "withheld":
-                self.note(1, "formulas in a workbook with protected columns, whose results can come from one; ask the "
-                             "owner for the values" if formula is not None and self.source["protected"] else
-                             "repeats restricted material and is withheld; a person with access must check it", ref)
+                self.note(1, FORMULA_WITHHELD if formula is not None and self.source["protected"] else REPEAT_WITHHELD,
+                          ref)
             elif outcome == "merged":
                 self.note(2, "covered by a merged cell, so not empty; a person must say what value applies", ref)
             else:
@@ -320,16 +325,16 @@ class Intake:
             cells = {c["name"]: self.cell(row, c) for c in self.columns}
             if all(c["type"] in ("empty", "merged") for c in cells.values()):
                 if any(c["type"] == "merged" for c in cells.values()):
-                    self.note(7, "no identifier", row)
+                    self.unidentified.append(row)
                 continue
             self.settle_types(cells)
             key = cells[self.key["name"]]
             if key["type"] == "text" and key["value"].strip():
                 rid = key["value"]
-            elif key["type"] == "number" and key["value"] == int(key["value"]):
+            elif fits(key["type"], key["value"], "integer"):
                 rid = str(int(key["value"]))
             else:
-                self.note(7, "no identifier", row)
+                self.unidentified.append(row)
                 continue
             rows.append({"id": rid, "row": row, "status": "proposed", "cells": cells})
             by_id.setdefault(rid, []).append(rows[-1])
@@ -337,20 +342,16 @@ class Intake:
             if len(same) > 1:
                 for r in same:
                     r["status"] = HELD
-                self.note(8 + same[0]["row"] / (ROW_LIMIT + 1), "one identifier", [r["row"] for r in same])
+                self.shared.append([r["row"] for r in same])
         return rows
 
     def to_review(self):
-        out = []
-        for (order, reason), where in sorted(self.found.items(), key=lambda kv: kv[0]):
-            if order >= 8:
-                out.append(f"rows {listed(where[0])} share one identifier: they are held, not merged")
-            elif order == 7:
-                out.append(f"{'row' if len(where) == 1 else 'rows'} {listed(where)} not recorded: the identifier cell "
-                           "holds no text or whole number that can be shown")
-            else:
-                out.append(f"{'cell' if len(where) == 1 else 'cells'} {listed(where)}: {reason}")
-        return out
+        out = [f"{'cell' if len(refs) == 1 else 'cells'} {listed(refs)}: {reason}"
+               for (_, reason), refs in sorted(self.found.items())]
+        if self.unidentified:
+            out.append(f"{'row' if len(self.unidentified) == 1 else 'rows'} {listed(self.unidentified)} not recorded: "
+                       "the identifier cell holds no text or whole number that can be shown")
+        return out + [f"rows {listed(rows)} share one identifier: they are held, not merged" for rows in self.shared]
 
 
 def console(report):
@@ -380,7 +381,7 @@ def run(sources_path, profile_path, report_path):
         raise Invalid("the report path already exists; nothing is replaced")
     raw = read_bytes(source)
     others = {sid: s for sid, s in sources.items() if sid != source["id"]}
-    docs = {sid: tc.Document(s) for sid, s in others.items() if tc.withheld_whole(s, sources) or s["ranges"]}
+    docs = tc.restricted_docs(others, sources)
     names, runs = tc.restricted_material(others, docs)
     report = {"workbook": REPORT_VERSION,
               "source": {key: source[key] for key in ("id", "sha256", "version", "title")},
@@ -388,9 +389,9 @@ def run(sources_path, profile_path, report_path):
               "profile": {"sha256": profile["sha256"], "reviewed_by": profile["reviewed_by"]}}
     notes = []
     if source["protected"]:
-        n = len(source["protected"])
-        notes.append(f"{n} {'column is' if n == 1 else 'columns are'} protected and not shown; a person with access "
-                     "must check that no other column repeats the values")
+        count = extract.plural(len(source["protected"]), "column is", "columns are")
+        notes.append(f"{count} protected and not shown; a person with access must check that no other column repeats "
+                     "the values")
     if names or docs:
         notes.append(SCREEN_NOTE)
     if tc.unread_workbooks(others):
@@ -403,12 +404,13 @@ def run(sources_path, profile_path, report_path):
         report.update({"intake": "skipped", "skipped": skipped, "records": [], "to_review": [skipped] + notes})
         return finish(report, names, runs, report_path, 3)
     index = openpyxl.utils.cell.column_index_from_string
+    # From here on only these columns are read, so a protected one reaches nothing below.
+    allowed = [{**c, "n": index(c["column"])} for c in profile["columns"] if c["column"] not in source["protected"]]
     with reader_errors():
-        sheet = Sheet(openpyxl, raw, profile["sheet"],
-                      [index(c["column"]) for c in profile["columns"] if c["column"] not in source["protected"]])
-    intake = Intake(sheet, source, profile, names, runs)
+        sheet = Sheet(openpyxl, raw, profile["sheet"], [c["n"] for c in allowed])
+    intake = Intake(sheet, source, profile, allowed, names, runs)
     columns = [{key: c[key] for key in ("column", "name", "type", "unit") if key in c}
-               | {"header": intake.cell(profile["header_row"], c)} for c in intake.columns]
+               | {"header": intake.cell(profile["header_row"], c)} for c in allowed]
     records = intake.records()
     seen = {index(c) for c in source["protected"]} | {index(c["column"]) for c in profile["columns"]}
     unread = sum(n not in seen for n in range(1, sheet.last_column + 1))
@@ -423,17 +425,18 @@ def run(sources_path, profile_path, report_path):
 
 def finish(report, names, runs, report_path, code):
     summary = console(report)
-    for value in [*tc.strings(report), summary]:
-        hit = tc.repeated(value, names, runs)
-        if hit:
-            raise Invalid(f"the report would repeat {hit}; nothing was written")
+    tc.refuse_repeats("report", [*tc.strings(report), summary], names, runs)
     data = (json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
     extract.write_new(report_path, data, "report")
     return code, summary
 
 
+class Arguments(tc.Arguments):
+    needs = "--sources, --profile and --report, each with one path"
+
+
 def main(argv=None):
-    parser = tc.Arguments(description=__doc__.splitlines()[0])
+    parser = Arguments(description=__doc__.splitlines()[0])
     parser.add_argument("--sources", required=True)
     parser.add_argument("--profile", required=True)
     parser.add_argument("--report", required=True)
