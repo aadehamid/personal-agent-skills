@@ -17,8 +17,8 @@ def canonical_sha256(value):
 
 
 def run_digest(check):
-    """What identifies one run of a check: its id, the input digests it ran on, its result and the runs it ran
-    after. A check that runs after this one records this digest. If this check is run again with other inputs,
+    """What identifies the recorded state of a check's run: its id, the input digests it ran on, its result and
+    the runs it ran after. Identical runs share it. A check that runs after this one records this digest. If this check is run again with other inputs,
     another result or after other runs, its digest changes and that check is stale until it is run again too.
     A rerun that changes none of these keeps the digest, since nothing the later check relied on changed."""
     return canonical_sha256({"check": check["id"], "inputs": check["inputs"], "result": check["result"],

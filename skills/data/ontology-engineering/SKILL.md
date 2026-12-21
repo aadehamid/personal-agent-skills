@@ -57,9 +57,10 @@ holds the record format, the report format and the exit codes.
   people; `resume.py` never opens them. To have a decision record checked, list it as an evidence artifact and
   name it in the decision's evidence.
 - **Memory is never evidence.** A memory artifact is a locator. It cannot be a check input, an approval subject or
-  a decision's evidence. `resume.py` refuses an artifact that is the file passed with `--memory`, or any report
-  or summary it wrote; it cannot tell where other files came from, so list a file from a memory store only as a
-  memory pointer. A well-formed memory summary changes no result and no exit code; a malformed one is refused
+  a decision's evidence. `resume.py` refuses an artifact that is the file passed with `--memory`, or a report or
+  summary it wrote (recognized by its contract, written as the first key, at any size; a copy re-serialized with
+  the contract elsewhere is recognized up to 1 MiB). It cannot tell where other files came from, so list a file
+  from a memory store only as a memory pointer. A well-formed memory summary changes no result and no exit code; a malformed one is refused
   with exit 2.
 - **Approvals bind exact definitions.** An approval names one definitions file, the digest approved and one
   intended use. Changing the file makes it stale; the baseline digest still names what was approved, and the

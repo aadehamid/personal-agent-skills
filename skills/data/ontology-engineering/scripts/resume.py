@@ -53,7 +53,8 @@ RECORD_VERSION = "ontology-project/1"
 REPORT_VERSION = "ontology-project-resume/1"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")   # a TOML bare key, so it needs no quotes in a table
-OWN_OUTPUT_LIMIT = 1 << 20   # resume.py's own reports and summaries are far smaller
+OWN_OUTPUT_LIMIT = 1 << 20   # a copy re-serialized without its marker first is parsed only up to this size
+OWN_MARKER = re.compile(rb'\A(?:\xef\xbb\xbf)?\s*\{\s*"(?:summary|report)"\s*:\s*"ontology-project-(?:summary|resume)/1"')
 MAX_DEPTH = 16   # a summary nests two levels deep
 
 
@@ -356,7 +357,12 @@ def spelled_exactly(base, parts):
 
 
 def own_output(f):
-    """Whether the open file is a report or summary resume.py wrote: JSON naming one of its contracts."""
+    """Whether the open file is a report or summary resume.py wrote. resume.py writes its contract as the first
+    key, so its own output is recognized from the start of the file at any size. A copy re-serialized with
+    the contract elsewhere is recognized by parsing it, up to OWN_OUTPUT_LIMIT."""
+    f.seek(0)
+    if OWN_MARKER.match(f.read(4096)):
+        return True
     if os.fstat(f.fileno()).st_size > OWN_OUTPUT_LIMIT:
         return False
     f.seek(0)
@@ -403,11 +409,17 @@ def hash_files(folder, artifacts):
             if named.setdefault(key, a["id"]) != a["id"]:
                 raise Invalid(f"{where}: {a['path']} may be the same file as artifact {named[key]} (a link, or "
                               "a name that differs only in case or Unicode form); a file holds one role")
+        try:   # spelling first, so no link is followed through a name that does not match exactly
+            if not spelled_exactly(folder, PurePosixPath(a["path"]).parts):
+                current[a["id"]] = None
+                continue
+        except OSError as exc:
+            raise Invalid(f"{where}: cannot read {a['path']}: {exc}") from None
         placed = inside(root, resolve(path, where))
         if placed is None:
             raise Invalid(f"{where}: {a['path']} leads outside the project folder")
         try:
-            if not (spelled_exactly(folder, PurePosixPath(a["path"]).parts) and spelled_exactly(*placed)):
+            if not spelled_exactly(*placed):
                 current[a["id"]] = None
                 continue
             f, found = open_regular(path)
@@ -518,6 +530,14 @@ def output_target(target, files, names):
     return path, found, keys
 
 
+def as_json(value):
+    """value as JSON with sorted keys, except that its contract key comes first, so own_output() can recognize
+    the file from its start."""
+    marker = next(k for k in ("report", "summary") if k in value)
+    rest = json.dumps({k: v for k, v in value.items() if k != marker}, indent=2, sort_keys=True)
+    return "{\n  " + json.dumps(marker) + ": " + json.dumps(value[marker]) + ",\n" + rest[2:]
+
+
 def write_outputs(outputs):
     """Write each (path, value) as JSON, all or none. Each output goes to a temporary file in its folder
     first. They are then renamed into place one by one, with a hard link keeping any file each replaces; if a
@@ -529,7 +549,7 @@ def write_outputs(outputs):
             fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".resume-", suffix=".json")
             temps.append(temp)
             with os.fdopen(fd, "w", encoding="utf-8") as out:
-                out.write(json.dumps(value, indent=2, sort_keys=True) + "\n")
+                out.write(as_json(value) + "\n")
         for (path, _), temp in zip(outputs, temps):
             kept = None
             if os.path.lexists(path):

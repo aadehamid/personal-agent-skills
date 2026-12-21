@@ -23,8 +23,8 @@ work is not built yet.
 ## How staleness is decided
 
 A check records the digest of each input it ran on and, for each check it runs after, the run digest of the run
-it relied on. A run digest identifies one run of a check: its id, input digests, result and the runs it ran
-after. A check is directly stale when an input's file now has another digest or is missing, or when a check it
+it relied on. A run digest identifies the recorded state of a run, which identical runs share: its id,
+input digests, result and the runs it ran after. A check is directly stale when an input's file now has another digest or is missing, or when a check it
 ran after has another run digest now: it was run again with other inputs, another result or after other runs.
 A rerun that changes none of these keeps its run digest, since nothing a later check relied on changed. It is stale when it is directly stale or runs after
 a stale check. A granted approval is stale when its file no longer has the approved digest. An accepted decision
@@ -51,7 +51,8 @@ of 5,000 checks does not reach Python's recursion limit.
   changed and whose artifact entry was then updated, a failed check, a pending approval and an open decision; a
   stale memory summary, one that claims a blocked action is ready, one from a record changed only in a comment, a
   current one, and 14 kinds of malformed one; memory named as a check input, decision evidence or approval
-  subject, and a memory summary or report listed as evidence, with or without `--memory`; approvals of evidence or instances; one file under two
+  subject, and a memory summary or report listed as evidence, with or without `--memory`, over 1 MiB
+  or re-serialized; a misspelled name through a link that leads outside; approvals of evidence or instances; one file under two
   roles, also through a link or a hard link, and two missing files that may be one; names that match only in
   another case or Unicode form, which read as missing; an identical rerun and a rerun with a new result;
   56 kinds of malformed record;

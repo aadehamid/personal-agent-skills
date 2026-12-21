@@ -482,6 +482,28 @@ class Roles(ProjectCase):
                 self.refused(self.resume("--memory", str(given)), "cannot stand as evidence")
         with self.subTest("without --memory"):
             self.refused(self.resume(), "cannot stand as evidence")
+        with self.subTest("a summary over 1 MiB"):
+            record = self.base_record()
+            record["next"]["action"] = "x" * 1_100_000
+            self.save(record)
+            big = self.dir / "big.json"
+            self.assertEqual(run([str(self.dir / "project.toml"), "--summary", str(big)])[0], 0)
+            self.assertGreater(big.stat().st_size, 1 << 20)
+            record = self.base_record()
+            record["artifact"].append({"id": "derived", "role": "evidence", "path": "big.json",
+                                       "sha256": sha(big.read_bytes())})
+            record["decision"][0]["evidence"] = {"derived": sha(big.read_bytes())}
+            self.save(record)
+            self.refused(self.resume(), "cannot stand as evidence")
+        with self.subTest("a summary re-serialized with its contract last"):
+            small = self.dir / "small.json"
+            data = json.loads(memory.read_text())
+            small.write_text(json.dumps(dict(sorted(data.items(), key=lambda kv: kv[0] == "summary"))))
+            record = self.base_record()
+            record["artifact"].append({"id": "copied", "role": "evidence", "path": "small.json",
+                                       "sha256": sha(small.read_bytes())})
+            self.save(record)
+            self.refused(self.resume(), "cannot stand as evidence")
         with self.subTest("a report"):
             report = self.root / "old-report.json"
             self.assertEqual(run([str(self.dir / "project.toml"), "--report", str(report)])[0], 2)  # memfile
@@ -784,6 +806,14 @@ class Provenance(ProjectCase):
                 code, out, report = self.resume()
                 self.assertEqual(code, 1, out)
                 self.assertEqual(self.item(report, "artifacts", "policy")["state"], "missing")
+
+    def test_a_misspelled_name_is_missing_before_any_link_in_it_is_followed(self):
+        (self.dir / "sources" / "escape").symlink_to(self.root)
+        self.record["artifact"][0]["path"] = "sources/ESCAPE/not-there"
+        self.save()
+        code, out, report = self.resume()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.item(report, "artifacts", "policy")["state"], "missing")
 
     def test_a_link_whose_target_is_missing_reads_as_missing(self):
         (self.dir / "sources" / "alias.md").symlink_to("absent/../policy.md")
