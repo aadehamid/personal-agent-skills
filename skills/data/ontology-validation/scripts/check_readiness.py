@@ -187,9 +187,9 @@ def read_evidence(paths):
         except (OSError, ValueError) as exc:
             raise Invalid(f"cannot read evidence {path}: {exc}") from None
         try:
-            data = json.loads(raw.decode("utf-8"))
-        except ValueError:
-            raise Invalid(f"evidence {path} is not JSON") from None
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=one_value_per_key, parse_constant=no_constant)
+        except ValueError as exc:
+            raise Invalid(f"evidence {path} is not JSON ({exc})") from None
         if not isinstance(data, dict) or data.get("report") != ANSWER_REPORT or not isinstance(data.get("results"), list):
             raise Invalid(f"evidence {path} is not an answer-check report ({ANSWER_REPORT})")
         for result in data["results"]:
@@ -200,6 +200,21 @@ def read_evidence(paths):
                 raise Invalid(f"evidence {path}: the result for {result['question']} {problem}")
             by_question.setdefault(result["question"], []).append(result)
     return by_question
+
+
+def one_value_per_key(pairs):
+    """A JSON object as a dict, refusing a key given twice: json.loads would keep the last value silently, so
+    {"status": "fail", "status": "pass"} would read as a pass. check_answer.py never writes a key twice."""
+    found = {}
+    for key, value in pairs:
+        if key in found:
+            raise ValueError(f"key {key!r} appears twice in one object")
+        found[key] = value
+    return found
+
+
+def no_constant(name):
+    raise ValueError(f"{name} is not a JSON number")
 
 
 def malformed(result):

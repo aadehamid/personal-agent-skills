@@ -67,11 +67,39 @@ GUARDS = (
 )
 
 
+TIME_LIMIT = 600   # seconds for one proof run; past it the run is UNCLEAR
+
+
+def classify(kind, returncode, output):
+    """'holds', 'counterexample' with its first line, or 'unclear', from one proof run's exit code and output.
+
+    CrossHair: every line must be a confirmation to hold; a counterexample needs exit 1 and every line a
+    confirmation or a postcondition shown false, so a crash or an error beside it is unclear. unittest: a pass is
+    OK; a counterexample needs exit 1, a failed assertion and no errors.
+    """
+    lines = output.splitlines()
+    if kind == "crosshair":
+        confirmed = [l for l in lines if l.endswith(": info: Confirmed over all paths.")]
+        refuted = [l for l in lines if ": error: false when calling " in l]
+        if returncode == 0 and lines and len(confirmed) == len(lines):
+            return "holds", output
+        if returncode == 1 and refuted and len(confirmed) + len(refuted) == len(lines):
+            return "counterexample", refuted[0].split(": error: ", 1)[1]
+        return "unclear", output
+    if returncode == 0 and "OK" in lines[-1:]:
+        return "holds", output
+    failed = [l for l in lines if l.startswith("FAILED (failures=") and "errors=" not in l]
+    found = [l for l in lines if l.startswith("AssertionError")]
+    if returncode == 1 and failed and found:
+        return "counterexample", found[0]
+    return "unclear", output
+
+
 def run(proof, folder):
     """Run one proof in folder: 'holds', 'counterexample' with its first line, or 'unclear' with the output.
 
     Only a postcondition that CrossHair shows false, or a unittest assertion that fails, is a counterexample. A
-    timeout, a crash or a syntax error in the copy proves nothing, so it is 'unclear' and fails the run.
+    run past TIME_LIMIT, a crash or a syntax error in the copy proves nothing, so it is 'unclear' and fails the run.
     """
     kind, target = proof
     if kind == "crosshair":
@@ -80,23 +108,11 @@ def run(proof, folder):
         argv = [sys.executable, "-m", "unittest", "-q", target]
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    done = subprocess.run(argv, cwd=folder, capture_output=True, text=True, env=env)
-    output = (done.stdout + done.stderr).strip()
-    lines = output.splitlines()
-    if kind == "crosshair":
-        if done.returncode == 0 and lines and all(l.endswith("info: Confirmed over all paths.") for l in lines):
-            return "holds", output
-        found = [l for l in lines if ": error: false when calling " in l]
-        if done.returncode == 1 and found:
-            return "counterexample", found[0].split(": error: ", 1)[1]
-    else:
-        if done.returncode == 0 and "OK" in lines[-1:]:
-            return "holds", output
-        failed = [l for l in lines if l.startswith("FAILED (failures=") and "errors=" not in l]
-        found = [l for l in lines if l.startswith("AssertionError")]
-        if done.returncode == 1 and failed and found:
-            return "counterexample", found[0]
-    return "unclear", output
+    try:
+        done = subprocess.run(argv, cwd=folder, capture_output=True, text=True, env=env, timeout=TIME_LIMIT)
+    except subprocess.TimeoutExpired:
+        return "unclear", f"{target} ran past {TIME_LIMIT} seconds"
+    return classify(kind, done.returncode, (done.stdout + done.stderr).strip())
 
 
 def main():

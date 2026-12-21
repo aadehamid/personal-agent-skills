@@ -22,6 +22,7 @@ from pathlib import Path
 
 import check_answer
 import check_readiness
+import verify_guards
 from readiness import STATUSES, check_outcome, exception_state, judge_use
 from test_answer_set import toml_value
 from test_check_answer import sha256 as digest
@@ -351,6 +352,17 @@ class InvalidInputs(ReadinessCase):
         self.refused(self.readiness(evidence=[bad]), "is not JSON")
         self.refused(self.readiness(evidence=[str(self.dir / "evidence/nul\x00.json")]), "cannot read evidence")
 
+    def test_evidence_with_a_key_given_twice_or_a_non_number_is_refused(self):
+        """json.loads keeps the last of two values for one key, so a failed run could read as a pass."""
+        text = Path(self.answer()).read_text()
+        for words, old, new in (("'status' appears twice", '"status": "pass"', '"status": "fail", "status": "pass"'),
+                                ("'sha256_after' appears twice", '"sha256_after": ', '"sha256_after": "x", "sha256_after": '),
+                                ("NaN is not a JSON number", '"status": "pass"', '"status": "pass", "x": NaN')):
+            with self.subTest(words=words):
+                self.assertIn(old, text)
+                bad = self.write("evidence/twice.json", text.replace(old, new, 1))
+                self.refused(self.readiness(evidence=[bad]), words)
+
     def test_the_report_never_overwrites_an_input_and_a_candidate_is_named_once(self):
         evidence = self.answer()
         code, out = run(check_readiness, ["--profile", self.dir / "readiness.toml", "--evidence", evidence,
@@ -671,6 +683,38 @@ def never_false_ready(c_shape: int, h_shape: int, n_shape: int, x_on: int, x_use
     verdict = check_readiness.assess(use, contracts, evidence, exceptions, auth, "p", ASSESSED,
                                      date.fromordinal(DAY + 1))
     return STATUSES.index(verdict["status"])
+
+
+class GuardVerifier(unittest.TestCase):
+    """verify_guards.py counts only a real counterexample as caught."""
+
+    def test_only_a_clean_refutation_or_failed_assertion_counts(self):
+        ok = "t.py:5: info: Confirmed over all paths."
+        bad = "t.py:6: error: false when calling f(1) (which returns True)"
+        crash = "t.py:7: error: NameError: name 'x' is not defined"
+        cases = {("crosshair", 0, ok): "holds", ("crosshair", 1, bad): "counterexample",
+                 ("crosshair", 1, ok + "\n" + bad): "counterexample",
+                 ("crosshair", 1, bad + "\n" + crash): "unclear", ("crosshair", 1, crash): "unclear",
+                 ("crosshair", 0, "t.py:5: info: Not confirmed."): "unclear", ("crosshair", 0, ""): "unclear",
+                 ("unittest", 0, "Ran 1 test\n\nOK"): "holds",
+                 ("unittest", 1, "AssertionError: 1 != 2\nFAILED (failures=1)"): "counterexample",
+                 ("unittest", 1, "AssertionError: 1 != 2\nFAILED (failures=1, errors=1)"): "unclear",
+                 ("unittest", 1, "SyntaxError: invalid syntax\nFAILED (errors=1)"): "unclear"}
+        for (kind, code, output), expected in cases.items():
+            with self.subTest(kind=kind, output=output):
+                self.assertEqual(verify_guards.classify(kind, code, output)[0], expected)
+
+    def test_a_proof_that_runs_past_the_time_limit_is_unclear(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "hang.py").write_text("import time, unittest\n\nclass T(unittest.TestCase):\n"
+                                               "    def test(self):\n        time.sleep(30)\n")
+            limit, verify_guards.TIME_LIMIT = verify_guards.TIME_LIMIT, 1
+            try:
+                verdict, detail = verify_guards.run(("unittest", "hang"), folder)
+            finally:
+                verify_guards.TIME_LIMIT = limit
+        self.assertEqual(verdict, "unclear")
+        self.assertIn("ran past 1 seconds", detail)
 
 
 class FormalVerdict(unittest.TestCase):
