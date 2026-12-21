@@ -67,7 +67,7 @@ results for each intended use. Each docstring holds its file formats, its rules 
   nothing else writes.
 - **Readiness is per use, and a pass is never an authorization.** A use is blocked when it has no held-out case or
   a critical or held-out check did not pass for any reason, a missing or stale report included. It is pilot only
-  when a noncritical check failed and no valid exception excuses it. With every check passed or excused it is
+  when a noncritical check did not pass and no valid exception excuses it. With every check passed or excused it is
   ready for authorization; only a recorded authorization naming that use, the profile digest and the candidate
   digests makes it authorized, and none lifts a blocked use. Never write an exception or an authorization
   yourself.

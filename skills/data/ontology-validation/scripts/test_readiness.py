@@ -313,7 +313,7 @@ class InvalidInputs(ReadinessCase):
             "profile must be 'readiness/1'": dict(profile="readiness/2"),
             "use 1 has no id": dict(uses=[{"critical": [], "held_out": [], "noncritical": []}]),
             "use maintenance-planning is listed twice": dict(uses=[{"id": USE, **PROFILE}, {"id": USE, **PROFILE}]),
-            "lists contracts/cq1.toml twice": dict(uses=[{"id": USE, **PROFILE, "noncritical": ["contracts/cq1.toml"]}]),
+            "contracts/cq1.toml twice": dict(uses=[{"id": USE, **PROFILE, "noncritical": ["contracts/cq1.toml"]}]),
             "cannot read contract": dict(uses=[{"id": USE, **PROFILE, "critical": ["contracts/none.toml"]}]),
             "unknown keys: owner": dict(owner="x"),
             "profile has no use": dict(uses=[]),
@@ -359,16 +359,83 @@ class InvalidInputs(ReadinessCase):
         self.refused(self.readiness(as_of="tomorrow"), "--as-of must be a date")
 
 
+class ReviewFindings(ReadinessCase):
+    def test_one_contract_file_spelled_two_ways_still_takes_one_role(self):
+        for spelling in ("./held-out/../contracts/cq1.toml", "contracts//cq1.toml", "./contracts/cq1.toml"):
+            with self.subTest(spelling=spelling):
+                self.profile(uses=[{"id": USE, "critical": ["contracts/cq1.toml"], "held_out": [spelling],
+                                    "noncritical": []}])
+                code, out, report = self.readiness()
+                self.assertEqual((code, report), (2, None), out)
+                self.assertIn("lists", out)
+                self.assertIn("twice", out)
+        self.profile(uses=[{"id": USE, **PROFILE},
+                           {"id": "other", "critical": ["./contracts/cq1.toml"], "held_out": ["held-out/ho1.toml"],
+                            "noncritical": []}])
+        self.assertStatus(self.readiness(), 0, "ready-for-authorization", [])   # the same file in two uses is fine
+
+    def test_an_empty_optional_argument_is_refused_not_ignored(self):
+        for extra, words in ((["--exceptions", ""], "cannot read exceptions"),
+                             (["--authorization", ""], "cannot read authorization")):
+            with self.subTest(flag=extra[0]):
+                code, out, report = self.readiness(extra=extra)
+                self.assertEqual((code, report), (2, None), out)
+                self.assertIn(words, out)
+        code, out, report = self.readiness(as_of="")
+        self.assertEqual((code, report), (2, None), out)
+        self.assertIn("--as-of must be a date", out)
+
+    def test_a_malformed_report_result_or_exception_entry_is_refused(self):
+        good = json.loads(self.answer().read_text())
+        breakages = {
+            "pairs its status with the wrong diagnostic": lambda r: r.update(diagnostic="wrong-value"),
+            "has no status pass, fail or blocked": lambda r: r.update(status=["pass"]),
+            "has no candidate digests": lambda r: r.update(candidates=[{}, {}]),
+            "has no contract or query digest": lambda r: r.pop("query_sha256"),
+        }
+        for words, breakage in breakages.items():
+            with self.subTest(words=words):
+                broken = json.loads(json.dumps(good))
+                breakage(broken["results"][0])
+                code, out, report = self.readiness(evidence=[self.write("evidence/broken.json", json.dumps(broken))])
+                self.assertEqual((code, report), (2, None), out)
+                self.assertIn(words, out)
+        code, out, report = self.readiness(extra=["--exceptions", self.write(
+            "exceptions.toml", "exceptions = 'readiness-exceptions/1'\nexception = [1]\n")])
+        self.assertEqual((code, report), (2, None), out)
+        self.assertIn("exception 1 is not a table", out)
+
+    def test_every_authorization_not_applied_is_reported(self):
+        self.write("candidate.ttl", CANDIDATE + FALSE_MATCH)
+        stale = self.authorization(candidate_sha256=["0" * 64], uses=[USE, "typo-use"])
+        code, out, report = self.readiness(extra=["--authorization", stale])
+        self.assertEqual((code, self.use(report)["status"]), (1, "blocked"), out)
+        self.assertIn("authorization not applied: the authorization names other candidate content (stale)", out)
+        self.assertIn("authorization names use typo-use, which the profile does not list: not applied", out)
+        self.assertEqual(report["authorization_unknown_uses"], ["typo-use"])
+
+    def test_identifiers_compare_exactly(self):
+        self.write("candidate.ttl", CANDIDATE.replace('"25"', '"26"'))
+        code, out, report = self.readiness(extra=["--exceptions", self.exceptions({"use": f" {USE} "})])
+        self.assertEqual((code, self.use(report)["status"]), (1, "pilot-only"), out)
+        self.assertEqual([e["use"] for e in report["unmatched_exceptions"]], [f" {USE} "])
+
 class Templates(ReadinessCase):
     def test_each_template_is_read_once_its_placeholders_are_filled(self):
         templates = Path(__file__).parent.parent / "templates"
-        sha = digest(self.cand)
-        for name, flag in (("readiness-exceptions.toml", "--exceptions"), ("readiness-authorization.toml", "--authorization")):
-            with self.subTest(template=name):
-                filled = (templates / name).read_text().replace("replace-with-64-hex-digits", sha)
-                filled = filled.replace("replace-with-the-use", USE)
-                code, out, report = self.readiness(extra=[flag, self.write(name, filled)])
-                self.assertEqual(code, 0, out)
+        sha, profile_sha = digest(self.cand), digest(self.dir / "readiness.toml")
+        authorization = (templates / "readiness-authorization.toml").read_text().replace("replace-with-the-use", USE)
+        authorization = authorization.replace("profile_sha256 = 'replace-with-64-hex-digits'", f"profile_sha256 = '{profile_sha}'")
+        authorization = authorization.replace("replace-with-64-hex-digits", sha)
+        report, _ = self.assertStatus(self.readiness(extra=["--authorization", self.write("auth.toml", authorization)]),
+                                      0, "authorized", [])
+        self.write("candidate.ttl", CANDIDATE.replace('"25"', '"26"'))
+        exceptions = (templates / "readiness-exceptions.toml").read_text().replace("replace-with-the-use", USE)
+        exceptions = exceptions.replace("replace-with-64-hex-digits", digest(self.cand))
+        report, _ = self.assertStatus(self.readiness(extra=["--exceptions", self.write("exc.toml", exceptions)]),
+                                      0, "ready-for-authorization", [])
+        self.assertEqual(self.use(report)["exceptions"][0]["state"], "valid")
+        self.write("candidate.ttl", CANDIDATE)
         profile = (templates / "readiness-profile.toml").read_text().replace("replace-with-the-use", USE)
         self.write("readiness.toml", profile.replace("noncritical = []", "noncritical = ['contracts/cq7.toml']"))
         code, out, report = self.readiness()

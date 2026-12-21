@@ -1,5 +1,5 @@
-# Exceptions, read by scripts/check_readiness.py with --exceptions. Each one excuses one failing noncritical check
-# for one use, until its expiry date, for exactly the candidate digests it names. An exception for a critical or
+# Exceptions, read by scripts/check_readiness.py with --exceptions. Each one excuses one noncritical check that did not pass
+# for one use, through its expiry date, for exactly the candidate digests it names. An exception for a critical or
 # held-out check, for another use or candidate, or past its expiry is reported and not applied.
 
 exceptions = 'readiness-exceptions/1'

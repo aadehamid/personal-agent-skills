@@ -4,7 +4,7 @@ An agent skill that checks, without editing anything, whether an RDF ontology ca
 
 Each question gets an answer contract, a small TOML file written from an independent basis before the check runs. An exact-answer contract names the query, one variable and one expected term in N-Triples. An answer-set contract names several variables and every expected row, and may add a numeric tolerance, a unit variable, a fixed order or the named graphs the answer depends on. Both state the scope the check may assume, and neither runs inference. A contract that asks for anything else is reported as BLOCKED (not evaluated), never as a pass. The script hashes every candidate file before and after the run and fails if one changed.
 
-A second script, `check_readiness.py`, turns those results into a readiness verdict for each intended use of the candidate: blocked, pilot only, ready for authorization, or authorized. A profile agreed before the checks run lists each use's critical checks, its held-out cases (expected answers labelled independently and kept out of the build) and its noncritical checks. A result counts only when it came from the exact contract, query and candidate files under assessment. A noncritical failure can be excused by an exception that names its owner, its expiry and its scope. Passing checks never authorize a use: only the owner's recorded authorization does, for the exact digests it names.
+A second script, `check_readiness.py`, turns those results into a readiness verdict for each intended use of the candidate: blocked, pilot only, ready for authorization, or authorized. A profile agreed before the checks run lists each use's critical checks, its held-out cases (expected answers labelled independently and kept out of the build) and its noncritical checks. A result counts only when it came from the exact contract, query and candidate files under assessment. A noncritical check that did not pass can be excused by an exception that names its owner, its expiry and its scope. Passing checks never authorize a use: only the owner's recorded authorization does, for the exact digests it names.
 
 The skill reuses the ontology skill's presence runner. It runs that runner unchanged for presence and absence questions, and borrows its test for queries that name a dataset. So the ontology skill must sit beside this one, at `../ontology`.
 
@@ -18,14 +18,14 @@ This README is for people. Agents read `SKILL.md`.
 | `scripts/check_answer.py` | the agent | The check, for both kinds of contract. Its docstring gives the command line, the contract fields, the comparison rules and the exit codes. Needs rdflib. |
 | `scripts/answer_set.py` | `check_answer.py` | The answer-set logic that reads no RDF: the exact tolerance comparison, the cell diagnostics, the row pairing and the verdict. |
 | `scripts/test_check_answer.py` | the check script | Tests for exact-answer contracts, run beside the ontology skill's presence runner on the same candidates, plus every short list of observations and a bounded CrossHair contract for the verdict logic. |
-| `scripts/check_readiness.py` | the agent | The readiness verdict per use. Its docstring gives the command line, the profile, exception and authorization formats, the statuses and the exit codes. Reads no RDF. |
+| `scripts/check_readiness.py` | the agent | The readiness verdict per use. Its docstring gives the command line, the profile, exception and authorization formats, the statuses and the exit codes. Reads no candidate RDF, but needs rdflib to read the contracts. |
 | `scripts/readiness.py` | `check_readiness.py` | The readiness logic that reads no files: which report results count for a check, whether an exception applies, and each use's status. |
 | `scripts/test_readiness.py` | the check script | Tests for the readiness verdict on real reports from `check_answer.py`, every small combination of outcomes, and a bounded CrossHair contract for the status. |
 | `scripts/test_answer_set.py` | the check script | Tests for answer-set contracts through the command line, every pairing of up to three by three rows, every small answer set, and a bounded CrossHair contract for the pairing. |
 | `templates/answer-contract.toml` | the agent and the person who supplies the expected answer | The exact-answer contract to copy for a question whose answer is one term, with each field explained. |
 | `templates/answer-set-contract.toml` | the agent and the person who supplies the expected answer | The answer-set contract to copy for a question whose answer is a set of rows. |
 | `templates/readiness-profile.toml` | the agent and the people accountable for each use | The readiness profile to copy: each intended use and its critical, held-out and noncritical contracts. |
-| `templates/readiness-exceptions.toml` | the owner of an exception | An exception for one failing noncritical check, with its owner, mitigation, expiry, retest trigger and digests. |
+| `templates/readiness-exceptions.toml` | the owner of an exception | An exception for one noncritical check that did not pass, with its owner, mitigation, expiry, retest trigger and digests. |
 | `templates/readiness-authorization.toml` | the release owner or delegate | An authorization of named uses for exact profile and candidate digests. |
 | `SOURCES.md` | maintainers | The standards and tools the check relies on, their versions, and how to check for updates. |
 | `README.md` | you | This page. |
@@ -50,6 +50,7 @@ This README is for people. Agents read `SKILL.md`.
   - Inference profiles: only `none` is evaluated; any other profile is BLOCKED until a reasoner and its tests are chosen.
   - Relative tolerances and unit conversion: an answer-set contract compares absolute differences and units as written.
   - Domain certification as its own record: the readiness check takes the domain authority's acceptance from each contract's basis and does not record it separately.
+  - Excluded uses from the profile: a use the profile leaves out simply gets no verdict.
   - Readiness from checks other than answer contracts, such as SHACL results or package checks: the profile lists answer contracts only.
   - `scripts/stage_ontology_skills.py` does not stage this skill yet. Add it with the ontology skill as its dependency, and test the staged copy.
   - No fresh agent has rehearsed `SKILL.md` yet.

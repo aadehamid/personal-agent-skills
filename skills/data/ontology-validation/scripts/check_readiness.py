@@ -8,14 +8,15 @@ Run: uv run --no-project --with rdflib python check_readiness.py --profile <read
 check_answer.py checks one contract at a time. This script weighs those reports for each use the profile names and
 gives each use one status:
   blocked                  a use has no held-out case, or a critical or held-out check did not pass
-  pilot-only               every required check passes, but a noncritical check did not and no valid exception
-                           excuses it
+  pilot-only               every required check passes, but a noncritical check did not pass and no valid
+                           exception excuses it
   ready-for-authorization  every required check passes and every noncritical check passes or is excused
   authorized               ready for authorization, and a recorded authorization names this use, this profile
                            and these exact candidate digests
 Passing checks never authorize a use: only the authorization record does, and it never lifts a blocked use.
 
-It reads no RDF. It hashes the candidates, the profile, and each contract and its query, and counts a report result
+It reads no candidate RDF; it needs rdflib only because it reads each contract with check_answer.py. It hashes the
+candidates, the profile, and each contract and its query, and counts a report result
 only when it was produced from those exact bytes. The outcome of a check is pass, fail or blocked from its results,
 or the reason none counts: missing-evidence, stale-evidence (the contract or query changed after the run),
 changed-digest (the run read other candidate content, or a candidate changed during it) or conflicting-evidence
@@ -35,7 +36,8 @@ A contract file may serve several uses, but only one role in each use. One quest
 The exceptions file holds exceptions = "readiness-exceptions/1" and one [[exception]] table each, with question,
 use, owner, justification, impact, mitigation and retest_trigger (non-empty strings), expires (a TOML date; the
 exception holds through that day) and candidate_sha256 (the digests it was granted for). An exception counts only
-for a noncritical check of its use, before its expiry, on exactly those digests.
+for a noncritical check of its use, through its expiry date, on exactly those digests. Every check outcome other
+than pass counts as not passing, a missing or stale report included. IDs compare exactly, spaces included.
 
 The authorization file holds authorization = "readiness-authorization/1", who, words and recorded_in (the owner's
 recorded decision), uses (the use IDs it authorizes), profile_sha256 and candidate_sha256.
@@ -44,6 +46,7 @@ Exit 0: every use is ready for authorization or authorized. Exit 1: a use is blo
 input cannot be read; the ERROR line says which.
 """
 import argparse
+import os
 from collections import Counter
 import hashlib
 import json
@@ -94,7 +97,7 @@ def text(data, key, where):
     value = data[key]
     if not isinstance(value, str) or not value.strip():
         raise Invalid(f"{where} has no {key}")
-    return value.strip()
+    return value
 
 
 def digest_list(data, key, where):
@@ -121,7 +124,7 @@ def read_profile(path):
     uses = data.get("use")
     if not isinstance(uses, list) or not uses:
         raise Invalid(f"profile has no use: {path}")
-    contracts, questions, seen = {}, {}, set()
+    contracts, questions, seen, checked = {}, {}, set(), []
     for i, use in enumerate(uses, 1):
         if not isinstance(use, dict) or not isinstance(use.get("id"), str) or not use["id"].strip():
             raise Invalid(f"use {i} has no id")
@@ -129,23 +132,28 @@ def read_profile(path):
         if use["id"] in seen:
             raise Invalid(f"use {use['id']} is listed twice")
         seen.add(use["id"])
-        listed = []
+        roles = {"id": use["id"]}
         for key in ROLES:
             files = use.get(key)
             if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
                 raise Invalid(f"use {use['id']}: {key} must be a list of contract files")
-            listed += files
-        repeated = sorted(name for name, n in Counter(listed).items() if n > 1)
+            # One file has one key however it is spelled (./a, a//b, x/../a, a link), so it cannot take two roles.
+            roles[key] = [os.path.realpath(Path(path).parent / f) for f in files]
+            for f, key_path in zip(files, roles[key]):
+                if key_path not in contracts:
+                    contracts[key_path] = read_check(Path(path).parent / f)
+        listed = [k for key in ROLES for k in roles[key]]
+        repeated = sorted(k for k, n in Counter(listed).items() if n > 1)
         if repeated:
-            raise Invalid(f"use {use['id']} lists {repeated[0]} twice")
-        for name in listed:
-            if name not in contracts:
-                contracts[name] = read_check(Path(path).parent / name)
-            question = contracts[name]["question"]
-            other = questions.setdefault(question, contracts[name]["contract_file"])
-            if other != contracts[name]["contract_file"]:
-                raise Invalid(f"question {question} has two contracts: {other} and {contracts[name]['contract_file']}")
-    return uses, contracts, hashlib.sha256(raw).hexdigest()
+            raise Invalid(f"use {use['id']} lists {contracts[repeated[0]]['contract_file']} twice")
+        for key_path in listed:
+            question = contracts[key_path]["question"]
+            other = questions.setdefault(question, key_path)
+            if other != key_path:
+                raise Invalid(f"question {question} has two contracts: {contracts[other]['contract_file']} and "
+                              f"{contracts[key_path]['contract_file']}")
+        checked.append(roles)
+    return checked, contracts, hashlib.sha256(raw).hexdigest()
 
 
 def read_check(contract_path):
@@ -170,8 +178,28 @@ def read_evidence(paths):
         for result in data["results"]:
             if not isinstance(result, dict) or not isinstance(result.get("question"), str):
                 raise Invalid(f"evidence {path} has a result with no question")
+            problem = malformed(result)
+            if problem:
+                raise Invalid(f"evidence {path}: the result for {result['question']} {problem}")
             by_question.setdefault(result["question"], []).append(result)
     return by_question
+
+
+def malformed(result):
+    """What is wrong with a report result's shape, or None: check_answer.py writes none of these."""
+    status, diagnostic = result.get("status"), result.get("diagnostic")
+    if status not in ("pass", "fail", "blocked"):
+        return "has no status pass, fail or blocked"
+    if not (diagnostic is None or isinstance(diagnostic, str)) or (status == "pass") != (diagnostic is None):
+        return "pairs its status with the wrong diagnostic"
+    if not all(isinstance(result.get(k), str) for k in ("contract_sha256", "query_sha256")):
+        return "has no contract or query digest"
+    candidates = result.get("candidates")
+    if not isinstance(candidates, list) or not candidates or not all(
+            isinstance(c, dict) and all(isinstance(c.get(k), str) and SHA256.fullmatch(c[k])
+                                        for k in ("sha256_before", "sha256_after")) for c in candidates):
+        return "has no candidate digests"
+    return None
 
 
 def read_exceptions(path):
@@ -185,6 +213,8 @@ def read_exceptions(path):
     exceptions = []
     for i, entry in enumerate(entries, 1):
         where = f"exception {i}"
+        if not isinstance(entry, dict):
+            raise Invalid(f"{where} is not a table")
         refuse_unknown(entry, (*EXCEPTION_TEXT, "expires", "candidate_sha256"), where)
         exc = {key: text(entry, key, where) for key in EXCEPTION_TEXT}
         if not isinstance(entry.get("expires"), date) or isinstance(entry.get("expires"), datetime):
@@ -275,8 +305,10 @@ def lines(use):
                f"{NOT_AUTHORIZED[use['authorization']['state']]}")
     for c in use["checks"]:
         yield f"  {c['question']} {c['role']} {c['outcome']}" + (f" {c['diagnostic']}" if c["diagnostic"] else "")
-    if use["authorization"]["state"] == "valid" and not use["authorization"]["applied"]:
-        yield f"  authorization not applied: an authorization never lifts a use that is {use['status']}"
+    state = use["authorization"]["state"]
+    if use["status"] in ("blocked", "pilot-only") and state != "none":
+        why = f"an authorization never lifts a use that is {use['status']}" if state == "valid" else NOT_AUTHORIZED[state]
+        yield f"  authorization not applied: {why}"
     for e in use["exceptions"]:
         if e["state"] == "valid":
             yield f"  {e['question']} excused by exception (owner {e['owner']}, expires {e['expires']})"
@@ -299,15 +331,16 @@ def main(argv):
         except (argparse.ArgumentError, SystemExit) as exc:
             raise Invalid(f"usage: {p.format_usage().strip()}") from exc
         try:
-            as_of = date.fromisoformat(args.as_of) if args.as_of else datetime.now(timezone.utc).date()
+            as_of = date.fromisoformat(args.as_of) if args.as_of is not None else datetime.now(timezone.utc).date()
         except ValueError:
             raise Invalid(f"--as-of must be a date (YYYY-MM-DD), got {args.as_of!r}") from None
         refuse_repeated_candidates(args.files)
         uses, contracts, profile_sha256 = read_profile(args.profile)
         evidence = read_evidence(args.evidence)
-        exceptions = read_exceptions(args.exceptions) if args.exceptions else []
-        auth = read_authorization(args.authorization) if args.authorization else None
-        named = [args.profile, *args.evidence, *args.files, *filter(None, (args.exceptions, args.authorization))]
+        exceptions = read_exceptions(args.exceptions) if args.exceptions is not None else []
+        auth = read_authorization(args.authorization) if args.authorization is not None else None
+        named = [args.profile, *args.evidence, *args.files]
+        named += [f for f in (args.exceptions, args.authorization) if f is not None]
         inputs = {Path(f).resolve() for f in named}
         inputs |= {Path(c[k]).resolve() for c in contracts.values() for k in ("contract_file", "query")}
         if args.report is not None:
@@ -318,13 +351,14 @@ def main(argv):
     assessed = [assess(use, contracts, evidence, exceptions, auth, profile_sha256, digests, as_of) for use in uses]
     use_ids = {use["id"] for use in uses}
     unmatched = [{**shown(e), "state": OUT_OF_SCOPE} for e in exceptions if e["use"] not in use_ids]
+    unknown_uses = [u for u in auth["uses"] if u not in use_ids] if auth else []
     ready = STATUSES[STATUSES.index("ready-for-authorization"):]
     code = 0 if all(u["status"] in ready for u in assessed) else 1
     candidates = [{"path": f, "sha256": d} for f, d in zip(args.files, digests)]
     if args.report is not None:
         report = {"report": REPORT_VERSION, "exit": code, "profile": args.profile, "profile_sha256": profile_sha256,
                   "as_of": as_of.isoformat(), "candidates": candidates, "uses": assessed,
-                  "unmatched_exceptions": unmatched,
+                  "unmatched_exceptions": unmatched, "authorization_unknown_uses": unknown_uses,
                   "tools": {"check_readiness": REPORT_VERSION, "python": platform.python_version()}}
         try:
             write_report(args.report, inputs, json.dumps(report, indent=2) + "\n")
@@ -337,6 +371,8 @@ def main(argv):
             print(line)
     for e in unmatched:
         print(f"exception for {e['question']} names use {e['use']}, which the profile does not list: not applied")
+    for u in unknown_uses:
+        print(f"authorization names use {u}, which the profile does not list: not applied")
     print(f"profile {args.profile} sha256 {profile_sha256}")
     for c in candidates:
         print(f"candidate {c['path']} sha256 {c['sha256']}")
