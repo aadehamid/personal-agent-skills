@@ -851,6 +851,10 @@ def parse_report(raw):
         data = json.loads(text, object_pairs_hook=one_value_per_key, parse_constant=no_constant)
     except (ValueError, RecursionError) as exc:
         raise Invalid(f"is not JSON ({exc})") from None
+    try:   # a \\ud800 escape decodes to a lone surrogate: text no path, URI or file can hold
+        json.dumps(data, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        raise Invalid("is not a report: it holds text that is not valid Unicode") from None
     problem = report_problem(data)
     if problem:
         raise Invalid(problem)

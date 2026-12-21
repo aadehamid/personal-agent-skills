@@ -433,6 +433,24 @@ class InvalidInputs(ReadinessCase):
                 self.refused(self.readiness(evidence=[edited], extra=["--authorization", self.authorization()]),
                              words)
 
+    def test_a_report_with_text_that_is_not_valid_unicode_is_refused(self):
+        text = Path(self.answer()).read_text()
+        for where in ("a candidate path", "a basis", "a key"):
+            with self.subTest(where=where):
+                data = json.loads(text)
+                result = data["results"][0]
+                if where == "a candidate path":
+                    for r in data["results"]:
+                        r["candidates"][0]["path"] = "__LONE__.ttl"
+                elif where == "a basis":
+                    result["basis"] = "__LONE__"
+                else:
+                    result["__LONE__"] = 1
+                body = json.dumps(data).replace("__LONE__", "\\ud800")
+                outcome = self.readiness(evidence=[self.write("evidence/lone.json", body)])
+                self.refused(outcome, "holds text that is not valid Unicode")
+                self.assertNotIn("Traceback", outcome[1])
+
     def test_nesting_is_counted_outside_strings(self):
         from check_answer import nesting_depth
         self.assertEqual(nesting_depth('{"a": [1, {"b": "[[[{{{"}]}'), 3)
