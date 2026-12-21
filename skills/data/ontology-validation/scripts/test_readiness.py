@@ -375,7 +375,7 @@ class InvalidInputs(ReadinessCase):
         self.refused(self.readiness(evidence=[str(self.dir / "evidence/nul\x00.json")]), "cannot read evidence")
 
     def test_a_report_check_answer_would_not_write_is_refused(self):
-        """Every report must be exactly what check_answer.py writes: missing or extra fields, an exit that disagrees
+        """Every report must have the shape check_answer.py writes: missing or extra fields, an exit that disagrees
         with the results, or a field of the wrong shape could otherwise authorize a use."""
         text = Path(self.answer()).read_text()
         mutations = {
@@ -393,6 +393,67 @@ class InvalidInputs(ReadinessCase):
                 mutate(data)
                 bad = self.write("evidence/bad.json", json.dumps(data))
                 self.refused(self.readiness(evidence=[bad], extra=["--authorization", self.authorization()]), words)
+
+    def test_a_pass_its_recorded_observations_do_not_give_is_refused(self):
+        """A pass from the current contract and query counts only when check_answer.py's own judgement of the
+        observations it records gives pass. An edited report is refused, whichever field was edited."""
+        text = Path(self.answer()).read_text()
+
+        def result(d, question):
+            return next(r for r in d["results"] if r["question"] == question)
+        edits = [
+            ("has observed values of the wrong shape", "CQ1", dict(observed=None)),
+            ("give fail (missing)", "CQ1", dict(observed=[])),
+            ("give fail (wrong-value)", "CQ1", dict(observed=[f'"41"^^{INTEGER}'])),
+            ("give fail (duplicate)", "CQ1", dict(observed=[f'"40"^^{INTEGER}'] * 2)),
+            ("not valid values of their datatype", "CQ1", dict(observed=[f'"forty"^^{INTEGER}'])),
+            ("could not have written", "CQ1", dict(observed=['"40" ^^<x>'])),
+            ("but the contract expects", "CQ1", dict(expected=f'"41"^^{INTEGER}')),
+            ("give fail (unexpected-row)", "HO1", dict(observed=[[VENDOR], [OTHER_VENDOR]])),
+            ("give fail (wrong-value)", "HO1", dict(observed=[[OTHER_VENDOR]])),
+            ("pairs its status with the wrong mismatch", "HO1", dict(mismatch={"policy": "x"})),
+        ]
+        for words, question, change in edits:
+            with self.subTest(question=question, words=words):
+                data = json.loads(text)
+                result(data, question).update(change)
+                edited = self.write("evidence/edited.json", json.dumps(data))
+                self.refused(self.readiness(evidence=[edited], extra=["--authorization", self.authorization()]),
+                             words)
+
+    def test_a_failed_run_edited_to_pass_is_refused_and_a_stale_edit_is_ignored(self):
+        self.write("candidate.ttl", CANDIDATE.replace('"40"', '"41"'))
+        failed = json.loads(Path(self.answer()).read_text())
+        self.write("candidate.ttl", CANDIDATE)
+        cq1 = next(r for r in failed["results"] if r["question"] == "CQ1")
+        self.assertEqual((cq1["status"], cq1["diagnostic"]), ("fail", "wrong-value"))
+        candidates = json.loads(Path(self.answer()).read_text())["results"][0]["candidates"]
+        cq1.update(status="pass", diagnostic=None, remedy=None)
+        for r in failed["results"]:
+            r["candidates"] = candidates   # the report now names the candidate as it reads now
+        failed["exit"] = 0
+        edited = self.write("evidence/edited.json", json.dumps(failed))
+        self.refused(self.readiness(evidence=[edited], extra=["--authorization", self.authorization()]),
+                     "the result for CQ1 claims a pass, but its recorded observations give fail (wrong-value)")
+        cq1["contract_sha256"] = "0" * 64   # from another contract: it never counts, so it is not judged again
+        stale = self.write("evidence/stale.json", json.dumps(failed))
+        report, _ = self.assertStatus(self.readiness(evidence=[stale]), 1, "blocked")
+        self.assertEqual(self.check(report, "CQ1")["outcome"], "stale-evidence")
+
+    def test_a_recorded_term_reads_back_as_exactly_the_term_shown(self):
+        from check_answer import recorded_term, show, Invalid as AnswerInvalid
+        terms = [("urn:x:a", "iri"), ("_:b0", "bnode"), ("plain", "<http://www.w3.org/2001/XMLSchema#string>"),
+                 ('a "quoted" \\ back\nslash\r', "<http://www.w3.org/2001/XMLSchema#string>"),
+                 ("chat", "@fr-ca"), ("40", INTEGER), ("1.50", "<http://www.w3.org/2001/XMLSchema#decimal>"),
+                 ("", "<urn:x:custom>"), ("tab\there", "@en")]
+        for key in terms:
+            with self.subTest(key=key):
+                self.assertEqual(recorded_term(show(key)), (key, False))
+        self.assertEqual(recorded_term(f'"forty"^^{INTEGER}'), (("forty", INTEGER), True))
+        self.assertEqual(recorded_term(None), (None, False))
+        for text in ('"a"b"^^<x>', '"a\\"', "<a> <b>", "plain", '"x"@', '"\\q"@en', 42):
+            with self.subTest(text=text), self.assertRaises(AnswerInvalid):
+                recorded_term(text)
 
     def test_the_same_bytes_read_in_another_context_reuse_no_evidence(self):
         """check_answer.py reads a candidate in the format its name selects and against the base IRI its folder

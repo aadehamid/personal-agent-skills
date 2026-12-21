@@ -73,8 +73,10 @@ results for each intended use. Each docstring holds its file formats, its rules 
   yourself.
 - **Evidence counts only for the exact bytes, read the same way.** A report whose contract or query changed since it
   ran is stale, and one produced from other candidate content, or from the same bytes under another name or in
-  another folder (another format or base IRI), does not count. A report that is not exactly what
-  `check_answer.py` writes is refused. After any change, run step 4 again; never edit a report.
+  another folder (another format or base IRI), does not count. A report `check_answer.py` could not have written
+  is refused: a field missing, extra or of the wrong shape, or a pass its recorded observations do not give. A
+  report edited so that every field agrees is not detected, so rely only on evidence you produced in step 4.
+  After any change, run step 4 again; never edit a report.
 - **Write only the report.** The script refuses a report path that is a candidate, a contract or a query, or
   another name for one (a link, or a name that differs only in case). It writes the report before it prints, so a
   report it cannot write prints no verdict and exits 2. `check_readiness.py` refuses the same way for its inputs.

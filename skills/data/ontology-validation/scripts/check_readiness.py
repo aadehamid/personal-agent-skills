@@ -18,9 +18,12 @@ Passing checks never authorize a use: only the authorization record does, and it
 It reads no candidate RDF; it needs rdflib only because it reads each contract with check_answer.py. It hashes the
 candidates, the profile, and each contract and its query, and counts a report result only when it was produced from
 those exact bytes, with each candidate read in the same format and against the same base IRI (its name and folder
-decide both, and the same bytes elsewhere can hold other triples). A report must be exactly what check_answer.py
+decide both, and the same bytes elsewhere can hold other triples). A report must have the shape check_answer.py
 writes (its parse_report): one unambiguous JSON value with every field in its place, an exit that agrees with its
-results, and the parse context of every candidate. The outcome of a check is pass, fail or blocked from its results,
+results, and the parse context of every candidate. A result from the current contract and query must expect the
+contract's answer, and a pass must be the verdict check_answer.py's own judgement gives for the observations it
+records (its recorded_problem). A report edited so that every field agrees cannot be told from a genuine one, so
+produce the evidence you rely on with check_answer.py yourself. The outcome of a check is pass, fail or blocked from its results,
 or the reason none counts: missing-evidence, stale-evidence (the contract or query changed after the run),
 changed-digest (the run read other candidate content or the same bytes in another context, or a candidate
 changed during it) or conflicting-evidence
@@ -63,7 +66,7 @@ import tomllib
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from check_answer import (REPORT_VERSION as ANSWER_REPORT, Invalid, check_report_path, parse_context, parse_report, read_contract,
+from check_answer import (Invalid, check_report_path, parse_context, parse_report, read_contract, recorded_problem,
                           refuse_repeated_candidates, write_report)
 from readiness import OUT_OF_SCOPE, STATUSES, check_outcome, exception_state, identity, judge_use, same_digests
 
@@ -177,11 +180,29 @@ def read_check(contract_path):
     resolves it: beside the contract as it is named. So every spelling of one file (./a, x/../a, a link, a hard
     link, a case variant) is one check, and the same contract reached from a folder with another query is another.
     """
-    fields, _, contract_sha256 = read_contract(contract_path)
+    fields, expectation, contract_sha256 = read_contract(contract_path)
     query = Path(contract_path).parent / fields["query"]
     return {"question": fields["question"], "contract_file": str(contract_path), "contract_sha256": contract_sha256,
             "query": str(query), "query_sha256": digest(query, "query"),
-            "identity": (file_identity(contract_path, "contract"), file_identity(query, "query"))}
+            "identity": (file_identity(contract_path, "contract"), file_identity(query, "query")),
+            "fields": fields, "expectation": expectation}
+
+
+def refuse_impossible_results(evidence, contracts):
+    """Refuse a result from a current contract and query that check_answer.py could not have written for them
+    (check_answer.recorded_problem): above all a pass its own judgement of the recorded observations does not give.
+    A result from another contract or query never counts, so it needs no second look."""
+    for c in contracts.values():
+        for result in evidence.get(c["question"], []):
+            if (result["contract_sha256"], result["query_sha256"]) != (c["contract_sha256"], c["query_sha256"]):
+                continue
+            try:
+                problem = recorded_problem(c["fields"], c["expectation"], c["query"], result)
+            except Invalid as exc:
+                problem = str(exc)
+            if problem:
+                raise Invalid(f"evidence: the result for {c['question']} {problem}; run check_answer.py again "
+                              "(step 4) instead of editing a report")
 
 
 def file_identity(path, what):
@@ -345,6 +366,7 @@ def main(argv):
         refuse_repeated_candidates(args.files)
         uses, contracts, profile_sha256, baseline_sha256 = read_profile(args.profile)
         evidence = read_evidence(args.evidence)
+        refuse_impossible_results(evidence, contracts)
         exceptions = read_exceptions(args.exceptions) if args.exceptions is not None else []
         auth = read_authorization(args.authorization) if args.authorization is not None else None
         named = [args.profile, *args.evidence, *args.files]

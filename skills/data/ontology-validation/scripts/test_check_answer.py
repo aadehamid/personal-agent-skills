@@ -92,11 +92,23 @@ class Case(unittest.TestCase):
         report = self.dir / "report.json"
         if report.exists():
             report.unlink()
-        argv = ["--contract", str(contract or self.contract()), "--report", str(report), *extra,
-                *map(str, candidates)]
+        contract = contract or self.contract()
+        argv = ["--contract", str(contract), "--report", str(report), *extra, *map(str, candidates)]
         code, out = run_main(argv)
-        result = json.loads(report.read_text())["results"][0] if report.exists() else None
-        return code, out, result
+        if not report.exists():
+            return code, out, None
+        self.assertReadsBack(report.read_bytes(), contract)
+        return code, out, json.loads(report.read_text())["results"][0]
+
+    def assertReadsBack(self, raw, contract):
+        """Every report this script writes is one parse_report accepts, and every result from the contract as it
+        reads is one recorded_problem accepts, so the readiness check never refuses a genuine report."""
+        data = check_answer.parse_report(raw)
+        fields, expectation, contract_sha256 = check_answer.read_contract(contract)
+        for result in data["results"]:
+            if result["contract_sha256"] == contract_sha256:
+                query = Path(contract).parent / fields["query"]
+                self.assertIsNone(check_answer.recorded_problem(fields, expectation, query, result))
 
     def presence(self, *candidates):
         out = io.StringIO()

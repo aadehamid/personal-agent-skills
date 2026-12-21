@@ -31,7 +31,10 @@ PART_1 = ("crosshair", "test_readiness.one_check_counts_only_an_exact_pass")
 PART_2 = ("crosshair", "test_readiness.exception_valid_only_in_scope")
 PART_3 = ("crosshair", "test_readiness.authorization_valid_only_when_exact")
 PART_4 = ("unittest", "test_readiness.FormalVerdict")
-PROOFS = (PART_1, PART_2, PART_3, PART_4, ("crosshair", "test_readiness.judge_up_to_two"))
+# Not a proof: the test that a pass the recorded observations do not give is refused, before any proof part reads
+# the evidence (the parts take parsed evidence as given).
+REPORTS = ("unittest", "test_readiness.InvalidInputs.test_a_failed_run_edited_to_pass_is_refused_and_a_stale_edit_is_ignored")
+PROOFS = (PART_1, PART_2, PART_3, PART_4, ("crosshair", "test_readiness.judge_up_to_two"), REPORTS)
 
 GUARDS = (
     ("evidence from an older contract or query is stale", "readiness.py",
@@ -67,6 +70,11 @@ GUARDS = (
      '                                                c["query_sha256"], identities)\n',
      '            found = evidence.get(c["question"], [])\n'
      '            outcome, diagnostic = (found[0]["status"], None) if found else ("missing-evidence", None)\n', PART_4),
+    ("a current result is read back before it counts", "check_readiness.py",
+     "        refuse_impossible_results(evidence, contracts)\n", "", REPORTS),
+    ("a pass must be what the recorded observations give", "check_answer.py",
+     '    if status != "pass":\n        return f"claims a pass, but its recorded observations give',
+     '    if False:\n        return f"claims a pass, but its recorded observations give', REPORTS),
 )
 
 

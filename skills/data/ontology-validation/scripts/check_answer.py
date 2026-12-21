@@ -79,6 +79,7 @@ The report is written before anything is printed, so a report that cannot be wri
 import argparse
 import hashlib
 import json
+import logging
 import os
 import platform
 import re
@@ -822,7 +823,7 @@ CANDIDATE_KEYS = ("path", "format", "base_iri", "sha256_before", "sha256_after")
 
 
 def parse_report(raw):
-    """An answer-check report from its bytes, refused (Invalid) unless it is exactly what this script writes.
+    """An answer-check report from its bytes, refused (Invalid) unless it has the shape this script writes.
 
     The JSON must decode to one value: a key given twice in one object, which json.loads would settle silently by
     keeping the last, or a NaN or Infinity, is refused. Then report_problem checks the shape.
@@ -898,14 +899,87 @@ def result_problem(result):
             isinstance(row, list) and all(o is None or isinstance(o, str) for o in row) for row in result["observed"]))
     if set(result) != keys:
         return f"has fields {sorted(set(result) ^ keys)} this script does not write for {version}"
-    if not rows_ok:
+    if not rows_ok or status == "pass" and result["observed"] is None:
         return "has observed values of the wrong shape"
+    if version == SET_VERSION and status == "pass" and result["mismatch"] is not None:
+        return "pairs its status with the wrong mismatch"
     if not (result["remedy"] is None or isinstance(result["remedy"], str)):
         return "has a remedy that is not text"
     tools = result["tools"]
     if not isinstance(tools, dict) or set(tools) != {"check_answer", "python", "rdflib"} or tools["check_answer"] != version \
             or not all(isinstance(v, str) for v in tools.values()):
         return "has tools this script does not write"
+    return None
+
+
+SHOWN_IRI = re.compile(r'<[^\x00-\x20<>"{}|^`\\]*>')
+SHOWN_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"(@\S+|\^\^<[^<>"\s]*>)', re.S)
+
+
+def recorded_term(text):
+    """A term as a report records it, read back as the exact inverse of show, and whether it is a literal that is
+    not a valid value of its datatype. Invalid when show could not have written the text."""
+    if text is None:
+        return None, False
+    found = SHOWN_LITERAL.fullmatch(text) if isinstance(text, str) else None
+    if found:
+        body = re.sub(r"\\(.)", lambda e: {"n": "\n", "r": "\r"}.get(e[1], e[1]), found[1], flags=re.S)
+        key = body, found[2] if found[2].startswith("@") else found[2][2:]
+    elif isinstance(text, str) and text.startswith("_:"):
+        key = text, "bnode"
+    elif isinstance(text, str) and SHOWN_IRI.fullmatch(text):
+        key = text[1:-1], "iri"
+    else:
+        key = None
+    if key is None or show(key) != text:
+        raise Invalid(f"records a term this script could not have written: {text!r}")
+    if not key[1].startswith("<"):
+        return key, False
+    quiet = logging.getLogger("rdflib.term")   # rdflib logs a traceback for each ill-typed literal it builds
+    was, quiet.disabled = quiet.disabled, True
+    try:
+        return key, bool(Literal(key[0], datatype=key[1][1:-1]).ill_typed)
+    finally:
+        quiet.disabled = was
+
+
+def recorded_problem(fields, expectation, query_path, result):
+    """Why a report result, from the contract and query as they now read, is not one this script could have
+    written for them, or None.
+
+    Its expected answer must be the contract's. A pass must be the verdict this script's own judgement gives for
+    the observations the result records: the functions evaluate and evaluate_set call, on the terms read back from
+    the report. So a contract or query this script would block never passes, nor does an ill-typed value. Whether
+    a candidate held named graphs is not recorded, so a pass is taken as given on that; a fail or a blocked
+    result can only hold a use back, so its verdict is not judged again.
+    """
+    is_set = fields["contract"] == SET_VERSION
+    shown = [[show(t) for t in row] for row in expectation.expected] if is_set else show(expectation)
+    if result["expected"] != shown:
+        return f"expects {result['expected']!r}, but the contract expects {shown!r}"
+    if result["status"] != "pass":
+        return None
+    variables = fields["variables"] if is_set else [fields["variable"]]
+    _, uses, _ = read_query(query_path, variables)
+    if is_set:
+        blocked = set_blocked_reason(fields, uses, False) or (
+            fields["order"] == "as-listed" and not uses["ordered"])
+        rows = [[recorded_term(cell) for cell in row] for row in result["observed"]]
+    else:
+        blocked = any(fields[k] != v for k, v in SUPPORTED.items()) or uses["dataset"] or uses["service"]
+        rows = [[recorded_term(cell)] for cell in result["observed"]]
+    if blocked:
+        return "claims a pass this script would block for the contract and query"
+    if any(ill for row in rows for _, ill in row) or any(len(row) != len(variables) for row in rows):
+        return "claims a pass for observations that are not valid values of their datatype"
+    keys = [[key for key, _ in row] for row in rows]
+    if is_set:
+        status, diagnostic, _ = judge_set(expectation.expected, keys, set_cells(expectation, variables),
+                                          fields["order"] == "as-listed")
+    else:
+        status, diagnostic = judge(expectation, [row[0] for row in keys])
+    if status != "pass":
+        return f"claims a pass, but its recorded observations give {status} ({diagnostic})"
     return None
 
 
