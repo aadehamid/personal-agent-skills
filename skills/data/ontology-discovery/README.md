@@ -12,7 +12,7 @@ The skill has one tool so far, `scripts/trace_claim.py`. It reads two small TOML
 | verified | the quoted words are at the cited lines |
 | mismatch | they are not; the packet shows what is there |
 
-Only verified words are shown as the source's own wording. The claim's statement and any inference are always shown as proposed wording. A withheld passage appears only as a count: its title, path, version, digest, locator and text never enter the packet. Before writing, the tool checks every string of the packet and its console summary against all restricted material, and refuses a claim whose own words repeat any of it.
+Only verified words are shown as the source's own wording. The claim's statement and any inference are always shown as proposed wording. A withheld passage appears only as a count: its source id, title, path, version, digest, locator and text never enter the packet. Before writing, the tool checks every string of the packet and its console summary against all restricted material, and refuses a claim whose own words repeat any of it. An error in the sources record names a source by its position, never by its id.
 
 An interview transcript is a source too, with its speaker, attribution, date and scope. A claim that rests only on interviews is flagged as needing an authoritative source. The tool never approves a claim; its disposition stays with the claim's owner.
 
@@ -47,5 +47,5 @@ The leak rule works on words, which CrossHair does not settle. A test therefore 
 - **Open items:**
   - Text files only. A PDF, a scan or a workbook needs an extracted text copy, recorded as a compiled copy. Its words must then match an original the tool can read in full, so today such a copy is unresolved unless the original is text too.
   - A compiled copy must match its original word for word. A converter that changes markup (Markdown to plain text, for example) fails that comparison.
-  - The leak check catches six words in a row of restricted text, or all of a shorter restricted passage, and restricted titles, paths, versions, digests and withheld speakers' names. It does not catch a paraphrase.
+  - The leak check catches six words in a row of restricted text, or all of a shorter restricted passage, and restricted ids, titles, paths, versions, digests and withheld speakers' names, each as a whole word: a restricted id S1 is found in "see S1." but not in a permitted id S10. A very short title or version, such as "2", can make an unrelated packet refuse when the same word appears in it, so give restricted sources distinctive titles and versions. It does not catch a paraphrase.
   - One claim per run. Reconciling several sources and claims, and structured data, come later.

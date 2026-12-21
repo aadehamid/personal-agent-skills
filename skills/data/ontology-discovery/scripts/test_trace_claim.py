@@ -457,6 +457,61 @@ class Restricted(unittest.TestCase):
         self.assertEqual([b["status"] for b in packet["basis"]], ["verified", "withheld"])
         self.assertNotIn("chairman", (p.dir / "packet.json").read_text(encoding="utf-8") + out)
 
+    def test_a_claim_that_names_a_restricted_source_by_its_id_is_refused(self):
+        for statement in ("SecretBoard", "As SecretBoard notes, loans need two approvals.", "see secretboard."):
+            with self.subTest(statement=statement):
+                p = Project(self)
+                p.source("SecretBoard", "private.txt", PRIVATE, access="restricted", title="Minutes",
+                         version="issue 2")
+                p.source("S1", "policy.md", POLICY)
+                p.claim([basis()], statement=statement)
+                code, out, packet = p.run()
+                self.assertEqual(code, 2, out)
+                self.assertIsNone(packet)
+                self.assertIn("the claim's statement repeats a restricted source's id", out)
+                self.assertNotIn("secretboard", out.casefold())
+
+    def test_a_restricted_id_inside_a_longer_permitted_id_is_not_a_repeat(self):
+        p = Project(self)
+        p.source("S1", "minutes.md", PRIVATE, access="restricted", title="Minutes", version="issue 2")
+        p.source("S10", "policy.md", POLICY)
+        p.claim([basis(source="S10")], statement="Policy S10 needs two approvals for large loans.")
+        code, out, packet = p.run()
+        self.assertEqual((code, packet["basis"][0]["status"]), (0, "verified"), out)
+
+    def test_an_error_in_a_restricted_source_never_names_it(self):
+        def wrong(**change):
+            return dict(change)
+        cases = {
+            "a malformed digest": wrong(sha256="bad"),
+            "a title on two lines": wrong(title="Minutes\nMarch"),
+            "an absolute path": wrong(path="/etc/hosts"),
+            "a path out of the folder": wrong(path="../outside.md"),
+            "malformed restricted lines": wrong(restricted_lines=[[2, 1]]),
+            "restricted lines not a list": wrong(restricted_lines="all"),
+            "an interview without a date": wrong(kind="interview", speaker="Kim", attribution="named",
+                                                 date="March", scope="credit"),
+            "a compiled copy of nothing": wrong(kind="compiled", compiled_from="Nowhere", method="converter"),
+        }
+        for label, change in cases.items():
+            with self.subTest(label):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                p.source("SecretBoard", "private.txt", PRIVATE, access="restricted", **change)
+                p.claim([basis()])
+                code, out, packet = p.run()
+                self.assertEqual(code, 2, out)
+                self.assertIn("source 2", out)
+                self.assertNotIn("SecretBoard", out)
+        p = Project(self)
+        p.source("SecretBoard", "policy.md", POLICY)
+        p.source("SecretBoard", "private.txt", PRIVATE, access="restricted")
+        p.claim([basis(source="SecretBoard")])
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIn("source 2: its id is given to an earlier source too", out)
+        self.assertNotIn("SecretBoard", out)
+
     def test_a_packet_that_would_show_a_restricted_title_is_refused(self):
         p = Project(self)
         p.source("S1", "policy.md", POLICY, title="Board minutes March, public summary")
@@ -668,7 +723,7 @@ class Inputs(unittest.TestCase):
         p.source("S1", "policy.md", POLICY)
         p.source("S1", "other.md", POLICY)
         p.claim([basis()])
-        self.refused(p, "S1")
+        self.refused(p, "source 2: its id is given to an earlier source too")
 
     def test_a_claim_with_no_basis(self):
         p = Project(self)

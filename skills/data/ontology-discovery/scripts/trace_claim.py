@@ -39,7 +39,8 @@ Each cited passage gets one status, decided in this order:
 The claim's statement and inference are always reported as proposed wording, never as a quotation.
 
 Before writing, every string of the packet and of the console summary is checked against each restricted
-source's title, path, version and digest, each withheld speaker's name, and the restricted text. A claim whose
+source's id, title, path, version and digest and each withheld speaker's name, each as a whole word, and against
+the restricted text. An error in the sources record names the source by its position, never by its id. A claim whose
 own words repeat any of them is refused, and nothing is written.
 
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
@@ -213,27 +214,27 @@ def read_sources(path):
         fields(s, where, ("id", "path", "sha256", "version", "title", "kind") + extra, ("access", "restricted_lines"))
         sid = ident(s["id"], f"{where} id")
         if sid in sources:
-            raise Invalid(f"source id {sid} is given twice")
+            raise Invalid(f"{where}: its id is given to an earlier source too")
         if not isinstance(s["sha256"], str) or not SHA256.fullmatch(s["sha256"]):
-            raise Invalid(f"source {sid}: sha256 must be 64 lowercase hex digits")
+            raise Invalid(f"{where}: sha256 must be 64 lowercase hex digits")
         for key in ("version", "title") + tuple(k for k in extra if k != "compiled_from"):
-            text(s[key], f"source {sid} {key}")
+            text(s[key], f"{where} {key}")
         if s["kind"] == "interview":
             if s["attribution"] not in ("named", "withheld"):
-                raise Invalid(f"source {sid}: attribution must be named or withheld")
+                raise Invalid(f"{where}: attribution must be named or withheld")
             if not DATE.fullmatch(s["date"]):
-                raise Invalid(f"source {sid}: date must be YYYY-MM-DD")
+                raise Invalid(f"{where}: date must be YYYY-MM-DD")
         ranges = s.get("restricted_lines", [])
         if not isinstance(ranges, list):
-            raise Invalid(f"source {sid} restricted_lines must be a list of [first, last] ranges")
-        sources[sid] = {**s, "real": inside(base, s["path"], f"source {sid} path"),
+            raise Invalid(f"{where} restricted_lines must be a list of [first, last] ranges")
+        sources[sid] = {**s, "position": i, "real": inside(base, s["path"], f"{where} path"),
                         "restricted": s.get("access") != "permitted",
-                        "ranges": [line_range(r, f"source {sid} restricted_lines") for r in ranges]}
+                        "ranges": [line_range(r, f"{where} restricted_lines") for r in ranges]}
     for sid, s in sources.items():
         if s["kind"] == "compiled":
             origin = sources.get(s["compiled_from"]) if isinstance(s["compiled_from"], str) else None
             if origin is None or origin["kind"] != "original":
-                raise Invalid(f"source {sid}: compiled_from must name an original source in this record")
+                raise Invalid(f"source {s['position']}: compiled_from must name an original source in this record")
     return sources
 
 
@@ -401,7 +402,7 @@ def restricted_material(sources, docs):
         if s["kind"] == "interview" and s["attribution"] == "withheld":
             names.append(("a withheld speaker's name", s["speaker"]))
         if s["restricted"]:
-            names += [(f"a restricted source's {key}", s[key]) for key in ("title", "path", "version", "sha256")]
+            names += [(f"a restricted source's {key}", s[key]) for key in ("id", "title", "path", "version", "sha256")]
             runs |= windows(docs[s["id"]].text())
         for a, b in s["ranges"]:
             runs |= windows(docs[s["id"]].text(a, b))
@@ -412,9 +413,15 @@ def repeated(value, names, runs):
     """What the value repeats of the restricted material, or None."""
     folded = value.casefold()
     for label, name in names:
-        if name.casefold() in folded:
+        if bounded(name).search(folded):
             return label
     return "restricted text" if repeats(value, runs) else None
+
+
+def bounded(name):
+    """The name, casefolded, where it stands as a whole word: no letter, digit, '_' or '-' just before or after.
+    A restricted id S1 is found in "see S1." but not in a permitted id S10."""
+    return re.compile(r"(?<![\w-])" + re.escape(name.casefold()) + r"(?![\w-])")
 
 
 def strings(value):

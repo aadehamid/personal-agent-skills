@@ -60,8 +60,8 @@ docstring holds the file formats, the status rules and the exit codes.
   produce no wording. Report them as unresolved, and never reconstruct the words yourself.
 - **The original is authoritative.** A compiled copy whose words differ from the original's in any way is
   rejected; cite the original.
-- **Restricted means absent.** A withheld passage appears as a count. Its title, path, version, locator and text
-  stay out of the packet and out of anything you write about it. If the tool refuses a claim for repeating
+- **Restricted means absent.** A withheld passage appears as a count. Its id, title, path, version, locator and
+  text stay out of the packet and out of anything you write about it. If the tool refuses a claim for repeating
   restricted material, rewrite the claim; never move the material into another field or into your reply.
 - **An interview is evidence, never approval.** A claim that rests only on interviews needs an authoritative
   source before anyone accepts it. Keep the speaker's words, your interpretation and contrary evidence apart, and
