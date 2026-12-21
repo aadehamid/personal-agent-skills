@@ -677,7 +677,7 @@ class InvalidRecords(ProjectCase):
 
     def test_a_refused_output_leaves_no_other_output_behind(self):
         report = self.root / "report.json"
-        for summary_path in (self.dir / "project.toml", self.root / "REPORT.json", report):
+        for summary_path in (self.dir / "project.toml", report):   # case pairs: the filesystem-aware test
             with self.subTest(summary_path.name):
                 code, out = run([str(self.dir / "project.toml"), "--report", str(report),
                                  "--summary", str(summary_path)])
