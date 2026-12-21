@@ -14,22 +14,22 @@ same identifiers. Each cell keeps its reference, type, value, number format and 
   - empty: the cell holds nothing. It is never read as zero;
   - merged: the cell is covered by a merged cell, so it is not empty and its own value is not known;
   - unresolved: a formula with no saved result, a stored value that breaks the file format's rules or uses a number
-    format the file does not define, or a serial date before 1 March 1900, which spreadsheets and the calendar count
-    differently;
+    format the file does not define or that picks between a date and a number by its own conditions, or a serial
+    date before 1 March 1900, which spreadsheets and the calendar count differently;
   - withheld: it repeats restricted material, or it is a formula in a workbook with protected columns.
 Values are read from the file itself by strict rules and never guessed. A date, time or duration kept as a day count
 is shown with that count (serial). A cell of another type than the profile expects is kept as it is and listed in
 to_review. A formula's value is the result saved in the file; nothing is recalculated. Hidden rows and columns are
 read like any other. Rows that share an identifier are held, not merged.
 
-Guaranteed: a restricted workbook is not read into a report. A protected column's values are not even decoded, and
-nothing of it is shown: not its values, its header or the name the profile gives it. A formula can carry a protected
-value into any cell, directly, through other cells or across an array, so in a workbook with protected columns no
-formula and no formula's result is shown, and a sheet with a pivot table is refused. What a formula fills is what
-the file says it fills. Screened, best effort: a cell that repeats another source's restricted text or name is
-withheld, and the report asks a person with access to check. A protected value that a person, a macro or a query put
-in an unprotected column as a plain value is shown: the owner who protects a column must protect every column that
-holds it.
+Guaranteed: a restricted workbook is not read into a report. A protected column's cells are skipped when the sheet
+is read, and nothing of it is shown: not its values, its header or the name the profile gives it. A formula can
+carry a protected value into any cell, directly, through other cells or across an array, so in a workbook with
+protected columns no formula and no formula's result is shown, and a sheet with a pivot table is refused. What a
+formula fills is what the file says it fills. Screened, best effort: a cell that repeats another source's restricted
+text or name is withheld, and the report asks a person with access to check. A protected value that a person, a
+macro or a query put in an unprotected column as a plain value is shown: the owner who protects a column must
+protect every column that holds it.
 
 The limits on size and rows stop a workbook too large to read; they do not make a hostile file safe to open.
 
@@ -94,31 +94,36 @@ def fits(kind, value, expected):
     return kind == expected
 
 
-def sections(number_format):
-    """A number format's sections without what they only decorate: quoted, escaped and spacing characters, colors and
-    locales. Elapsed time ([h], [mm]) stays."""
+def sections(number_format, value):
+    """The sections of a number format that can show this number, without what they only decorate: quoted, escaped and
+    spacing characters, colors and locales. Elapsed time ([h], [mm]) stays. A format with conditions of its own
+    ([<100]) picks its section by them, so all its sections for numbers are given."""
     plain = re.sub(r'"[^"]*"|\\.|[_*].|\[(?!h+\]|m+\]|s+\])[^\]]*\]', "", number_format, flags=re.I)
-    return plain.lower().split(";")
+    parts = plain.lower().split(";")
+    # A fourth section, or a last one with @, is for text.
+    parts = parts[:-1] if "@" in parts[-1] else parts[:3]
+    if not parts or re.search(r"\[[<>=]", number_format):
+        return parts
+    return [parts[1] if value < 0 and len(parts) > 1 else parts[2] if value == 0 and len(parts) > 2 else parts[0]]
 
 
 def pads(number_format, value):
-    """Whether the format can show this number with leading zeros the stored number does not have. A format with
-    conditions of its own ([<100]) picks its section by them, so any section that pads counts."""
-    parts = sections(number_format)
-    if not re.search(r"\[[<>=]", number_format):
-        parts = [parts[1] if value < 0 and len(parts) > 1 else parts[2] if value == 0 and len(parts) > 2 else parts[0]]
-    return any(re.split(r"[.e]", part)[0].count("0") > len(str(int(abs(value)))) for part in parts)
+    """Whether the format can show this number with leading zeros the stored number does not have."""
+    return any(re.split(r"[.e]", part)[0].count("0") > len(str(int(abs(value))))
+               for part in sections(number_format, value))
 
 
-def clock(number_format):
-    """What a number format shows: 'date', 'time', 'datetime', 'duration', or None for a plain number."""
-    shown = sections(number_format)[0]
-    if re.search(r"\[[hms]+\]", shown):
-        return "duration"
-    letters = set(shown) & set("dmyhs") if shown != "general" else set()
-    time = bool(letters & set("hs"))
-    date = bool(letters & set("dy")) or (bool(letters) and not time)
-    return "datetime" if date and time else "date" if date else "time" if time else None
+def clock(number_format, value):
+    """What the format shows this number as: 'date', 'time', 'datetime', 'duration', None for a plain number, or
+    'mixed' when the format's own conditions choose between two of these."""
+    kinds = set()
+    for part in sections(number_format, value):
+        letters = set(part) & set("dmyhs") if part != "general" else set()
+        time = bool(letters & set("hs"))
+        date = bool(letters & set("dy")) or (bool(letters) and not time)
+        kinds.add("duration" if re.search(r"\[[hms]+\]", part) else "datetime" if date and time else
+                  "date" if date else "time" if time else None)
+    return kinds.pop() if len(kinds) == 1 else "mixed" if kinds else None
 
 
 # Stored values. Each function takes the file's own text and returns None for what breaks the format's rules, so
@@ -199,13 +204,16 @@ def stored_value(kind, text, number_format, strings, from_1904):
         value = number(text)
         if value is None or number_format is None:
             return None
-        shown = clock(number_format)
+        shown = clock(number_format, value)
         if shown is None:
             return "number", value, None
+        if shown == "mixed":
+            return None
         read = from_serial(text, shown, from_1904)
         return read and (*read, value)
     if kind == "s":
-        value = strings[int(text)] if re.fullmatch("[0-9]{1,9}", text) and int(text) < len(strings) else None
+        known = re.fullmatch("[0-9]{1,9}", text) and int(text) < len(strings)
+        value = plain_text(strings[int(text)]) if known else None
     elif kind in ("str", "inlineStr"):
         value = plain_text(text)
     elif kind == "b":
@@ -352,7 +360,7 @@ class Package:
         self.from_1904 = reader.wb.epoch != openpyxl.utils.datetime.WINDOWS_EPOCH
         self.sheets = [(sheet.name, rel) for sheet, rel in reader.parser.find_sheets()]
         self.links = reader.parser.rels.values()
-        self.strings = [plain_text(rich_text(si)) for si in self.items("/sharedStrings", "si")]
+        self.strings = [rich_text(si) for si in self.items("/sharedStrings", "si")]
         self.formats = self.read_formats() or ["General"]
         self.dependents = lambda part: get_dependents(self.archive, get_rels_path(part)) \
             if get_rels_path(part) in self.archive.namelist() else []
@@ -386,7 +394,8 @@ class Package:
 
 
 class Sheet:
-    """One sheet's cells in the wanted columns, decoded from the file itself. No other column's value is decoded."""
+    """One sheet's cells in the wanted columns, decoded from the file itself. Cells of other columns are skipped, except
+    that a formula of theirs can fill or be shared with a wanted cell."""
 
     def __init__(self, openpyxl, raw, name, wanted, protects):
         self.index = openpyxl.utils.cell.column_index_from_string

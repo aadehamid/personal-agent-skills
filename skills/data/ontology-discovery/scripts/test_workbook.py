@@ -741,11 +741,35 @@ class Intake(unittest.TestCase):
                 ("-0.5", clock, False, None), ("-0.5", moment, True, None),
                 ("45000", "mmm", False, ("date", "2023-03-15")),
                 ("0.5", "[Red]h:mm", False, ("time", "12:00:00"))):
-            self.assertEqual(workbook.from_serial(text, workbook.clock(fmt), from_1904), expected, (text, fmt))
+            shown = workbook.clock(fmt, float(text))
+            self.assertEqual(workbook.from_serial(text, shown, from_1904), expected, (text, fmt))
+
+    def test_a_format_shows_what_its_section_for_the_value_shows(self):
+        for fmt, value, expected in (("[<100]yyyy-mm-dd;0", 45000, "mixed"), ("[<100]yyyy-mm-dd;hh:mm", 45000, "mixed"),
+                                     ("[<100]yyyy-mm-dd;[Red]d mmm yy", 45000, "date"), ("[<100]0;0.00", 45000, None),
+                                     ("0;yyyy-mm-dd", 45000, None), ("yyyy-mm-dd;0", -5, None),
+                                     ("[h]:mm;-[h]:mm", -5, "duration"), ("yyyy-mm-dd;0;0", 0, None),
+                                     ("yyyy-mm-dd;@", 0, "date"), ("yyyy-mm-dd;@", -5, "date"),
+                                     ("yyyy-mm-dd;;;", 45000, "date")):
+            self.assertEqual(workbook.clock(fmt, value), expected, (fmt, value))
+        self.assertTrue(workbook.pads("00000;@", -123))
+        conditional = {"xl/styles.xml": lambda d: d.replace(b'formatCode="yyyy-mm-dd"',
+                                                            b'formatCode="[&lt;100]yyyy-mm-dd;0"')}
+        code, out, cell, _ = self.one('<c r="D2" s="1"><v>45000</v></c>', column="D", parts=conditional)
+        self.assertEqual((code, cell["type"]), (1, "unresolved"), out)
+
+    def test_a_shared_text_of_a_protected_column_is_not_looked_up(self):
+        with unittest.mock.patch.object(workbook, "plain_text", wraps=workbook.plain_text) as read:
+            p = Project(self)
+            p.raw('<row r="2"><c r="A2" t="s"><v>0</v></c><c r="E2" t="s"><v>1</v></c></row>',
+                  strings=["K1", "salary94123"])
+            code, out = workbook.run(p.write_sources(), p.profile(), p.dir / "cells.json")
+        self.assertEqual(code, 1, out)
+        self.assertEqual([call.args[0] for call in read.call_args_list], ["K1"])
 
     def test_a_format_that_only_looks_like_a_date_is_a_number(self):
         for fmt in ("General", "0.00", "[Red]0", '0 "days"', "0\\d", "0_d", "[$USD-409]#,##0", "@"):
-            self.assertIsNone(workbook.clock(fmt), fmt)
+            self.assertIsNone(workbook.clock(fmt, 5), fmt)
 
     def test_a_duration_is_read_and_a_protected_one_is_withheld(self):
         # Style 1 becomes the elapsed-hours format.
