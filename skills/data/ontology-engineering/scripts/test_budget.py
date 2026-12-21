@@ -245,9 +245,18 @@ class DuplicateDelivery(LedgerCase):
         run(self.ledger, "settle", "k1", "--cost", 60, "--meter", "m1")
         before = self.ledger.read_bytes()
         self.assertEqual(self.reserve("k1", 100)[0], 0)
-        self.assertEqual(run(self.ledger, "timeout", "k1")[0], 1)
+        code, out = run(self.ledger, "timeout", "k1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("DUPLICATE k1 is already settled at 60", out)
         self.assertEqual(self.ledger.read_bytes(), before)
         self.assertEqual(self.states(), {"k1": "settled"})
+        self.reserve("k2", 100)
+        run(self.ledger, "release", "k2")
+        before = self.ledger.read_bytes()
+        code, out = run(self.ledger, "timeout", "k2")
+        self.assertEqual(code, 1, out)
+        self.assertIn("was released as never started", out)
+        self.assertEqual(self.ledger.read_bytes(), before)
 
     def test_a_repeated_settlement_changes_nothing_and_a_different_one_is_refused(self):
         self.init()
@@ -332,8 +341,40 @@ class InvalidInput(LedgerCase):
         _, status = os.waitpid(pid, 0)
         self.assertEqual(os.waitstatus_to_exitcode(status), 99)
         self.assertFalse(self.ledger.exists())
+        self.assertTrue(list(self.ledger.parent.glob(f".{self.ledger.name}.*.tmp")), "no partial file was left")
         budget.init(str(self.ledger), values)
         self.assertEqual(budget.load(self.ledger)["limit"], 10)
+
+    def test_a_reservation_leaves_room_to_settle_every_open_one_within_the_size_limit(self):
+        self.init(limit=10 ** 9, max_workers=1000)
+        refused = None
+        with mock.patch.object(budget, "INPUT_LIMIT", 12000):
+            for i in range(100):
+                op = {"op": "reserve", "key": f"k{i}", "step": f"s{i}", "worker": f"w{i}", "locality": "local",
+                      "amount": 1}
+                outcome = budget.transact(str(self.ledger), op)
+                if outcome["status"] == "refused":
+                    refused = outcome["message"]
+                    break
+            self.assertIn("too large for another reservation", refused)
+            meter = "\U0001d11e" * 256  # the longest meter record, four bytes a character
+            for key in self.states():
+                outcome = budget.transact(str(self.ledger), {"op": "settle", "key": key,
+                                                              "cost": 1,
+                                                              "meter": meter})
+                self.assertEqual(outcome["status"], "done", outcome)
+            self.assertLessEqual(len(self.ledger.read_bytes()), 12000)
+            self.assertEqual(set(budget.load(self.ledger)["entries"][0]), set(budget.ENTRY_FIELDS))
+
+    def test_a_folder_that_cannot_be_read_still_takes_a_reservation_and_reports_it(self):
+        self.init()
+        folder = self.ledger.parent
+        folder.chmod(0o300)
+        self.addCleanup(folder.chmod, 0o700)
+        code, out = self.reserve("k1", 5)
+        folder.chmod(0o700)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.states(), {"k1": "reserved"})
 
     def test_malformed_ledgers_are_refused_and_left_alone(self):
         self.init()
@@ -359,6 +400,11 @@ class InvalidInput(LedgerCase):
                 {**good["entries"][0], "key": "k9", "state": "settled", "cost": 1, "meter": "m"}]},
             "more open workers than allowed": {**good, "max_workers": 1, "entries": [
                 good["entries"][0], {**good["entries"][0], "key": "k9", "step": "s9", "worker": "w9"}]},
+            "an attempt after an unknown one": {**good, "entries": [
+                {**good["entries"][0], "state": "unknown"},
+                {**good["entries"][0], "key": "k9", "state": "settled", "cost": 1, "meter": "m"}]},
+            "a field given twice": json.dumps(good)[:-1] + ', "entries": []}',
+            "an unpaired surrogate": json.dumps({**good, "owner": "\ud800"}),
         }
         for name, value in cases.items():
             with self.subTest(name):
@@ -503,7 +549,7 @@ class Enumeration(unittest.TestCase):
                 for step in ("s", "t"):
                     live = [e for e in after["entries"] if e["step"] == step and e["state"] in budget.OPEN]
                     self.assertLessEqual(len(live), 1, (ledger, op))
-        self.assertEqual(cases, 59160)
+        self.assertEqual(cases, 47160)
 
 
 class Contracts(unittest.TestCase):

@@ -74,7 +74,7 @@ held + committed + its amount stays within the limit, and settling at a cost no 
 never raises the sum, so no operation takes the ledger past its limit. CrossHair confirms both rules over every
 integer (`test_budget.reservation_arithmetic` and `test_budget.settlement_arithmetic`, run by
 `scripts/check.sh`). A test applies every operation to every valid ledger of up to two entries with a limit of
-0 to 6, 59,160 cases, and checks the limit and one open attempt per step after each.
+0 to 6, 47,160 cases, and checks the limit and one open attempt per step after each.
 
 The model, `formal/Budget.tla`, ties each action to one ledger operation: Reserve is `reserve`, Timeout is
 `timeout`, Settle is `settle` and Release is `release`, each run by `budget.transact` under the ledger's lock.
@@ -121,15 +121,18 @@ of 5,000 checks does not reach Python's recursion limit.
   above its reservation from settling, make a worker wait for the lock and decide on what the holder wrote, race
   two processes for the last allowance, replay the model's failing interleaving, block every retry of a step whose
   outcome is unknown until the meter settles it, allow one open attempt per step and no more attempts than the
-  limit, take a repeated operation as a duplicate that changes nothing and refuse a reused key, refuse a locality
-  outside the ledger, work past the elapsed limit and a worker beyond the delegation limit, read a restarted
-  worker's open reservation, leave no ledger when a crash interrupts its creation, refuse 14 kinds of malformed
-  ledger (an entry in a locality the ledger does not allow and an integer above 10^15 among them), a ledger over 4
-  MiB, a ledger through a link and bad arguments, and write nothing but the ledger and its lock. The comparison
-  tests exclude a route for its locality, permission, capability or validation, count failed and rejected attempts
-  and reviewer time per accepted result, choose a deterministic route that meets the bar over a cheaper model,
-  exclude a route below each bar, with no accepted task even when the bar allows none, or with held-out tasks from
-  one domain, stop when none qualifies, and refuse malformed inputs.
+  limit, take a repeated operation, a late timeout after settlement included, as a duplicate that changes nothing
+  and refuse a reused key, refuse a locality outside the ledger, work past the elapsed limit and a worker beyond
+  the delegation limit, read a restarted worker's open reservation, leave no ledger when a crash interrupts its
+  creation, refuse 17 kinds of malformed ledger (an entry in a locality the ledger does not allow, an attempt
+  after an unknown one, a field given twice, an unpaired surrogate and an integer above 10^15 among them), refuse
+  a reservation that would leave too little room to settle every open one within 4 MiB, take a reservation in a
+  folder that cannot be read, a ledger over 4 MiB, a ledger through a link and bad arguments, and write nothing
+  but the ledger and its lock. The comparison tests exclude a route for its locality, permission, capability or
+  validation, count failed and rejected attempts and reviewer time per accepted result, choose a deterministic
+  route that meets the bar over a cheaper model, exclude a route below each bar, exact answers included, with no
+  accepted task even when the bar allows none, or with held-out tasks from one domain, stop when none qualifies,
+  and refuse malformed inputs, one task in two domains among them.
 - Routing added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-request-routing.md`. The tests
   route each kind to its own entry point, fall back from ontology-discovery to ontology for new work, stop an
   incident while ontology-lifecycle is missing and still route a review, refuse an edit, approval, release or

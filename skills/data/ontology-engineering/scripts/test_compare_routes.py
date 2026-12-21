@@ -44,7 +44,7 @@ def passing(rid, cost=0, reviewer=1):
 
 def task(**over):
     base = {"capability": "exact-answer", "localities": ["local"], "granted": ["read", "test"],
-            "min_accepted_percent": 75, "max_unsupported_claims": 0, "max_missed_exceptions": 0,
+            "min_accepted_percent": 75, "min_exact_percent": 75, "max_unsupported_claims": 0, "max_missed_exceptions": 0,
             "max_elapsed_seconds": 60}
     return {**base, **over}
 
@@ -145,6 +145,14 @@ class Measurement(CompareCase):
         self.assertIn("EXCLUDED model: it accepted none of its 4 held-out tasks", out)
         self.assertIn("SELECTED other", out)
 
+    def test_a_route_without_exact_answers_misses_the_exact_bar(self):
+        inexact = [attempt("parser", f"{d}-{i}", d, exact=False) for d in ("loans", "weather") for i in (1, 2)]
+        routes = [route("parser"), route("model", deterministic=False)]
+        code, out = self.run_(routes, inexact + passing("model"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("EXCLUDED parser: it gave an exact accepted answer on 0 of 4 held-out tasks, below 75%", out)
+        self.assertIn("SELECTED model", out)
+
     def test_held_out_tasks_from_one_domain_are_not_enough(self):
         attempts = [attempt("sparql", f"loans-{i}", "loans") for i in range(4)]
         code, out = self.run_([route("sparql")], attempts)
@@ -176,6 +184,7 @@ class InvalidInput(CompareCase):
             "a negative cost": (good_routes, [{**good[0], "cost": -1}] + good[1:]),
             "a cost above the cap": (good_routes, [{**good[0], "cost": compare_routes.INTEGER_LIMIT + 1}] + good[1:]),
             "a list as the route": (good_routes, [{**good[0], "route": ["sparql"]}] + good[1:]),
+            "one task in two domains": (good_routes, good + [{**good[0], "domain": "weather"}]),
             "a fractional cost": (good_routes, [{**good[0], "cost": 1.5}] + good[1:]),
             "an unknown outcome": (good_routes, [{**good[0], "outcome": "maybe"}] + good[1:]),
             "an attempt for an unlisted route": (good_routes, good + [attempt("ghost", "t", "loans")]),

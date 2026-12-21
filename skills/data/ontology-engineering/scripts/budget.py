@@ -36,7 +36,8 @@ lock needs a POSIX host (Linux or macOS) whose file system supports flock. Nothi
 while workers use it.
 
 Exit 0: done, or a duplicate that changed nothing. Exit 1: refused; the REFUSED line says why and nothing
-        changed. Exit 2: an argument or the ledger is not valid or cannot be read; nothing changed.
+        changed. Exit 2: an argument or the ledger is not valid, or the ledger cannot be read or written;
+        nothing changed.
 """
 import argparse
 import copy
@@ -44,12 +45,14 @@ import fcntl
 import json
 import os
 import re
+import secrets
 import stat
 import sys
 import time
 
 LEDGER_VERSION = "ontology-budget/1"
 INPUT_LIMIT = 4 << 20
+SETTLE_ROOM = 2048  # bytes a settlement can add to an entry: a cost and a meter record of 256 characters
 INTEGER_LIMIT = 10 ** 15  # far above any real cost or time, so no sum or printout overflows
 STATES = ("reserved", "unknown", "settled", "released")
 OPEN = ("reserved", "unknown")
@@ -58,6 +61,7 @@ FIELDS = ("ledger", "owner", "unit", "limit", "started_at", "max_elapsed_seconds
 ENTRY_FIELDS = ("key", "step", "worker", "locality", "amount", "state", "cost", "meter")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}")
 BREAKS = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class Invalid(Exception):
@@ -115,8 +119,11 @@ def apply(ledger, op, now):
     if op["op"] == "timeout":
         if state == "unknown":
             return after, result("duplicate", f"{key} is already unknown", current)
-        if state != "reserved":
-            return after, result("refused", f"{key} is {state}, so its outcome is known", current)
+        if state == "settled":
+            return after, result("duplicate", f"{key} is already settled at {current['cost']}", current)
+        if state == "released":
+            return after, result("refused", f"{key} was released as never started, so it cannot time out",
+                                 current)
         current["state"] = "unknown"
         return after, result("done", f"UNKNOWN {key}: it stays held until settle records the meter", current)
     if op["op"] == "release":
@@ -167,6 +174,11 @@ def reserve(after, current, op, now):
                                         f"limit {after['limit']}")
     new = {"key": op["key"], **terms, "state": "reserved", "cost": None, "meter": None}
     entries.append(new)
+    open_count = sum(e["state"] in OPEN for e in entries)
+    if len(encode(after)) + SETTLE_ROOM * open_count > INPUT_LIMIT:
+        entries.pop()
+        return after, result("refused", "the ledger is too large for another reservation: settle the open ones "
+                                        "and ask the cost owner to start a new ledger")
     return after, result("done", f"RESERVED {op['key']} {op['amount']}: held {held + op['amount']} + committed "
                                  f"{committed} of {after['limit']}", new)
 
@@ -186,7 +198,8 @@ def name(value, what):
 
 
 def text(value, what):
-    if not isinstance(value, str) or not value.strip() or len(value) > 256 or BREAKS.search(value):
+    if (not isinstance(value, str) or not value.strip() or len(value) > 256 or BREAKS.search(value)
+            or SURROGATE.search(value)):
         raise Invalid(f"{what} must be one line of text, at most 256 characters")
     return value
 
@@ -239,16 +252,22 @@ def check(ledger):
     entries = ledger["entries"]
     by_step = {}
     for e in entries:
-        if e["state"] != "released":
-            by_step.setdefault(e["step"], []).append(e)
-    for step, attempts in by_step.items():
-        if sum(e["state"] in OPEN for e in attempts) > 1:
-            raise Invalid(f"step {step} has more than one open attempt")
-        if len(attempts) > ledger["max_attempts"]:
+        by_step.setdefault(e["step"], []).append(e)
+    for step, history in by_step.items():
+        if any(e["state"] in OPEN for e in history[:-1]):
+            raise Invalid(f"step {step} has an attempt after one that is still open or unknown")
+        if sum(e["state"] != "released" for e in history) > ledger["max_attempts"]:
             raise Invalid(f"step {step} has more attempts than max_attempts")
     if len({e["worker"] for e in entries if e["state"] in OPEN}) > ledger["max_workers"]:
         raise Invalid("more workers hold reservations than max_workers allows")
     return ledger
+
+
+def no_repeats(pairs):
+    names = [k for k, _ in pairs]
+    if len(set(names)) != len(names):
+        raise ValueError("a field appears twice in one object")
+    return dict(pairs)
 
 
 def no_constant(value):
@@ -259,7 +278,7 @@ def parse(raw):
     if len(raw) > INPUT_LIMIT:
         raise Invalid("the ledger is larger than 4 MiB")
     try:
-        data = json.loads(raw.decode("utf-8"), parse_constant=no_constant)
+        data = json.loads(raw.decode("utf-8"), parse_constant=no_constant, object_pairs_hook=no_repeats)
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise Invalid(f"the ledger is not valid JSON: {str(exc):.200}") from None
     return check(data)
@@ -300,7 +319,7 @@ def write_all(fd, data):
 def write_temporary(path, ledger):
     """Write the whole ledger to a temporary file beside path; return the folder and the temporary file."""
     folder = os.path.dirname(os.path.abspath(path))
-    tmp = os.path.join(folder, f".{os.path.basename(path)}.{os.getpid()}.tmp")
+    tmp = os.path.join(folder, f".{os.path.basename(path)}.{secrets.token_hex(8)}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     try:
         write_all(fd, encode(ledger))
@@ -313,9 +332,16 @@ def write_temporary(path, ledger):
 
 
 def sync_folder(folder):
-    dfd = os.open(folder, os.O_RDONLY)
+    """Flush the folder entry after a rename. Best effort: the change has already landed, and some folders
+    cannot be opened for reading or synced."""
+    try:
+        dfd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
     try:
         os.fsync(dfd)
+    except OSError:
+        pass
     finally:
         os.close(dfd)
 
@@ -368,13 +394,20 @@ def init(path, values):
         except OSError as exc:
             raise Invalid(f"cannot create the ledger {path}: {exc.strerror}") from None
         try:
-            os.link(tmp, path)
-        except FileExistsError:
-            raise Invalid(f"the ledger {path} already exists; init never replaces one") from None
+            os.lstat(path)
+        except FileNotFoundError:
+            pass  # every writer takes the lock, so nothing creates the ledger between this check and the rename
         except OSError as exc:
-            raise Invalid(f"cannot create the ledger {path}: {exc.strerror}") from None
-        finally:
             os.unlink(tmp)
+            raise Invalid(f"cannot create the ledger {path}: {exc.strerror}") from None
+        else:
+            os.unlink(tmp)
+            raise Invalid(f"the ledger {path} already exists; init never replaces one")
+        try:
+            os.replace(tmp, path)
+        except OSError as exc:
+            os.unlink(tmp)
+            raise Invalid(f"cannot create the ledger {path}: {exc.strerror}") from None
         sync_folder(folder)
 
 
@@ -469,6 +502,9 @@ def main(argv=None):
         outcome = transact(args.ledger, operation(args))
     except (Invalid, ArgumentError) as exc:
         print(f"ERROR {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:  # raised before the ledger is replaced, so nothing changed
+        print(f"ERROR cannot use the ledger: {exc.strerror or exc}", file=sys.stderr)
         return 2
     if outcome["status"] == "refused":
         print(f"REFUSED {outcome['message']}")

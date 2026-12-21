@@ -6,7 +6,8 @@
 ROUTES (ontology-routes/1, templates/routes.toml) holds the task and the candidate routes:
   [task]   the capability the work needs, the localities its data may go to, the actions it was granted (a
            route's allowed actions from route.py), and the bar: the share of held-out tasks that must be
-           accepted, and the most unsupported claims, missed exceptions and seconds a task a route may take.
+           accepted and the share that must have an exact accepted answer, and the most unsupported claims,
+           missed exceptions and seconds a task a route may take.
   [[route]] each route's id and pinned version, whether it is deterministic (a parser, query or validator
            rather than a model), its locality, the actions it needs, its capabilities, and whether it has
            been validated for them.
@@ -37,8 +38,8 @@ from request import Invalid, actions, fields, flag, ident, read_toml, rows, text
 ROUTES_VERSION = "ontology-routes/1"
 METERING_VERSION = "ontology-metering/1"
 OUTCOMES = ("accepted", "rejected", "failed")
-TASK_FIELDS = ("capability", "localities", "granted", "min_accepted_percent", "max_unsupported_claims",
-               "max_missed_exceptions", "max_elapsed_seconds")
+TASK_FIELDS = ("capability", "localities", "granted", "min_accepted_percent", "min_exact_percent",
+               "max_unsupported_claims", "max_missed_exceptions", "max_elapsed_seconds")
 ROUTE_FIELDS = ("id", "version", "deterministic", "locality", "needs", "capabilities", "validated")
 ATTEMPT_FIELDS = ("route", "task", "domain", "outcome", "cost", "elapsed_seconds", "reviewer_minutes", "exact",
                   "unsupported_claims", "missed_exceptions")
@@ -68,7 +69,8 @@ def read_routes(data):
     task = {"capability": ident(t["capability"], "the task's capability"),
             "localities": names(t["localities"], "the task's localities"),
             "granted": actions(t["granted"], "the task's granted actions"),
-            "min_accepted_percent": count(t["min_accepted_percent"], "min_accepted_percent", 100)}
+            "min_accepted_percent": count(t["min_accepted_percent"], "min_accepted_percent", 100),
+            "min_exact_percent": count(t["min_exact_percent"], "min_exact_percent", 100)}
     for k in ("max_unsupported_claims", "max_missed_exceptions", "max_elapsed_seconds"):
         task[k] = count(t[k], k)
     routes, seen = [], set()
@@ -93,7 +95,7 @@ def read_metering(data, route_ids):
     if data["metering"] != METERING_VERSION:
         raise Invalid(f"the metering must be {METERING_VERSION}")
     unit = text(data["unit"], "the metering's unit")
-    attempts = []
+    attempts, domain_of = [], {}
     for i, a in enumerate(rows(data["attempt"], "the metering's attempt"), 1):
         where = f"attempt {i}"
         fields(a, where, ATTEMPT_FIELDS)
@@ -101,8 +103,10 @@ def read_metering(data, route_ids):
             raise Invalid(f"{where}: route {a['route']} is not in the routes file")
         if a["outcome"] not in OUTCOMES:
             raise Invalid(f"{where}: the outcome must be one of {', '.join(OUTCOMES)}")
-        attempts.append({"route": a["route"], "task": ident(a["task"], f"{where}'s task"),
-                         "domain": ident(a["domain"], f"{where}'s domain"), "outcome": a["outcome"],
+        task, domain = ident(a["task"], f"{where}'s task"), ident(a["domain"], f"{where}'s domain")
+        if domain_of.setdefault(task, domain) != domain:
+            raise Invalid(f"{where}: task {task} is in domain {domain_of[task]} elsewhere, not {domain}")
+        attempts.append({"route": a["route"], "task": task, "domain": domain, "outcome": a["outcome"],
                          "exact": flag(a["exact"], f"{where}'s exact"),
                          **{k: count(a[k], f"{where}'s {k}") for k in ("cost", "elapsed_seconds", "reviewer_minutes",
                                                                        "unsupported_claims", "missed_exceptions")}})
@@ -153,6 +157,9 @@ def shortfalls(task, m):
                        f"{task['min_accepted_percent']}%")
     elif m["accepted"] == 0:
         reasons.append(f"it accepted none of its {m['tasks']} held-out tasks")
+    if m["exact"] * 100 < task["min_exact_percent"] * m["tasks"]:
+        reasons.append(f"it gave an exact accepted answer on {m['exact']} of {m['tasks']} held-out tasks, below "
+                       f"{task['min_exact_percent']}%")
     if m["unsupported_claims"] > task["max_unsupported_claims"]:
         n = m["unsupported_claims"]
         reasons.append(f"it made {n} unsupported claim{'s' * (n != 1)}, above {task['max_unsupported_claims']}")

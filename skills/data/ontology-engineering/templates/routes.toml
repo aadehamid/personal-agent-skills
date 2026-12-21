@@ -8,6 +8,7 @@ capability = 'exact-answer'
 localities = ['local']          # where the task's data may go
 granted = ['read', 'test']
 min_accepted_percent = 90       # share of held-out tasks a route must have accepted
+min_exact_percent = 90          # share of held-out tasks with an exact accepted answer
 max_unsupported_claims = 0
 max_missed_exceptions = 0
 max_elapsed_seconds = 60        # mean a task, over every attempt
