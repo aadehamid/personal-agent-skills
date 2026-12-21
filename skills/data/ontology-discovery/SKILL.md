@@ -49,6 +49,9 @@ docstring holds the file formats, the status rules and the exit codes.
 5. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
    quotation with its locator, the inference, the exception, each unresolved or rejected passage with its reason,
    the number withheld, and every `to_review` line.
+   If the record holds restricted material, say that a person with access must confirm the claim's own wording
+   (statement, inference, links and notes) before the packet is shared: the tool screens that wording, but it
+   cannot catch a paraphrase.
    Done when every `to_review` line is in your summary, and you have called nothing approved.
 
 ## Rules

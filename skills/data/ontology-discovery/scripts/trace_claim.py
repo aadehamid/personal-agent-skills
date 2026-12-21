@@ -41,21 +41,28 @@ Each cited passage gets one status, decided in this order:
 The claim's statement and inference are always reported as proposed wording, never as a quotation. A line ends
 at LF, CRLF or a lone CR. The packet lists only the sources of the passages it shows.
 
-Before writing, every string of the packet and of the console summary is checked against each restricted
-source's id, title, path, version and digest and each withheld speaker's name, each as a whole word, and against
-the restricted text, of which an unreadable line still counts what can be read; adjacent restricted ranges
-count as one passage. A claim whose own words repeat any of them is refused, and nothing is written. Restricted
-material that cannot be checked as recorded (a restricted file, or a file with restricted_lines, that cannot be
-read in full, is not the version recorded, or ends before its restricted_lines) is refused too.
+Guaranteed: nothing the tool copies from restricted material reaches the packet, the console or an error. A
+withheld passage leaves no trace of its source: no id, title, path, version, digest, kind, locator or text. A
+compiled copy of an original with any restriction is restricted too. Restricted material that cannot be checked as
+recorded (a restricted file, or a file with restricted_lines, that cannot be read in full, is not the version
+recorded, or ends before its restricted_lines) is refused, and so are two entries for the same file and the same
+bytes recorded twice with different restrictions. An error names the field, and the source, basis or pattern by
+its position; it never repeats a value, a name or a path from the inputs or the command line.
 
-An error names the field, and the source, basis or pattern by its position; it never repeats a value, a name or a
-path from the inputs or the command line, so it cannot repeat restricted material.
+Screened, best effort: before writing, every string of the packet and the console summary, the claim author's own
+words included, is checked against each restricted source's id, title, path (also in its normalized form),
+version and digest and each withheld speaker's name, each as a whole word, and against the restricted text: six
+words in a row, or all of a shorter restricted passage, where a word is a run of letters and digits after NFKC
+normalization and case folding, and adjacent restricted ranges read as one passage. A claim whose own words
+repeat any of it is refused, and nothing is written. The screen cannot catch a paraphrase: a person with access
+confirms the claim's own wording before the packet is shared.
 
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
 1 the packet is written and lists what the reviewer must settle (to_review); 2 invalid input, an existing report,
 restricted material that cannot be checked, or a claim that repeats restricted material: nothing is written.
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -79,8 +86,8 @@ DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 ONE_LINE_BREAKERS = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 OPEN_OK = "([{\"'‘“«—–"        # a quotation may start after one of these, or after a space
 CLOSE_OK = ".,;:!?)]}\"'’”»—–"  # and end before one of these, or before a space
-TRIM = "".join(chr(c) for c in range(0x21, 0x30)) + ":;<=>?@[\\]^_`{|}~‘’“”«»—–…"
 REPLACEMENT = "\ufffd"
+APOSTROPHES = "'’‘ʼ"
 
 
 class Invalid(Exception):
@@ -100,9 +107,16 @@ def status(restricted, readable, current, in_range, copy_lossless, found):
     return "verified" if found else "mismatch"
 
 
+def folded(text):
+    """The text as the leak check compares it: compatibility-normalized (NFKC) and case folded, so equivalent
+    spellings of a letter compare equal."""
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
 def words(text):
-    """The words of a text for the leak check: split on spacing, punctuation trimmed from each end, case folded."""
-    return [w for w in (part.strip(TRIM).casefold() for part in text.split()) if w]
+    """The words of a text for the leak check: runs of letters and digits in its folded form. Punctuation and
+    spacing both separate words, so "Decision:Approve" is two."""
+    return re.findall(r"[^\W_]+", folded(text))
 
 
 def windows(passage):
@@ -131,12 +145,33 @@ def spaced(text):
     return " ".join(text.split())
 
 
+def wordlike(ch):
+    """A letter, a digit or a combining mark: part of a word."""
+    return unicodedata.category(ch)[0] in "LNM"
+
+
+def joins(text, j):
+    """Whether the character at j holds a word together: an apostrophe between word characters (can't), or a
+    point or comma between digits (5.5)."""
+    if not 0 < j < len(text) - 1:
+        return False
+    if text[j] in APOSTROPHES:
+        return wordlike(text[j - 1]) and wordlike(text[j + 1])
+    return text[j] in ".," and text[j - 1].isdigit() and text[j + 1].isdigit()
+
+
 def found_in(quote, passage):
     """Whether the quote, spacing normalized, appears in the passage starting and ending on word boundaries."""
-    # An apostrophe between letters (can't) and a point or comma between digits (5.5) are inside a word.
-    before = r"(?:(?<=^)|(?<=\s)|(?<=[" + re.escape(OPEN_OK) + r"]))(?<!\w['’])(?<!\d[.,])"
-    after = r"(?=$|\s|[" + re.escape(CLOSE_OK) + r"])(?!['’]\w)(?![.,]\d)"
-    return re.search(before + re.escape(spaced(quote)) + after, spaced(passage)) is not None
+    q, t = spaced(quote), spaced(passage)
+    start = t.find(q)
+    while start != -1:
+        end = start + len(q)
+        opens = start == 0 or t[start - 1].isspace() or (t[start - 1] in OPEN_OK and not joins(t, start - 1))
+        closes = end == len(t) or t[end].isspace() or (t[end] in CLOSE_OK and not joins(t, end))
+        if opens and closes:
+            return True
+        start = t.find(q, start + 1)
+    return False
 
 
 # Reading inputs.
@@ -171,6 +206,8 @@ def read_toml(path, what):
     except tomllib.TOMLDecodeError as exc:
         at = re.search(r"\(at (line \d+, column \d+|end of document)\)$", str(exc))
         raise Invalid(f"cannot read the {what}: it is not valid TOML{f' (at {at.group(1)})' if at else ''}") from None
+    except ValueError:   # a value tomllib cannot convert, such as an integer of thousands of digits
+        raise Invalid(f"cannot read the {what}: it is not valid TOML") from None
 
 
 def fields(table, where, required, optional=()):
@@ -258,6 +295,20 @@ def read_sources(path):
             origin = sources.get(s["compiled_from"]) if isinstance(s["compiled_from"], str) else None
             if origin is None or origin["kind"] != "original":
                 raise Invalid(f"source {s['position']}: compiled_from must name an original source in this record")
+    # One file, or the same bytes, under two entries could carry two different restrictions, and the looser one
+    # would show what the other withholds. A compiled copy already takes its original's restrictions.
+    by_path, by_digest = {}, {}
+    for s in sources.values():
+        if s["real"] in by_path:
+            raise Invalid(f"source {s['position']} records the same file as source {by_path[s['real']]['position']}; "
+                          "record each file once")
+        other = by_digest.get(s["sha256"])
+        if other is not None and (s["restricted"], s["ranges"]) != (other["restricted"], other["ranges"]) \
+                and other["id"] not in (s.get("compiled_from"),) and s["id"] not in (other.get("compiled_from"),):
+            raise Invalid(f"source {s['position']} holds the same bytes as source {other['position']} with different "
+                          "restrictions; record the file once, or give both the same restrictions")
+        by_path[s["real"]] = s
+        by_digest.setdefault(s["sha256"], s)
     return sources
 
 
@@ -302,7 +353,10 @@ def read_claim(path, sources):
                                                      sources)}
     claim["contrary"] = read_passages(table_list(c.get("contrary", []), "contrary", nonempty=False), "contrary",
                                       sources, note=True)
-    if any(sources[b["source"]]["kind"] == "interview" for b in cited(claim)):
+    # Only an interview whose passages can be shown: a withheld source's kind stays hidden, and the person with
+    # access who checks its passage checks the links too.
+    if any(sources[b["source"]]["kind"] == "interview" and not withheld_whole(sources[b["source"]], sources)
+           for b in cited(claim)):
         for key, name in (("glossary", "glossary entry"), ("decision", "decision record")):
             if claim[key] is None:
                 raise Invalid(f"a claim that cites an interview must link its {name} ({key} = ...)")
@@ -392,8 +446,7 @@ def trace(passage, sources, docs, runs):
     lines = doc.lines[first - 1:last] if in_range else []
     readable = readable and None not in lines
     shown = spaced(" ".join(line for line in lines if line is not None))
-    restricted = (source["restricted"] or overlaps(passage["lines"], source["ranges"])
-                  or (origin is not None and (origin["restricted"] or bool(origin["ranges"])))
+    restricted = (withheld_whole(source, sources) or overlaps(passage["lines"], source["ranges"])
                   or repeats(shown, runs))
     # A withheld passage never reaches the copy check, so a restricted copy is not compared.
     lossless = origin is None or (not restricted and readable and current and doc.words() == original.words())
@@ -438,17 +491,6 @@ def unresolved_reason(doc, origin, original, current, in_range):
 
 # The restricted material nothing in the packet may repeat.
 
-def merged(ranges):
-    """Line ranges with overlapping and adjacent ones joined, so a run of restricted words across them counts."""
-    out = []
-    for a, b in sorted(ranges):
-        if out and a <= out[-1][1] + 1:
-            out[-1][1] = max(out[-1][1], b)
-        else:
-            out.append([a, b])
-    return out
-
-
 def unchecked(doc, ranges):
     """Why a file's restricted material cannot be checked as recorded, or None."""
     if not doc.readable():
@@ -467,33 +509,49 @@ def restricted_material(sources, docs):
     for s in sources.values():
         if s["kind"] == "interview" and s["attribution"] == "withheld":
             names.append(("a withheld speaker's name", s["speaker"]))
-        if not (s["restricted"] or s["ranges"]):
+        hidden = withheld_whole(s, sources)
+        if not (hidden or s["ranges"]):
             continue
-        why = unchecked(docs[s["id"]], s["ranges"])
+        doc = docs[s["id"]]
+        why = unchecked(doc, s["ranges"])
         if why:
             raise Invalid(f"source {s['position']}: its restricted material cannot be checked: {why}; nothing was "
                           "written")
-        if s["restricted"]:
+        if hidden:
             names += [(f"a restricted source's {key}", s[key]) for key in ("id", "title", "path", "version", "sha256")]
-            runs |= windows(docs[s["id"]].loose_text())
-        for a, b in merged(s["ranges"]):
-            runs |= windows(docs[s["id"]].loose_text(a, b))
+            names.append(("a restricted source's path", os.path.normpath(s["path"])))
+            runs |= windows(doc.loose_text())
+        ranges = sorted(s["ranges"])
+        for a, b in ranges:
+            runs |= windows(doc.loose_text(a, b))
+        # The ranges read one after another as well, so a run of words across adjacent ranges, or across a gap of
+        # blank lines, counts.
+        runs |= windows(" ".join(doc.loose_text(a, b) for a, b in ranges))
     return names, runs
+
+
+def withheld_whole(source, sources):
+    """Whether every passage of the source is withheld: it is restricted, or it is a compiled copy of an original
+    with any restriction."""
+    if source["restricted"]:
+        return True
+    origin = sources[source["compiled_from"]] if source["kind"] == "compiled" else None
+    return origin is not None and (origin["restricted"] or bool(origin["ranges"]))
 
 
 def repeated(value, names, runs):
     """What the value repeats of the restricted material, or None."""
-    folded = value.casefold()
+    text = folded(value)
     for label, name in names:
-        if bounded(name).search(folded):
+        if bounded(name).search(text):
             return label
     return "restricted text" if repeats(value, runs) else None
 
 
 def bounded(name):
-    """The name, casefolded, where it stands as a whole word: no letter, digit, '_' or '-' just before or after.
+    """The name, folded, where it stands as a whole word: no letter, digit, '_' or '-' just before or after.
     A restricted id S1 is found in "see S1." but not in a permitted id S10."""
-    return re.compile(r"(?<![\w-])" + re.escape(name.casefold()) + r"(?![\w-])")
+    return re.compile(r"(?<![\w-])" + re.escape(folded(name)) + r"(?![\w-])")
 
 
 def strings(value):
@@ -529,7 +587,9 @@ def build(claim, sources, docs, runs):
         to_review.append(f"contrary evidence: {len(contrary)} passage(s) cited against the claim; settle them")
     if claim["disposition"] == "disputed":
         to_review.append("the claim is disputed: the disagreement stays open until its owner settles it")
-    if all(sources[b["source"]]["kind"] == "interview" for b in claim["basis"]):
+    # Judged on the passages the packet shows: a withheld passage's kind stays hidden.
+    if not any(item["status"] == "withheld" for item in basis) and \
+            all(sources[b["source"]]["kind"] == "interview" for b in claim["basis"]):
         to_review.append("the claim rests only on interviews: it needs an authoritative source before it can be "
                          "accepted")
     for key in ("glossary", "decision"):
@@ -570,20 +630,32 @@ def link_resolves(link, folder):
 
 
 def headings(markdown):
-    """The anchors of a Markdown file's headings, leaving out lines inside fenced code blocks."""
-    out, fence = set(), None
+    """The anchors of a Markdown file's headings as a reader sees them: an ATX heading ("## Title", up to three
+    spaces in) or a Setext heading (a line underlined with = or -), outside fenced code blocks and HTML
+    comments."""
+    out, fence, comment, previous = set(), None, False, None
     for line in split_lines(markdown):
+        indent = len(line) - len(line.lstrip(" "))
         mark = re.match(r" {0,3}(`{3,}|~{3,})", line)
-        if fence is None and mark:
-            fence = mark.group(1)
+        if comment:
+            comment, previous = "-->" not in line, None
         elif fence is not None:
             if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) \
                     and not line.strip()[len(mark.group(1)):].strip():
                 fence = None
+            previous = None
+        elif mark:
+            fence, previous = mark.group(1), None
+        elif indent <= 3 and line.lstrip(" ").startswith("<!--"):
+            comment, previous = "-->" not in line.lstrip(" ")[4:], None
+        elif re.match(r" {0,3}#{1,6}\s+(.+?)\s*#*\s*$", line):
+            out.add(slug(re.match(r" {0,3}#{1,6}\s+(.+?)\s*#*\s*$", line).group(1)))
+            previous = None
+        elif previous is not None and re.fullmatch(r" {0,3}(=+|-+)\s*", line):
+            out.add(slug(previous.strip()))
+            previous = None
         else:
-            heading = re.match(r"#{1,6}\s+(.+?)\s*#*\s*$", line)
-            if heading:
-                out.add(slug(heading.group(1)))
+            previous = line if line.strip() and indent <= 3 else None
     return out
 
 
@@ -648,8 +720,14 @@ def run(sources_path, claim_path, report_path):
         raise Invalid("the report path already exists; nothing is replaced") from None
     except OSError:
         raise Invalid("cannot create the report: its folder is missing or cannot be written") from None
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+    except OSError:
+        # The report was created by this run, so removing it loses nothing; a part of a packet would mislead.
+        with contextlib.suppress(OSError):
+            os.unlink(report_path)
+        raise Invalid("cannot write the report in full; nothing was kept") from None
     return (1 if packet["to_review"] else 0), summary
 
 

@@ -986,6 +986,158 @@ class ErrorsNeverEcho(unittest.TestCase):
         self.assertFalse((p.dir / "Review").exists())
 
 
+
+class StructuralGuarantee(unittest.TestCase):
+    """Nothing the tool copies from restricted material reaches the packet, the console or an error."""
+
+    def test_two_entries_for_one_file_are_refused(self):
+        for second in ("./notes.txt", "copy-of-notes.txt"):
+            with self.subTest(second=second):
+                p = Project(self)
+                p.source("S1", "notes.txt", "Notes\nDoor code 9247.\nNothing else.\n", restricted_lines=[[2, 2]])
+                if second.startswith("copy"):
+                    p.file(second, "Notes\nDoor code 9247.\nNothing else.\n")
+                p.sources.append({**p.sources[0], "id": "S2", "path": second})
+                del p.sources[1]["restricted_lines"]
+                p.claim([basis(source="S2", lines=(2, 2), quote="Door code 9247.")], statement="A proposal.")
+                code, out, packet = p.run()
+                self.assertEqual(code, 2, out)
+                self.assertIn("source 2 records the same file as source 1" if second.startswith(".") else
+                              "source 2 holds the same bytes as source 1 with different restrictions", out)
+                self.assertNotIn("9247", out)
+
+    def test_a_copy_of_restricted_material_is_restricted_material(self):
+        p = Project(self)
+        p.source("SEALED", "minutes.txt", "The hidden project will start in October.\n", access="restricted")
+        p.source("COPY17", "extract.txt", "The  hidden project will start in October.\n", kind="compiled",
+                 compiled_from="SEALED", method="text reflow", title="Working audit extraction")
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()], inference="See COPY17 in extract.txt, Working audit extraction.")
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertNotIn("COPY17", out)
+        self.assertIn("the claim's inference repeats a restricted source's", out)
+
+    def test_a_withheld_interview_does_not_reveal_its_kind(self):
+        for links in (True, False):
+            with self.subTest(links=links):
+                outputs = {}
+                for kind in ("original", "interview"):
+                    p = Project(self)
+                    extra = {"kind": "interview", "speaker": "Morgan Carter", "attribution": "named",
+                             "date": "2026-12-20", "scope": "Large loans"} if kind == "interview" else {}
+                    p.source("S1", "notes.txt", "The committee meets every Thursday.\n", access="restricted", **extra)
+                    p.file("GLOSSARY.md", "# Glossary\n\n## Loan approval\n")
+                    p.file("decision.md", "# Decision\n")
+                    linked = {"glossary": "GLOSSARY.md#loan-approval", "decision": "decision.md"} if links else {}
+                    p.claim([basis(lines=(1, 1), quote="The committee meets every Thursday.")],
+                            statement="A proposal.", **linked)
+                    code, out, packet = p.run()
+                    outputs[kind] = (code, out, packet)
+                self.assertEqual(outputs["original"], outputs["interview"])
+                self.assertEqual(outputs["interview"][2]["to_review"],
+                                 ["basis 1: withheld as restricted evidence; a person with access must check it"])
+
+    def test_a_quote_cannot_cut_a_word_with_a_separate_accent_or_a_curly_apostrophe(self):
+        cases = {"Jose\u0301's authorization is required.": "s authorization is required.",
+                 "Operators can\u2018t restart rotating equipment.": "t restart rotating equipment.",
+                 "Operators can\u02bct restart rotating equipment.": "t restart rotating equipment.",
+                 "The limit is 5,000 tonnes.": "000 tonnes."}
+        for text, quote in cases.items():
+            with self.subTest(text=text):
+                p = Project(self)
+                p.source("S1", "policy.txt", text + "\n")
+                p.claim([basis(lines=(1, 1), quote=quote)], statement="A proposal.")
+                code, out, packet = p.run()
+                self.assertEqual(packet["basis"][0]["status"], "mismatch", out)
+
+    def test_headings_are_read_as_markdown_shows_them(self):
+        cases = {"<!-- draft\n## Approval\n-->\n": False, "<!-- ## Approval -->\n": False,
+                 "Approval\n========\n": True, "Approval\n--------\n": True, "   ## Approval\n": True,
+                 "    ## Approval\n": False}
+        for body, resolves in cases.items():
+            with self.subTest(body=body):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                p.file("GLOSSARY.md", "# Glossary\n\n" + body)
+                p.claim([basis()], glossary="GLOSSARY.md#approval")
+                code, out, packet = p.run()
+                self.assertEqual("the glossary link GLOSSARY.md#approval does not resolve" not in packet["to_review"],
+                                 resolves, out)
+
+    def test_a_report_that_cannot_be_written_in_full_is_removed(self):
+        import resource
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()])
+        r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(p.write_sources()),
+                            "--claim", str(p.dir / "claim.toml"), "--report", str(p.dir / "packet.json")],
+                           capture_output=True, text=True,
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128)))
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("ERROR cannot write the report in full; nothing was kept", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertFalse((p.dir / "packet.json").exists())
+
+    def test_a_number_too_long_to_read_is_an_input_error(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        claim = p.claim([basis()])
+        claim.write_text(claim.read_text().replace('id = "C1"', "id = " + "9" * 4500))
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIn("ERROR cannot read the claim: it is not valid TOML", out)
+        self.assertNotIn("Traceback", out)
+
+
+class AuthorScreen(unittest.TestCase):
+    """The screen of the claim author's own words: best effort, but it catches these spellings."""
+
+    def test_a_short_restricted_line_with_an_unreadable_byte_is_caught_on_its_own(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "notes.txt", b"Notes\nVault opens Fridays \xff\nPublic line.\nGate closes early.\n",
+                 restricted_lines=[[2, 2], [4, 4]])
+        p.claim([basis()], inference="The vault opens Fridays, as agreed.")
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIn("the claim's inference repeats restricted text", out)
+
+    def test_equivalent_spellings_of_restricted_names_are_caught(self):
+        cases = {"a path with ./": ({"path": "evidence/internal-memo.md"}, "./evidence/internal-memo.md",
+                                    "See evidence/internal-memo.md for the background."),
+                 "a decomposed title": ({"title": "Caf\u00e9 expansion plan"}, "memo.md",
+                                        "The Cafe\u0301 expansion plan sets the dates.")}
+        for label, (meta, path, inference) in cases.items():
+            with self.subTest(label):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                p.source("S9", path, "Private memo.\n", access="restricted", **{k: v for k, v in meta.items()
+                                                                              if k != "path"})
+                p.claim([basis()], inference=inference)
+                code, out, packet = p.run()
+                self.assertEqual(code, 2, out)
+                self.assertIn("the claim's inference repeats a restricted source's", out)
+
+    def test_restricted_words_joined_by_punctuation_or_split_by_a_blank_line_are_caught(self):
+        cases = {"joined by a colon": ("Decision:Approve bridge replacement following pressure test.\n", None,
+                                       "Approve bridge replacement following pressure test."),
+                 # Each line is six words, so only a run across the blank line holds these six.
+                 "across a blank line": ("The night crews must start before\n\nopening the bypass valve at dawn.\n",
+                                         [[1, 1], [3, 3]], "Night crews must start before opening the bypass early.")}
+        for label, (text, ranges, inference) in cases.items():
+            with self.subTest(label):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                if ranges:
+                    p.source("S2", "notes.txt", text, restricted_lines=ranges)
+                else:
+                    p.source("S9", "notes.txt", text, access="restricted")
+                p.claim([basis()], inference=inference)
+                code, out, packet = p.run()
+                self.assertEqual(code, 2, out)
+                self.assertIn("the claim's inference repeats restricted text", out)
+
 class Templates(unittest.TestCase):
     def test_the_templates_filled_in_as_their_comments_say_trace_a_verified_claim(self):
         p = Project(self)
