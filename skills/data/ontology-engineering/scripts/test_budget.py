@@ -5,6 +5,7 @@ The TLC model check runs when TLA2TOOLS names tla2tools.jar (and JAVA a java bin
 it is skipped, which is not a pass. With REQUIRE_TLC=1, as CI sets it, a missing TLA2TOOLS fails the check instead.
 """
 import copy
+import hashlib
 import json
 import os
 import re
@@ -25,6 +26,8 @@ import budget  # noqa: E402
 
 SCRIPT = HERE / "budget.py"
 FORMAL = HERE.parent / "formal"
+# tla2tools.jar 1.7.4, the TLC pin in SOURCES.md. The model check runs only a jar with this digest.
+TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 
 
 def run(*args, cwd=None):
@@ -484,9 +487,14 @@ class Model(unittest.TestCase):
             self.fail("REQUIRE_TLC=1 needs TLA2TOOLS to name tla2tools.jar 1.7.4")
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work)
+        jar = Path(os.environ["TLA2TOOLS"]).read_bytes()
+        self.assertEqual(hashlib.sha256(jar).hexdigest(), TLC_SHA256,
+                         f"{os.environ['TLA2TOOLS']} is not tla2tools.jar 1.7.4")
+        # Run the bytes just checked, so the jar cannot change between the check and the run.
+        (work / "tla2tools.jar").write_bytes(jar)
         shutil.copy(FORMAL / "Budget.tla", work)
         shutil.copy(FORMAL / config, work)
-        r = subprocess.run([os.environ.get("JAVA", "java"), "-XX:+UseParallelGC", "-cp", os.environ["TLA2TOOLS"],
+        r = subprocess.run([os.environ.get("JAVA", "java"), "-XX:+UseParallelGC", "-cp", str(work / "tla2tools.jar"),
                             "tlc2.TLC", "-config", config, "-workers", "1", "-deadlock", "Budget.tla"],
                            capture_output=True, text=True, cwd=work, timeout=600)
         return r.returncode, r.stdout + r.stderr
@@ -502,6 +510,11 @@ class Model(unittest.TestCase):
         self.assertIn("Invariant WithinLimit is violated", out)
         steps = re.findall(r"^State \d+: <(\w+)", out, re.M)
         self.assertEqual(steps, ["Initial", "ReadBudget", "ReadBudget", "WriteReserve", "WriteReserve"])
+
+
+class TlcPin(unittest.TestCase):
+    def test_the_model_check_and_the_source_record_pin_the_same_jar(self):
+        self.assertIn(f"sha256 `{TLC_SHA256}`", (HERE.parent / "SOURCES.md").read_text(encoding="utf-8"))
 
 
 # The arithmetic the rules rely on, checked by CrossHair from scripts/check.sh over every integer.
