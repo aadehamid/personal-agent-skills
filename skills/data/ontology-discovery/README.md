@@ -12,7 +12,7 @@ The skill has one tool so far, `scripts/trace_claim.py`. It reads two small TOML
 | verified | the quoted words are at the cited lines |
 | mismatch | they are not; the packet shows what is there |
 
-Only verified words are shown as the source's own wording. The claim's statement and any inference are always shown as proposed wording. A withheld passage appears only as a count: its source id, title, path, version, digest, locator and text never enter the packet. Before writing, the tool checks every string of the packet and its console summary against all restricted material, and refuses a claim whose own words repeat any of it. An error in the sources record names a source by its position, never by its id.
+Only verified words are shown as the source's own wording. The claim's statement and any inference are always shown as proposed wording. A withheld passage appears only as a count: its source id, title, path, version, digest, locator and text never enter the packet. Before writing, the tool checks every string of the packet and its console summary against all restricted material, and refuses a claim whose own words repeat any of it. An error in the sources record names a source by its position, never by its id. Any error message that would repeat a restricted source's identifying details is replaced by a general one, and a restricted line with an unreadable byte is still protected by the words that can be read.
 
 An interview transcript is a source too, with its speaker, attribution, date and scope. A claim that rests only on interviews is flagged as needing an authoritative source. The tool never approves a claim; its disposition stays with the claim's owner.
 

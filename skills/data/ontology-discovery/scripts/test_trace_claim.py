@@ -27,6 +27,7 @@ The second approval comes from the credit committee.
 2. Exceptions
 A secured loan to a public body needs one approval.
 """
+REPLACEMENT_CHAR = "\ufffd"
 SECRET = "The committee waives the second approval for the chairman's own projects."
 PRIVATE = """# Board minutes
 
@@ -470,6 +471,41 @@ class Restricted(unittest.TestCase):
                 self.assertIsNone(packet)
                 self.assertIn("the claim's statement repeats a restricted source's id", out)
                 self.assertNotIn("secretboard", out.casefold())
+
+    def test_no_error_message_repeats_a_restricted_id(self):
+        cases = {"an unknown field named after it": lambda p: p.sources[-1].update({"SECRET-ID": "mistyped"}),
+                 "a report path named after it": lambda p: p.file("SECRET-ID", "keep me")}
+        for label, mistake in cases.items():
+            with self.subTest(label):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                p.source("SECRET-ID", "private.txt", PRIVATE, access="restricted")
+                mistake(p)
+                p.claim([basis()])
+                code, out, packet = p.run(report="SECRET-ID" if "report" in label else "packet.json")
+                self.assertEqual(code, 2, out)
+                self.assertNotIn("secret-id", out.casefold())
+                self.assertIn("would repeat a restricted source's identifying details", out)
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()])
+        p.file("packet.json", "keep me")
+        code, out, packet = p.run()
+        self.assertIn("already exists", out)
+
+    def test_a_restricted_line_with_an_unreadable_byte_still_protects_its_words(self):
+        for bad in (REPLACEMENT_CHAR, b"\xff"):
+            with self.subTest(bad=bad):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                line = b"Confidential banana rocket engine test results today" + (
+                    bad.encode() if isinstance(bad, str) else bad)
+                p.source("S2", "partial.txt", b"Header\n" + line + b"\n", restricted_lines=[[2, 2]])
+                p.claim([basis()], statement="Confidential banana rocket engine test results today")
+                code, out, packet = p.run()
+                self.assertEqual(code, 2, out)
+                self.assertIn("the claim's statement repeats restricted text", out)
+                self.assertNotIn("banana", out)
 
     def test_a_restricted_id_inside_a_longer_permitted_id_is_not_a_repeat(self):
         p = Project(self)

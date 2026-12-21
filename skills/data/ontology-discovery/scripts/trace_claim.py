@@ -40,7 +40,9 @@ The claim's statement and inference are always reported as proposed wording, nev
 
 Before writing, every string of the packet and of the console summary is checked against each restricted
 source's id, title, path, version and digest and each withheld speaker's name, each as a whole word, and against
-the restricted text. An error in the sources record names the source by its position, never by its id. A claim whose
+the restricted text, of which an unreadable line still counts what can be read. An error in the sources record
+names the source by its position, never by its id, and an error message that would repeat a restricted source's
+identifying details is replaced by a general one. A claim whose
 own words repeat any of them is refused, and nothing is written.
 
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
@@ -297,6 +299,7 @@ class Document:
 
     def __init__(self, source):
         self.error, self.lines, self.digest, self.current = None, [], None, False
+        self.loose = []        # every line, its unreadable bytes read as spaces: for spotting restricted words
         self._words = None
         try:
             raw = read_regular(source["real"], SOURCE_LIMIT)
@@ -312,6 +315,7 @@ class Document:
             except UnicodeDecodeError:
                 decoded = None
             self.lines.append(None if decoded is None or REPLACEMENT in decoded else decoded)
+            self.loose.append(line.removesuffix(b"\r").decode("utf-8", errors="replace").replace(REPLACEMENT, " "))
 
     def readable(self):
         return self.error is None
@@ -321,6 +325,11 @@ class Document:
 
     def text(self, first=1, last=None):
         return " ".join(line for line in self.lines[first - 1:last] if line is not None)
+
+    def loose_text(self, first=1, last=None):
+        """The text of the lines with any unreadable bytes as spaces. Restricted lines are protected by what can
+        be read of them, even when a byte in them cannot."""
+        return " ".join(self.loose[first - 1:last])
 
     def words(self):
         """The whole file's words, split once: every passage cited from a compiled copy compares them."""
@@ -403,9 +412,9 @@ def restricted_material(sources, docs):
             names.append(("a withheld speaker's name", s["speaker"]))
         if s["restricted"]:
             names += [(f"a restricted source's {key}", s[key]) for key in ("id", "title", "path", "version", "sha256")]
-            runs |= windows(docs[s["id"]].text())
+            runs |= windows(docs[s["id"]].loose_text())
         for a, b in s["ranges"]:
-            runs |= windows(docs[s["id"]].text(a, b))
+            runs |= windows(docs[s["id"]].loose_text(a, b))
     return names, runs
 
 
@@ -422,6 +431,32 @@ def bounded(name):
     """The name, casefolded, where it stands as a whole word: no letter, digit, '_' or '-' just before or after.
     A restricted id S1 is found in "see S1." but not in a permitted id S10."""
     return re.compile(r"(?<![\w-])" + re.escape(name.casefold()) + r"(?![\w-])")
+
+
+def guarded(message, sources_path):
+    """The error message, or a general one if it would repeat an identifying name of a restricted source.
+
+    An error can come before the sources record is valid, so the record is read here as plainly as it parses:
+    every entry not marked access = "permitted" gives its id, title, path, version and sha256, and an interview
+    not attributed by name gives its speaker."""
+    try:
+        record = tomllib.loads(read_regular(sources_path, INPUT_LIMIT).decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
+        return message
+    entries = record.get("source") if isinstance(record, dict) else None
+    names = []
+    for s in entries if isinstance(entries, list) else []:
+        if not isinstance(s, dict):
+            continue
+        if s.get("access") != "permitted":
+            names += [s.get(key) for key in ("id", "title", "path", "version", "sha256")]
+        if s.get("kind") == "interview" and s.get("attribution") != "named":
+            names.append(s.get("speaker"))
+    folded = message.casefold()
+    if any(isinstance(n, str) and n.strip() and bounded(n).search(folded) for n in names):
+        return ("the input is not valid, and the reason would repeat a restricted source's identifying details, "
+                "so it is not shown; check the sources record, the claim and the report path")
+    return message
 
 
 def strings(value):
@@ -574,7 +609,7 @@ def main(argv=None):
     try:
         code, summary = run(args.sources, args.claim, args.report)
     except Invalid as exc:
-        print(f"ERROR {visible(str(exc))}", file=sys.stderr)
+        print(f"ERROR {visible(guarded(str(exc), args.sources))}", file=sys.stderr)
         return 2
     sys.stdout.write(summary)
     return code
