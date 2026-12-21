@@ -547,8 +547,9 @@ def read_json(path, what):
 
 
 def read_candidates(report_path, sources):
-    """The permitted original a report names, the digest it gives for it, and its items, not yet checked."""
-    _, report = read_json(report_path, "report")
+    """The permitted original a report names, the digest it gives for it, its items, not yet checked, and the report
+    file's own digest, or None when extraction was skipped."""
+    raw, report = read_json(report_path, "report")
     if not isinstance(report, dict) or report.get("candidates") != CANDIDATES_VERSION:
         raise Invalid(f"the report must say candidates = \"{CANDIDATES_VERSION}\"")
     named = report.get("source") if isinstance(report.get("source"), dict) else {}
@@ -561,12 +562,14 @@ def read_candidates(report_path, sources):
     if source["kind"] != "original":
         raise Invalid("the report's source is not an original document: offsets in a compiled copy or a transcript "
                       "record are not the original's")
-    return source, named.get("sha256"), items
+    done = report.get("extraction") == "done"
+    return source, named.get("sha256"), items, hashlib.sha256(raw).hexdigest() if done else None
 
 
 def replay(report_path, sources_path):
     """Check every item of a report against the file it names. Returns (exit code, lines to print)."""
-    return check_items(*read_candidates(report_path, tc.read_sources(sources_path)))
+    source, sha256, items, _ = read_candidates(report_path, tc.read_sources(sources_path))
+    return check_items(source, sha256, items)
 
 
 def check_items(source, sha256, items):

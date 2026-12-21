@@ -195,7 +195,7 @@ def read_regular(path, limit):
     return raw
 
 
-def read_toml(path, what):
+def read_toml(path, what, parse_float=float):
     """The TOML file's data. An error gives only the kind of fault and its place, never the file's words: a TOML
     message can quote a key, and a file system message the path."""
     try:
@@ -205,7 +205,7 @@ def read_toml(path, what):
     except ValueError:
         raise Invalid(f"cannot read the {what}: it is not a regular file of at most {INPUT_LIMIT} bytes") from None
     try:
-        return tomllib.loads(raw.decode("utf-8"))
+        return tomllib.loads(raw.decode("utf-8"), parse_float=parse_float)
     except UnicodeDecodeError:
         raise Invalid(f"cannot read the {what}: it is not UTF-8 text") from None
     except RecursionError:

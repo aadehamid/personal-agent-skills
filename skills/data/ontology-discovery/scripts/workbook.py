@@ -19,8 +19,9 @@ same identifiers. Each cell keeps its reference, type, value, number format and 
   - withheld: it repeats restricted material, or it is a formula in a workbook with protected columns.
 Values are read from the file itself by strict rules and never guessed. A date, time or duration kept as a day count
 is shown with that count (serial). A cell of another type than the profile expects is kept as it is and listed in
-to_review. A formula's value is the result saved in the file; nothing is recalculated. Hidden rows and columns are
-read like any other. Rows that share an identifier are held, not merged.
+to_review, and so is a conditional format that changes how numbers are shown. A formula's value is the result saved
+in the file; nothing is recalculated. Hidden rows and columns are read like any other. Rows that share an identifier
+are held, not merged.
 
 Guaranteed: a restricted workbook is not read into a report. A protected column's cells are skipped when the sheet
 is read, and nothing of it is shown: not its values, its header or the name the profile gives it. A formula can
@@ -403,13 +404,17 @@ class Package:
                 yield from (e for _, e in ET.iterparse(f) if e.tag in [MAIN + tag for tag in tags])
 
     def read_formats(self):
-        """The number format of each cell style, or None for one the file does not define."""
+        """The number format of each cell style, or None for one the file does not define. A conditional format (dxf)
+        can give a number format of its own under the same id, so it is kept apart: restyling holds their places."""
         own, styles = {}, []
-        for e in self.items("/styles", "numFmt", "cellXfs"):
-            if e.tag == MAIN + "numFmt":
-                own[e.get("numFmtId")] = e.get("formatCode")
-            else:
+        self.restyling = set()
+        for e in self.items("/styles", "numFmts", "cellXfs", "dxfs"):
+            if e.tag == MAIN + "numFmts":
+                own.update((f.get("numFmtId"), f.get("formatCode")) for f in e)
+            elif e.tag == MAIN + "cellXfs":
                 styles += [xf.get("numFmtId", "0") for xf in e]
+            else:
+                self.restyling |= {str(n) for n, dxf in enumerate(e) if dxf.find(MAIN + "numFmt") is not None}
         return [own[n] if n in own else self.builtin.get(int(n)) for n in styles]
 
     def sheet_part(self, name):
@@ -436,11 +441,15 @@ class Sheet:
         self.cells, self.seen, self.shared = {}, set(), {}
         self.filled, self.merged = {n: [] for n in wanted}, {n: [] for n in wanted}
         self.last_row = self.last_column = row = 0
+        self.restyled = False   # whether a rule of the sheet (conditional formatting) can change a number's format
         with self.package.archive.open(part) as f:
             for _, element in ET.iterparse(f):
                 if element.tag == MAIN + "row":
                     row = self.read_row(element, row)
                     element.clear()
+                elif element.tag.endswith("}numFmt") or \
+                        (element.tag == MAIN + "cfRule" and element.get("dxfId") in self.package.restyling):
+                    self.restyled = True
                 elif element.tag == MAIN + "mergeCell":
                     left, top, right, bottom = self.box(element.get("ref"))
                     for n in wanted:
@@ -661,6 +670,10 @@ def console(report):
     return "".join(tc.visible(line) + "\n" for line in lines)
 
 
+RESTYLED_NOTE = ("a conditional format changes how some numbers are shown, which the number formats here do not say; a "
+                 "person must check what the sheet shows")
+
+
 def run(sources_path, profile_path, report_path):
     sources = tc.read_sources(sources_path)
     profile = read_profile(profile_path)
@@ -721,6 +734,8 @@ def take_in(sources, profile):
     seen = {index(c) for c in source["protected"]} | {index(c["column"]) for c in profile["columns"]}
     unread = sum(n not in seen for n in range(1, sheet.last_column + 1))
     to_review = intake.to_review()
+    if sheet.restyled:
+        to_review.append(RESTYLED_NOTE)
     if not records:
         to_review.append("no record was read below the header row; this does not show that the sheet holds none")
     report.update({"intake": "done", "tool": {"openpyxl": openpyxl.__version__}, "columns": columns,

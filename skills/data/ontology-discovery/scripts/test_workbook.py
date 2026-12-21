@@ -818,6 +818,18 @@ class Intake(unittest.TestCase):
         self.assertTrue(any(line.startswith("cell B1: a spreadsheet error") for line in report["to_review"]), out)
         self.assertTrue(any(line.startswith("cell C1: a number whose display") for line in report["to_review"]), out)
 
+    def test_a_conditional_formats_number_format_is_not_taken_for_a_cells(self):
+        dxf = b'<dxfs count="1"><dxf><numFmt numFmtId="164" formatCode="0%"/></dxf></dxfs>'
+
+        def add(d):
+            self.assertIn(b'numFmtId="164"', d)
+            if b"<dxfs" in d:
+                return re.sub(rb"<dxfs[^>]*/>", dxf, d)
+            return d.replace(b"</styleSheet>", dxf + b"</styleSheet>")
+        code, out, cell, _ = self.one('<c r="D2" s="1"><v>46082</v></c>', column="D", parts={"xl/styles.xml": add})
+        self.assertEqual((cell["type"], cell["value"]), ("date", "2026-03-01"), out)
+        self.assertEqual(cell["number_format"], "yyyy-mm-dd")
+
     def test_a_format_that_only_looks_like_a_date_is_a_number(self):
         for fmt in ("General", "0.00", "[Red]0", '0 "days"', "0\\d", "0_d", "[$USD-409]#,##0", "@"):
             self.assertIsNone(workbook.clock(fmt, 5), fmt)

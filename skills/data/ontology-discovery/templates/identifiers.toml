@@ -1,16 +1,23 @@
 # Which clause and which cell speak of the same thing (contract ontology-identifiers/1). A person who knows both
-# sources writes or checks every link: reconcile.py joins nothing by itself. Copy the three sha256 values from the
-# reports that were read: source.sha256 in the extraction report, and source.sha256 and profile.sha256 in the workbook
-# report. When one of them changes, the list must be reviewed again.
+# sources writes or checks every link: reconcile.py joins nothing by itself. The fields below say what was reviewed,
+# and when one of them changes the list must be reviewed again:
+#   extraction_sha256   the extraction report's own digest: shasum -a 256 <report>.json
+#   workbook_sha256     source.sha256 in the workbook report
+#   profile_sha256      profile.sha256 in the workbook report
+#   protected_columns   as in sources.toml, or [] when the workbook has none
 identifiers = 'ontology-identifiers/1'
 reviewed_by = 'the role or person who checked every link'
-document_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+extraction_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
 workbook_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
 profile_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+protected_columns = []
 
-# One table per pair. chars and text: copied from the candidate in the extraction report. record: the row's identifier,
-# exactly as the workbook report gives it, leading zeros included. column: the column's letter.
+# One table per pair. id: a name you choose for the link, kept when the list is reviewed again, so that a later run
+# knows the pair; put no value from the workbook in it. chars and text: copied from the candidate in the extraction
+# report. record: the row's identifier, exactly as the workbook report gives it, leading zeros included. column: the
+# column's letter.
 [[link]]
+id = 'first-account-limit'
 chars = [17, 70]
 text = 'The limit for account 00123 is five thousand dollars.'
 record = '00123'

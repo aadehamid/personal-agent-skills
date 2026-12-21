@@ -8,29 +8,31 @@ disagree. Neither account is changed, preferred or approved.
 
 SOURCES is the record trace_claim.py reads, CANDIDATES a report extract.py wrote, and PROFILE the profile workbook.py
 reads. IDENTIFIERS (ontology-identifiers/1, templates/identifiers.toml) says who reviewed it, the sha256 of the
-document, workbook and profile it was reviewed against, and one [[link]] per pair: the candidate's chars and text, the
-record's identifier, the column's letter and, optionally, what the clause states (states, with its unit). The tool never
-works out what a clause means: only a person's reading is compared, and the report shows the clause, the reading and
-the cell together.
+extraction report, workbook and profile it was reviewed against, the columns protected then, and one [[link]] per pair:
+a name for the link (id), the candidate's chars and text, the record's identifier, the column's letter and, optionally,
+what the clause states (states, with its unit). The tool never works out what a clause means: only a person's reading
+is compared, and the report shows the clause, the reading and the cell together.
 
 Nothing is taken on trust. The candidates are replayed against the document, the clause's place is worked out again,
-and the workbook is read again through its profile. A changed file, or a list reviewed against another version of one,
-is refused.
+and the workbook is read again through its profile. A changed file, a list reviewed against another version of one, and
+a list reviewed while other columns were protected are refused.
 
 Each pair has one outcome:
   denied        the column is protected: nothing of it is shown, nor whether the record exists;
-  missing       no row has this identifier, exactly as written: 123 is not 00123;
+  missing       no row the report can show has this identifier, exactly as written: 123 is not 00123;
   held          several rows have it: every one is shown, and none is chosen;
   no value      the cell is empty, merged, unresolved, withheld or an error. It is never read as zero;
-  not compared  there is no reading, the types or units differ, or the cell is shown scaled (a percentage or
-                thousands), so its unit is not certain (why says which);
-  agrees        the reading equals the stored value exactly;
+  not compared  there is no reading, the types or units differ, the cell may be shown scaled (a percentage or
+                thousands), so its unit is not certain, or it stores a time more finely than a millisecond (why says
+                which);
+  agrees        the reading equals the cell's value;
   conflicts     it does not.
-Every pair stays "proposed": an agreement is not an approval.
+Every pair stays "proposed": an agreement is not an approval. The list's own record and reading are shown only when a
+cell of its own is, because they may have been copied from one that is protected now.
 
 --previous names an earlier report of this tool. It is not changed, and nothing in it is shown again, because its
-cells may be protected since. Each pair says whether it is unchanged, changed or new, and gives the earlier pairs'
-places.
+cells may be protected since. A pair is known by its link's id: it is new, unchanged (the report shows the same for it)
+or changed. The earlier report must be as it was written; its digest shows damage or an edit, not a forgery.
 
 Restricted material is screened as in workbook.py and extract.py: what the tools read as restricted never reaches the
 report, and when the record holds any, the report asks a person with access to check it before it is shared.
@@ -40,6 +42,7 @@ Exit codes: 0 every pair agrees and nothing is left to settle; 1 the report is w
 created, the error says that it was left); 3 openpyxl is missing: a report saying nothing was compared is written.
 """
 import datetime
+import decimal
 import hashlib
 import json
 import math
@@ -63,6 +66,7 @@ OUTCOMES = {
     "conflicts": "the clause, as reviewed, and the cell disagree; their owners decide, and neither is changed",
 }
 NO_VALUE = ("empty", "merged", "unresolved", "withheld", "error")
+SERIAL_NOISE = 0.005    # milliseconds: what a day count of 15 digits, as spreadsheets write it, cannot tell apart
 SCREEN_NOTE = ("the sources record holds restricted material; the check for it here is best effort, so a person with "
                "access must check this report before it is shared")
 
@@ -86,41 +90,53 @@ def reading(value, where):
     """The type and the value of what a person says the clause states."""
     if isinstance(value, bool):
         return "boolean", value
-    if isinstance(value, int) or (isinstance(value, float) and math.isfinite(value)):
+    if isinstance(value, int):
         return "number", value
+    if isinstance(value, decimal.Decimal):
+        # Read as written first: a number that a cell's number cannot hold would silently become another one.
+        near = float(value)
+        if not math.isfinite(near) or decimal.Decimal(repr(near)) != value:
+            raise Invalid(f"{where}: this number is too large, too small or too long to keep exactly")
+        return "number", near
     if isinstance(value, str):
-        return "text", tc.text(value, where)
+        return "text", value
     for kind in ("datetime", "date", "time"):
         if isinstance(value, getattr(datetime, kind)):
             return kind, value
-    raise Invalid(f"{where} must be text, a finite number, true or false, a date or a time")
+    raise Invalid(f"{where} must be text, a number, true or false, a date or a time")
 
 
 def read_identifiers(path):
-    data = tc.read_toml(path, "identifier list")
-    tc.fields(data, "the identifier list", ("identifiers", "reviewed_by", "document_sha256", "workbook_sha256",
-                                            "profile_sha256", "link"))
+    data = tc.read_toml(path, "identifier list", parse_float=decimal.Decimal)
+    tc.fields(data, "the identifier list", ("identifiers", "reviewed_by", "extraction_sha256", "workbook_sha256",
+                                            "profile_sha256", "protected_columns", "link"))
     if data["identifiers"] != IDENTIFIERS_VERSION:
         raise Invalid(f"the identifier list must say identifiers = \"{IDENTIFIERS_VERSION}\"")
-    links, seen = [], set()
+    if not isinstance(data["protected_columns"], list):
+        raise Invalid("the identifier list's protected_columns must be a list of column letters")
+    links, ids, seen = [], set(), set()
     for k, link in enumerate(tc.table_list(data["link"], "link"), 1):
         where = f"link {k}"
-        tc.fields(link, where, ("chars", "text", "record", "column"), ("states", "unit"))
+        tc.fields(link, where, ("id", "chars", "text", "record", "column"), ("states", "unit"))
+        lid = tc.ident(link["id"], f"{where} id")
         chars = link["chars"]
         if not (isinstance(chars, list) and len(chars) == 2 and all(type(n) is int for n in chars)
                 and 0 <= chars[0] < chars[1]):
             raise Invalid(f"{where}: chars must be the candidate's [start, end]")
-        # A clause can run over several lines, so its text is only compared, never read as one line.
-        if not isinstance(link["text"], str) or not isinstance(link["column"], str) \
-                or not tc.COLUMN.fullmatch(link["column"]):
-            raise Invalid(f"{where}: text must be the candidate's text, and column a column letter, such as 'B'")
+        # A clause and a cell can run over several lines, so these are only compared, never read as one line.
+        if not isinstance(link["text"], str) or not isinstance(link["record"], str) or not link["record"].strip():
+            raise Invalid(f"{where}: text must be the candidate's text, and record the row's identifier as text")
+        if not isinstance(link["column"], str) or not tc.COLUMN.fullmatch(link["column"]):
+            raise Invalid(f"{where}: column must be a column letter, such as 'B'")
         if "unit" in link and "states" not in link:
             raise Invalid(f"{where}: a unit needs what the clause states (states)")
-        key = (*chars, tc.text(link["record"], f"{where} record"), link["column"])
-        if key in seen:
-            raise Invalid(f"{where} joins the same clause and cell as an earlier link")
+        key = (*chars, link["record"], link["column"])
+        if key in seen or lid in ids:
+            raise Invalid(f"{where} has the id of an earlier link, or joins the same clause and cell")
         seen.add(key)
-        links.append({"chars": chars, "text": link["text"], "record": link["record"], "column": link["column"],
+        ids.add(lid)
+        links.append({"id": lid, "chars": chars, "text": link["text"], "record": link["record"],
+                      "column": link["column"],
                       "states": reading(link["states"], f"{where} states") if "states" in link else None,
                       "unit": tc.text(link["unit"], f"{where} unit") if "unit" in link else None})
     return {**data, "reviewed_by": tc.text(data["reviewed_by"], "the identifier list's reviewed_by"), "link": links}
@@ -128,7 +144,7 @@ def read_identifiers(path):
 
 # Comparing one reading with one cell.
 
-def compare(states, unit, cell):
+def compare(states, unit, cell, restyled):
     """(why they cannot be compared or None, whether they are equal)."""
     if states is None:
         return "no person has said what the clause states", False
@@ -137,10 +153,14 @@ def compare(states, unit, cell):
         return f"the reading is a {kind} and the cell holds a {cell['type']}", False
     if unit != cell.get("unit"):
         return "the units differ, or only one of the two has a unit", False
-    if kind == "number" and workbook.rescales(cell["number_format"], cell["value"]):
-        return "the cell is shown scaled (a percentage or thousands), so its unit is not certain", False
+    if kind == "number" and (restyled or workbook.rescales(cell["number_format"], cell["value"])):
+        return "the cell may be shown scaled (a percentage or thousands), so its unit is not certain", False
     if kind not in ("datetime", "date", "time"):
         return None, value == cell["value"]
+    if "serial" in cell:
+        ms = cell["serial"] * workbook.DAY
+        if abs(ms - round(ms)) > SERIAL_NOISE:
+            return "the cell stores a time more finely than the millisecond shown", False
     stored = getattr(datetime, kind).fromisoformat(cell["value"])
     if (getattr(value, "tzinfo", None) is None) != (getattr(stored, "tzinfo", None) is None):
         return "only one of the two times has a time zone", False
@@ -167,66 +187,53 @@ def pair(link, document, source, taken, reviewer):
     column = None if denied else next(c for c in taken["columns"] if c["column"] == link["column"])
     cells = [] if denied else [r["cells"][column["name"]] for r in taken["records"] if r["id"] == link["record"]]
     has_value = len(cells) == 1 and cells[0]["type"] not in NO_VALUE
-    why, equal = compare(link["states"], link["unit"], cells[0]) if has_value else (None, False)
+    why, equal = compare(link["states"], link["unit"], cells[0], taken["restyled"]) if has_value else (None, False)
     result = outcome(denied, len(cells), has_value, why is None, equal)
-    # A reading beside a denied column may have been copied from it, so it is left out.
+    # What the list says is shown only beside a cell that is shown: it may have been copied from a protected one.
     read = None
-    if link["states"] and not denied:
+    if link["states"] and has_value:
         kind, value = link["states"]
         read = {"type": kind, "value": value.isoformat() if kind in ("datetime", "date", "time") else value,
                 **({"unit": link["unit"]} if link["unit"] else {}), "reviewed_by": reviewer}
-    entry = {"status": "proposed", "outcome": result, **({"why": why} if result == "not compared" else {}),
-             "document": document, "reading": read,
-             "workbook": {"source": identity(source), "sheet": taken["sheet"], "record": link["record"],
+    entry = {"link": link["id"], "status": "proposed", "outcome": result,
+             **({"why": why} if result == "not compared" else {}), "document": document, "reading": read,
+             "workbook": {"source": identity(source), "sheet": taken["sheet"],
+                          **({"record": link["record"]} if cells else {}),
                           **({} if denied else {"column": link["column"], "name": column["name"]}), "cells": cells}}
     if result == "agrees":
         return entry, None
     refs = [c["cell"] for c in cells]
     at = f" ({'cell' if len(refs) == 1 else 'cells'} {workbook.listed(refs)})" if refs else ""
-    return entry, f"{result}{at}: {why if result == 'not compared' else OUTCOMES[result]}"
+    return entry, f"pair {link['id']} {result}{at}: {why if result == 'not compared' else OUTCOMES[result]}"
 
 
 # An earlier report.
 
-def place(entry):
-    """What a pair joins, whatever its accounts say."""
-    book = entry["workbook"]
-    return entry["document"]["source"]["id"], book["source"]["id"], book["sheet"], book["record"], book.get("column")
-
-
-def same(entry):
-    return json.dumps({k: v for k, v in entry.items() if k not in ("since_previous", "earlier")}, sort_keys=True)
+def digest(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=True, sort_keys=True).encode("ascii")).hexdigest()
 
 
 def since(previous_path, pairs):
-    """Marks each pair as unchanged, changed or new since the earlier report. Returns that report's digest and what to
-    review. Only places in it are given: its words and values may be restricted now."""
+    """Marks each pair as new, unchanged or changed since the earlier report. Returns that file's digest and what to
+    review. Nothing in it is given but places: its words and values may be restricted now."""
     raw, data = extract.read_json(previous_path, "previous report")
-    try:
-        if data["reconciliation"] != REPORT_VERSION:
-            raise ValueError
-        before = [(place(entry), same(entry)) for entry in data["pairs"]]
-        hash(tuple(before))
-    except (KeyError, TypeError, ValueError, AttributeError):
-        raise Invalid("the previous report is not one this tool wrote") from None
-    now = {same(entry) for entry in pairs}
-    notes, used = [], set()
-    for k, entry in enumerate(pairs, 1):
-        equal = [n for n, (_, whole) in enumerate(before, 1) if whole == same(entry)]
-        earlier = equal or [n for n, (where, whole) in enumerate(before, 1)
-                            if where == place(entry) and whole not in now]
-        used.update(earlier)
-        entry["since_previous"] = "unchanged" if equal else "changed" if earlier else "new"
-        if earlier:
-            entry["earlier"] = earlier
-        if earlier and not equal:
-            notes.append(f"pair {k} changed: the earlier account is pair {workbook.listed(earlier)} of the previous "
-                         "report, which stays as it was")
-    gone = [n for n in range(1, len(before) + 1) if n not in used]
+    if not isinstance(data, dict) or data.get("reconciliation") != REPORT_VERSION or \
+            data.pop("digest", None) != digest(data):
+        raise Invalid("the previous report is not one this tool wrote, or it was changed since")
+    before = {entry["link"]: entry for entry in data["pairs"]}
+    notes = []
+    for entry in pairs:
+        old = before.get(entry["link"])
+        same = old and digest({k: v for k, v in old.items() if k != "since_previous"}) == digest(entry)
+        entry["since_previous"] = "new" if old is None else "unchanged" if same else "changed"
+        if entry["since_previous"] == "changed":
+            notes.append(f"pair {entry['link']} changed: the previous report still holds the earlier account")
+    now = {entry["link"] for entry in pairs}
+    gone = [k for k, entry in enumerate(data["pairs"], 1) if entry["link"] not in now]
     if gone:
-        notes.append(f"{'pair' if len(gone) == 1 else 'pairs'} {workbook.listed(gone)} of the previous report "
-                     f"{'is' if len(gone) == 1 else 'are'} not in this one; that report still holds "
-                     f"{'it' if len(gone) == 1 else 'them'}")
+        one = len(gone) == 1
+        notes.append(f"{'pair' if one else 'pairs'} {workbook.listed(gone)} of the previous report "
+                     f"{'is' if one else 'are'} not in this one; that report still holds {'it' if one else 'them'}")
     return hashlib.sha256(raw).hexdigest(), notes
 
 
@@ -248,15 +255,21 @@ def run(sources_path, extraction_path, profile_path, identifiers_path, report_pa
     profile = workbook.read_profile(profile_path)
     listing = read_identifiers(identifiers_path)
     book = workbook.permitted_workbook(sources, profile)
-    source, sha256, items = extract.read_candidates(extraction_path, sources)
+    source, sha256, items, extraction = extract.read_candidates(extraction_path, sources)
     if os.path.lexists(report_path):
         raise Invalid("the report path already exists; nothing is replaced")
-    for what, reviewed, current in (("document", listing["document_sha256"], source["sha256"]),
+    if extraction is None:
+        raise Invalid("the extraction report holds no extraction to reconcile")
+    for what, reviewed, current in (("extraction report", listing["extraction_sha256"], extraction),
                                     ("workbook", listing["workbook_sha256"], book["sha256"]),
                                     ("workbook profile", listing["profile_sha256"], profile["sha256"])):
         if reviewed != current:
             raise Invalid(f"the identifier list was reviewed against another version of the {what}; a person must "
                           "review it again")
+    if any(c not in book["protected"] for c in listing["protected_columns"]) or \
+            len(listing["protected_columns"]) != len(book["protected"]):
+        raise Invalid("the identifier list was reviewed against another version of the workbook's protected columns; a "
+                      "person must review it again")
     code, _ = extract.check_items(source, sha256, items)
     if code:
         raise Invalid("the extraction report does not match the document; extract.py --replay says which items")
@@ -272,18 +285,19 @@ def run(sources_path, extraction_path, profile_path, identifiers_path, report_pa
     docs = tc.restricted_docs(sources, sources)
     names, runs = tc.restricted_material(sources, docs)
     taken, _, _, code = workbook.take_in(sources, profile)
+    taken["restyled"] = workbook.RESTYLED_NOTE in taken["to_review"]
     report = {"reconciliation": REPORT_VERSION, "intake": taken["intake"],
               "identifiers": {"reviewed_by": listing["reviewed_by"]}, "profile": taken["profile"]}
     pairs, to_review = [], []
     if taken["intake"] == "done":
-        for k, (link, document) in enumerate(zip(listing["link"], clauses), 1):
+        for link, document in zip(listing["link"], clauses):
             entry, settle = pair(link, document, book, taken, listing["reviewed_by"])
             pairs.append(entry)
             if settle:
-                to_review.append(f"pair {k} {settle}")
+                to_review.append(settle)
         if previous_path:
-            digest, notes = since(previous_path, pairs)
-            report["previous"] = {"sha256": digest}
+            sha256, notes = since(previous_path, pairs)
+            report["previous"] = {"sha256": sha256}
             to_review += notes
     to_review += [f"workbook: {line}" for line in taken["to_review"]]
     if names or docs or tc.unread_workbooks(sources):
@@ -291,7 +305,11 @@ def run(sources_path, extraction_path, profile_path, identifiers_path, report_pa
     report.update({"pairs": pairs, "to_review": to_review})
     summary = console(report)
     tc.refuse_repeats("report", [*tc.strings(report), summary], names, runs)
+    report["digest"] = digest(report)
     data = (json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    if len(data) > extract.REPORT_LIMIT:
+        raise Invalid(f"the report would be larger than {extract.REPORT_LIMIT} bytes, too large to read again; give "
+                      "fewer links; nothing was written")
     extract.write_new(report_path, data, "report")
     return 3 if code == 3 else 1 if to_review else 0, summary
 

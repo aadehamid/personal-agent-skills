@@ -52,7 +52,8 @@ reads a permitted workbook's cells as typed evidence, and `scripts/reconcile.py`
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
 4. **Compare a clause with a cell, when a document and a workbook speak of the same thing.** Copy
    `templates/identifiers.toml`. Propose each link from the two reports, and have someone who knows both sources
-   check it: the record, the column and, where given, what the clause states. Then run
+   check it: the record, the column and, where given, what the clause states. Keep each link's id from one run to the
+   next. Then run
    `uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/reconcile.py --sources sources.toml --extraction <candidates>.json --profile workbook-profile.toml --identifiers identifiers.toml --report <new-file>.json`
    Add `--previous <earlier-report>.json` when you have reconciled these sources before, and keep the earlier report.
    Show both accounts for every pair that is not `agrees`, and leave the choice to their owners. Exit 3 means
