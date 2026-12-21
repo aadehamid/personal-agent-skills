@@ -64,7 +64,6 @@ Exit codes: 0 the packet is written and every cited passage is verified, with no
 restricted material that cannot be checked, or a claim that repeats restricted material: nothing is written.
 """
 import argparse
-import contextlib
 import hashlib
 import json
 import os
@@ -298,20 +297,26 @@ def read_sources(path):
             if origin is None or origin["kind"] != "original":
                 raise Invalid(f"source {s['position']}: compiled_from must name an original source in this record")
     # One file, or the same bytes, under two entries could carry two different restrictions, and the looser one
-    # would show what the other withholds. A compiled copy already takes its original's restrictions.
+    # would show what the other withholds. A compiled copy takes its original's restrictions, so the restrictions
+    # compared are the ones in force (a hard link to a restricted compiled copy is the same bytes, withheld).
     by_path, by_digest = {}, {}
     for s in sources.values():
         if s["real"] in by_path:
             raise Invalid(f"source {s['position']} records the same file as source {by_path[s['real']]['position']}; "
                           "record each file once")
-        other = by_digest.get(s["sha256"])
-        if other is not None and (s["restricted"], s["ranges"]) != (other["restricted"], other["ranges"]) \
-                and other["id"] not in (s.get("compiled_from"),) and s["id"] not in (other.get("compiled_from"),):
-            raise Invalid(f"source {s['position']} holds the same bytes as source {other['position']} with different "
-                          "restrictions; record the file once, or give both the same restrictions")
+        for other in by_digest.get(s["sha256"], []):
+            if in_force(s, sources) != in_force(other, sources) and \
+                    other["id"] != s.get("compiled_from") and s["id"] != other.get("compiled_from"):
+                raise Invalid(f"source {s['position']} holds the same bytes as source {other['position']} with "
+                              "different restrictions; record the file once, or give both the same restrictions")
         by_path[s["real"]] = s
-        by_digest.setdefault(s["sha256"], s)
+        by_digest.setdefault(s["sha256"], []).append(s)
     return sources
+
+
+def in_force(source, sources):
+    """The restrictions in force on a source: withheld whole, or the lines withheld."""
+    return withheld_whole(source, sources), source["ranges"]
 
 
 def read_passages(tables, where, sources, note=False):
@@ -533,6 +538,15 @@ def restricted_material(sources, docs):
     return names, runs
 
 
+def discard(path, what):
+    """Remove a file this run created, and say whether it is gone, without naming the path."""
+    try:
+        os.unlink(path)
+    except OSError:
+        return f"{what} could not be removed: delete it before using that folder again"
+    return "nothing was kept"
+
+
 def withheld_whole(source, sources):
     """Whether every passage of the source is withheld: it is restricted, or it is a compiled copy of an original
     with any restriction."""
@@ -743,9 +757,7 @@ def run(sources_path, claim_path, report_path):
             f.write(data)
     except OSError:
         # The report was created by this run, so removing it loses nothing; a part of a packet would mislead.
-        with contextlib.suppress(OSError):
-            os.unlink(report_path)
-        raise Invalid("cannot write the report in full; nothing was kept") from None
+        raise Invalid("cannot write the report in full; " + discard(report_path, "the part written")) from None
     return (1 if packet["to_review"] else 0), summary
 
 

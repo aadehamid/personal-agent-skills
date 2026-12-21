@@ -386,8 +386,16 @@ def write_new(path, data, what):
         with os.fdopen(fd, "wb") as f:
             f.write(data)
     except OSError:
-        os.unlink(path)
-        raise Invalid(f"cannot write the {what} in full; nothing was kept") from None
+        raise Invalid(f"cannot write the {what} in full; " + tc.discard(path, "the part written")) from None
+
+
+def write_report(report, path):
+    """Write the report as a new file, if replay could read it back."""
+    data = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    if len(data) > REPORT_LIMIT:
+        raise Invalid(f"the report would be larger than replay reads ({REPORT_LIMIT} bytes); narrow the patterns or "
+                      "extract from a shorter document; nothing was written")
+    write_new(path, data, "report")
 
 
 def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
@@ -432,7 +440,7 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
                                 "lines were withheld before processing: they repeat")
                          + " restricted material; a person with access must check it")
     # The screen of other sources' restricted material is best effort, so a person with access checks the candidates.
-    if any(sid != source["id"] for sid in docs):
+    if names or any(sid != source["id"] for sid in docs):
         to_review.append(SCREEN_NOTE)
     try:
         version, nlp = pipeline(patterns)
@@ -504,14 +512,23 @@ def finish(report, names, runs, report_path, draft, code):
         hit = tc.repeated(value, names, runs)
         if hit:
             raise Invalid(f"the report would repeat {hit}; nothing was written")
-    write_new(report_path, (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), "report")
+    write_report(report, report_path)
     if draft:
         try:
             write_new(draft[0], draft[1].encode("utf-8"), "draft claim")
         except Invalid as exc:
-            os.unlink(report_path)
-            raise Invalid(f"{exc}; the report was removed, so nothing was written") from None
+            raise Invalid(f"{exc}; for the report, " + tc.discard(report_path, "the report")) from None
     return code, summary
+
+
+class Repeated(Exception):
+    """A JSON object gives one field twice."""
+
+
+def one_each(pairs):
+    if len({k for k, _ in pairs}) != len(pairs):
+        raise Repeated
+    return dict(pairs)
 
 
 def replay(report_path, sources_path):
@@ -524,7 +541,9 @@ def replay(report_path, sources_path):
     except ValueError:
         raise Invalid(f"cannot read the report: it is not a regular file of at most {REPORT_LIMIT} bytes") from None
     try:
-        report = json.loads(raw.decode("utf-8"))
+        report = json.loads(raw.decode("utf-8"), object_pairs_hook=one_each)
+    except Repeated:
+        raise Invalid("cannot read the report: it gives a field twice, so its meaning is not certain") from None
     except (ValueError, RecursionError):   # UnicodeDecodeError and JSONDecodeError are ValueErrors
         raise Invalid("cannot read the report: it is not UTF-8 JSON") from None
     if not isinstance(report, dict) or report.get("candidates") != CANDIDATES_VERSION:
@@ -543,6 +562,9 @@ def replay(report_path, sources_path):
         raw = tc.read_regular(source["real"], tc.SOURCE_LIMIT)
     except (OSError, ValueError) as exc:
         return 1, [f"FAILED the file cannot be read ({type(exc).__name__})"]
+    if named.get("sha256") != source["sha256"]:
+        return 1, ["FAILED the sources record names another version of the file than the report (sha256): every "
+                   "offset is unchecked"]
     if hashlib.sha256(raw).hexdigest() != named.get("sha256"):
         return 1, ["FAILED the file is not the version the report names (sha256): every offset is unchecked"]
     try:
@@ -551,10 +573,12 @@ def replay(report_path, sources_path):
         text = None
     if text is None or tc.REPLACEMENT in text:
         return 1, ["FAILED the file is not text (it holds bytes that are not UTF-8), so its offsets cannot be checked"]
+    # Where each line starts, counting LF, CRLF and a lone CR as line ends, as extraction does.
+    starts = [0] + [m.end() for m in re.finditer(r"\r\n|\r|\n", text)]
     out, failed = [], 0
     for k, entry in enumerate(items, 1):
         # An item is named by its place in the list, never by a value the report holds.
-        reason = replay_item(entry, raw, text)
+        reason = replay_item(entry, raw, text) or now_restricted(entry, starts, source["ranges"])
         if reason:
             failed += 1
             out.append(f"FAILED item {k}: {reason}")
@@ -587,6 +611,13 @@ def replay_item(entry, raw, text):
     if "normalized" in entry and unicodedata.normalize("NFC", entry["text"]) != entry["normalized"]:
         return "its NFC form is not the one recorded"
     return None
+
+
+def now_restricted(entry, starts, ranges):
+    """Why an item that replays may not stand: its lines are restricted in the sources record now."""
+    first = bisect.bisect_right(starts, entry["chars"][0])
+    last = bisect.bisect_right(starts, entry["chars"][1] - 1)
+    return "its lines are restricted now" if tc.overlaps((first, last), ranges) else None
 
 
 class Arguments(argparse.ArgumentParser):

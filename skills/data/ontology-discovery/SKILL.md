@@ -34,10 +34,11 @@ its file formats, rules and exit codes.
 2. **Optionally, find candidates locally.** When the owner has approved patterns, copy `templates/patterns.toml`
    and run
    `uv run --no-project --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --report <new-file>.json --draft-claim <new-file>.toml`
-   on one permitted original. It reads only the permitted lines and gives each term, claim and exception with
-   its place in the original file. Check the offsets with `--replay <report> --sources sources.toml`. Exit 3
-   means spaCy or its language data is missing: say so, and continue by hand from step 3. When the report says
-   a person with access must check the candidates, say so before anyone shares them.
+   on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
+   against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
+   place in the original file. Check the offsets with `--replay <report> --sources sources.toml`. Exit 3 means
+   spaCy or its language data is missing: say so, and continue by hand from step 3. When the report says a person
+   with access must check the candidates, say so before anyone shares them.
    Done when the report exists and replays with exit 0, or exit 3 is reported.
 3. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
    relies on, give the lines and copy the words exactly. Put what you conclude beyond those words in `inference`.

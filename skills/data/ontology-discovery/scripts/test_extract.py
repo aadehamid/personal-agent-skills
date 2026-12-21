@@ -49,6 +49,10 @@ def refuse(*args, **kwargs):
 socket.socket.connect = refuse
 socket.create_connection = refuse
 socket.getaddrinfo = refuse
+if os.environ.get("FAIL_UNLINK"):
+    def denied(*args, **kwargs):
+        raise PermissionError("unlink denied by the test")
+    os.unlink = denied
 if os.environ.get("BLOCK_SPACY"):
     sys.modules["spacy"] = None
 if os.environ.get("SPY"):
@@ -440,6 +444,48 @@ class Extraction(unittest.TestCase):
         self.assertIn("cannot write the report in full; nothing was kept", out)
         self.assertFalse((p.dir / "candidates.json").exists())
 
+    def test_a_file_that_cannot_be_removed_is_named_as_left_without_a_traceback(self):
+        for case in ("draft", "partial"):
+            with self.subTest(case=case):
+                p = policy_project(self)
+                if case == "draft":
+                    code, out, _ = p.extract(report=f"{MARKER}.json", draft="missing/claim.toml",
+                                             env={"FAIL_UNLINK": "1"})
+                else:
+                    code, out, _ = p.extract(report=f"{MARKER}.json", file_limit=128, env={"FAIL_UNLINK": "1"})
+                self.assertEqual(code, 2, out)
+                self.assertIn("could not be removed", out)
+                self.assertNotIn("Traceback", out)
+                self.assertNotIn(MARKER, out)
+
+    def test_a_withheld_speaker_asks_a_person_with_access_to_check(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nA secured loan needs two approvals.\n")
+        p.source("I1", "interview.txt", "Q: Who signs?\nA: The board.\n", kind="interview", speaker="Dana Credit",
+                 attribution="withheld", date="2026-12-01", scope="retail lending only")
+        p.patterns()
+        code, out, report = p.extract()
+        self.assertEqual(code, 1, out)
+        self.assertIn(extract.SCREEN_NOTE, report["to_review"])
+
+    def test_replay_fails_when_the_record_names_another_version_or_the_lines_are_restricted_now(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nA secured loan needs two approvals.\n")
+        p.patterns()
+        p.extract()
+        self.assertEqual(p.replay()[0], 0)
+        p.sources[0]["sha256"] = "0" * 64
+        p.write_sources()
+        code, out = p.replay()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAILED the sources record names another version of the file", out)
+        p.sources[0]["sha256"] = sha((p.dir / "memo.md").read_bytes())
+        p.sources[0]["restricted_lines"] = [[2, 2]]
+        p.write_sources()
+        code, out = p.replay()
+        self.assertEqual(code, 1, out)
+        self.assertIn("its lines are restricted now", out)
+
     def test_an_existing_report_is_not_replaced(self):
         p = policy_project(self)
         p.file("candidates.json", "keep me")
@@ -576,6 +622,46 @@ class WithoutSpacy(unittest.TestCase):
         code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
         self.assertEqual(code, 2, out)
         self.assertIn("pattern 2 repeats restricted material", out)
+
+    def test_a_hard_link_to_a_restricted_compiled_copy_is_refused(self):
+        p = Project(self)
+        p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted", title="Board minutes")
+        p.source("S10", "minutes.txt", "Minutes, scanned\nThe treasurer keeps the vault keys at home.\n",
+                 kind="compiled", compiled_from="S9", method="converter")
+        os.link(p.dir / "minutes.txt", p.dir / "memo.md")
+        p.source("S1", "memo.md", (p.dir / "minutes.txt").read_text(encoding="utf-8"))
+        p.patterns()
+        code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("holds the same bytes as source", out)
+        self.assertFalse((p.dir / "candidates.json").exists())
+
+    def test_replay_refuses_a_field_given_twice(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nloan loan\n")
+        p.write_sources()
+        digest = sha((p.dir / "memo.md").read_bytes())
+        p.file("candidates.json", '{"candidates": "%s", "source": {"id": "S1", "sha256": "%s"}, "items": '
+               '[{"text": "loan", "chars": [5, 9], "bytes": [10, 14], "chars": [10, 14]}]}'
+               % (extract.CANDIDATES_VERSION, digest))
+        code, out = p.replay()
+        self.assertEqual(code, 2, out)
+        self.assertIn("gives a field twice", out)
+
+    def test_a_report_too_large_for_replay_is_not_written(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        path = folder / "candidates.json"
+        report = {"candidates": extract.CANDIDATES_VERSION, "items": [], "skipped": [], "to_review": [],
+                  "extraction": "done", "source": {"id": "S1", "title": "t", "version": "v", "sha256": "0" * 64},
+                  "padding": "x" * 400}
+        original = extract.REPORT_LIMIT
+        extract.REPORT_LIMIT = 300
+        self.addCleanup(setattr, extract, "REPORT_LIMIT", original)
+        with self.assertRaises(extract.Invalid) as raised:
+            extract.write_report(report, path)
+        self.assertIn("larger than replay reads", str(raised.exception))
+        self.assertFalse(path.exists())
 
     def test_replay_reads_only_an_original_that_is_text(self):
         p = Project(self)
