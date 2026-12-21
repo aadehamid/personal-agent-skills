@@ -2,9 +2,12 @@
 # Update pstack (cursor/plugins) and link its skills into every agent on this machine.
 #
 # The clone lives in ~/Projects/cursor-plugins. Each pstack skill is linked into
-# ~/.agents/skills (Codex reads it directly), then into ~/.claude/skills and,
-# when Hermes is installed, ~/.hermes/skills. pstack's subagents are linked into ~/.claude/agents.
-# Cursor is skipped: it has pstack as a plugin from its own marketplace.
+# ~/.agents/skills (Codex reads it directly), then into ~/.claude/skills,
+# ~/.hermes/skills (when ~/.hermes exists), and existing
+# ~/.hermes/profiles/*/skills. pstack's subagents are linked into ~/.claude/agents.
+# When ~/.agents/skills/unslop/SKILL.md exists, any cached Cursor pstack
+# plugin's skills/unslop (matched by .cursor-plugin/plugin.json) is symlinked to
+# that alias and the original folder is moved to ~/.local/share/pstack-unslop-backup.
 #
 # Skills in EXCLUDE are never linked, and an existing link to them is removed.
 # unslop is excluded because clear-writing replaces it.

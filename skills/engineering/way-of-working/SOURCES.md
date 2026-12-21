@@ -196,5 +196,5 @@ This skill serves every project, so the other projects these lessons came from a
 - **How to check for updates:** Query upstream `cursor/plugins` directly via GitHub API:
   ```bash
   gh api 'repos/cursor/plugins/commits?path=pstack/skills&per_page=1' --jq '.[0] | {sha, date: .commit.committer.date, message: (.commit.message | split("\n")[0])}'
-  gh api repos/cursor/plugins/contents/pstack/.cursor-plugin/plugin.json --jq '.content' | base64 -d
+  gh api -H 'Accept: application/vnd.github.raw+json' repos/cursor/plugins/contents/pstack/.cursor-plugin/plugin.json
   ```

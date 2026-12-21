@@ -73,10 +73,28 @@ no-mistakes runs the fast path (`fast-path.md`): a local gate remote and a backg
 
 Optional workflow skills from `cursor/plugins`, including `create-formal-verification-skill`, `maintain-formal-verification-skill`, and `statechart`. All three set `disable-model-invocation: true`, so agents cannot call them via a skill tool; ask the owner to invoke the slash command or read the installed `SKILL.md` directly when permitted.
 
-- **Install or update.** Run `./scripts/update-pstack.sh` from `personal-agent-skills` (links into `~/.agents/skills`, `~/.claude/skills`, `~/.hermes/skills` when `~/.hermes` exists, `~/.hermes/profiles/*/skills`, and subagents into `~/.claude/agents`; excludes `unslop`). Cursor installs `pstack` from its own marketplace into `~/.cursor/plugins/cache/*/*/*/skills/`.
-- **Verify installed.** Check the active agent's skill root (for example `~/.agents/skills`, `~/.claude/skills`, `~/.hermes/skills`, or `~/.hermes/profiles/*/skills`) and, on Cursor, `~/.cursor/plugins/cache/*/*/*/skills/`:
+- **Install or update.** Run `./scripts/update-pstack.sh` from `personal-agent-skills`. It clones or pulls `cursor/plugins` into `~/Projects/cursor-plugins`, links skills (excluding `unslop`) into `~/.agents/skills`, `~/.claude/skills`, `~/.hermes/skills` (when `~/.hermes` exists), and existing `~/.hermes/profiles/*/skills`, and links subagents into `~/.claude/agents`. When `~/.agents/skills/unslop/SKILL.md` exists, it also points any cached Cursor `pstack` plugin's `skills/unslop` (matched by `.cursor-plugin/plugin.json` naming `pstack`) at that alias and moves the original folder to `~/.local/share/pstack-unslop-backup`. Cursor installs `pstack` from its own marketplace into `~/.cursor/plugins/cache/*/*/*/skills/`.
+- **Verify installed.** Check exact paths in installed skill roots first (exits `0` only if all three skills exist as regular files or symlinks to regular files in at least one installed root; prints missing names and exits `1` otherwise):
   ```bash
-  find -L "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.hermes/skills" "$HOME/.hermes/profiles" "$HOME/.cursor/plugins/cache" \
-    -maxdepth 6 -path "*/skills/*/SKILL.md" \( -path "*/create-formal-verification-skill/*" -o -path "*/maintain-formal-verification-skill/*" -o -path "*/statechart/*" \) 2>/dev/null
+  python3 -c '
+  import json, pathlib, sys
+  skills = ("create-formal-verification-skill", "maintain-formal-verification-skill", "statechart")
+  home = pathlib.Path.home()
+  roots = [home / ".agents/skills", home / ".claude/skills", home / ".hermes/skills"]
+  roots += sorted(p for p in (home / ".hermes/profiles").glob("*/skills") if p.is_dir())
+  found = {s: [str(r / s / "SKILL.md") for r in roots if (r / s / "SKILL.md").is_file()] for s in skills}
+  for s, paths in found.items():
+      print(f"{s}: " + (", ".join(paths) if paths else "MISSING in installed roots"))
+  if not all(found.values()):
+      def is_pstack(p):
+          try:
+              return json.loads((p / ".cursor-plugin/plugin.json").read_text()).get("name") == "pstack"
+          except (OSError, ValueError, AttributeError):
+              return False
+      for c in sorted(p for p in (home / ".cursor/plugins/cache").glob("*/*/*") if is_pstack(p)):
+          hits = [s for s in skills if (c / "skills" / s / "SKILL.md").is_file()]
+          if hits: print(f"cursor-cache (not active root unless running Cursor): {c} -> {hits}")
+      sys.exit(1)
+  '
   ```
 - **When absent.** Still run any already-committed project-local verify skills, all direct checks in `scripts/check.sh`, and any heavier pre-push checks documented outside `scripts/check.sh`, and note that `pstack` was unavailable.
