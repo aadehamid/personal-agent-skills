@@ -16,6 +16,14 @@ def canonical_sha256(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def run_digest(check):
+    """What identifies one run of a check: its id, the input digests it ran on, its result and the runs it ran
+    after. A check that runs after this one records this digest, so rerunning this check, or anything this
+    check ran after, makes that check stale until it is rerun too."""
+    return canonical_sha256({"check": check["id"], "inputs": check["inputs"], "result": check["result"],
+                             "after": check["after"]})
+
+
 def topological(after):
     """The checks in an order where each comes after every check it runs after. graphlib sorts without
     recursion, so a long chain cannot reach the recursion limit. Raises ValueError naming a check that runs
@@ -31,7 +39,8 @@ def topological(after):
 
 def stale_checks(direct, after):
     """Every stale check and why. A check is stale when it is directly stale (direct[check] lists the reasons:
-    an input that changed or went missing since it ran) or when it runs after a stale check."""
+    an input that changed or went missing since it ran, or a check it ran after that has run again since) or
+    when it runs after a stale check. after maps each check to the checks it runs after."""
     stale = {}
     for check in topological(after):
         reasons = list(direct.get(check, ()))
@@ -79,10 +88,14 @@ def assess(record, current):
     changed = {a["id"] for a in artifacts if a["state"] in ("changed", "missing")}
 
     checks = {c["id"]: c for c in record["checks"]}
-    stale = stale_checks({c: input_reasons(checks[c]["inputs"], current) for c in checks},
-                         {c: checks[c]["after"] for c in checks})
-    check_rows = [{"id": c["id"], "result": c["result"], "state": "stale" if c["id"] in stale else "current",
-                   "reasons": stale.get(c["id"], [])} for c in record["checks"]]
+    runs = {c: run_digest(checks[c]) for c in checks}
+    direct = {c: input_reasons(checks[c]["inputs"], current)
+              + [f"it ran after run {ran[:12]} of {up}, which is now run {runs[up][:12]}"
+                 for up, ran in sorted(checks[c]["after"].items()) if ran != runs[up]] for c in checks}
+    stale = stale_checks(direct, {c: list(checks[c]["after"]) for c in checks})
+    check_rows = [{"id": c["id"], "result": c["result"], "run": runs[c["id"]],
+                   "state": "stale" if c["id"] in stale else "current", "reasons": stale.get(c["id"], [])}
+                  for c in record["checks"]]
 
     approvals = [approval_row(a, current) for a in record["approvals"]]
     approval_state = {a["id"]: a["state"] for a in approvals}
@@ -96,8 +109,8 @@ def assess(record, current):
         row = {"id": d["id"], "status": d["status"], "question": d["question"]}
         if d["status"] == "open":
             row["waiting_on"] = d["waiting_on"]
-        else:
-            row["evidence_changed"] = [e for e in d["evidence"] if e in changed]
+        else:   # against the digest the decision was made on, so updating the artifact entry keeps the flag
+            row["evidence_changed"] = [e for e, made_on in sorted(d["evidence"].items()) if current[e] != made_on]
         decisions.append(row)
     decision = {d["id"]: d for d in decisions}
 
@@ -113,17 +126,21 @@ def assess(record, current):
                 reasons.append(f"{need} is {approval_state[need]}")
         elif decision[need]["status"] == "open":
             reasons.append(f"{need} is open, waiting on {decision[need]['waiting_on']}")
+        elif decision[need]["evidence_changed"]:
+            reasons.append(f"{need}'s evidence changed since it was accepted, so its decider should review it")
     nxt = {"action": record["next"]["action"], "status": "blocked" if reasons else "ready", "reasons": reasons}
 
     stale_results = sorted(stale) + sorted(a["id"] for a in approvals if a["state"] == "stale")
+    to_review = sorted(d["id"] for d in decisions if d.get("evidence_changed"))
     return {"baseline": baseline, "next": nxt, "artifacts": artifacts, "checks": check_rows,
             "approvals": approvals, "decisions": decisions, "changed_files": sorted(changed),
-            "stale_results": stale_results}
+            "stale_results": stale_results, "decisions_to_review": to_review}
 
 
 SUMMARY_VERSION = "ontology-project-summary/1"
 SUMMARY_FIELDS = ("summary", "record_sha256", "baseline_sha256", "next_action", "next_status",
-                  "open_decisions", "unresolved_approvals", "changed_files", "stale_results")
+                  "open_decisions", "unresolved_approvals", "changed_files", "stale_results",
+                  "decisions_to_review")
 
 
 def summary(record_sha256, found):
@@ -133,7 +150,8 @@ def summary(record_sha256, found):
             "next_action": found["next"]["action"], "next_status": found["next"]["status"],
             "open_decisions": [d["id"] for d in found["decisions"] if d["status"] == "open"],
             "unresolved_approvals": [a["id"] for a in found["approvals"] if a["state"] != "granted"],
-            "changed_files": found["changed_files"], "stale_results": found["stale_results"]}
+            "changed_files": found["changed_files"], "stale_results": found["stale_results"],
+            "decisions_to_review": found["decisions_to_review"]}
 
 
 def reconcile(memory, fresh):

@@ -15,9 +15,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import resume
-from project_state import stale_checks
+from project_state import run_digest, stale_checks
 
 HERE = Path(__file__).resolve().parent
 
@@ -103,7 +104,8 @@ class ProjectCase(unittest.TestCase):
             ],
             "decision": [
                 {"id": "Q1", "status": "accepted", "question": "Does a loan over 10 need two signatures?",
-                 "answer": "Yes", "recorded_in": "decisions/q1.md", "evidence": ["policy"]},
+                 "answer": "Yes", "recorded_in": "decisions/q1.md",
+                 "evidence": {"policy": s["sources/policy.md"]}},
                 {"id": "Q2", "status": "open", "question": "Do refinanced loans count as new loans?",
                  "waiting_on": "credit policy owner"},
             ],
@@ -113,13 +115,24 @@ class ProjectCase(unittest.TestCase):
                  "recorded_in": "approvals/a1.md"},
                 {"id": "A2", "subject": "release", "use": "loan pricing", "status": "pending"},
             ],
-            "check": [
+            "check": self.ran_in_order([
                 {"id": "C1", "result": "pass", "report": "reports/c1.json",
                  "inputs": {"release": s["definitions/release.ttl"], "policy": s["sources/policy.md"]}},
-                {"id": "C2", "result": "pass", "after": ["C1"],
-                 "inputs": {"loans": s["instances/loans.csv"], "release": s["definitions/release.ttl"]}},
-            ],
+                {"id": "C2", "result": "pass", "after": {"C1": ""},
+                 "inputs": {"loans": s["instances/loans.csv"], "release": s["definitions/release.ttl"]}}]),
         }
+
+    @staticmethod
+    def ran_in_order(checks):
+        """The checks as if each was run in the order given: every after entry names the run its check ran
+        after. Records how a careful agent fills in after: from the report of the check it ran after."""
+        runs = {}
+        for c in checks:
+            if "after" in c:
+                c["after"] = {up: runs[up] for up in c["after"]}
+            runs[c["id"]] = run_digest({"id": c["id"], "inputs": c["inputs"], "result": c["result"],
+                                        "after": c.get("after", {})})
+        return checks
 
     def save(self, record=None, text=None):
         self.write("project.toml", text if text is not None else toml_record(record or self.record))
@@ -247,8 +260,9 @@ class Resume(ProjectCase):
         new = b"<urn:ex:Loan> a <urn:ex:Revised> .\n"
         self.write("definitions/release.ttl", new)
         self.record["artifact"][1]["sha256"] = sha(new)   # the record moved on; the approval did not
-        for check in self.record["check"]:
+        for check in self.record["check"]:   # both checks ran again on the new file, in order
             check["inputs"]["release"] = sha(new)
+        self.ran_in_order(self.record["check"])
         self.save()
         code, out, report = self.resume()
         self.assertEqual(code, 1, out)
@@ -404,7 +418,7 @@ class Roles(ProjectCase):
     def test_memory_cannot_stand_as_evidence_input_or_approved_definition(self):
         cases = {
             "check input": lambda r: r["check"][0]["inputs"].update(notes="0" * 64),
-            "decision evidence": lambda r: r["decision"][0]["evidence"].append("notes"),
+            "decision evidence": lambda r: r["decision"][0]["evidence"].update(notes="0" * 64),
             "approval subject": lambda r: r["approval"][0].update(subject="notes"),
         }
         for name, change in cases.items():
@@ -435,10 +449,34 @@ class Roles(ProjectCase):
 
     def test_one_file_cannot_hold_two_roles(self):
         record = self.base_record()
-        record["artifact"].append({"id": "policy-again", "role": "instances", "path": "sources/./policy.md",
+        record["artifact"].append({"id": "policy-again", "role": "instances", "path": "sources/policy.md",
                                    "sha256": self.sha["sources/policy.md"]})
         self.save(record)
-        self.refused(self.resume(), "sources/policy.md")
+        self.refused(self.resume(), "artifact policy")
+
+    def test_two_missing_artifacts_that_may_be_one_file_cannot_hold_two_roles(self):
+        os.symlink("gone.md", self.dir / "sources" / "alias.md")
+        for name, path in (("a dangling link", "sources/alias.md"), ("another case", "sources/GONE.md")):
+            with self.subTest(name):
+                record = self.base_record()
+                record["artifact"][0]["path"] = "sources/gone.md"
+                record["artifact"].append({"id": "other", "role": "definitions", "path": path,
+                                           "sha256": "0" * 64})
+                self.save(record)
+                self.refused(self.resume(), "may be the same file")
+
+    def test_the_memory_summary_cannot_stand_as_evidence(self):
+        memory = self.dir / "memory.json"
+        self.assertEqual(run([str(self.dir / "project.toml"), "--summary", str(memory)])[0], 0)
+        os.link(memory, self.root / "memory-link.json")
+        record = self.base_record()
+        record["artifact"].append({"id": "memfile", "role": "evidence", "path": "memory.json",
+                                   "sha256": sha(memory.read_bytes())})
+        record["check"][0]["inputs"]["memfile"] = sha(memory.read_bytes())
+        self.save(record)
+        for given in (memory, self.root / "memory-link.json"):
+            with self.subTest(given.name):
+                self.refused(self.resume("--memory", str(given)), "memory cannot stand")
 
 
 class InvalidRecords(ProjectCase):
@@ -475,14 +513,26 @@ class InvalidRecords(ProjectCase):
             ("accepted without an answer", "answer", drop("decision", 0, "answer")),
             ("open with an answer", "answer", lambda r: r["decision"][1].update(answer="Yes")),
             ("open without waiting_on", "waiting_on", drop("decision", 1, "waiting_on")),
-            ("evidence names nothing", "unknown", lambda r: r["decision"][0].update(evidence=["nothing"])),
+            ("evidence names nothing", "unknown", lambda r: r["decision"][0]["evidence"].update(nothing="0" * 64)),
+            ("evidence as a list", "table", lambda r: r["decision"][0].update(evidence=["policy"])),
+            ("evidence digest malformed", "sha256", lambda r: r["decision"][0]["evidence"].update(policy="x")),
             ("check with no inputs", "inputs", lambda r: r["check"][0].update(inputs={})),
             ("input names nothing", "unknown", lambda r: r["check"][0]["inputs"].update(nothing="0" * 64)),
             ("input digest malformed", "sha256", lambda r: r["check"][0]["inputs"].update(policy="x")),
             ("unknown result", "result", lambda r: r["check"][0].update(result="maybe")),
-            ("after names nothing", "unknown", lambda r: r["check"][0].update(after=["C9"])),
-            ("after itself", "itself", lambda r: r["check"][0].update(after=["C1"])),
-            ("after cycle", "itself", lambda r: r["check"][0].update(after=["C2"])),
+            ("after names nothing", "unknown", lambda r: r["check"][0].update(after={"C9": "0" * 64})),
+            ("after itself", "itself", lambda r: r["check"][0].update(after={"C1": "0" * 64})),
+            ("after cycle", "itself", lambda r: r["check"][0].update(after={"C2": "0" * 64})),
+            ("after as a list", "table", lambda r: r["check"][1].update(after=["C1"])),
+            ("after digest malformed", "sha256", lambda r: r["check"][1].update(after={"C1": "x"})),
+            ("after an invalid id", "id", lambda r: r["check"][1].update(after={"a b": "0" * 64})),
+            ("a path with '.'", "plain form", artifact(0, path="sources/./policy.md")),
+            ("a path with a trailing slash", "plain form", artifact(0, path="sources/policy.md/")),
+            ("a path with an empty part", "plain form", artifact(0, path="sources//policy.md")),
+            ("a line break in text", "one line", lambda r: r["next"].update(action="Run\nNEXT ready: deploy")),
+            ("a control character in text", "one line", lambda r: r["decision"][1].update(waiting_on="a\x1bb")),
+            ("a line separator in text", "one line", lambda r: r.update(name="a\u2028b")),
+            ("a line break in a path", "relative", artifact(0, path="sources/a\nb.md")),
             ("needs an artifact", "needs", lambda r: r["next"].update(needs=["policy"])),
             ("needs names nothing", "unknown", lambda r: r["next"].update(needs=["Z9"])),
             ("needs twice", "twice", lambda r: r["next"].update(needs=["C1", "C1"])),
@@ -508,6 +558,20 @@ class InvalidRecords(ProjectCase):
             with self.subTest(name):
                 self.write("project.toml", text)
                 self.refused(self.resume(), "record")
+
+    def test_values_that_cannot_be_printed_safely_are_refused_cleanly(self):
+        huge = "0x" + "f" * 5000
+        for name, body, needle in (
+                ("a huge number as the version", f"project = {huge}\n", "record's project"),
+                ("a huge number as an id", f'project = "ontology-project/1"\n[[artifact]]\nid = {huge}\n', "id"),
+                ("a deeply dotted key", "[project." + ".".join(["a"] * 1900) + "]\nkey = 1\n", "record")):
+            with self.subTest(name):
+                self.write("project.toml", body)
+                code, out, report = self.resume()
+                self.assertEqual(code, 2, out[:300])
+                self.assertIn(needle, out)
+                self.assertLess(len(out), 400)
+                self.assertNotIn("Traceback", out)
 
     def test_a_file_that_cannot_be_read_is_refused_the_same_way_on_every_version(self):
         os.symlink("loop.md", self.dir / "sources" / "loop.md")
@@ -579,6 +643,109 @@ class InvalidRecords(ProjectCase):
                 self.assertEqual(code, 2, out)
                 self.assertFalse(report.exists())
 
+    def test_an_output_path_through_a_missing_folder_cannot_reach_an_input(self):
+        before = (self.dir / "project.toml").read_bytes()
+        code, out = run([str(self.dir / "project.toml"), "--report", str(self.dir / "absent" / ".." / "project.toml")])
+        self.assertEqual(code, 2, out)
+        self.assertEqual((self.dir / "project.toml").read_bytes(), before)
+
+    def test_an_output_cannot_create_a_missing_input(self):
+        self.record["artifact"][0]["path"] = "sources/gone.md"
+        self.save()
+        missing = self.dir / "sources" / "gone.md"
+        for target in (missing, self.dir / "sources" / "GONE.md"):
+            with self.subTest(target.name):
+                code, out = run([str(self.dir / "project.toml"), "--report", str(target)])
+                self.assertEqual(code, 2, out)
+                self.assertFalse(missing.exists())
+
+    def test_two_output_names_one_folder_may_treat_as_one_file_are_refused(self):
+        composed, decomposed = self.root / "caf\u00e9.json", self.root / "cafe\u0301.json"
+        code, out = run([str(self.dir / "project.toml"), "--report", str(composed), "--summary", str(decomposed)])
+        self.assertEqual(code, 2, out)
+        self.assertFalse(composed.exists() or decomposed.exists())
+
+    def test_a_write_that_fails_part_way_leaves_every_output_as_it_was(self):
+        report, summary_path = self.root / "report.json", self.root / "summary.json"
+        summary_path.write_text("old summary\n")
+        real_replace, calls = os.replace, []
+
+        def failing_second_rename(source, target):
+            calls.append(target)
+            if len(calls) == 2:
+                raise PermissionError(1, "Operation not permitted", str(target))
+            return real_replace(source, target)
+
+        with mock.patch.object(resume.os, "replace", failing_second_rename):
+            code, out = run([str(self.dir / "project.toml"), "--report", str(report), "--summary",
+                             str(summary_path)])
+        self.assertEqual(code, 2, out)
+        self.assertIn("no output was written", out)
+        self.assertFalse(report.exists())
+        self.assertEqual(summary_path.read_text(), "old summary\n")
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["project", "summary.json"])
+
+
+class Provenance(ProjectCase):
+    def test_rerunning_an_upstream_check_leaves_the_checks_after_it_stale_until_they_run_again(self):
+        new = b"Loans over 10 need two signatures and a review.\n"
+        self.write("sources/policy.md", new)
+        self.record["artifact"][0]["sha256"] = sha(new)
+        self.record["check"][0]["inputs"]["policy"] = sha(new)   # C1 ran again; C2 has not
+        self.save()
+        code, out, report = self.resume()
+        self.assertEqual(code, 1, out)
+        c1, c2 = (self.item(report, "checks", c) for c in ("C1", "C2"))
+        self.assertEqual((c1["state"], c2["state"]), ("current", "stale"))
+        self.assertIn(f"which is now run {c1['run'][:12]}", c2["reasons"][0])
+        self.assertIn("C2 is stale", report["next"]["reasons"])
+        self.ran_in_order(self.record["check"])   # C2 ran again, after the new run of C1
+        self.save()
+        code, out, report = self.resume()
+        self.assertEqual({c["id"]: c["state"] for c in report["checks"]}, {"C1": "current", "C2": "current"})
+
+    def test_a_decision_stays_flagged_until_its_decider_records_the_evidence_it_now_rests_on(self):
+        new = b"Loans over 10 need two signatures and a review.\n"
+        self.write("sources/policy.md", new)
+        self.record["artifact"][0]["sha256"] = sha(new)
+        self.record["check"][0]["inputs"]["policy"] = sha(new)
+        self.ran_in_order(self.record["check"])
+        self.save()
+        code, out, report = self.resume()
+        self.assertEqual(code, 1, out)   # every file and check is current; the decision still needs review
+        self.assertEqual((report["changed_files"], report["stale_results"]), ([], []))
+        self.assertEqual(self.item(report, "decisions", "Q1")["evidence_changed"], ["policy"])
+        self.assertEqual(report["decisions_to_review"], ["Q1"])
+        self.assertEqual(report["next"]["status"], "blocked")
+        self.record["decision"][0]["evidence"]["policy"] = sha(new)   # the decider reviewed it
+        self.save()
+        code, out, report = self.resume()
+        self.assertEqual((code, report["next"]["status"]), (0, "ready"), out)
+
+    def test_a_link_whose_target_is_missing_reads_as_missing(self):
+        (self.dir / "sources" / "alias.md").symlink_to("absent/../policy.md")
+        self.record["artifact"][0]["path"] = "sources/alias.md"
+        self.save()
+        code, out, report = self.resume()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.item(report, "artifacts", "policy")["state"], "missing")
+        self.assertEqual(report["next"]["status"], "blocked")
+
+    def test_the_report_is_the_same_whichever_name_reaches_the_record(self):
+        (self.dir / "alias.toml").symlink_to("project.toml")
+        (self.dir / "sources" / "alias.md").symlink_to("../../project/sources/policy.md")
+        self.record["artifact"][0]["path"] = "sources/alias.md"
+        self.save()
+        names = [self.dir / "project.toml", self.dir / "alias.toml"]
+        if (self.root / "PROJECT").exists():   # a folder whose names ignore case
+            names.append(self.root / "PROJECT" / "project.toml")
+        outputs = []
+        for name in names:
+            code, out = run([str(name)])
+            self.assertEqual(code, 0, out)
+            outputs.append(out)
+        self.assertEqual(len(set(outputs)), 1)
+
 
 class Invalidation(unittest.TestCase):
     """stale_checks against its definition: a check is stale when it is directly stale or runs after one."""
@@ -632,7 +799,8 @@ class Invalidation(unittest.TestCase):
 def stale_up_to_three(d0: bool, d1: bool, d2: bool, e10: bool, e20: bool, e21: bool) -> int:
     """Bounded symbolic check of stale_checks: three checks, every set of directly stale checks and every
     'after' edge to an earlier check. Bit i of the result is set when check i is stale. The unit test
-    test_every_graph_of_four_checks covers all 1,024 graphs of four checks by enumeration.
+    test_every_graph_of_four_checks covers 1,024 cases by enumeration: every set of directly stale checks on
+    each of the 64 graphs of four checks whose 'after' edges point to an earlier check.
 
     post: bool(__return__ & 1) == d0
     post: bool(__return__ & 2) == (d1 or (e10 and d0))

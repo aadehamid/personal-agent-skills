@@ -22,8 +22,9 @@ holds the record format, the report format and the exit codes.
 1. **Keep the record current.** When work stops, or when a decision, approval or check lands, copy
    `templates/project.toml` to the project folder's root as `project.toml` (or open the one there) and update it.
    List each authoritative file once, with its role, relative path and sha256. Give each check the digest of every
-   input it ran on and the checks it relies on. Give each approval the digest it approved and its intended use.
-   Write the next action and what it needs.
+   input it ran on, and, for each check it relies on, the run digest of the run it relied on (the resume report
+   prints each check's run digest). Give each decision the digest of each piece of evidence it was made on, and
+   each approval the digest it approved and its intended use. Write the next action and what it needs.
    Done when `resume.py` exits 0 on the record and its next action is the one you would give a newcomer.
 2. **Resume from the record, not from recall.** On any host, run
    `uv run --no-project python scripts/resume.py PATH/project.toml --report resume.json`. It needs only
@@ -31,12 +32,15 @@ holds the record format, the report format and the exit codes.
    Done when you can name the baseline digest, the next action and whether it is ready, each open decision and
    who must answer it, each unresolved approval, and each stale result with its reason.
 3. **Redo what is stale before relying on it.** Exit 1 means a file's digest differs from the record's or the
-   file is missing, or a check or approval was recorded on another digest of a file. A check is stale when an
-   input's file no longer has the digest the check ran on, and so is every check that runs after it; an approval
-   is stale when its file no longer has the approved digest. An accepted decision whose evidence changed is
-   flagged for review, not reopened: only its decider can reopen it.
-   Done when every stale check is rerun and recorded with its new input digests, every stale approval is granted
-   again for the new digest or recorded as pending, and every changed file's entry carries its new digest.
+   file is missing, a check or approval is stale, or an accepted decision's evidence has changed. A check is
+   stale when an input's file no longer has the digest the check ran on, or when a check it ran after has run
+   again since; every check that runs after a stale check is stale too. An approval is stale when its file no
+   longer has the approved digest. An accepted decision whose evidence no longer has the digest it was made on is
+   flagged for its decider to review, and blocks a next action that needs it; it is never reopened for them.
+   Done when every stale check is rerun in order and recorded with its new input digests and the new runs it
+   ran after, every stale approval is granted again for the new digest or recorded as pending, every changed
+   file's entry carries its new digest, and every flagged decision is reviewed by its decider, who records the
+   evidence digests it now rests on.
 4. **Check memory against the records.** If a memory store holds a summary of the project, pass it with
    `--memory SUMMARY.json`. Each field that disagrees, the record's digest included, is listed with both values;
    take the records' value, and then refresh the store with `--summary SUMMARY.json`, which writes what a store
@@ -52,11 +56,13 @@ holds the record format, the report format and the exit codes.
   people; `resume.py` never opens them. To have a decision record checked, list it as an evidence artifact and
   name it in the decision's evidence.
 - **Memory is never evidence.** A memory artifact is a locator. It cannot be a check input, an approval subject or
-  a decision's evidence, and a memory summary changes no result and no exit code.
+  a decision's evidence, and the file passed with `--memory` cannot also be an artifact. A well-formed memory
+  summary changes no result and no exit code; a malformed one is refused with exit 2.
 - **Approvals bind exact definitions.** An approval names one definitions file, the digest approved and one
   intended use. Changing the file makes it stale; the baseline digest still names what was approved, and the
   report says the baseline is no longer intact.
 - **Reusable memory stays out of the project.** Memory that serves many projects lives in its own store; the
   record keeps only a pointer to it.
-- **Change nothing while resuming.** `resume.py` writes only the report and summary paths you give it, after
-  every check has passed, and refuses a path that is one of its inputs under any name. It writes no bytecode.
+- **Change nothing while resuming.** `resume.py` writes only the report and summary paths you give it. It writes
+  them only after the record, the files and the paths have all been checked, writes both or neither, and refuses
+  a path that is, or may be, one of its inputs under another name. It writes no bytecode.

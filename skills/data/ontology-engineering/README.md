@@ -22,13 +22,17 @@ work is not built yet.
 
 ## How staleness is decided
 
-A check records the digest of each input it ran on. It is stale when an input's file now has another digest or
-is missing, or when it runs after a stale check. A granted approval is stale when its file no longer has the
-approved digest. An accepted decision whose evidence changed is flagged, never reopened. A failed or blocked
-check, a pending approval and an open decision block the next action that needs them, but invalidate nothing.
+A check records the digest of each input it ran on and, for each check it runs after, the run digest of the run
+it relied on. A run digest identifies one run of a check: its id, input digests, result and the runs it ran
+after. A check is directly stale when an input's file now has another digest or is missing, or when a check it
+ran after has another run digest now, because it ran again. It is stale when it is directly stale or runs after
+a stale check. A granted approval is stale when its file no longer has the approved digest. An accepted decision
+records the digest of each piece of evidence it was made on; when one no longer matches, the decision is flagged
+for review and blocks a next action that needs it, and is never reopened. A failed or blocked check, a pending
+approval and an open decision block the next action that needs them, but invalidate nothing.
 
-CrossHair confirms over all paths, for three checks with every set of changed inputs and every `after` edge,
-that a check is stale exactly when it is directly stale or runs after a stale check
+CrossHair confirms over all paths, for three checks with every set of directly stale checks and every `after`
+edge to an earlier check, that a check is stale exactly when it is directly stale or runs after a stale check
 (`test_resume.stale_up_to_three`, run by `scripts/check.sh`). A test checks the same rule in 1,024 cases: every set
 of directly stale checks on each of the 64 graphs of four checks whose `after` edges point to an earlier check.
 Another checks that the result does not depend on the order the record lists checks in, and another that a chain
@@ -40,16 +44,20 @@ of 5,000 checks does not reach Python's recursion limit.
 - The tests resume a copy of the project in another folder, with the original deleted, from a process whose
   environment holds only a `PATH` with Python on it and an empty home folder, and check that the report is
   identical and holds no absolute path. They cover a changed source, changed approved definitions, a missing file,
-  a changed instance file, a missing approved file, a check run on an older file than the one recorded, a check
-  run on the current file while the record's entry lags, an approval of a digest the record has moved past, a
-  failed check, a pending approval and an open decision; a stale memory summary, one that claims a blocked action
-  is ready, one from a record changed only in a comment, a current one, and 14 kinds of malformed one; memory
-  named as a check input, decision evidence or approval subject; approvals of evidence or instances; one file
-  under two roles, also through a link or a hard link; 42 kinds of malformed record; text that is not a record; a
-  link loop, a name too long and an unreadable folder; a named pipe as the record or the memory summary; a path
-  that leads out of the project folder through a link; empty arguments; output paths that name an input
-  (directly, through a hard link or a case variant) or each other, which leave no output behind; the same console
-  report whichever way the record is named, a console that cannot show a character, and no bytecode written.
+  a changed instance file, a missing approved file, a link whose target is missing, a check run on an older file
+  than the one recorded, a check run on the current file while the record's entry lags, an upstream check run
+  again before the checks after it, an approval of a digest the record has moved past, a decision whose evidence
+  changed and whose artifact entry was then updated, a failed check, a pending approval and an open decision; a
+  stale memory summary, one that claims a blocked action is ready, one from a record changed only in a comment, a
+  current one, and 14 kinds of malformed one; memory named as a check input, decision evidence or approval
+  subject, and the memory summary listed as evidence; approvals of evidence or instances; one file under two
+  roles, also through a link or a hard link, and two missing files that may be one; 54 kinds of malformed record;
+  text that is not a record, and values too large or too deep to print; a link loop, a name too long and an
+  unreadable folder; a named pipe as the record or the memory summary; a path that leads out of the project folder
+  through a link; empty arguments; output paths that name an input (directly, through a hard link, a case variant,
+  a missing folder or a missing input) or each other (also in another Unicode form), which leave no output
+  behind; a write that fails part way, which leaves every output as it was; the same console report whichever
+  name reaches the record, a console that cannot show a character, and no bytecode written.
 - Open, each with what it needs:
   - A rehearsal on a second physical host: the tests change folder, environment and home; a run in a Linux
     container is recorded in the pull request that added this skill.

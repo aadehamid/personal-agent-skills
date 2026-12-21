@@ -2,10 +2,11 @@
 # project.toml and keep it current: scripts/resume.py reads it to resume the work on any host, without the
 # conversation that produced it or a memory store. Link to authoritative files; do not copy their contents.
 #
-# Every artifact path is relative to this file's folder and uses '/' separators; resume.py hashes it. Every
-# sha256 is the lowercase hex digest of the file's bytes (shasum -a 256 FILE, or sha256sum FILE). Ids are
-# unique across the whole record. recorded_in and report are locators for people: resume.py never opens them.
-# To have a decision record checked, list it as an evidence artifact and name it in the decision's evidence.
+# Every artifact path is relative to this file's folder, uses '/' separators and is written plainly (no '.',
+# '..' or trailing '/'); resume.py hashes it. Every sha256 is the lowercase hex digest of the file's bytes
+# (shasum -a 256 FILE, or sha256sum FILE). Ids are unique across the whole record. Text is one line.
+# recorded_in and report are locators for people: resume.py never opens them. To have a decision record
+# checked, list it as an evidence artifact and name it in the decision's evidence.
 
 project = "ontology-project/1"
 name = "Replace with the project's name"
@@ -39,15 +40,17 @@ id = "memory"
 role = "memory"
 locator = "Replace with where the memory store keeps this project's notes"
 
-# A decision is accepted (answer and where it is recorded) or open (who must answer). Evidence lists the
-# artifacts it rests on; resume.py flags an accepted decision whose evidence changed, and never reopens it.
+# A decision is accepted (answer and where it is recorded) or open (who must answer). Evidence lists each
+# artifact it rests on with the digest it was made on. resume.py flags an accepted decision whose evidence no
+# longer has that digest, and blocks a next action that needs it; it never reopens the decision. The flag
+# stays until the decider reviews the decision and records the evidence digests it now rests on.
 [[decision]]
 id = "Q1"
 status = "accepted"
 question = "Replace with the question"
 answer = "Replace with the answer, in the decider's words"
 recorded_in = "decisions/q1.md"
-evidence = ["policy"]
+evidence = { policy = "0000000000000000000000000000000000000000000000000000000000000000" }
 
 [[decision]]
 id = "Q2"
@@ -66,12 +69,15 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 who = "Replace with who approved"
 recorded_in = "approvals/a1.md"
 
-# A check lists the digest of each input it ran on, and the checks whose results it relies on (after). It is
-# stale when an input's file no longer has that digest, or when a check it runs after is stale.
+# A check lists the digest of each input it ran on, and each check whose result it relies on (after) with the
+# run of that check it relied on: copy the run digest from the resume report's line for that check. A check is
+# stale when an input's file no longer has the digest it ran on, when a check it ran after has run again
+# since (its run digest changed), or when a check it runs after is stale. For example:
+#   after = { C0 = "<the run digest of C0, from the resume report>" }
 [[check]]
 id = "C1"
 description = "Replace with what the check establishes"
 result = "pass"
 report = "reports/c1.json"
 inputs = { release = "0000000000000000000000000000000000000000000000000000000000000000", policy = "0000000000000000000000000000000000000000000000000000000000000000" }
-after = []
+after = {}
