@@ -94,7 +94,7 @@ refuses the second. Two processes racing for the last allowance, twelve rounds, 
 The model does not cover costs that vary per attempt, more than two workers or attempts, the elapsed and
 locality limits (checked by the tests), or a file system whose flock does not work. To check the model, set
 `TLA2TOOLS` to `tla2tools.jar` 1.7.4 and run `test_budget.Model`; without it those two tests are skipped, which
-is not a pass.
+is not a pass. CI installs that jar and sets `REQUIRE_TLC=1`, which turns a missing jar into a failure.
 
 ## How staleness is decided
 
@@ -181,5 +181,5 @@ of 5,000 checks does not reach Python's recursion limit.
   - Entry points still to build: ontology-discovery (new work falls back to ontology) and ontology-lifecycle
     (an incident stops until it is installed). Only ontology-validation ships a specialist entry so far.
   - The tools profile is written by hand. A helper that lists what a host has installed would remove that step.
-  - The TLC model check runs only where `TLA2TOOLS` is set; CI does not run it. When `budget.py` changes, run
-    `test_budget.Model` with TLC 1.7.4 and update the model if the operations changed.
+  - `formal/Budget.tla` is kept in step with `budget.py` by hand. CI runs TLC on the model, but nothing checks
+    that the model still matches the code: when the ledger operations change, update the model with them.

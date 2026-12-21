@@ -2,7 +2,7 @@
 
 Run: uv run --no-project python -m unittest test_budget
 The TLC model check runs when TLA2TOOLS names tla2tools.jar (and JAVA a java binary, default java); without them
-it is skipped, which is not a pass.
+it is skipped, which is not a pass. With REQUIRE_TLC=1, as CI sets it, a missing TLA2TOOLS fails the check instead.
 """
 import copy
 import json
@@ -474,11 +474,14 @@ class Conduct(LedgerCase):
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["budget.json", "budget.json.lock"])
 
 
-@unittest.skipUnless(os.environ.get("TLA2TOOLS"), "TLC is not installed (set TLA2TOOLS); this is not a pass")
+@unittest.skipUnless(os.environ.get("TLA2TOOLS") or os.environ.get("REQUIRE_TLC") == "1",
+                     "TLC is not installed (set TLA2TOOLS); this is not a pass")
 class Model(unittest.TestCase):
     """TLC checks Budget.tla: with an atomic reservation every invariant holds; without it, two workers overspend."""
 
     def tlc(self, config):
+        if not os.environ.get("TLA2TOOLS"):
+            self.fail("REQUIRE_TLC=1 needs TLA2TOOLS to name tla2tools.jar 1.7.4")
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work)
         shutil.copy(FORMAL / "Budget.tla", work)
