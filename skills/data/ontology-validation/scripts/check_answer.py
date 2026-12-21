@@ -60,7 +60,7 @@ The first difference is reported with its expected and observed rows, the variab
 Rows pair by a maximum matching, so a tolerance cannot make the verdict depend on the order rows arrive in. An
 unknown multiplicity, order, comparison, graph scope or inference mode is BLOCKED, and so are FROM, FROM NAMED and
 SERVICE in any scope, and GRAPH or named-graph triples in the default scope. A candidate that names a graph
-urn:x-rdflib:default is refused, because rdflib would fold that graph into the default graph.
+urn:x-rdflib:default, in any spelling, is refused, because rdflib would merge that graph into the default graph.
 
 The check reads the candidates and writes nothing but the report, and the report may not be, or be another name
 for, an input.
@@ -90,7 +90,7 @@ from pathlib import Path
 from typing import Optional
 
 import rdflib
-from rdflib import BNode, Dataset, Graph, Literal, URIRef, Variable
+from rdflib import BNode, ConjunctiveGraph, Dataset, Graph, Literal, URIRef, Variable
 from rdflib.graph import DATASET_DEFAULT_GRAPH_ID
 from rdflib.plugins.sparql.algebra import translateQuery
 from rdflib.plugins.sparql.parser import parseQuery
@@ -471,15 +471,27 @@ def load(paths):
         rdf_format = guess_format(str(path)) or "turtle"
         if rdf_format == "json-ld":   # rdflib fetches a remote @context while parsing: content outside the hash
             raise Invalid(f"cannot read candidate {path}: JSON-LD is not accepted; convert it to Turtle or N-Triples")
-        if str(DATASET_DEFAULT_GRAPH_ID).encode() in data:   # rdflib would fold a graph of that name into the default
-            raise Invalid(f"cannot read candidate {path}: it names {DATASET_DEFAULT_GRAPH_ID}, rdflib's own name for "
-                          "the default graph")
         try:
             graph.parse(data=data, format=rdf_format, publicID=Path(path).absolute().as_uri())
+            reserved = names_reserved_graph(data, rdf_format, Path(path).absolute().as_uri())
         except Exception as exc:
             raise Invalid(f"cannot read candidate {path}: {exc}") from None
+        if reserved:
+            raise Invalid(f"cannot read candidate {path}: it names a graph {DATASET_DEFAULT_GRAPH_ID}, rdflib's own "
+                          "name for the default graph, which rdflib would merge into the default graph")
     named = any(g.identifier != DATASET_DEFAULT_GRAPH_ID and len(g) for g in graph.graphs())
     return graph, named, hashes
+
+
+def names_reserved_graph(data, rdf_format, base):
+    """Whether the parsed candidate names a graph urn:x-rdflib:default, in any spelling: a prefix, an escape.
+
+    A Dataset merges such a graph into its default graph, where nothing can tell it apart, so the bytes are parsed
+    again into a graph whose default context is a blank node, where the name stays a named graph.
+    """
+    probe = ConjunctiveGraph(identifier=BNode())
+    probe.parse(data=data, format=rdf_format, publicID=base)
+    return any(c.identifier == DATASET_DEFAULT_GRAPH_ID and len(c) for c in probe.contexts())
 
 
 def named_graphs(dataset):
@@ -542,8 +554,8 @@ def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named):
         return result
     present = named_graphs(dataset) if spec.graphs else {}
     lost_graph = next((g for g in spec.graphs if g not in present), None)
-    if fields["graph_scope"] == "named" and lost_graph is None:
-        dataset = listed_graphs(present, spec.graphs)
+    if fields["graph_scope"] == "named":
+        dataset = listed_graphs(present, [g for g in spec.graphs if g in present])
     try:
         rows = select_rows(dataset, query, variables)
     except Exception as exc:

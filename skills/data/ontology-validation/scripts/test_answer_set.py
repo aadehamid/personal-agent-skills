@@ -91,7 +91,7 @@ class SetCase(Case):
 class Permitted(SetCase):
     def test_the_rows_as_listed_pass(self):
         result = self.assertVerdict(self.run_set(), 0, "pass", None)
-        self.assertEqual(result["observed"], [[A, dec("10.00"), KG], [B, dec("2.5"), KG]])
+        self.assertEqual(sorted(result["observed"]), [[A, dec("10.00"), KG], [B, dec("2.5"), KG]])
 
     def test_a_permitted_reorder_passes(self):
         self.assertVerdict(self.run_set(expected=[ROWS[1], ROWS[0]]), 0, "pass", None)
@@ -128,7 +128,9 @@ class Permitted(SetCase):
 
     def test_doubles_under_a_tolerance(self):
         cases = [('"1.0E1"', '"10.004"', 0, "pass", None), ('"NaN"', '"NaN"', 0, "pass", None),
-                 ('"INF"', '"1.0E308"', 1, "fail", "outside-tolerance"), ('"-0.0"', '"0.004"', 0, "pass", None)]
+                 ('"INF"', '"1.0E308"', 1, "fail", "outside-tolerance"), ('"-0.0"', '"0.004"', 0, "pass", None),
+                 ('"INF"', '"INF"', 0, "pass", None), ('"-INF"', '"-INF"', 0, "pass", None),
+                 ('"INF"', '"-INF"', 1, "fail", "outside-tolerance")]
         for observed, expected, code, status, diagnostic in cases:
             with self.subTest(observed=observed, expected=expected):
                 self.write("set-queries/double.rq", "SELECT ?item ?amount ?unit WHERE { VALUES (?item ?amount ?unit) "
@@ -195,12 +197,13 @@ class FailsAtTheSameRowCount(SetCase):
                                     1, "fail", "duplicate")
         self.assertEqual((len(result["observed"]), len(result["expected"])), (2, 2))
         self.assertEqual((result["mismatch"]["expected_row"], result["mismatch"]["observed_row"]), (1, 2))
+        self.assertIn("in more rows than the contract expects", result["remedy"])
 
     def test_a_missing_graph_fails_even_when_every_row_matches(self):
         candidate = self.candidate(f"{G1} {{ {triples(ROWS)} }}\n", name="candidate.trig")
         result = self.assertVerdict(self.run_set(candidate=candidate, graph_scope="named", graphs=[G1, G2],
                                                  query="set-queries/graph.rq"), 1, "fail", "missing-graph")
-        self.assertEqual(result["observed"], [[A, dec("10.00"), KG], [B, dec("2.5"), KG]])
+        self.assertEqual(sorted(result["observed"]), [[A, dec("10.00"), KG], [B, dec("2.5"), KG]])   # order 'any'
         self.assertEqual(result["mismatch"]["graph"], G2)
 
     def test_every_required_graph_present_passes(self):
@@ -226,14 +229,32 @@ class FailsAtTheSameRowCount(SetCase):
         candidate = self.candidate(triples(ROWS) + f"{G1} {{ <urn:x> <urn:y> <urn:z> . }}\n", name="candidate.trig")
         self.assertVerdict(self.run_set(candidate=candidate, graph_scope="named", graphs=[G1]), 1, "fail", "missing")
 
-    def test_a_blank_node_graph_is_not_a_listed_graph_and_the_reserved_name_is_refused(self):
-        candidate = self.candidate(f"_:g {{ {triples(ROWS)} }}\n", name="candidate.trig")
-        self.assertVerdict(self.run_set(candidate=candidate, graph_scope="named", graphs=[G1],
-                                        query="set-queries/graph.rq"), 1, "fail", "missing-graph")
-        candidate = self.candidate(f"<urn:x-rdflib:default> {{ {triples(ROWS)} }}\n", name="candidate.trig")
-        code, out, result = self.run_set(candidate=candidate)
-        self.assertEqual((code, result), (2, None), out)
-        self.assertIn("rdflib's own name for the default graph", out)
+    def test_a_missing_graph_reports_no_rows_from_outside_the_listed_graphs(self):
+        for outside in (f"_:g {{ {triples(ROWS)} }}\n", f"{G2} {{ {triples(ROWS)} }}\n", triples(ROWS)):
+            with self.subTest(outside=outside[:12]):
+                candidate = self.candidate(outside + f"{G1} {{ }}\n", name="candidate.trig")
+                result = self.assertVerdict(self.run_set(candidate=candidate, graph_scope="named", graphs=[G1],
+                                                         query="set-queries/graph.rq"), 1, "fail", "missing-graph")
+                self.assertEqual(result["observed"], [])
+
+    def test_a_blank_node_graph_is_never_a_named_graph(self):
+        dataset = check_answer.Dataset()
+        dataset.graph(check_answer.BNode("urn:example:graph:1")).add(
+            (check_answer.URIRef("urn:x"), check_answer.URIRef("urn:y"), check_answer.URIRef("urn:z")))
+        self.assertEqual(check_answer.named_graphs(dataset), {})
+
+    def test_a_graph_named_like_the_default_graph_is_refused_in_any_spelling(self):
+        spellings = {"plain.trig": f"<urn:x-rdflib:default> {{ {triples(ROWS)} }}\n",
+                     "prefix.trig": f"@prefix d: <urn:x-rdflib:> . d:default {{ {triples(ROWS)} }}\n",
+                     "escape.trig": f"<urn:x-rdflib:defaul\\u0074> {{ {triples(ROWS)} }}\n",
+                     "escape.nq": '<urn:x> <urn:y> "1" <urn:x-rdflib:defaul\\u0074> .\n'}
+        for name, text in spellings.items():
+            with self.subTest(name=name):
+                code, out, result = self.run_set(candidate=self.candidate(text, name=name))
+                self.assertEqual((code, result), (2, None), out)
+                self.assertIn("rdflib's own name for the default graph", out)
+        mention = self.candidate(triples(ROWS) + '# urn:x-rdflib:default\n<urn:x> <urn:y> "urn:x-rdflib:default" .\n')
+        self.assertVerdict(self.run_set(candidate=mention), 0, "pass", None)   # a mention is not a graph name
 
     def test_an_empty_graph_counts_as_missing(self):
         candidate = self.candidate(f"{G1} {{ {triples(ROWS)} }}\n{G2} {{ }}\n", name="candidate.trig")
@@ -314,8 +335,8 @@ class OtherDiagnostics(SetCase):
                 self.assertVerdict(self.run_set(candidate=candidate, graph_scope="named", graphs=[G1],
                                                 query=f"set-queries/{query}.rq"), 3, "blocked",
                                    "dataset-query" if query == "from-named" else "service-query")
-        self.assertIn("FROM or FROM NAMED", check_answer.remedy({"contract": "answer-set/1",
-                                                                 "diagnostic": "dataset-query"}))
+        self.assertIn("GRAPH in the default graph scope", check_answer.remedy({"contract": "answer-set/1",
+                                                                               "diagnostic": "dataset-query"}))
 
     def test_exact_answer_and_answer_set_contracts_run_together(self):
         candidate = self.candidate(triples(ROWS) + "<urn:example:item> <urn:example:amount> 10 .\n")
