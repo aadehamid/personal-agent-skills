@@ -646,14 +646,21 @@ class InvalidRecords(ProjectCase):
                 code, out = run([str(self.dir / "project.toml"), flag, ""])
                 self.assertEqual(code, 2, out)
 
-    def test_a_path_that_leads_outside_the_project_folder_is_refused(self):
+    def test_a_link_that_leaves_the_project_folder_is_refused(self):
         outside = self.root / "outside.md"
         outside.write_bytes(b"x\n")
-        os.symlink(outside, self.dir / "sources" / "link.md")
-        record = self.base_record()
-        record["artifact"][0].update(path="sources/link.md", sha256=sha(b"x\n"))
-        self.save(record)
-        self.refused(self.resume(), "outside the project folder")
+        cases = [("an absolute target", str(outside), "absolute path"),
+                 ("a target that climbs out", "../../outside.md", "climbs above"),
+                 ("a target that climbs out and back", "../../project/sources/policy.md", "climbs above")]
+        for name, target, needle in cases:
+            with self.subTest(name):
+                link = self.dir / "sources" / "link.md"
+                link.unlink(missing_ok=True)
+                link.symlink_to(target)
+                record = self.base_record()
+                record["artifact"][0].update(path="sources/link.md", sha256=sha(b"x\n"))
+                self.save(record)
+                self.refused(self.resume(), needle)
 
     def test_the_report_cannot_overwrite_an_input(self):
         before = (self.dir / "project.toml").read_bytes()
@@ -815,6 +822,22 @@ class Provenance(ProjectCase):
         self.assertEqual(code, 1, out)
         self.assertEqual(self.item(report, "artifacts", "policy")["state"], "missing")
 
+    def test_a_misspelled_link_cannot_collide_with_another_artifact(self):
+        (self.dir / "sources" / "alias").symlink_to("../definitions/release.ttl")
+        self.record["artifact"][0]["path"] = "sources/ALIAS"
+        self.save()
+        code, out, report = self.resume()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.item(report, "artifacts", "policy")["state"], "missing")
+
+    def test_a_link_inside_the_project_is_followed_by_its_exact_target(self):
+        (self.dir / "sources" / "alias.md").symlink_to("../sources/./policy.md")
+        self.record["artifact"][0]["path"] = "sources/alias.md"
+        self.save()
+        code, out, report = self.resume()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.item(report, "artifacts", "policy")["state"], "unchanged")
+
     def test_a_link_whose_target_is_missing_reads_as_missing(self):
         (self.dir / "sources" / "alias.md").symlink_to("absent/../policy.md")
         self.record["artifact"][0]["path"] = "sources/alias.md"
@@ -826,7 +849,7 @@ class Provenance(ProjectCase):
 
     def test_the_report_is_the_same_whichever_name_reaches_the_record(self):
         (self.dir / "alias.toml").symlink_to("project.toml")
-        (self.dir / "sources" / "alias.md").symlink_to("../../project/sources/policy.md")
+        (self.dir / "sources" / "alias.md").symlink_to("../sources/policy.md")
         self.record["artifact"][0]["path"] = "sources/alias.md"
         self.save()
         names = [self.dir / "project.toml", self.dir / "alias.toml"]

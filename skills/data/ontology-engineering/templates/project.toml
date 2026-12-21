@@ -6,7 +6,8 @@
 # '..' or trailing '/'); resume.py hashes it. Every sha256 is the lowercase hex digest of the file's bytes
 # (shasum -a 256 FILE, or sha256sum FILE). Each name in a path must match the name on disk exactly, in case
 # and Unicode form: a name that matches only on a folder that ignores case reads as missing, as it would on
-# a folder that does not. Ids are letters, digits, '_' and '-', so they need no quotes in a table, and are
+# a folder that does not. A link on an artifact path must have a relative target that stays inside the project
+# folder. Ids are letters, digits, '_' and '-', so they need no quotes in a table, and are
 # unique across the whole record. Text is one line.
 # recorded_in and report are locators for people: resume.py never opens them. To have a decision record
 # checked, list it as an evidence artifact and name it in the decision's evidence.

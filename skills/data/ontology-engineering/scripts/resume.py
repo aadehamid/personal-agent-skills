@@ -28,8 +28,10 @@ Exit 2: the record, the memory summary, an argument or an output path is not val
         be written; no output is written. If an output cannot be put back after a failed write, the error
         names it and the file that keeps its earlier content.
 
-Each name in an artifact path, and in any link it follows inside the project folder, must match the name
-on disk byte for byte; otherwise the file reads as missing, on every host. The console report is UTF-8
+resume.py walks each artifact path one name at a time. Each name, and each name in a link it follows, must
+match the name on disk byte for byte; otherwise the file reads as missing, on every host. A link must have a
+relative target that stays inside the project folder; a link to an absolute path, or one that climbs above
+the folder, is refused, since it names a different place on each host. The console report is UTF-8
 whatever the console's encoding, so its bytes too are the same on any host.
 """
 import argparse
@@ -288,15 +290,6 @@ def read_record(path):
     return raw, record, record_file
 
 
-def resolve(path, where):
-    """path with every link followed. A link loop is an input error (Python 3.12 raises RuntimeError for it,
-    3.13 and later OSError, or leave the loop for the open that follows to report)."""
-    try:
-        return Path(path).resolve()
-    except (OSError, RuntimeError) as exc:
-        raise Invalid(f"{where}: cannot follow {path}: {exc}") from None
-
-
 def identity(info):
     return info.st_dev, info.st_ino
 
@@ -338,22 +331,7 @@ def name_keys(path):
         forms.add(os.path.realpath(path))
     except (OSError, RuntimeError):
         pass
-    return {unicodedata.normalize("NFD", unicodedata.normalize("NFD", f).casefold()) for f in forms}
-
-
-def spelled_exactly(base, parts):
-    """Whether each name in parts, below the folder base, matches a name in its folder byte for byte. A
-    folder that ignores case or Unicode form would open Policy.md for policy.md; a folder that does not would
-    find nothing. Reading such a name as missing everywhere keeps the report the same on any host."""
-    folder = base
-    for name in parts:
-        try:
-            if name not in os.listdir(folder):
-                return False
-        except FileNotFoundError:
-            return False
-        folder = os.path.join(folder, name)
-    return True
+    return {key([form]) for form in forms}
 
 
 def own_output(f):
@@ -374,56 +352,93 @@ def own_output(f):
                                        or data.get("report") == REPORT_VERSION)
 
 
-def inside(root, path):
-    """The folder in path's ancestry that is root, and path's names below it; None when path, fully resolved,
-    is not in root. Folders are compared by (device, inode), so a folder named in another case on a folder
-    that ignores case still counts as root."""
-    for parent in path.parents:
-        try:
-            if identity(os.stat(parent)) == root:
-                return parent, path.relative_to(parent).parts
-        except OSError:
+MAX_LINKS = 40   # as POSIX systems allow, so a loop of links stops here
+
+
+def key(parts):
+    """A file's name for comparison: normalized and case-folded, so names that one folder treats as one file
+    and another treats as two compare equal on every host."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", "/".join(parts)).casefold())
+
+
+def locate(folder, rel, where):
+    """Walk rel below folder one name at a time, as the record states it, and return (found, parts): found is
+    True when a regular file is there, and parts its canonical path below folder, with every link expanded.
+
+    Each name must appear byte for byte in its folder's listing, so a name that matches only in another case
+    or Unicode form is missing on every host, before any link in it is followed. A link is expanded from its
+    stored target, which must be relative and must not climb above the project folder: an absolute target or
+    one that leaves the folder names a different place on each host. A missing name gives (False, the parts
+    walked so far and the rest unwalked). A loop of links, an unreadable folder, or a final name that is not a
+    regular file, is an input error."""
+    pending, parts, links = list(PurePosixPath(rel).parts), [], 0
+    while pending:
+        name = pending.pop(0)
+        if name in ("", "."):
             continue
-    return None
+        if name == "..":
+            if not parts:
+                raise Invalid(f"{where}: {rel} follows a link that climbs above the project folder")
+            parts.pop()
+            continue
+        here = os.path.join(folder, *parts)
+        try:
+            listed = name in os.listdir(here)
+            info = os.lstat(os.path.join(here, name)) if listed else None
+        except (FileNotFoundError, NotADirectoryError):
+            listed = False
+        except OSError as exc:
+            raise Invalid(f"{where}: cannot read {rel}: {exc}") from None
+        if not listed:
+            return False, parts + [name] + pending
+        if stat.S_ISLNK(info.st_mode):
+            links += 1
+            if links > MAX_LINKS:
+                raise Invalid(f"{where}: {rel} follows a loop of links")
+            try:
+                target = os.readlink(os.path.join(here, name))
+            except OSError as exc:
+                raise Invalid(f"{where}: cannot read {rel}: {exc}") from None
+            if target.startswith("/"):
+                raise Invalid(f"{where}: {rel} follows a link to an absolute path, which names another place on "
+                              "each host; give the link a relative target inside the project folder")
+            pending = target.split("/") + pending
+            continue
+        parts.append(name)
+        if pending and not stat.S_ISDIR(info.st_mode):
+            return False, parts + pending   # a file where a folder should be: nothing is there
+    if not parts:
+        raise Invalid(f"{where}: {rel} names the project folder, not a file")
+    if not stat.S_ISREG(info.st_mode):
+        raise Invalid(f"{where}: {rel} is not a file")
+    return True, parts
 
 
 def hash_files(folder, artifacts):
     """Each file artifact's sha256 now, or None when it is missing; the (device, inode) of each file found,
-    mapped to its artifact id; and the name keys of every artifact path, found or not.
+    mapped to its artifact id; and the name keys of every artifact path, found or not, for output protection.
 
-    folder is the record's folder as the caller named it. Each artifact is opened by its own path, so the
-    filesystem decides whether it exists; its resolved path decides only whether it lies in the folder. A path
-    that leads outside, names something other than a regular file or cannot be read, or two artifacts that
-    are one file under different names (a link, a hard link, a case variant), is an input error."""
-    try:
-        root = identity(os.stat(folder))
-    except OSError as exc:
-        raise Invalid(f"cannot read the record's folder: {exc}") from None
-    current, owner, named = {}, {}, {}
+    folder is the record's folder as the caller named it. locate() decides, once per artifact, whether the
+    file is there and what it is called; everything else uses that answer. Two artifacts whose canonical
+    names compare equal, or that are one file (a hard link), are an input error, as is a file that cannot
+    be read."""
+    current, owner, named, names = {}, {}, {}, set()
     for a in artifacts:
         if a["role"] == "memory":
             continue
         where = f"artifact {a['id']}"
-        path = folder / a["path"]
-        for key in name_keys(path):
-            if named.setdefault(key, a["id"]) != a["id"]:
-                raise Invalid(f"{where}: {a['path']} may be the same file as artifact {named[key]} (a link, or "
-                              "a name that differs only in case or Unicode form); a file holds one role")
-        try:   # spelling first, so no link is followed through a name that does not match exactly
-            if not spelled_exactly(folder, PurePosixPath(a["path"]).parts):
-                current[a["id"]] = None
-                continue
-        except OSError as exc:
-            raise Invalid(f"{where}: cannot read {a['path']}: {exc}") from None
-        placed = inside(root, resolve(path, where))
-        if placed is None:
-            raise Invalid(f"{where}: {a['path']} leads outside the project folder")
+        found, parts = locate(folder, a["path"], where)
+        same = named.setdefault(key(parts), a["id"])
+        if same != a["id"]:
+            raise Invalid(f"{where}: {a['path']} may be the same file as artifact {same} (a link, or a name "
+                          "that differs only in case or Unicode form); a file holds one role")
+        names |= name_keys(folder / a["path"]) | name_keys(folder.joinpath(*parts))
+        if not found:
+            current[a["id"]] = None
+            continue
         try:
-            if not spelled_exactly(*placed):
-                current[a["id"]] = None
-                continue
-            f, found = open_regular(path)
-        except (FileNotFoundError, NotADirectoryError):
+            f, file_id = open_regular(folder.joinpath(*parts))
+        except FileNotFoundError:
             current[a["id"]] = None
             continue
         except OSError as exc:
@@ -438,11 +453,11 @@ def hash_files(folder, artifacts):
                                   "memory and reports cannot stand as evidence, definitions or instances")
             except OSError as exc:
                 raise Invalid(f"{where}: cannot read {a['path']}: {exc}") from None
-        if found in owner:
-            raise Invalid(f"{where}: {a['path']} is the same file as artifact {owner[found]}; "
+        if file_id in owner:
+            raise Invalid(f"{where}: {a['path']} is the same file as artifact {owner[file_id]}; "
                           "a file holds one role")
-        owner[found] = a["id"]
-    return current, owner, set(named)
+        owner[file_id] = a["id"]
+    return current, owner, names
 
 
 def nesting_depth(body, limit=MAX_DEPTH):

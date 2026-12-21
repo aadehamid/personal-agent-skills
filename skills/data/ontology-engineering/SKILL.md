@@ -73,3 +73,5 @@ holds the record format, the report format and the exit codes.
   names the file that keeps the earlier content. It writes no bytecode.
 - **Spell paths as they are on disk.** A name that matches only in another case or Unicode form reads as missing
   on every host, so a record behaves the same on a folder that ignores case and one that does not.
+- **Keep links inside the project, by relative targets.** A link to an absolute path, or one that climbs above
+  the project folder, is refused: it would name a different place on each host.

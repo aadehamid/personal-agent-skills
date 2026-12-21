@@ -57,8 +57,9 @@ of 5,000 checks does not reach Python's recursion limit.
   another case or Unicode form, which read as missing; an identical rerun and a rerun with a new result;
   56 kinds of malformed record;
   text that is not a record, and values too large or too deep to print; a link loop, a name too long and an
-  unreadable folder; a named pipe as the record or the memory summary; a path that leads out of the project folder
-  through a link; empty arguments; output paths that name an input (directly, through a hard link, a case variant,
+  unreadable folder; a named pipe as the record or the memory summary; a link to an absolute path, one that climbs
+  out of the project folder, and one that climbs out and back in; a misspelled link that would collide with
+  another artifact; empty arguments; output paths that name an input (directly, through a hard link, a case variant,
   a missing folder or a missing input) or each other (also in another Unicode form), which leave no output
   behind; a write that fails part way, which leaves every output as it was, and a rollback that fails too, which
   keeps the earlier content and names where; the same console report whichever name reaches the record and
