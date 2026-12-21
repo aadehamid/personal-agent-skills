@@ -10,6 +10,7 @@ describes two pumps: the capacity of each, and the vendor record that pump 1 mat
 """
 import contextlib
 import io
+import os
 import itertools
 import json
 import shutil
@@ -369,10 +370,47 @@ class ReviewFindings(ReadinessCase):
                 self.assertEqual((code, report), (2, None), out)
                 self.assertIn("lists", out)
                 self.assertIn("twice", out)
-        self.profile(uses=[{"id": USE, **PROFILE},
-                           {"id": "other", "critical": ["./contracts/cq1.toml"], "held_out": ["held-out/ho1.toml"],
-                            "noncritical": []}])
-        self.assertStatus(self.readiness(), 0, "ready-for-authorization", [])   # the same file in two uses is fine
+        os.link(self.dir / "contracts/cq1.toml", self.dir / "contracts/cq1-hard.toml")
+        spellings = ["held-out/../contracts/cq1.toml", "contracts/cq1-hard.toml"]
+        if (self.dir / "contracts/CQ1.TOML").exists():   # a case-insensitive file system, such as default APFS
+            spellings.append("contracts/CQ1.TOML")
+        for spelling in spellings:
+            with self.subTest(across_uses=spelling):
+                self.profile(uses=[{"id": USE, **PROFILE},
+                                   {"id": "other", "critical": [spelling], "held_out": ["held-out/ho1.toml"],
+                                    "noncritical": []}])
+                self.assertStatus(self.readiness(), 0, "ready-for-authorization", [])   # one file, two uses
+
+    def test_a_contract_reached_from_a_folder_with_another_query_is_another_check(self):
+        (self.dir / "alt").mkdir()
+        (self.dir / "alt/cq1.toml").symlink_to(self.dir / "contracts/cq1.toml")
+        self.write("alt/queries/cq1.rq", CONTRACTS["contracts/cq7.toml"][1])   # the same name, another query
+        for order in (["contracts/cq1.toml", "alt/cq1.toml"], ["alt/cq1.toml", "contracts/cq1.toml"]):
+            with self.subTest(order=order):
+                self.profile(uses=[{"id": USE, **PROFILE, "critical": [order[0]]},
+                                   {"id": "other", "critical": [order[1]], "held_out": ["held-out/ho1.toml"],
+                                    "noncritical": []}])
+                code, out, report = self.readiness()
+                self.assertEqual((code, report), (2, None), out)
+                self.assertIn("question CQ1 has two contracts", out)
+        (self.dir / "alt/queries/cq1.rq").unlink()
+        for order in (["contracts/cq1.toml", "alt/cq1.toml"], ["alt/cq1.toml", "contracts/cq1.toml"]):
+            with self.subTest(missing_query=order):
+                self.profile(uses=[{"id": USE, **PROFILE, "critical": [order[0]]},
+                                   {"id": "other", "critical": [order[1]], "held_out": ["held-out/ho1.toml"],
+                                    "noncritical": []}])
+                code, out, report = self.readiness()
+                self.assertEqual((code, report), (2, None), out)
+                self.assertIn("cannot read query", out)
+
+    def test_a_nul_byte_in_a_contract_path_is_refused(self):
+        path = self.profile()
+        text = path.read_text()
+        self.assertIn("'contracts/cq7.toml'", text)
+        path.write_text(text.replace("'contracts/cq7.toml'", '"contracts/cq7\\u0000.toml"'))   # a TOML escape
+        code, out, report = self.readiness()
+        self.assertEqual((code, report), (2, None), out)
+        self.assertIn("cannot read contract", out)
 
     def test_an_empty_optional_argument_is_refused_not_ignored(self):
         for extra, words in ((["--exceptions", ""], "cannot read exceptions"),
@@ -392,6 +430,10 @@ class ReviewFindings(ReadinessCase):
             "has no status pass, fail or blocked": lambda r: r.update(status=["pass"]),
             "has no candidate digests": lambda r: r.update(candidates=[{}, {}]),
             "has no contract or query digest": lambda r: r.pop("query_sha256"),
+            "has no contract or query digest ": lambda r: r.update(contract_sha256="not-a-digest"),
+            "has no contract or query digest  ": lambda r: r.update(query_sha256=""),
+            "pairs its status with the wrong diagnostic ": lambda r: r.update(status="fail", diagnostic=""),
+            "pairs its status with the wrong diagnostic  ": lambda r: r.update(status="blocked", diagnostic="   "),
         }
         for words, breakage in breakages.items():
             with self.subTest(words=words):
@@ -399,7 +441,7 @@ class ReviewFindings(ReadinessCase):
                 breakage(broken["results"][0])
                 code, out, report = self.readiness(evidence=[self.write("evidence/broken.json", json.dumps(broken))])
                 self.assertEqual((code, report), (2, None), out)
-                self.assertIn(words, out)
+                self.assertIn(words.strip(), out)
         code, out, report = self.readiness(extra=["--exceptions", self.write(
             "exceptions.toml", "exceptions = 'readiness-exceptions/1'\nexception = [1]\n")])
         self.assertEqual((code, report), (2, None), out)

@@ -30,7 +30,7 @@ The profile is a TOML file, frozen before evaluation:
     critical     contract files, relative to the profile, whose checks must pass
     held_out     contract files for held-out cases, kept out of the build and labelled independently; they must
                  pass, and a use with none is blocked
-    noncritical  contract files whose failure an exception may excuse
+    noncritical  contract files that, when they do not pass, an exception may excuse
 A contract file may serve several uses, but only one role in each use. One question has one contract file.
 
 The exceptions file holds exceptions = "readiness-exceptions/1" and one [[exception]] table each, with question,
@@ -74,7 +74,7 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 def digest(path, what):
     try:
         return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise Invalid(f"cannot read {what} {path}: {exc}") from None
 
 
@@ -137,11 +137,11 @@ def read_profile(path):
             files = use.get(key)
             if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
                 raise Invalid(f"use {use['id']}: {key} must be a list of contract files")
-            # One file has one key however it is spelled (./a, a//b, x/../a, a link), so it cannot take two roles.
-            roles[key] = [os.path.realpath(Path(path).parent / f) for f in files]
-            for f, key_path in zip(files, roles[key]):
-                if key_path not in contracts:
-                    contracts[key_path] = read_check(Path(path).parent / f)
+            roles[key] = []
+            for f in files:
+                check = read_check(Path(path).parent / f)
+                contracts.setdefault(check["identity"], check)
+                roles[key].append(check["identity"])
         listed = [k for key in ROLES for k in roles[key]]
         repeated = sorted(k for k, n in Counter(listed).items() if n > 1)
         if repeated:
@@ -157,10 +157,25 @@ def read_profile(path):
 
 
 def read_check(contract_path):
+    """One check: its question, its files, their digests, and its identity.
+
+    The identity is the device and inode of the contract and of the query it resolves to, the way check_answer.py
+    resolves it: beside the contract as it is named. So every spelling of one file (./a, x/../a, a link, a hard
+    link, a case variant) is one check, and the same contract reached from a folder with another query is another.
+    """
     fields, _, contract_sha256 = read_contract(contract_path)
     query = Path(contract_path).parent / fields["query"]
     return {"question": fields["question"], "contract_file": str(contract_path), "contract_sha256": contract_sha256,
-            "query": str(query), "query_sha256": digest(query, "query")}
+            "query": str(query), "query_sha256": digest(query, "query"),
+            "identity": (file_identity(contract_path, "contract"), file_identity(query, "query"))}
+
+
+def file_identity(path, what):
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError) as exc:
+        raise Invalid(f"cannot read {what} {path}: {exc}") from None
+    return st.st_dev, st.st_ino
 
 
 def read_evidence(paths):
@@ -190,9 +205,10 @@ def malformed(result):
     status, diagnostic = result.get("status"), result.get("diagnostic")
     if status not in ("pass", "fail", "blocked"):
         return "has no status pass, fail or blocked"
-    if not (diagnostic is None or isinstance(diagnostic, str)) or (status == "pass") != (diagnostic is None):
+    if status == "pass" and diagnostic is not None or status != "pass" and not (
+            isinstance(diagnostic, str) and diagnostic.strip()):
         return "pairs its status with the wrong diagnostic"
-    if not all(isinstance(result.get(k), str) for k in ("contract_sha256", "query_sha256")):
+    if not all(isinstance(result.get(k), str) and SHA256.fullmatch(result[k]) for k in ("contract_sha256", "query_sha256")):
         return "has no contract or query digest"
     candidates = result.get("candidates")
     if not isinstance(candidates, list) or not candidates or not all(
@@ -341,8 +357,11 @@ def main(argv):
         auth = read_authorization(args.authorization) if args.authorization is not None else None
         named = [args.profile, *args.evidence, *args.files]
         named += [f for f in (args.exceptions, args.authorization) if f is not None]
-        inputs = {Path(f).resolve() for f in named}
-        inputs |= {Path(c[k]).resolve() for c in contracts.values() for k in ("contract_file", "query")}
+        named += [c[k] for c in contracts.values() for k in ("contract_file", "query")]
+        try:
+            inputs = {Path(f).resolve() for f in named}
+        except (OSError, ValueError) as exc:
+            raise Invalid(f"cannot resolve an input path: {exc}") from None
         if args.report is not None:
             check_report_path(args.report, inputs)
         digests = [digest(f, "candidate") for f in args.files]

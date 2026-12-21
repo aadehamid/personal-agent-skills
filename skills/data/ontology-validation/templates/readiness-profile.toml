@@ -19,5 +19,6 @@ critical = ['contracts/cq1.toml']
 # non-matches. They must pass, and a use with none is blocked.
 held_out = ['held-out/ho1.toml']
 
-# Checks a named owner may excuse for a while with an exception. An unexcused failure leaves the use pilot only.
+# Checks a named owner may excuse for a while with an exception. Any outcome but a pass, unexcused, leaves the use
+# pilot only.
 noncritical = []
