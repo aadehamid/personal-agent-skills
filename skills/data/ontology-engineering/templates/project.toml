@@ -1,0 +1,75 @@
+# Project record (contract ontology-project/1). Copy this file to the root of the project folder as
+# project.toml and keep it current: scripts/resume.py reads it to resume the work on any host, without the
+# conversation that produced it or a memory store. Link to authoritative files; do not copy their contents.
+#
+# Every path is relative to this file's folder and uses '/' separators. Every sha256 is the lowercase hex
+# digest of the file's bytes (shasum -a 256 FILE, or sha256sum FILE). Ids are unique across the whole record.
+
+project = "ontology-project/1"
+name = "Replace with the project's name"
+
+# What to do next, and what it needs: checks that must be current and pass, approvals that must be granted
+# for the exact file, and decisions that must be accepted. resume.py reports it as ready or blocked, and why.
+[next]
+action = "Replace with the next action, in one sentence"
+needs = ["C1", "A1", "Q1"]
+
+# One table per authoritative file. Each file holds exactly one role:
+#   evidence     sources: documents, interviews, spreadsheets the decisions rest on
+#   definitions  the ontology: approved release files and candidates for approval
+#   instances    operational facts loaded beside the ontology
+#   memory       a pointer to a memory store (locator only). The record never relies on it: memory cannot be a
+#                check input, an approval subject or a decision's evidence.
+[[artifact]]
+id = "policy"
+role = "evidence"
+path = "sources/policy.md"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[[artifact]]
+id = "release"
+role = "definitions"
+path = "release/ontology.ttl"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[[artifact]]
+id = "memory"
+role = "memory"
+locator = "Replace with where the memory store keeps this project's notes"
+
+# A decision is accepted (answer and where it is recorded) or open (who must answer). Evidence lists the
+# artifacts it rests on; resume.py flags an accepted decision whose evidence changed, and never reopens it.
+[[decision]]
+id = "Q1"
+status = "accepted"
+question = "Replace with the question"
+answer = "Replace with the answer, in the decider's words"
+recorded_in = "decisions/q1.md"
+evidence = ["policy"]
+
+[[decision]]
+id = "Q2"
+status = "open"
+question = "Replace with the open question"
+waiting_on = "Replace with who must answer"
+
+# An approval binds one definitions file, by the digest approved, to one intended use. A granted approval
+# goes stale when the file changes. Record one granted approval per file and use.
+[[approval]]
+id = "A1"
+subject = "release"
+use = "Replace with the intended use"
+status = "granted"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+who = "Replace with who approved"
+recorded_in = "approvals/a1.md"
+
+# A check lists the digest of each input it ran on, and the checks whose results it relies on (after). It is
+# stale when an input's file no longer has that digest, or when a check it runs after is stale.
+[[check]]
+id = "C1"
+description = "Replace with what the check establishes"
+result = "pass"
+report = "reports/c1.json"
+inputs = { release = "0000000000000000000000000000000000000000000000000000000000000000", policy = "0000000000000000000000000000000000000000000000000000000000000000" }
+after = []
