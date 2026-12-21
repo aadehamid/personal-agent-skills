@@ -1,7 +1,9 @@
 # ontology-engineering
 
 Coordinates ontology work. `route.py` routes a request to the one skill that serves it, with exactly the
-actions its grants allow, and `resume.py` keeps the project resumable on any POSIX host (Linux or macOS).
+actions its grants allow. `budget.py` holds billable work within the cost owner's limits, and `compare_routes.py`
+chooses a route for a task from held-out results. `resume.py` keeps the project resumable on any POSIX host
+(Linux or macOS).
 
 A request (new work, a read-only review, a change or an incident) names who asks, who owns the outcome, the
 pinned targets and each grant with who gave it. `route.py` checks it against an authority roster (who may grant
@@ -32,6 +34,15 @@ needs only the Python standard library: no network, no memory store and no conve
 | `templates/authority.toml` | A commented authority roster: who may grant which actions. |
 | `templates/tools.toml` | A commented tools profile: the skills, checkers, companions and workflows a host has installed. |
 | `templates/interview-record.md` | The manual record to keep when an interview companion is missing or declined. |
+| `scripts/budget.py` | The spending ledger (`ontology-budget/1`): the cost owner's limits, and reserve, settle, timeout and release under one lock. |
+| `scripts/test_budget.py` | The ledger tests, a race between two processes, the replay of the model's failing interleaving, an enumeration of every operation on every small ledger, the TLC model check, and two arithmetic contracts CrossHair checks. |
+| `scripts/compare_routes.py` | Chooses a route for a task (`ontology-routes/1`) from controlled metering on held-out tasks (`ontology-metering/1`), and says why each other route was excluded. |
+| `scripts/test_compare_routes.py` | The comparison tests. |
+| `templates/routes.toml` | A commented task and three candidate routes. |
+| `templates/metering.toml` | Commented held-out results for those routes in two domains. |
+| `formal/Budget.tla` | The TLA+ model of workers sharing one allowance; each action is one ledger operation. |
+| `formal/Budget.cfg` | The model with an atomic reservation: TLC finds no error. |
+| `formal/BudgetBroken.cfg` | The model with the reservation split into a read and a write: TLC finds two workers overspending. |
 | `scripts/resume.py` | Reads and checks the record (`ontology-project/1`), hashes every artifact it names, writes the report (`ontology-project-resume/1`) and the memory summary (`ontology-project-summary/1`), and compares a summary from a memory store with the records. Its docstring holds the formats and exit codes. |
 | `scripts/project_state.py` | The pure assessment: which results are stale and why, the baseline, the next action's status, and the reconciliation of a memory summary. No file access, clock or network. |
 | `scripts/test_resume.py` | The tests, and `stale_up_to_three`, the bounded contract CrossHair checks. |
@@ -58,6 +69,33 @@ state model checked by TLC, and a theorem to Lean only when the request says a g
 otherwise CrossHair checks it on a bound. A missing companion names its limitation and points at the manual
 record; a missing checker blocks its claim, and the route says a fallback test is not a formal pass.
 
+## How spending is held within limits
+
+Held is every reserved or unknown amount, and committed is every settled cost. A reservation is admitted only if
+held + committed + its amount stays within the limit, and settling at a cost no higher than the reservation
+never raises the sum, so no operation takes the ledger past its limit. CrossHair confirms both rules over every
+integer (`test_budget.reservation_arithmetic` and `test_budget.settlement_arithmetic`, run by
+`scripts/check.sh`). A test applies every operation to every valid ledger of up to two entries with a limit of
+0 to 6, 47,160 cases, and checks the limit and one open attempt per step after each.
+
+The model, `formal/Budget.tla`, ties each action to one ledger operation: Reserve is `reserve`, Timeout is
+`timeout`, Settle is `settle` and Release is `release`, each run by `budget.transact` under the ledger's lock.
+ReadBudget followed by WriteReserve is the same reserve rule with no lock, and Interrupt stops a worker
+between them. A worker that restarts holds nothing in memory, so resuming is the same actions on the ledger; a
+repeated delivery changes nothing, so it is a stutter step, and the tests check the ledger's bytes instead. TLC
+1.7.4 checks the invariants WithinLimit (held + committed never passes the limit), NoBlindRetry (a later attempt
+exists only once every earlier one is settled or released) and TypeOK. With two workers, two attempts each, a
+limit of 3 and reservations of 2, the atomic model has 412 distinct states and no error. Without the lock, TLC
+finds ReadBudget, ReadBudget, WriteReserve, WriteReserve: both workers read 0 and both reserve 2.
+`test_budget.Race` replays that order through `budget.load`, `budget.apply` and `budget.store` with no lock:
+both reservations are granted and the second write loses the first. The same order through `budget.transact`
+refuses the second. Two processes racing for the last allowance, twelve rounds, never both win.
+
+The model does not cover costs that vary per attempt, more than two workers or attempts, the elapsed and
+locality limits (checked by the tests), or a file system whose flock does not work. To check the model, set
+`TLA2TOOLS` to `tla2tools.jar` 1.7.4 and run `test_budget.Model`; without it those two tests are skipped, which
+is not a pass.
+
 ## How staleness is decided
 
 A check records the digest of each input it ran on and, for each check it runs after, the run digest of the run
@@ -80,6 +118,24 @@ of 5,000 checks does not reach Python's recursion limit.
 ## Status
 
 - Resuming added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-project-record.md`.
+- Spending limits added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-spend-limits.md`. The tests
+  hold a reservation within the limit and refuse one beyond it, free what a settlement did not spend, keep a cost
+  above its reservation from settling, make a worker wait for the lock and decide on what the holder wrote, race
+  two processes for the last allowance, replay the model's failing interleaving, block every retry of a step whose
+  outcome is unknown until the meter settles it, allow one open attempt per step and no more attempts than the
+  limit, take a repeated operation, a late timeout after settlement included, as a duplicate that changes nothing
+  and refuse a reused key, refuse a locality outside the ledger, work past the elapsed limit and a worker beyond
+  the delegation limit, read a restarted worker's open reservation, leave no ledger when a crash interrupts its
+  creation, refuse 17 kinds of malformed ledger (an entry in a locality the ledger does not allow, an attempt
+  after an unknown one, a field given twice, an unpaired surrogate and an integer above 10^15 among them), refuse
+  a reservation, or a ledger, that leaves too little room to settle every open reservation within 4 MiB, keep a
+  compact ledger written elsewhere readable after a settlement, take a reservation in a folder that cannot be
+  read, a ledger over 4 MiB, a ledger through a link and bad arguments, and write nothing but the ledger and its
+  lock. The comparison tests exclude a route for its locality, permission, capability or validation, count failed
+  and rejected attempts and reviewer time per accepted result, choose a deterministic route that meets the bar
+  over a cheaper model, exclude a route below each bar, exact answers included, with no accepted task even when
+  the bar allows none, or with held-out tasks from one domain, stop when none qualifies, and refuse malformed
+  inputs, one task in two domains among them.
 - Routing added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-request-routing.md`. The tests
   route each kind to its own entry point, fall back from ontology-discovery to ontology for new work, stop an
   incident while ontology-lifecycle is missing and still route a review, refuse an edit, approval, release or
@@ -125,3 +181,5 @@ of 5,000 checks does not reach Python's recursion limit.
   - Entry points still to build: ontology-discovery (new work falls back to ontology) and ontology-lifecycle
     (an incident stops until it is installed). Only ontology-validation ships a specialist entry so far.
   - The tools profile is written by hand. A helper that lists what a host has installed would remove that step.
+  - The TLC model check runs only where `TLA2TOOLS` is set; CI does not run it. When `budget.py` changes, run
+    `test_budget.Model` with TLC 1.7.4 and update the model if the operations changed.
