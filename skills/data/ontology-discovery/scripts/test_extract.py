@@ -9,6 +9,7 @@ import importlib.util
 import itertools
 import json
 import os
+import resource
 import shutil
 import subprocess
 import sys
@@ -110,20 +111,21 @@ class Project:
             body += f"\n[[pattern]]\nid = {toml_value(pid)}\nlabel = {toml_value(label)}\nphrase = {toml_value(phrase)}\n"
         return self.file("patterns.toml", body)
 
-    def run(self, *args, env=None):
+    def run(self, *args, env=None, file_limit=None):
+        limit = (lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))) if file_limit else None
         r = subprocess.run([sys.executable, "-c", WRAPPER, str(HERE / "extract.py"), *map(str, args)],
-                           capture_output=True, text=True, cwd=self.dir,
+                           capture_output=True, text=True, cwd=self.dir, preexec_fn=limit,
                            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1",
                                 **(env or {})})
         self.case.assertNotIn("NETWORK ATTEMPT", r.stderr)
         return r.returncode, r.stdout + r.stderr
 
-    def extract(self, source="S1", report="candidates.json", draft=None, env=None):
+    def extract(self, source="S1", report="candidates.json", draft=None, env=None, file_limit=None):
         args = ["--sources", self.write_sources(), "--patterns", self.dir / "patterns.toml", "--source", source,
                 "--report", self.dir / report]
         if draft:
             args += ["--draft-claim", self.dir / draft]
-        code, out = self.run(*args, env=env)
+        code, out = self.run(*args, env=env, file_limit=file_limit)
         path = self.dir / report
         report_data = json.loads(path.read_text(encoding="utf-8")) if code != 2 and path.exists() else None
         return code, out, report_data
@@ -276,28 +278,36 @@ class Extraction(unittest.TestCase):
                               report["to_review"])
                 self.assertEqual([i["text"] for i in items(report, "claim")], ["A secured loan needs two approvals."])
 
-    def test_a_candidate_naming_a_restricted_source_is_withheld(self):
-        p = Project(self)
-        p.source("S1", "memo.md", "Memo\nThe audit minutes say a secured loan needs two approvals.\n")
-        p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted", title="Audit minutes")
-        p.patterns(PATTERNS + [("term-audit", "term", "audit minutes")])
-        code, out, report = p.extract()
-        self.assertEqual(code, 1, out)
-        self.assertNotIn("audit minutes", (p.dir / "candidates.json").read_text(encoding="utf-8").casefold())
-        # The term and the sentence holding it both name the restricted source.
-        self.assertIn("2 candidates were withheld: they repeat restricted material; a person with access must "
-                      "check it", report["to_review"])
-        self.assertEqual([i["text"] for i in report["items"]], ["secured loan"])
+    def test_a_line_naming_a_restricted_source_never_reaches_spacy(self):
+        for memo in ("Memo\nAudit minutes needs approval.\nA secured loan needs two approvals.\n",
+                     # the name wrapped across two lines
+                     "Memo\nWe read the audit\nminutes today.\nA secured loan needs two approvals.\n"):
+            with self.subTest(memo=memo):
+                p = Project(self)
+                p.source("S1", "memo.md", memo)
+                p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted",
+                         title="Audit minutes")
+                p.patterns(PATTERNS + [("term-audit", "term", "audit minutes"),
+                                       ("claim-approval", "claim", "approval")])
+                spy = p.dir / "spy.txt"
+                code, out, report = p.extract(env={"SPY": str(spy)})
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("audit", spy.read_text(encoding="utf-8").casefold())
+                written = (p.dir / "candidates.json").read_text(encoding="utf-8") + out
+                self.assertNotIn("audit", written.casefold())
+                self.assertEqual([i["text"] for i in items(report, "claim")], ["A secured loan needs two approvals."])
 
     def test_a_report_that_would_repeat_restricted_material_is_refused(self):
+        # The chosen document's own title is the title of a restricted source, so the report would repeat it.
         p = Project(self)
-        p.source("S1", "memo.md", "Memo\nThe audit minutes needs two approvals.\n")
+        p.source("S1", "memo.md", "Memo\nA secured loan needs two approvals.\n", title="Audit minutes")
         p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted", title="Audit minutes")
-        p.patterns([("term-audit", "term", "audit minutes"), ("exception-audit", "exception", "audit minutes")])
+        p.patterns()
         code, out, report = p.extract()
         self.assertEqual(code, 2, out)
         self.assertIn("the report would repeat a restricted source's title; nothing was written", out)
         self.assertNotIn("audit minutes", out.casefold())
+        self.assertFalse((p.dir / "candidates.json").exists())
         self.assertFalse((p.dir / "candidates.json").exists())
 
     def test_an_ambiguous_match_is_listed_and_not_merged(self):
@@ -377,6 +387,20 @@ class Extraction(unittest.TestCase):
         self.assertEqual(report["extraction"], "skipped")
         self.assertIn("zz", report["reason"])
         self.assertEqual(report["items"], [])
+
+    def test_a_draft_that_cannot_be_written_leaves_no_report(self):
+        p = policy_project(self)
+        code, out, report = p.extract(draft="missing/claim.toml")
+        self.assertEqual(code, 2, out)
+        self.assertIn("cannot create the draft claim", out)
+        self.assertFalse((p.dir / "candidates.json").exists())
+
+    def test_a_report_that_cannot_be_written_in_full_is_removed(self):
+        p = policy_project(self)
+        code, out, report = p.extract(file_limit=128)
+        self.assertEqual(code, 2, out)
+        self.assertIn("cannot write the report in full; nothing was kept", out)
+        self.assertFalse((p.dir / "candidates.json").exists())
 
     def test_an_existing_report_is_not_replaced(self):
         p = policy_project(self)
@@ -460,6 +484,39 @@ class WithoutSpacy(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("extract from an original document", out)
 
+    def test_a_compiled_copy_of_restricted_material_elsewhere_in_the_record_is_protected(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nA secured loan needs two approvals.\n")
+        p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted", title="Board minutes")
+        p.source("S10", "minutes.txt", "Minutes, scanned\nThe treasurer keeps the vault keys at home.\n",
+                 kind="compiled", compiled_from="S9", method="converter", title="Scanned board minutes")
+        p.patterns()
+        code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+        self.assertEqual(code, 3, out)
+        self.assertNotIn("Traceback", out)
+        self.assertNotIn("S10", out)
+        self.assertNotIn("vault keys", (p.dir / "candidates.json").read_text(encoding="utf-8"))
+
+    def test_replay_checks_that_chars_and_bytes_name_the_same_place(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nloan loan\n")
+        p.write_sources()
+        report = {"candidates": extract.CANDIDATES_VERSION,
+                  "source": {"id": "S1", "sha256": sha((p.dir / "memo.md").read_bytes())},
+                  "items": [{"n": 1, "text": "loan", "chars": [5, 9], "bytes": [10, 14]}]}
+        p.file("candidates.json", json.dumps(report))
+        code, out = p.replay()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAILED item 1", out)
+        report["items"][0]["bytes"] = [5, 9]
+        p.file("candidates.json", json.dumps(report))
+        self.assertEqual(p.replay()[0], 0)
+        report["items"][0]["chars"] = [5, 10]
+        p.file("candidates.json", json.dumps(report))
+        code, out = p.replay()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAILED item 1: the characters at its offsets are not its text", out)
+
     def test_replay_needs_no_spacy(self):
         p = policy_project(self)
         p.extract(env={"BLOCK_SPACY": "1"})
@@ -496,6 +553,20 @@ class ErrorsNeverEcho(unittest.TestCase):
                 self.assertEqual(code, 2, out)
                 self.assertTrue(out.startswith("ERROR "), out)
                 self.assertNotIn(MARKER.casefold(), out.casefold())
+
+    def test_replay_never_repeats_a_value_from_the_report(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nloan loan\n")
+        p.write_sources()
+        for chars in ([5, 9], [6, 10]):
+            with self.subTest(chars=chars):
+                report = {"candidates": extract.CANDIDATES_VERSION,
+                          "source": {"id": "S1", "sha256": sha((p.dir / "memo.md").read_bytes())},
+                          "items": [{"n": MARKER, "text": "loan", "chars": chars, "bytes": [5, 9]}]}
+                p.file("candidates.json", json.dumps(report))
+                code, out = p.replay()
+                self.assertIn("item 1", out)
+                self.assertNotIn(MARKER, out)
 
     def test_replay_and_command_line_errors_never_repeat_an_argument(self):
         p = policy_project(self)

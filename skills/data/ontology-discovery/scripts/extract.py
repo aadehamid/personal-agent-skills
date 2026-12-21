@@ -11,11 +11,13 @@ whose file is the version recorded and is UTF-8 text throughout. PATTERNS (ontol
 templates/patterns.toml) gives a language, who approved the patterns, and [[pattern]] tables, each an id, a label
 (term, claim or exception) and a phrase, matched as words, ignoring case.
 
-What reaches spaCy: only the chosen source's permitted lines. Its restricted_lines, and any line whose words
-repeat restricted material from any source in the record (six words in a row, or all of a shorter restricted
-passage), are withheld before processing and reported only as counts. The text is matched in its NFC form, built
-one character and its combining marks at a time so that every match maps back to the original text. Blocks of
-text are processed apart: a blank line ends a block, and a heading line (starting with #) is a block of its own.
+What reaches spaCy: only the chosen source's permitted lines. Its restricted_lines, and any line whose words repeat
+restricted material from any source in the record (six words in a row, or all of a shorter restricted passage, or a
+restricted source's name), are withheld before processing and reported only as counts. The text is matched in its
+NFC form, built one character and its combining marks at a time so that every match maps back to the original text.
+Where that cannot give the NFC form of a whole block (decomposed Hangul, for one), the block is matched as written,
+and the report lists it for review. Blocks of text are processed apart: a blank line ends a block, and a heading
+line (starting with #) is a block of its own.
 
 spaCy runs as spacy.blank(language) with a sentencizer and a span ruler, and nothing else: no trained component,
 model download or network. Each match is kept, including nested and competing ones:
@@ -367,8 +369,12 @@ def write_new(path, data, what):
         raise Invalid(f"the {what} path already exists; nothing is replaced") from None
     except OSError:
         raise Invalid(f"cannot create the {what}: its folder is missing or cannot be written") from None
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+    except OSError:
+        os.unlink(path)
+        raise Invalid(f"cannot write the {what} in full; nothing was kept") from None
 
 
 def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
@@ -386,10 +392,14 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
         if os.path.lexists(path):
             raise Invalid(f"the {what} path already exists; nothing is replaced")
     doc = Text(source)
-    # Only sources with restricted material are read to protect it.
-    docs = {sid: tc.Document(s) for sid, s in sources.items() if s["restricted"] or s["ranges"]}
+    # Only sources with restricted material are read to protect it, chosen by the tracer's own rule, so a compiled
+    # copy of restricted material is read too.
+    docs = {sid: tc.Document(s) for sid, s in sources.items() if tc.withheld_whole(s, sources) or s["ranges"]}
     names, runs = tc.restricted_material(sources, docs)
-    parts, withheld_lines = blocks(doc, source, runs)
+    # A restricted name, read as its words, is withheld before spaCy like a run of restricted words, so a line that
+    # names a restricted source, or a name wrapped across two lines, never reaches it.
+    name_runs = {tuple(tc.words(name)) for _, name in names} - {()}
+    parts, withheld_lines = blocks(doc, source, runs | name_runs)
     skipped = []
     if source["ranges"]:
         skipped.append(plural(len(source["ranges"]), "restricted passage was", "restricted passages were")
@@ -455,7 +465,8 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
                                             "approved_by": patterns["approved_by"],
                                             "count": len(patterns["patterns"])},
                                "normalization": "NFC, one character and its combining marks at a time, mapped back "
-                                                "to the original text",
+                                                "to the original text; a block listed in to_review as matched "
+                                                "without NFC normalization is matched as written",
                                "offsets": "chars are code points and bytes are UTF-8 bytes of the original file; "
                                           "start included, end excluded",
                                "blocks": "a blank line ends a block and a heading line is a block of its own; a "
@@ -473,7 +484,11 @@ def finish(report, names, runs, report_path, draft, code):
             raise Invalid(f"the report would repeat {hit}; nothing was written")
     write_new(report_path, (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), "report")
     if draft:
-        write_new(draft[0], draft[1].encode("utf-8"), "draft claim")
+        try:
+            write_new(draft[0], draft[1].encode("utf-8"), "draft claim")
+        except Invalid as exc:
+            os.unlink(report_path)
+            raise Invalid(f"{exc}; the report was removed, so nothing was written") from None
     return code, summary
 
 
@@ -508,13 +523,13 @@ def replay(report_path, sources_path):
     text = raw.decode("utf-8", errors="replace")
     out, failed = [], 0
     for k, entry in enumerate(items, 1):
+        # An item is named by its place in the list, never by a value the report holds.
         reason = replay_item(entry, raw, text)
-        n = entry.get("n", k) if isinstance(entry, dict) else k
         if reason:
             failed += 1
-            out.append(f"FAILED item {n}: {reason}")
+            out.append(f"FAILED item {k}: {reason}")
         else:
-            out.append(f"OK item {n}")
+            out.append(f"OK item {k}")
     return (1 if failed else 0), out
 
 
@@ -537,6 +552,8 @@ def replay_item(entry, raw, text):
         at_bytes = None
     if at_bytes != entry["text"]:
         return "the bytes at its offsets are not its text"
+    if len(raw[:byts[0]].decode("utf-8", errors="replace")) != chars[0]:
+        return "its character and byte offsets point to different places"
     if "normalized" in entry and unicodedata.normalize("NFC", entry["text"]) != entry["normalized"]:
         return "its NFC form is not the one recorded"
     return None
