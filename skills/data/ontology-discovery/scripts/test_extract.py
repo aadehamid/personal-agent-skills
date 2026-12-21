@@ -184,6 +184,24 @@ class Extraction(unittest.TestCase):
         self.assertIn("lines 2-2 were not read: the block is longer than spaCy reads at once "
                       "(1000000 characters); a person must check them", report["to_review"])
 
+    def test_a_lone_carriage_return_ends_a_line_as_the_tracer_counts_it(self):
+        p = Project(self)
+        p.source("S1", "policy.txt", "# Rules\rA secured loan needs two approvals.\rSECRET LINE kept out.\r",
+                 restricted_lines=[[3, 3]])
+        p.patterns()
+        code, out, report = p.extract(draft="claim.toml")
+        self.assertEqual(code, 0, out)
+        claim = items(report, "claim")[0]
+        self.assertEqual((claim["text"], claim["lines"]), ("A secured loan needs two approvals.", [2, 2]))
+        self.assertNotIn("SECRET", json.dumps(report) + out)
+        code, out = p.replay()
+        self.assertEqual(code, 0, out)
+        traced = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(p.dir / "sources.toml"),
+                                 "--claim", str(p.dir / "claim.toml"), "--report", str(p.dir / "packet.json")],
+                                capture_output=True, text=True)
+        self.assertEqual(json.loads((p.dir / "packet.json").read_text())["basis"][0]["status"], "verified",
+                         traced.stdout + traced.stderr)
+
     def test_a_phrase_matches_whatever_its_case(self):
         p = Project(self)
         p.source("S1", "policy.md", "# Rules\nEvery SECURED LOAN Needs two approvals.\n")
@@ -397,7 +415,8 @@ class WithoutSpacy(unittest.TestCase):
     def test_inputs_are_checked_before_spacy_is_needed(self):
         cases = {
             "an unknown label": ([("p1", "approved", "loan")], 'label must be one of'),
-            "a repeated pattern id": ([("p1", "term", "loan"), ("p1", "term", "bank")], "given twice"),
+            "a repeated pattern id": ([("p1", "term", "loan"), ("p1", "term", "bank")],
+                                      "its id is given to an earlier pattern too"),
             "an empty phrase": ([("p1", "term", "  ")], "phrase"),
         }
         for name, (patterns, message) in cases.items():
@@ -410,11 +429,17 @@ class WithoutSpacy(unittest.TestCase):
                 self.assertFalse((p.dir / "candidates.json").exists())
 
     def test_a_file_that_is_not_the_recorded_version_is_refused(self):
-        p = policy_project(self)
-        p.file("policy.md", POLICY + "Added later.\n")
-        code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
-        self.assertEqual(code, 2, out)
-        self.assertIn("not the version recorded", out)
+        # The chosen source is read, and its version checked, before anything else; with or without restricted lines.
+        for ranges in (None, ((5, 5),)):
+            message = "the chosen source is not the version recorded (sha256)"
+            with self.subTest(ranges=ranges):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY, restricted_lines=[list(r) for r in ranges] if ranges else None)
+                p.patterns()
+                p.file("policy.md", POLICY + "Added later.\n")
+                code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+                self.assertEqual(code, 2, out)
+                self.assertIn(message, out)
 
     def test_a_file_that_is_not_text_is_refused(self):
         for tail in (b"caf\xe9\n", "caf\ufffd\n".encode()):
@@ -444,6 +469,45 @@ class WithoutSpacy(unittest.TestCase):
 
 
 # The pure rules, over every small case.
+
+MARKER = "Zanzibar-Quill"
+
+
+class ErrorsNeverEcho(unittest.TestCase):
+    """An error names the field and the position, never a value, path or name the person supplied."""
+
+    def test_no_error_repeats_a_value_from_the_inputs(self):
+        def unknown_source(p):
+            return {"source": MARKER}
+        def existing_report(p):
+            p.file(f"{MARKER}.json", "keep me")
+            return {"report": f"{MARKER}.json"}
+        def existing_draft(p):
+            p.file(f"{MARKER}.toml", "keep me")
+            return {"draft": f"{MARKER}.toml"}
+        def repeated_pattern_id(p):
+            p.patterns([(MARKER, "term", "loan"), (MARKER, "term", "bank")])
+        def missing_patterns(p):
+            (p.dir / "patterns.toml").unlink()
+        for mistake in (unknown_source, existing_report, existing_draft, repeated_pattern_id, missing_patterns):
+            with self.subTest(mistake.__name__):
+                p = policy_project(self)
+                code, out, _ = p.extract(**(mistake(p) or {}), env={"BLOCK_SPACY": "1"})
+                self.assertEqual(code, 2, out)
+                self.assertTrue(out.startswith("ERROR "), out)
+                self.assertNotIn(MARKER.casefold(), out.casefold())
+
+    def test_replay_and_command_line_errors_never_repeat_an_argument(self):
+        p = policy_project(self)
+        p.write_sources()
+        code, out = p.replay(report=f"{MARKER}.json")
+        self.assertEqual(code, 2, out)
+        self.assertNotIn(MARKER, out)
+        code, out = p.run("--sources", p.dir / "sources.toml", "--replay", "x.json", f"{MARKER}.json")
+        self.assertEqual(code, 2, out)
+        self.assertNotIn(MARKER, out)
+        self.assertIn("ERROR the command line is not valid", out)
+
 
 class Rules(unittest.TestCase):
     def test_permitted_runs_cover_every_line_but_the_restricted_ones(self):

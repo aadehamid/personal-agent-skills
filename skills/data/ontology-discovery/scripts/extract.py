@@ -31,6 +31,9 @@ not a fact, and no match does not show the source lacks a term or makes no claim
 file with disposition "open", for trace_claim.py to check. --replay checks a report against the files: each
 item's offsets must give its text in the version the report names. It needs no spaCy.
 
+Lines are counted as trace_claim.py counts them: a line ends at LF, CRLF or a lone CR. An error names the field and
+the position, never a value, name or path from the inputs or the command line.
+
 Exit codes: 0 the report is written with nothing for the reviewer to settle beyond its candidates; 1 it is
 written and lists what to settle (to_review); 2 invalid input or an existing output: nothing is written;
 3 spaCy or its language data is missing: a report saying extraction was skipped is written, with the manual route.
@@ -124,7 +127,7 @@ def read_patterns(path):
         tc.fields(p, where, ("id", "label", "phrase"))
         pid = tc.ident(p["id"], f"{where} id")
         if pid in seen:
-            raise Invalid(f"{where}: id {pid} is given twice")
+            raise Invalid(f"{where}: its id is given to an earlier pattern too")
         seen.add(pid)
         if p["label"] not in LABELS:
             raise Invalid(f"{where}: label must be one of {', '.join(LABELS)}")
@@ -156,15 +159,21 @@ class Text:
         if self.text is None or tc.REPLACEMENT in self.text:
             raise Invalid("the chosen source holds bytes that are not UTF-8 text; extraction needs the whole file "
                           f"as text, so {MANUAL}")
-        body = self.text[:-1] if self.text.endswith("\n") else self.text
-        self.starts, self.ends, self.byte_starts = [], [], []
-        char, byte = 0, 0
-        for line in (body.split("\n") if self.text else []):
-            self.starts.append(char)
-            self.ends.append(char + len(line.removesuffix("\r")))
+        # A line ends at LF, CRLF or a lone CR, as trace_claim.split_lines counts lines.
+        self.starts, self.ends = [], []
+        start = 0
+        for end in re.finditer(r"\r\n|\r|\n", self.text):
+            self.starts.append(start)
+            self.ends.append(end.start())
+            start = end.end()
+        if start < len(self.text):
+            self.starts.append(start)
+            self.ends.append(len(self.text))
+        self.byte_starts, byte, previous = [], 0, 0
+        for start in self.starts:
+            byte += len(self.text[previous:start].encode("utf-8"))
             self.byte_starts.append(byte)
-            char += len(line) + 1
-            byte += len(line.encode("utf-8")) + 1
+            previous = start
 
     def line(self, n):
         """Line n (from 1) without its line break."""
@@ -351,13 +360,13 @@ def console(report):
     return "".join(tc.visible(line) + "\n" for line in lines)
 
 
-def write_new(path, data):
+def write_new(path, data, what):
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
-        raise Invalid(f"{path} already exists; nothing is replaced") from None
-    except OSError as exc:
-        raise Invalid(f"cannot create {path}: {exc}") from None
+        raise Invalid(f"the {what} path already exists; nothing is replaced") from None
+    except OSError:
+        raise Invalid(f"cannot create the {what}: its folder is missing or cannot be written") from None
     with os.fdopen(fd, "wb") as f:
         f.write(data)
 
@@ -366,16 +375,16 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     sources = tc.read_sources(sources_path)
     patterns = read_patterns(patterns_path)
     if chosen not in sources:
-        raise Invalid(f"the source {chosen[:80]!r} is not in the sources record")
+        raise Invalid("the chosen source is not in the sources record")
     source = sources[chosen]
     if source["restricted"]:
         raise Invalid("the chosen source is restricted: nothing was read or written")
     if source["kind"] != "original":
         raise Invalid("extract from an original document: offsets in a compiled copy or a transcript record are "
                       "not the original's")
-    for path in [report_path] + ([draft_path] if draft_path else []):
+    for path, what in [(report_path, "report")] + ([(draft_path, "draft claim")] if draft_path else []):
         if os.path.lexists(path):
-            raise Invalid(f"{path} already exists; nothing is replaced")
+            raise Invalid(f"the {what} path already exists; nothing is replaced")
     doc = Text(source)
     # Only sources with restricted material are read to protect it.
     docs = {sid: tc.Document(s) for sid, s in sources.items() if s["restricted"] or s["ranges"]}
@@ -462,9 +471,9 @@ def finish(report, names, runs, report_path, draft, code):
         hit = tc.repeated(value, names, runs)
         if hit:
             raise Invalid(f"the report would repeat {hit}; nothing was written")
-    write_new(report_path, (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    write_new(report_path, (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), "report")
     if draft:
-        write_new(draft[0], draft[1].encode("utf-8"))
+        write_new(draft[0], draft[1].encode("utf-8"), "draft claim")
     return code, summary
 
 
@@ -472,9 +481,15 @@ def replay(report_path, sources_path):
     """Check every item of a report against the file it names. Returns (exit code, lines to print)."""
     sources = tc.read_sources(sources_path)
     try:
-        report = json.loads(tc.read_regular(report_path, REPORT_LIMIT).decode("utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError, RecursionError) as exc:
-        raise Invalid(f"cannot read the report {report_path}: {str(exc):.200}") from None
+        raw = tc.read_regular(report_path, REPORT_LIMIT)
+    except OSError:
+        raise Invalid("cannot read the report: the file is missing or cannot be opened") from None
+    except ValueError:
+        raise Invalid(f"cannot read the report: it is not a regular file of at most {REPORT_LIMIT} bytes") from None
+    try:
+        report = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):   # UnicodeDecodeError and JSONDecodeError are ValueErrors
+        raise Invalid("cannot read the report: it is not UTF-8 JSON") from None
     if not isinstance(report, dict) or report.get("candidates") != CANDIDATES_VERSION:
         raise Invalid(f"the report must say candidates = \"{CANDIDATES_VERSION}\"")
     named = report.get("source") if isinstance(report.get("source"), dict) else {}
@@ -527,8 +542,17 @@ def replay_item(entry, raw, text):
     return None
 
 
+class Arguments(argparse.ArgumentParser):
+    """The command line parser, whose error never repeats an argument."""
+
+    def error(self, message):
+        print("ERROR the command line is not valid: give --sources with --patterns, --source and --report, or with "
+              "--replay; see --help", file=sys.stderr)
+        sys.exit(2)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = Arguments(description=__doc__.splitlines()[0])
     parser.add_argument("--sources", required=True)
     parser.add_argument("--patterns")
     parser.add_argument("--source")
@@ -547,7 +571,7 @@ def main(argv=None):
             raise Invalid("give --patterns, --source and --report, or --replay")
         code, summary = run(args.sources, args.patterns, args.source, args.report, args.draft_claim)
     except Invalid as exc:
-        print(f"ERROR {tc.visible(tc.guarded(str(exc), args.sources))}", file=sys.stderr)
+        print(f"ERROR {tc.visible(str(exc))}", file=sys.stderr)
         return 2
     sys.stdout.write(summary)
     return code
