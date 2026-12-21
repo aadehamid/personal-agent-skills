@@ -693,11 +693,18 @@ class Intake(unittest.TestCase):
 
     def test_a_warning_from_the_reader_is_not_shown(self):
         # openpyxl warns about a sheet that names no part.
+        import openpyxl
         extra = b'<sheet name="Salary" sheetId="9" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/' \
                 b'relationships" r:id=""/></sheets>'
-        code, out, _, _ = self.one("", parts={"xl/workbook.xml": lambda d: d.replace(b"</sheets>", extra)})
-        self.assertEqual(code, 0, out)
-        self.assertNotIn("arn", out)
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}</row>', parts={"xl/workbook.xml": lambda d: d.replace(b"</sheets>", extra)})
+        with warnings.catch_warnings(record=True) as shown:
+            warnings.simplefilter("always")
+            openpyxl.load_workbook(p.dir / "limits.xlsx")
+            self.assertTrue(shown, "openpyxl gave no warning, so this file tests nothing")
+            shown.clear()
+            code, out = workbook.run(p.write_sources(), p.profile(), p.dir / "cells.json")
+        self.assertEqual((code, shown), (1, []), out)
 
     def test_rows_a_merge_covers_below_the_last_cell_are_listed(self):
         code, out, _, report = self.one("", after='<mergeCells count="1"><mergeCell ref="A2:A4"/></mergeCells>')
@@ -745,7 +752,8 @@ class Intake(unittest.TestCase):
             self.assertEqual(workbook.from_serial(text, shown, from_1904), expected, (text, fmt))
 
     def test_a_format_shows_what_its_section_for_the_value_shows(self):
-        for fmt, value, expected in (("[<100]yyyy-mm-dd;0", 45000, "mixed"), ("[<100]yyyy-mm-dd;hh:mm", 45000, "mixed"),
+        for fmt, value, expected in (("[<100]yyyy-mm-dd;0", 45000, "unclear"),
+                                     ("[<100]yyyy-mm-dd;hh:mm", 45000, "unclear"),
                                      ("[<100]yyyy-mm-dd;[Red]d mmm yy", 45000, "date"), ("[<100]0;0.00", 45000, None),
                                      ("0;yyyy-mm-dd", 45000, None), ("yyyy-mm-dd;0", -5, None),
                                      ("[h]:mm;-[h]:mm", -5, "duration"), ("yyyy-mm-dd;0;0", 0, None),
@@ -766,6 +774,37 @@ class Intake(unittest.TestCase):
             code, out = workbook.run(p.write_sources(), p.profile(), p.dir / "cells.json")
         self.assertEqual(code, 1, out)
         self.assertEqual([call.args[0] for call in read.call_args_list], ["K1"])
+
+    def test_a_format_is_read_by_its_tokens_and_an_unknown_letter_is_not_guessed(self):
+        for fmt, expected in (("AM/PM", "time"), ("h:mm AM/PM", "time"), ("h:mm A/P", "time"),
+                              ("d mmm h AM/PM", "datetime"),
+                              ("0.00E+00", None), ("##0.0E-0", None), ("General;[Red]-General", None),
+                              ('"due "General', None), ("[$-409]mmm d, yyyy;@", "date"), ("ggge", "unclear"),
+                              ("bbbb", "unclear"), ("0 USD", "unclear"), ("[$-F400]h:mm:ss", "time")):
+            self.assertEqual(workbook.clock(fmt, 45000), expected, fmt)
+
+    def test_zeros_a_format_writes_before_the_number_are_listed(self):
+        for fmt, value, expected in (('"00"0', 123, True), ("\\0\\00", 123, True), ("*0#", 123, True), ("0##", 5, True),
+                                     ("[$00]0", 123, True), ('0"00"', 123, False), ("_00", 123, False),
+                                     ("#,##0", 5, False),
+                                     ("0,000", 5, True), ('"No. "0', 5, False), ("00-00", 123, True),
+                                     ("0.000", 5, False)):
+            self.assertEqual(workbook.pads(fmt, value), expected, (fmt, value))
+
+    def test_a_text_kept_in_the_wrong_place_is_unresolved(self):
+        for cell in ('<c r="B2" t="inlineStr"><v>123</v></c>', '<c r="B2" t="str"><is><t>123</t></is></c>',
+                     '<c r="B2"><v>5</v><is><t>123</t></is></c>'):
+            code, out, entry, _ = self.one(cell)
+            self.assertEqual((code, entry["type"]), (1, "unresolved"), cell)
+
+    def test_a_header_with_an_error_or_hidden_zeros_is_listed(self):
+        p = Project(self)
+        p.raw(f'<row r="1"><c r="B1" t="e"><f>NA()</f><v>#N/A</v></c><c r="C1" s="2"><v>7</v></c></row>'
+              f'<row r="2">{self.KEY}<c r="B2"><v>5</v></c></row>', protected=())
+        code, out, report = p.intake()
+        self.assertEqual(code, 1, out)
+        self.assertTrue(any(line.startswith("cell B1: a spreadsheet error") for line in report["to_review"]), out)
+        self.assertTrue(any(line.startswith("cell C1: a number whose display") for line in report["to_review"]), out)
 
     def test_a_format_that_only_looks_like_a_date_is_a_number(self):
         for fmt in ("General", "0.00", "[Red]0", '0 "days"', "0\\d", "0_d", "[$USD-409]#,##0", "@"):
@@ -1057,8 +1096,8 @@ class LeadingZeros(unittest.TestCase):
     def test_only_a_format_that_pads_this_number_is_flagged(self):
         for fmt, value, pads in (("00000", 123, True), ("00000", 12345, False), ("General", 5, False),
                                  ("0.00", 5, False), ("#,##0.00", 5, False), ("0,000", 5, True), ("0%", 0.05, False),
-                                 ("000-00-0000", 1234567, True), ('"00"0', 5, False), ("00000;-00000", -7, True),
-                                 ("00", 0, True), ("\\0\\00", 5, False), ("[$-409]00", 5, True)):
+                                 ("000-00-0000", 1234567, True), ('"00"0', 5, True), ("00000;-00000", -7, True),
+                                 ("00", 0, True), ("\\0\\00", 5, True), ("[$-409]00", 5, True)):
             self.assertEqual(workbook.pads(fmt, value), pads, (fmt, value))
 
 

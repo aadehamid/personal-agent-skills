@@ -14,8 +14,8 @@ same identifiers. Each cell keeps its reference, type, value, number format and 
   - empty: the cell holds nothing. It is never read as zero;
   - merged: the cell is covered by a merged cell, so it is not empty and its own value is not known;
   - unresolved: a formula with no saved result, a stored value that breaks the file format's rules or uses a number
-    format the file does not define or that picks between a date and a number by its own conditions, or a serial
-    date before 1 March 1900, which spreadsheets and the calendar count differently;
+    format the file does not define or that does not tell a date from a number, or a serial date before 1 March
+    1900, which spreadsheets and the calendar count differently;
   - withheld: it repeats restricted material, or it is a formula in a workbook with protected columns.
 Values are read from the file itself by strict rules and never guessed. A date, time or duration kept as a day count
 is shown with that count (serial). A cell of another type than the profile expects is kept as it is and listed in
@@ -94,12 +94,23 @@ def fits(kind, value, expected):
     return kind == expected
 
 
+LITERAL = re.compile(r'"[^"]*"|\\.|[_*].|\[(?!h+\]|m+\]|s+\])[^\]]*\]', re.I | re.S)
+WRITTEN_ZERO, MERIDIEM = "\x01", "\x02"
+
+
+def literal(match):
+    """What is kept of a part of a number format that is not a code: a mark when it writes a zero. '_' only leaves a
+    space, and a bracket writes only its currency sign."""
+    text = match[0]
+    shown = "" if text[0] == "_" else text[2:].partition("-")[0] if text[:2] == "[$" else "" if text[0] == "[" else text
+    return WRITTEN_ZERO if "0" in shown else ""
+
+
 def sections(number_format, value):
-    """The sections of a number format that can show this number, without what they only decorate: quoted, escaped and
-    spacing characters, colors and locales. Elapsed time ([h], [mm]) stays. A format with conditions of its own
-    ([<100]) picks its section by them, so all its sections for numbers are given."""
-    plain = re.sub(r'"[^"]*"|\\.|[_*].|\[(?!h+\]|m+\]|s+\])[^\]]*\]', "", number_format, flags=re.I)
-    parts = plain.lower().split(";")
+    """The sections of a number format that can show this number, holding only its codes and marks for what it writes.
+    Elapsed time ([h], [mm]) stays. A format with conditions of its own ([<100]) picks its section by them, so all its
+    sections for numbers are given."""
+    parts = LITERAL.sub(literal, number_format).lower().split(";")
     # A fourth section, or a last one with @, is for text.
     parts = parts[:-1] if "@" in parts[-1] else parts[:3]
     if not parts or re.search(r"\[[<>=]", number_format):
@@ -109,21 +120,27 @@ def sections(number_format, value):
 
 def pads(number_format, value):
     """Whether the format can show this number with leading zeros the stored number does not have."""
-    return any(re.split(r"[.e]", part)[0].count("0") > len(str(int(abs(value))))
-               for part in sections(number_format, value))
+    for part in sections(number_format, value):
+        whole = re.split(r"\.|e[+-]", part)[0]
+        # From its first 0 on, each digit code shows a digit.
+        if WRITTEN_ZERO in re.split("[0#?]", whole)[0] or \
+                len(re.findall("[0#?]", whole[whole.find("0"):] if "0" in whole else "")) > len(str(int(abs(value)))):
+            return True
+    return False
 
 
 def clock(number_format, value):
-    """What the format shows this number as: 'date', 'time', 'datetime', 'duration', None for a plain number, or
-    'mixed' when the format's own conditions choose between two of these."""
+    """What the format shows this number as: 'date', 'time', 'datetime', 'duration' or None for a plain number.
+    'unclear' when it uses a letter that is none of these codes, or its own conditions choose between two of them."""
     kinds = set()
     for part in sections(number_format, value):
-        letters = set(part) & set("dmyhs") if part != "general" else set()
-        time = bool(letters & set("hs"))
-        date = bool(letters & set("dy")) or (bool(letters) and not time)
-        kinds.add("duration" if re.search(r"\[[hms]+\]", part) else "datetime" if date and time else
-                  "date" if date else "time" if time else None)
-    return kinds.pop() if len(kinds) == 1 else "mixed" if kinds else None
+        part = re.sub("am/pm|a/p", MERIDIEM, part.replace("general", ""))
+        letters = set(re.findall("[a-z]", re.sub("e[+-]", "", part)))
+        time = bool(letters & set("hs")) or MERIDIEM in part
+        date = bool(letters & set("dy")) or ("m" in letters and not time)
+        kinds.add("unclear" if letters - set("dmyhs") else "duration" if re.search(r"\[[hms]+\]", part) else
+                  "datetime" if date and time else "date" if date else "time" if time else None)
+    return kinds.pop() if len(kinds) == 1 else "unclear" if kinds else None
 
 
 # Stored values. Each function takes the file's own text and returns None for what breaks the format's rules, so
@@ -207,7 +224,7 @@ def stored_value(kind, text, number_format, strings, from_1904):
         shown = clock(number_format, value)
         if shown is None:
             return "number", value, None
-        if shown == "mixed":
+        if shown == "unclear":
             return None
         read = from_serial(text, shown, from_1904)
         return read and (*read, value)
@@ -471,9 +488,12 @@ class Sheet:
             raise Invalid("a cell names a style the workbook does not have")
         number_format = self.package.formats[int(style)]
         kind = element.get("t", "n")
-        text = rich_text(found["is"]) if kind == "inlineStr" and "is" in found else \
-            found["v"].text or "" if "v" in found else None
-        if text is None or (text == "" and kind not in ("str", "inlineStr")):
+        # An inline text is kept in is, and every other value in v.
+        place, other = ("is", "v") if kind == "inlineStr" else ("v", "is")
+        text = None if place not in found else rich_text(found["is"]) if place == "is" else found["v"].text or ""
+        if other in found:
+            value = "unresolved", None, None
+        elif text is None or (text == "" and kind not in ("str", "inlineStr")):
             value = ("empty" if formula is None else "unresolved"), None, None
         else:
             value = stored_value(kind, text, number_format, self.package.strings, self.package.from_1904) or \
@@ -567,6 +587,11 @@ class Intake:
             return {"cell": ref, "type": outcome, "value": None, **unit, **shown}
         if kind == "empty":
             return {"cell": ref, "type": "empty", "value": None, **unit}
+        if kind == "error":
+            self.note(4, "a spreadsheet error, not a value", ref)
+        if kind == "number" and pads(number_format, value):
+            self.note(6, "a number whose display format can show leading zeros that the stored value does not have",
+                      ref)
         filled = {} if formula is None else {"formula": formula or "filled by a formula in another cell"}
         stored = {} if serial is None else {"serial": serial}
         return {"cell": ref, "type": kind, "value": value, **stored, "number_format": number_format, **unit, **filled}
@@ -574,13 +599,8 @@ class Intake:
     def settle_types(self, cells):
         for column in self.columns:
             c = cells[column["name"]]
-            if c["type"] == "error":
-                self.note(4, "a spreadsheet error, not a value", c["cell"])
-            elif c["type"] in TYPES and not fits(c["type"], c["value"], column["type"]):
+            if c["type"] in TYPES and not fits(c["type"], c["value"], column["type"]):
                 self.note(5, f"holds {c['type']} where the profile expects {column['type']}; kept as it is", c["cell"])
-            if c["type"] == "number" and pads(c["number_format"], c["value"]):
-                self.note(6, "a number whose display format can show leading zeros that the stored value does not have",
-                          c["cell"])
 
     def records(self):
         rows, by_id = [], {}
