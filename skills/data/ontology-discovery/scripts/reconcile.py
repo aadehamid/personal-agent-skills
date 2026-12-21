@@ -175,14 +175,15 @@ def compare(states, unit, cell, restyled):
         return f"the reading is a {kind} and the cell holds a {cell['type']}", False
     if unit != cell.get("unit"):
         return "the units differ, or only one of the two has a unit", False
-    if restyled and (kind == "number" or "serial" in cell):
-        return "a conditional format in the sheet may show the cell another way", False
-    if kind == "number":
-        if workbook.rescales(cell["number_format"], cell["value"]):
-            return "the cell is shown scaled (a percentage or thousands), so its unit is not certain", False
-        return None, float(value) == float(cell["value"])
     if kind in ("text", "boolean"):
         return None, value == cell["value"]
+    # Every other cell is a number to a spreadsheet, a date stored as text included, so a format can scale it.
+    if restyled:
+        return "a conditional format in the sheet may show the cell another way", False
+    if workbook.rescales(cell["number_format"], cell["value"] if kind == "number" else 1):
+        return "the cell is shown scaled (a percentage or thousands), so its unit is not certain", False
+    if kind == "number":
+        return None, float(value) == float(cell["value"])
     if value.endswith("Z") != cell["value"].endswith("Z"):
         return "only one of the two times has a time zone", False
     ours, stored = (getattr(datetime, kind).fromisoformat(t.removesuffix("Z")) for t in (value, cell["value"]))

@@ -217,6 +217,15 @@ class Reconcile(unittest.TestCase):
             _, out, pair, _ = self.one(p, column="D", states=datetime.time(6))
             self.assertEqual(pair["outcome"], expected, (serial, out))
 
+    def test_a_date_stored_as_text_is_compared_only_when_its_format_shows_it_unscaled(self):
+        for code, expected in (("0%", "not compared"), ("0,", "not compared"), ("yyyy-mm-dd", "agrees"),
+                               ("dddd, mmmm d, yyyy", "agrees"), ("General", "agrees")):
+            style = f'formatCode="{code}"'.encode()
+            p = Project(self).raw_book('<c r="D2" s="1" t="d"><v>2026-03-01</v></c>', parts={
+                "xl/styles.xml": lambda d, style=style: d.replace(b'formatCode="yyyy-mm-dd"', style)})
+            _, out, pair, _ = self.one(p, column="D", states=datetime.date(2026, 3, 1))
+            self.assertEqual(pair["outcome"], expected, (code, out))
+
     def test_a_rule_that_changes_how_numbers_are_shown_stops_the_comparison(self):
         rule = '<conditionalFormatting sqref="B2"><cfRule type="expression" dxfId="{}" priority="1">' \
                '<formula>TRUE</formula></cfRule></conditionalFormatting>'
@@ -225,15 +234,20 @@ class Reconcile(unittest.TestCase):
             b'formatCode="0%"/></dxf></dxfs>', d) if b"<dxfs" in d else d.replace(
             b"</styleSheet>", b'<dxfs count="2"><dxf><font><b/></font></dxf><dxf><numFmt numFmtId="9" '
             b'formatCode="0%"/></dxf></dxfs></styleSheet>')}
-        both = '<c r="B2"><v>5000</v></c><c r="D2" s="1"><v>46082</v></c>'
+        cells = '<c r="B2"><v>5000</v></c><c r="D2" s="1"{}</v></c>'
+        serial, iso = "><v>46082", ' t="d"><v>2026-03-01'   # a program may store a date as either
         for dxf, expected in ((1, "not compared"), ("01", "not compared"), (7, "not compared"), ("x", "not compared"),
                               (0, "agrees"), ("00", "agrees")):
-            for link in ({"states": 5000, "unit": "USD"}, {"column": "D", "states": datetime.date(2026, 3, 1)}):
-                p = Project(self).raw_book(both, rule.format(dxf), parts=styles)
+            date = {"column": "D", "states": datetime.date(2026, 3, 1)}
+            for link, stored in (({"states": 5000, "unit": "USD"}, serial), (date, serial), (date, iso)):
+                p = Project(self).raw_book(cells.format(stored), rule.format(dxf), parts=styles)
                 _, out, pair, report = self.one(p, **link)
-                self.assertEqual(pair["outcome"], expected, (dxf, link, out))
+                self.assertEqual(pair["outcome"], expected, (dxf, link, stored, out))
                 self.assertEqual(any("changes how some numbers are shown" in x for x in report["to_review"]),
                                  expected == "not compared")
+            _, out, pair, _ = self.one(Project(self).raw_book(cells.format(serial), rule.format(dxf), parts=styles),
+                                       column="A", states="00123")
+            self.assertEqual(pair["outcome"], "agrees", ("words are not scaled", dxf, out))
 
     def test_a_rule_kept_in_the_sheets_extensions_stops_the_comparison_too(self):
         # Newer kinds of rule hold their format in the sheet itself.
