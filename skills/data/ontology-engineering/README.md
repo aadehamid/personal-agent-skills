@@ -52,7 +52,7 @@ of 5,000 checks does not reach Python's recursion limit.
   stale memory summary, one that claims a blocked action is ready, one from a record changed only in a comment, a
   current one, and 14 kinds of malformed one; memory named as a check input, decision evidence or approval
   subject, and a memory summary or report listed as evidence, with or without `--memory`, over 1 MiB
-  or re-serialized; approvals of evidence or instances; one file under two roles, also through a hard link;
+  or re-serialized, also behind a byte order mark; approvals of evidence or instances; one file under two roles, also through a hard link;
   names that match only in another case or Unicode form, which read as missing, including a misspelled name
   that is a link; an identical rerun and a rerun with a new result; 57 kinds of malformed record; text that is
   not a record, and values too large or too deep to print; a name too long, an unreadable folder and a folder
@@ -64,8 +64,10 @@ of 5,000 checks does not reach Python's recursion limit.
   file, which never overwrite each other; output paths read as the operating system reads them (a trailing `/`,
   `..` after a link); an output folder changed after the check; an input moved onto an output's name, before
   or after the output's earlier content is moved aside, which is never overwritten; a write that fails part way, which leaves every
-  output as it was, and a rollback that fails too, which keeps the earlier content and names where; the same
-  console report whichever name reaches the record and whatever the console's encoding; and no bytecode written.
+  output as it was, and a rollback that fails too (a link, a removal or a lookup), which keeps the earlier
+  content and names where and which output is still in place; the same console report whichever name reaches
+  the record, whatever the console's encoding, whatever encoding the locale gives file names, and on every
+  Python version; and no bytecode written.
 - Cross-host: the reviewed branch's lookups were compared on macOS and two Linux containers over 300 random
   project trees (10,140 lookups of names in other cases and Unicode forms), with identical answers.
 - Open, each with what it needs:

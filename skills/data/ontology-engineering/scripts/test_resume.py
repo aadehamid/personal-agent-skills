@@ -318,6 +318,25 @@ class Resume(ProjectCase):
         self.assertEqual(len(set(outputs)), 1)
         self.assertIn("NEXT ready: Évaluer 漢字", outputs[0].decode("utf-8"))
 
+    def test_the_report_is_the_same_whatever_the_locale_encodes_file_names_as(self):
+        (self.dir / "sources" / "policy.md").rename(self.dir / "sources" / "café.md")
+        self.record["artifact"][0]["path"] = "sources/café.md"
+        self.save()
+        outputs = []
+        for env in ({"LC_ALL": "C.UTF-8"}, {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}):
+            run_ = subprocess.run([sys.executable, str(HERE / "resume.py"), str(self.dir / "project.toml")],
+                                  env={**os.environ, **env}, capture_output=True)
+            outputs.append((run_.returncode, run_.stdout))
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual(outputs[0][0], 0, outputs[0][1])
+        self.assertIn("sources/café.md unchanged", outputs[0][1].decode("utf-8"))
+
+    def test_quoted_values_print_the_same_on_every_python_version(self):
+        self.record["approval"][0]["use"] = "loan review \u1c89"   # a letter older Pythons call unprintable
+        self.save()
+        code, out = run([str(self.dir / "project.toml")])
+        self.assertIn('APPROVAL A1 release for "loan review \u1c89" granted', out)
+
     def test_resume_writes_no_bytecode_beside_its_scripts(self):
         copy = self.root / "scripts"
         copy.mkdir()
@@ -359,7 +378,7 @@ class Memory(ProjectCase):
                                                                        "next_status", "open_decisions"})
         q = next(d for d in memory["differences"] if d["field"] == "open_decisions")
         self.assertEqual((q["memory"], q["records"]), (["Q2"], []))
-        self.assertIn("MEMORY STALE open_decisions: memory says ['Q2'], the records give []", out)
+        self.assertIn('MEMORY STALE open_decisions: memory says ["Q2"], the records give []', out)
 
     def test_memory_saying_ready_cannot_make_a_blocked_action_ready(self):
         old = self.summary()   # written while the next action was ready
@@ -488,6 +507,16 @@ class Roles(ProjectCase):
             record = self.base_record()
             record["artifact"].append({"id": "copied", "role": "evidence", "path": "small.json",
                                        "sha256": sha(small.read_bytes())})
+            self.save(record)
+            self.refused(self.resume(), "cannot stand as evidence")
+        with self.subTest("a summary re-serialized behind a byte order mark"):
+            marked = self.dir / "marked.json"
+            data = json.loads(memory.read_text())
+            marked.write_bytes(b"\xef\xbb\xbf" + json.dumps(data, sort_keys=True).encode())
+            record = self.base_record()
+            record["artifact"].append({"id": "marked", "role": "evidence", "path": "marked.json",
+                                       "sha256": sha(marked.read_bytes())})
+            record["decision"][0]["evidence"] = {"marked": sha(marked.read_bytes())}
             self.save(record)
             self.refused(self.resume(), "cannot stand as evidence")
         with self.subTest("a report"):
@@ -801,6 +830,63 @@ class InvalidRecords(ProjectCase):
         kept = {Path(part.split()[0].rstrip(";,")).read_text()
                 for part in out.split("is kept in ")[1:]}
         self.assertEqual(kept, {"old report\n", "old summary\n"})   # nothing lost: each named where it is
+
+    def stopped_write(self, during_undo):
+        """Write a report and a summary over earlier ones, fail the second install, and run during_undo's
+        patch while the write is undone. Returns the exit code and the console."""
+        report, summary_path = self.root / "report.json", self.root / "summary.json"
+        report.write_text("old report\n")
+        summary_path.write_text("old summary\n")
+        real_link, failed = os.link, []
+
+        def failing_second_install(source, target, **kwargs):
+            if str(source).startswith(".resume-") and not str(source).endswith(".old") and target == "summary.json":
+                failed.append(target)
+                raise PermissionError(1, "Operation not permitted", str(target))
+            return real_link(source, target, **kwargs)
+
+        with mock.patch.object(resume.os, "link", failing_second_install), during_undo(failed):
+            return run([str(self.dir / "project.toml"), "--report", str(report), "--summary", str(summary_path)])
+
+    def test_an_output_the_undo_cannot_remove_is_named_never_called_unwritten(self):
+        real_unlink = os.unlink
+
+        @contextlib.contextmanager
+        def unlink_fails(failed):
+            def unlink(name, **kwargs):
+                if failed and name == "report.json":
+                    raise PermissionError(1, "Operation not permitted", name)
+                return real_unlink(name, **kwargs)
+            with mock.patch.object(resume.os, "unlink", unlink):
+                yield
+
+        code, out = self.stopped_write(unlink_fails)
+        self.assertEqual(code, 2, out)
+        self.assertNotIn("no output was written", out)
+        self.assertIn("the new", out)
+        self.assertIn("report.json is still in place", out)
+        kept = [part.split()[0].rstrip(";,") for part in out.split("is kept in ")[1:]]
+        self.assertEqual([Path(k).read_text() for k in kept], ["old report\n"])
+        self.assertEqual((self.root / "summary.json").read_text(), "old summary\n")
+
+    def test_an_undo_that_cannot_look_at_an_output_keeps_its_earlier_content(self):
+        real_kind_at = resume.kind_at
+
+        @contextlib.contextmanager
+        def lookups_fail(failed):
+            def kind_at(out, name):
+                if failed and name == "report.json":
+                    raise PermissionError(1, "Permission denied", name)
+                return real_kind_at(out, name)
+            with mock.patch.object(resume, "kind_at", kind_at):
+                yield
+
+        code, out = self.stopped_write(lookups_fail)
+        self.assertEqual(code, 2, out)
+        self.assertIn("could not undo every output", out)
+        kept = [part.split()[0].rstrip(";,") for part in out.split("is kept in ")[1:]]
+        self.assertEqual([Path(k).read_text() for k in kept], ["old report\n"])
+        self.assertEqual((self.root / "summary.json").read_text(), "old summary\n")
 
     def test_an_input_moved_onto_an_output_name_is_never_overwritten(self):
         policy = self.dir / "sources" / "policy.md"

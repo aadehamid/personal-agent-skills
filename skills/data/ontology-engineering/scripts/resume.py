@@ -31,11 +31,13 @@ Exit 2: the record, the memory summary, an argument or an output path is not val
 resume.py walks each artifact path one name at a time, through open folder handles, asking the operating
 system at each step. Each name must match the name on disk byte for byte; otherwise the file reads as
 missing, on every host. A link anywhere on an artifact path is refused: list the file by its own path.
-The record's folder is opened first, and the record and every artifact are read through it. Outputs are
-written through the folder handle opened when they were checked, so a folder changed during the run cannot
-redirect them. Whatever is at an output's name is moved aside and checked before the output is installed
-with a hard link, which never replaces a file: an input moved onto the name is put back, never overwritten. The project and output folders should not change during a run; if they do,
-nothing outside them is followed and no input is overwritten, but the report may describe either state.
+The record's folder is opened first, and the record and every artifact are read through it. Each output is
+written through the folder opened when its path was checked, and installed with a hard link, which never
+replaces a file.
+
+resume.py expects the project and output folders to hold still while it runs, as any tool that reads files
+and writes a report does. It guards against mistakes in the record and the arguments, not against another
+process renaming files during the run: a process that can rename the project's files can delete them.
 The console report is UTF-8 whatever the console's encoding, so its bytes too are the same on any host.
 resume.py needs a POSIX host (Linux or macOS): it relies on dir_fd file operations.
 """
@@ -83,6 +85,12 @@ def shown(value):
 def label(value, index):
     """How a table is named in messages: its id when the id is valid, else its position."""
     return value if isinstance(value, str) and IDENT.fullmatch(value) else f"#{index}"
+
+
+def quoted(value):
+    """value as JSON on one line. Unlike repr, which escapes by the running Python's Unicode tables, JSON
+    escapes the same characters on every version."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
 def one_line(value):
@@ -253,7 +261,7 @@ def read_record(path, folder_fd=None):
             text(a, "recorded_in", where)
             key = (row["subject"], row["use"])
             if key in granted_for:
-                raise Invalid(f"{where}: {row['subject']} is granted twice for {row['use']!r} "
+                raise Invalid(f"{where}: {row['subject']} is granted twice for {quoted(row['use'])} "
                               f"(also {granted_for[key]}); record one current approval per use")
             granted_for[key] = row["id"]
         elif row["status"] == "pending":
@@ -342,7 +350,7 @@ def own_output(f):
         return False
     f.seek(0)
     try:
-        data = json.loads(f.read().decode("utf-8"))
+        data = json.loads(f.read().decode("utf-8-sig"))   # a byte order mark does not hide a copy
     except (UnicodeError, ValueError, RecursionError):
         return False
     return isinstance(data, dict) and (data.get("summary") == SUMMARY_VERSION
@@ -363,7 +371,8 @@ def walk(root_fd, rel, where):
     appear byte for byte in its folder's listing, so a name that matches only in another case or Unicode form
     is missing on every host. A link anywhere on the path, a folder that cannot be searched or read, or a last
     name that is not a regular file, is an input error."""
-    names = rel.split("/")
+    # Each name as the operating system spells the record's UTF-8 bytes, whatever the locale's encoding.
+    names = [os.fsdecode(name.encode("utf-8")) for name in rel.split("/")]
     fd = os.dup(root_fd)
     try:
         for i, name in enumerate(names):
@@ -575,62 +584,75 @@ def put_back(out, kept):
         return False
 
 
+def undo(current, done):
+    """Put every output back as it was after a stopped write, and say what could not be: an output this run
+    installed that is still in place, or earlier content kept under another name."""
+    problems = []
+
+    def keep(out, kept):
+        if not put_back(out, kept):
+            problems.append(f"the earlier content of {out.shown} is kept in "
+                            f"{os.path.join(os.path.dirname(out.shown), kept)}")
+
+    if current is not None:
+        keep(*current)
+    for out, kept, made in reversed(done):
+        try:
+            if kind_at(out, out.name) == made:   # remove only the output this run installed
+                os.unlink(out.name, dir_fd=out.fd)
+        except OSError as exc:
+            problems.append(f"the new {out.shown} is still in place ({exc})")
+        if kept:
+            keep(out, kept)
+    return "no output was written" if not problems else "could not undo every output: " + "; ".join(problems)
+
+
 def write_outputs(outputs, files):
-    """Write each (Output, value) as JSON, all or none, never replacing an input.
+    """Write each (Output, value) as JSON, all or none, never replacing a file.
 
     Each value goes to a new temporary file in its folder first. Then, output by output: whatever is at the
-    name is moved aside to a kept file, and what was moved is checked; if it is an input, an output already
-    written or not a regular file, it is put back and the write stops. The output is then installed with a
-    hard link, which fails rather than replace anything that has appeared at the name meanwhile. So an input
-    moved onto the name at any moment is either put back or never touched. If the write stops or fails, the
-    outputs already installed are removed and their earlier contents put back; if that fails too, the error
-    names the kept file that holds the earlier content."""
-    temps, done, stuck, written = [], [], [], {}
+    name is moved aside to a kept file and checked; if it is an input, an output already written or not a
+    regular file, it is put back and the write stops. The output is then installed with a hard link, which
+    fails rather than replace anything at the name. If the write stops or fails, undo() puts every output
+    back as it was; whatever it cannot put back, the error names, and no earlier content is deleted."""
+    temps, done = [], []
     current = None   # (out, kept) of the output being installed, while its earlier content is aside
     try:
-        for out, value in outputs:
-            temp = f".resume-{secrets.token_hex(8)}.json"
-            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644,
-                         dir_fd=out.fd)
-            temps.append((out, temp))
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                stream.write(as_json(value) + "\n")
-        for out, temp in temps:
-            kept = None
-            if kind_at(out, out.name) is not None:
-                kept = temp + ".old"
-                os.rename(out.name, kept, src_dir_fd=out.fd, dst_dir_fd=out.fd)
-                current = (out, kept)
-                moved = kind_at(out, kept)
-                if moved is False or moved in files or moved in written.values():
-                    raise Invalid(f"{out.shown} is an input, another output or not a regular file; "
-                                  "no output was written")
-            os.link(temp, out.name, src_dir_fd=out.fd, dst_dir_fd=out.fd, follow_symlinks=False)
-            current = None
-            done.append((out, kept))
-            written[id(out)] = kind_at(out, out.name)
-    except (OSError, Invalid) as exc:
-        if current is not None and not put_back(*current):
-            stuck.append(current)
-        for out, kept in reversed(done):
-            if kind_at(out, out.name) == written.get(id(out)):   # remove only the output this run installed
+        try:
+            for out, value in outputs:
+                temp = f".resume-{secrets.token_hex(8)}.json"
+                fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644,
+                             dir_fd=out.fd)
+                temps.append((out, temp, identity(os.fstat(fd))))
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    stream.write(as_json(value) + "\n")
+            for out, temp, made in temps:
+                kept = None
+                if kind_at(out, out.name) is not None:
+                    kept = temp + ".old"
+                    os.rename(out.name, kept, src_dir_fd=out.fd, dst_dir_fd=out.fd)
+                    current = (out, kept)
+                    moved = kind_at(out, kept)
+                    if moved is False or moved in files or moved in {m for _, _, m in done}:
+                        raise Invalid(f"{out.shown} is an input, another output or not a regular file; "
+                                      "no output was written")
+                os.link(temp, out.name, src_dir_fd=out.fd, dst_dir_fd=out.fd, follow_symlinks=False)
+                current = None
+                done.append((out, kept, made))
+        except (OSError, Invalid) as exc:
+            outcome = undo(current, done)
+            if isinstance(exc, Invalid):
+                raise Invalid(f"{exc}".replace("no output was written", outcome)) from None
+            raise Invalid(f"cannot write {out.shown}: {exc}; {outcome}") from None
+        for out, kept, _ in done:   # every output is in place: the earlier contents are replaced
+            if kept:
                 with contextlib.suppress(OSError):
-                    os.unlink(out.name, dir_fd=out.fd)
-            if kept and not put_back(out, kept):
-                stuck.append((out, kept))
-        outcome = "no output was written" if not stuck else "could not undo every output: " + "; ".join(
-            f"the earlier content of {out.shown} is kept in {os.path.join(os.path.dirname(out.shown), kept)}"
-            for out, kept in stuck)
-        if isinstance(exc, Invalid):
-            raise Invalid(f"{exc}".replace("no output was written", outcome)) from None
-        raise Invalid(f"cannot write {out.shown}: {exc}; {outcome}") from None
+                    os.unlink(kept, dir_fd=out.fd)
     finally:
-        keep = {(id(out), kept) for out, kept in stuck}
-        for out, temp in temps:
-            for leftover in (temp, temp + ".old"):
-                if (id(out), leftover) not in keep:
-                    with contextlib.suppress(OSError):
-                        os.unlink(leftover, dir_fd=out.fd)
+        for out, temp, made in temps:   # the temporary names; each output keeps its own name
+            with contextlib.suppress(OSError):
+                if kind_at(out, temp) == made:
+                    os.unlink(temp, dir_fd=out.fd)
         for out, _ in outputs:
             out.close()
 
@@ -650,7 +672,7 @@ def lines(record_sha256, found, memory):
         yield f"CHECK {c['id']} {c['result']} " + (
             "current" if c["state"] == "current" else "STALE: " + "; ".join(c["reasons"])) + f" [run {c['run']}]"
     for a in found["approvals"]:
-        yield f"APPROVAL {a['id']} {a['subject']} for {a['use']!r} {a['state']}" + (
+        yield f"APPROVAL {a['id']} {a['subject']} for {quoted(a['use'])} {a['state']}" + (
             f": {a['reason']}" if "reason" in a else "")
     for d in found["decisions"]:
         if d["status"] == "open":
@@ -665,7 +687,8 @@ def lines(record_sha256, found, memory):
         if not memory["differences"]:
             yield "MEMORY agrees with the records"
         for d in memory["differences"]:
-            yield f"MEMORY STALE {d['field']}: memory says {d['memory']!r}, the records give {d['records']!r}"
+            yield (f"MEMORY STALE {d['field']}: memory says {quoted(d['memory'])}, "
+                   f"the records give {quoted(d['records'])}")
 
 
 def main(argv=None):
@@ -676,7 +699,7 @@ def main(argv=None):
     parser.add_argument("--memory", help="a summary from a memory store, to check against the records")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):   # the console report is UTF-8 on every host, whatever the locale
-        sys.stdout.reconfigure(encoding="utf-8", errors="strict")
+        sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")   # a path's own bytes, as given
     try:
         if args.memory == "":
             raise Invalid("--memory must name a file")
