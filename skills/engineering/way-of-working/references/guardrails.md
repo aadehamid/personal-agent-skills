@@ -1,6 +1,6 @@
 # Guardrails
 
-Read this when a project lacks a shared tool, a check script, CI or a review standards file, when you are about to write a one-off script to count or classify something, or when changing pure-Python parsing, boundary, or validation contracts.
+Read this when a project lacks a shared tool, a check script, CI or a review standards file, when you are about to write a one-off script to count or classify something, when changing pure-Python parsing, boundary, or validation contracts, or when creating or maintaining formal verification for high-risk invariants.
 
 ## A project with nothing yet
 
@@ -67,15 +67,15 @@ On Windows PowerShell or `cmd.exe`, set `PYTHONDONTWRITEBYTECODE=1` separately b
 
 Keep each checked module side-effect-free and bounded with a per-condition timeout. Pair CrossHair with example-based tests, property-based tests, and dedicated formal tools (such as Z3 or Quint); symbolic execution finds edge-case counterexamples such as `NaN`, `inf`, oversized integers, or whitespace bypasses rather than proving whole-system correctness. Skip CrossHair on non-Python code, I/O-heavy paths, and external solvers, and state the skip when it matters. Wire recurring CrossHair checks into `scripts/check.sh` once a repository has them.
 
-## Formal verification skills (pstack)
+## Formal verification skills (pstack, optional)
 
-Use `pstack`'s formal-verification skills alongside the repository's existing assurance stack (for example Z3, Quint/Apalache, Hypothesis, CrossHair, or OR-Tools) wherever a bug is costly and ordinary tests rarely reach the failing case (concurrency, retries, state machines, parsers, conservation, or boundary invariants):
+Where a bug is costly and ordinary tests rarely reach the failing case (concurrency, retries, state machines, parsers, conservation, or boundary invariants), use `pstack`'s optional formal-verification skills alongside the repository's existing assurance stack (for example Z3, Quint/Apalache, Hypothesis, CrossHair, or OR-Tools). See `references/tools.md` ("pstack (optional)") to check whether they are installed; if `pstack` is absent on a host, run the repository's direct checks in `scripts/check.sh` and note that `pstack` was unavailable.
 
-- **`create-formal-verification-skill`:** Generate a project-local verify skill tied to exact files, commands, and a sync commit. Prove each check fails on a deliberate break before relying on it.
-- **`maintain-formal-verification-skill`:** After merges or refactors that touch verified code, update the verification to match the current code, rerun, distinguish verification drift from real bugs, and advance the sync commit only after confirming alignment.
+- **`create-formal-verification-skill`:** Generate a project-local verify skill tied to exact files, runnable commands, and a sync commit (pin an already-landed default-branch commit; see `references/changing.md` on pinning PR SHAs under squash or rebase merges). Prove each check fails on a deliberate break before relying on it, and restore the break before committing.
+- **`maintain-formal-verification-skill`:** Run before pushing a refactor or change that touches verified code, and when pulling external merges onto a branch. Update the verification to match the current code, rerun, distinguish verification drift from real bugs, and advance the sync commit only after confirming alignment.
 - **`statechart`:** Visualize TLA+/TLC counterexamples or Lean 4 proofs when a repository uses those tools.
 
-The owner's Home Repo catalog adopts this rule across all writable sibling repositories (read-only release outputs excluded). Pick the lowest-cost tool that answers the question; do not duplicate an existing tool (for example, keep Quint/Apalache rather than adding TLA+/TLC for the same finite-bound model).
+Wire fast generated verification commands into `scripts/check.sh` so CI and the pre-push hook run them rather than keeping a parallel gate only inside a skill; document heavier checks separately and gate them before push. Pick the lowest-cost tool that answers the question and avoid duplicating an existing tool (for example, keep Quint/Apalache rather than adding TLA+/TLC for the same finite-bound model).
 
 ## Mechanical rules in code, judgement in a review file
 
@@ -83,4 +83,4 @@ Classify each rule. A rule a script can check (a figure, a status match, a requi
 
 ## Done when
 
-The project has the shared tool with tests, the check script running in CI and the hook, a review standards file holding only judgement rules, recurring CrossHair checks wired in where pure-Python contracts apply, and project-local formal-verification skills created and maintained via `pstack` where high-risk invariants warrant them.
+The project has the shared tool with tests, the check script running in CI and the hook, a review standards file holding only judgement rules, recurring CrossHair checks wired in where pure-Python contracts apply, and — where high-risk invariants warrant them and `pstack` is installed — project-local formal-verification skills created and maintained via `pstack` with fast checks wired into `scripts/check.sh`.

@@ -68,3 +68,11 @@ no-mistakes runs the fast path (`fast-path.md`): a local gate remote and a backg
 - **Binary.** Install from `https://github.com/kunchenguid/no-mistakes`. Verify with `no-mistakes --version` (v1.106.1 or later) and `no-mistakes doctor` from the repository.
 - **Skill.** `no-mistakes init` also installs a `/no-mistakes` skill in `~/.claude/skills` and `~/.agents/skills`. The commands in `fast-path.md` are enough to drive a run.
 - **Configuration it trusts.** Per-repository settings come only from `.no-mistakes.yaml` on the default branch; machine settings, the reviewer `agent` among them, from `~/.no-mistakes/config.yaml`.
+
+## pstack (optional)
+
+Optional workflow skills from `cursor/plugins`, including `create-formal-verification-skill`, `maintain-formal-verification-skill`, and `statechart`.
+
+- **Install or update.** Run `./scripts/update-pstack.sh` from `personal-agent-skills` (links into `~/.agents/skills`, `~/.claude/skills`, and Hermes profiles; excludes `unslop`).
+- **Verify installed.** Confirm `test -f ~/.agents/skills/create-formal-verification-skill/SKILL.md && test -f ~/.agents/skills/maintain-formal-verification-skill/SKILL.md && test -f ~/.agents/skills/statechart/SKILL.md`.
+- **When absent.** Run the repository's direct checks in `scripts/check.sh` and note that `pstack` was unavailable.

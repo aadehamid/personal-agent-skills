@@ -187,3 +187,10 @@ This skill serves every project, so the other projects these lessons came from a
     curl -fsS "https://pypi.org/pypi/${pkg}/json" | uv run --no-project python -c "import json,sys; print('$pkg', json.load(sys.stdin)['info']['version'])"
   done
   ```
+
+## 5. pstack formal-verification skills (2026-12-20)
+
+- **Source:** `https://github.com/cursor/plugins` (`pstack 0.15.51`, commit `6e5454d3`, checked 2026-12-20): `pstack/skills/create-formal-verification-skill/SKILL.md`, `pstack/skills/maintain-formal-verification-skill/SKILL.md`, `pstack/skills/statechart/SKILL.md`, and this repository's `docs/decisions/2026-12-20-pstack-formal-verification.md`.
+- **What we took:** The optional `pstack` formal-verification workflow section in `references/guardrails.md` (with routing pointers in `SKILL.md`, `references/before-push.md`, `README.md`, and `references/tools.md`), keeping existing repository solvers/model checkers as primary tools and requiring fast checks in `scripts/check.sh`.
+- **What we left out:** Making `pstack` mandatory on hosts without it, replacing existing solvers/model checkers, or embedding Home Repo catalog policy inside the reusable skill.
+- **How to check for updates:** Run `./scripts/update-pstack.sh --dry-run` or inspect `git -C ~/Projects/cursor-plugins log -n 1 pstack/skills/`.

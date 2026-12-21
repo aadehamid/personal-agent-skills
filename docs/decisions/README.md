@@ -23,5 +23,6 @@ skipped question as agreement is recorded here.
 | 2026-12-14 | [The ontology skills serve any domain](2026-12-14-domain-neutral-ontology-skills.md) | Decided |
 | 2026-12-18 | [Use CrossHair for pure-Python contract checks where applicable](2026-12-18-crosshair-symbolic-checks.md) | Decided |
 | 2026-12-20 | [An ontology-validation skill](2026-12-20-ontology-validation-skill.md) | Decided |
+| 2026-12-20 | [Use pstack formal-verification skills alongside existing stacks](2026-12-20-pstack-formal-verification.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.
