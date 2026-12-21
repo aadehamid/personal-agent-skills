@@ -67,10 +67,20 @@ On Windows PowerShell or `cmd.exe`, set `PYTHONDONTWRITEBYTECODE=1` separately b
 
 Keep each checked module side-effect-free and bounded with a per-condition timeout. Pair CrossHair with example-based tests, property-based tests, and dedicated formal tools (such as Z3 or Quint); symbolic execution finds edge-case counterexamples such as `NaN`, `inf`, oversized integers, or whitespace bypasses rather than proving whole-system correctness. Skip CrossHair on non-Python code, I/O-heavy paths, and external solvers, and state the skip when it matters. Wire recurring CrossHair checks into `scripts/check.sh` once a repository has them.
 
+## Formal verification skills (pstack)
+
+Use `pstack`'s formal-verification skills alongside the repository's existing assurance stack (for example Z3, Quint/Apalache, Hypothesis, CrossHair, or OR-Tools) wherever a bug is costly and ordinary tests rarely reach the failing case (concurrency, retries, state machines, parsers, conservation, or boundary invariants):
+
+- **`create-formal-verification-skill`:** Generate a project-local verify skill tied to exact files, commands, and a sync commit. Prove each check fails on a deliberate break before relying on it.
+- **`maintain-formal-verification-skill`:** After merges or refactors that touch verified code, update the verification to match the current code, rerun, distinguish verification drift from real bugs, and advance the sync commit only after confirming alignment.
+- **`statechart`:** Visualize TLA+/TLC counterexamples or Lean 4 proofs when a repository uses those tools.
+
+The owner's Home Repo catalog adopts this rule across all writable sibling repositories (read-only release outputs excluded). Pick the lowest-cost tool that answers the question; do not duplicate an existing tool (for example, keep Quint/Apalache rather than adding TLA+/TLC for the same finite-bound model).
+
 ## Mechanical rules in code, judgement in a review file
 
 Classify each rule. A rule a script can check (a figure, a status match, a required section, a file pattern) goes in the check script. A rule that needs judgement (a claim matches its record, a change landed, the right population was counted) goes in a short review standards file the reviewer reads, each rule with the incident that taught it. The review file references the instruction file's requirements; it does not restate them.
 
 ## Done when
 
-The project has the shared tool with tests, the check script running in CI and the hook, a review standards file holding only judgement rules, and recurring CrossHair checks wired in where pure-Python contracts apply.
+The project has the shared tool with tests, the check script running in CI and the hook, a review standards file holding only judgement rules, recurring CrossHair checks wired in where pure-Python contracts apply, and project-local formal-verification skills created and maintained via `pstack` where high-risk invariants warrant them.
