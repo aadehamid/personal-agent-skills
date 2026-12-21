@@ -837,16 +837,52 @@ def parse_report(raw):
     """An answer-check report from its bytes, refused (Invalid) unless it has the shape this script writes.
 
     The JSON must decode to one value: a key given twice in one object, which json.loads would settle silently by
-    keeping the last, or a NaN or Infinity, is refused. Then report_problem checks the shape.
+    keeping the last, or a NaN or Infinity, is refused. So is nesting deeper than MAX_DEPTH, before it is parsed:
+    Python 3.12 stops deep nesting at its recursion limit, while 3.14 parses it and later fails to print it, so the
+    limit makes every version refuse the same reports. Then report_problem checks the shape.
     """
     try:
-        data = json.loads(raw.decode("utf-8"), object_pairs_hook=one_value_per_key, parse_constant=no_constant)
+        text = raw.decode("utf-8")
+    except ValueError as exc:
+        raise Invalid(f"is not JSON ({exc})") from None
+    if nesting_depth(text) > MAX_DEPTH:
+        raise Invalid(f"is not a report: it nests deeper than {MAX_DEPTH} levels")
+    try:
+        data = json.loads(text, object_pairs_hook=one_value_per_key, parse_constant=no_constant)
     except (ValueError, RecursionError) as exc:
         raise Invalid(f"is not JSON ({exc})") from None
     problem = report_problem(data)
     if problem:
         raise Invalid(problem)
     return data
+
+
+MAX_DEPTH = 64   # a report this script writes nests about six levels deep
+
+
+def nesting_depth(text, limit=MAX_DEPTH):
+    """How deep arrays and objects nest in JSON text, counted outside strings without parsing it; it stops once
+    past limit. A string's brackets and escaped quotes do not count."""
+    depth = deepest = 0
+    in_string = escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            deepest = max(deepest, depth)
+            if deepest > limit:
+                break
+        elif ch in "]}":
+            depth -= 1
+    return deepest
 
 
 def one_value_per_key(pairs):
@@ -886,6 +922,20 @@ def report_problem(data):
     return None
 
 
+def _strings(value):
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _table(value):
+    return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
+
+
+# The type of each field a result copies from its contract (written_fields), as this script writes it.
+COPIED_TYPES = {**{name: (lambda v: isinstance(v, str)) for name in {*FIELDS, *SET_FIELDS}},
+                "variables": _strings, "graphs": _strings, "tolerance": _table, "units": _table,
+                "expected": lambda v: isinstance(v, str) or (isinstance(v, list) and all(_strings(row) for row in v))}
+
+
 def result_problem(result):
     version, status, diagnostic = result.get("contract"), result.get("status"), result.get("diagnostic")
     if version not in (CONTRACT_VERSION, SET_VERSION):
@@ -914,6 +964,11 @@ def result_problem(result):
             isinstance(row, list) and all(o is None or isinstance(o, str) for o in row) for row in result["observed"]))
     if set(result) != keys:
         return f"has fields {sorted(set(result) ^ keys)} this script does not write for {version}"
+    wrong = next((name for name in keys & set(COPIED_TYPES) if not COPIED_TYPES[name](result[name])), None)
+    if wrong is not None:
+        return f"has a {wrong} of the wrong shape"
+    if version == SET_VERSION and not (result["mismatch"] is None or isinstance(result["mismatch"], dict)):
+        return "has a mismatch of the wrong shape"
     if not rows_ok or status == "pass" and result["observed"] is None:
         return "has observed values of the wrong shape"
     if version == SET_VERSION and status == "pass" and result["mismatch"] is not None:
