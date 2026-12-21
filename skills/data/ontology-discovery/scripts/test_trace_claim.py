@@ -5,7 +5,7 @@ Run: uv run --no-project python -m unittest test_trace_claim
 import hashlib
 import itertools
 import json
-import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,7 +44,7 @@ class Project:
     def __init__(self, case):
         self.case = case
         self.dir = Path(tempfile.mkdtemp())
-        case.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.dir)]))
+        case.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.sources = []
 
     def file(self, name, data):
@@ -86,11 +86,12 @@ class Project:
         r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(sources), "--claim", str(claim),
                             "--report", str(self.dir / report)], capture_output=True, text=True)
         packet = None
-        if r.returncode != 2:   # exit 2 writes nothing, so a file there is not this run's
-            packet = json.loads((self.dir / report).read_text(encoding="utf-8"))
-        else:
-            self.case.assertFalse((self.dir / report).exists() and report == "packet.json"
-                                  and (self.dir / report).read_text() != "keep me")
+        path = self.dir / report
+        if r.returncode != 2:
+            packet = json.loads(path.read_text(encoding="utf-8"))
+        elif report == "packet.json" and path.exists():
+            # Exit 2 writes nothing: a packet.json there is the one the test made before the run.
+            self.case.assertEqual(path.read_text(), "keep me")
         return r.returncode, r.stdout + r.stderr, packet
 
 
@@ -403,7 +404,7 @@ class Restricted(unittest.TestCase):
 
     def test_restricted_lines_of_a_permitted_source_are_withheld(self):
         p = Project(self)
-        entry = p.source("S1", "policy.md", POLICY + SECRET + "\n", restricted_lines=[[9, 9]])
+        p.source("S1", "policy.md", POLICY + SECRET + "\n", restricted_lines=[[9, 9]])
         p.claim([basis(), basis(lines=(9, 9), quote=SECRET)])
         code, out, packet = p.run()
         self.assertEqual([b["status"] for b in packet["basis"]], ["verified", "withheld"])
@@ -437,7 +438,7 @@ class Restricted(unittest.TestCase):
 
     def test_a_copy_of_a_restricted_original_is_withheld_even_when_lossy(self):
         p = Project(self)
-        entry = p.source("S9", "minutes.md", PRIVATE, access="restricted")
+        p.source("S9", "minutes.md", PRIVATE, access="restricted")
         p.source("S2", "minutes.txt", PRIVATE.replace("Item 3.", "Item 4."), kind="compiled", compiled_from="S9",
                  method="converter")
         p.claim([basis(source="S2", lines=(3, 3), quote="Item 4.")], statement="The minutes have an item four.")

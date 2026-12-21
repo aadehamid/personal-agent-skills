@@ -296,6 +296,7 @@ class Document:
 
     def __init__(self, source):
         self.error, self.lines, self.digest, self.current = None, [], None, False
+        self._words = None
         try:
             raw = read_regular(source["real"], SOURCE_LIMIT)
         except (OSError, ValueError) as exc:
@@ -319,6 +320,12 @@ class Document:
 
     def text(self, first=1, last=None):
         return " ".join(line for line in self.lines[first - 1:last] if line is not None)
+
+    def words(self):
+        """The whole file's words, split once: every passage cited from a compiled copy compares them."""
+        if self._words is None:
+            self._words = self.text().split()
+        return self._words
 
 
 def overlap(first, last, a, b):
@@ -346,7 +353,8 @@ def trace(passage, sources, docs, runs):
     restricted = (source["restricted"] or overlaps(passage["lines"], source["ranges"])
                   or (origin is not None and (origin["restricted"] or bool(origin["ranges"])))
                   or repeats(shown, runs))
-    lossless = origin is None or (readable and current and doc.text().split() == original.text().split())
+    # A withheld passage never reaches the copy check, so a restricted copy is not compared.
+    lossless = origin is None or (not restricted and readable and current and doc.words() == original.words())
     result = status(restricted, readable, current, in_range, lossless, in_range and found_in(passage["quote"], shown))
     if result == "withheld":
         return {"status": "withheld", "reason": "restricted evidence"}
@@ -402,8 +410,9 @@ def restricted_material(sources, docs):
 
 def repeated(value, names, runs):
     """What the value repeats of the restricted material, or None."""
+    folded = value.casefold()
     for label, name in names:
-        if name.casefold() in value.casefold():
+        if name.casefold() in folded:
             return label
     return "restricted text" if repeats(value, runs) else None
 
@@ -429,9 +438,9 @@ def build(claim, sources, docs, runs):
         exception = {"statement": claim["exception"]["statement"],
                      "basis": [trace(b, sources, docs, runs) for b in claim["exception"]["basis"]]}
     contrary = [trace(b, sources, docs, runs) for b in claim["contrary"]]
+    exception_basis = exception["basis"] if exception else []
     to_review = []
-    for role, items in (("basis", basis), ("exception basis", exception["basis"] if exception else []),
-                        ("contrary evidence", contrary)):
+    for role, items in (("basis", basis), ("exception basis", exception_basis), ("contrary evidence", contrary)):
         for i, item in enumerate(items, 1):
             if item["status"] == "withheld":
                 to_review.append(f"{role} {i}: withheld as restricted evidence; a person with access must check it")
@@ -447,7 +456,7 @@ def build(claim, sources, docs, runs):
     for key in ("glossary", "decision"):
         if claim[key] is not None and not link_resolves(claim[key], claim["folder"]):
             to_review.append(f"the {key} link {claim[key]} does not resolve")
-    every = basis + (exception["basis"] if exception else []) + contrary
+    every = basis + exception_basis + contrary
     return {
         "packet": PACKET_VERSION,
         "claim": {"id": claim["id"], "status": "proposed", "statement": claim["statement"],
