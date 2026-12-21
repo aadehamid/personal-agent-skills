@@ -246,8 +246,10 @@ class Resume(ProjectCase):
                          ["C2 is fail", "A2 is pending", "Q2 is open, waiting on credit policy owner"])
 
     def test_the_template_is_a_valid_record(self):
-        shutil.copy(HERE.parent / "templates" / "project.toml", self.dir / "project.toml")
-        code, out, report = self.resume()
+        empty = self.root / "empty"
+        empty.mkdir()
+        shutil.copy(HERE.parent / "templates" / "project.toml", empty / "project.toml")
+        code, out, report = self.resume(directory=empty)
         self.assertEqual(code, 1, out)   # it names files this folder does not hold
         self.assertEqual({a["state"] for a in report["artifacts"] if a["role"] != "memory"}, {"missing"})
 

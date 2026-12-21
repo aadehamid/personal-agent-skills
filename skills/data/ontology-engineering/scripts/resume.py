@@ -27,11 +27,11 @@ import sys
 import tempfile
 import tomllib
 
-from project_state import CHECK_RESULTS, ROLES, SUMMARY_FIELDS, assess, reconcile, summary, topological
+from project_state import (CHECK_RESULTS, ROLES, SUMMARY_FIELDS, SUMMARY_VERSION, assess, reconcile, summary,
+                           topological)
 
 RECORD_VERSION = "ontology-project/1"
 REPORT_VERSION = "ontology-project-resume/1"
-SUMMARY_VERSION = "ontology-project-summary/1"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 MAX_DEPTH = 16   # a summary nests two levels deep
@@ -139,12 +139,12 @@ def read_record(path):
         artifacts.append({"id": a["id"], "role": a["role"], "path": rel, "sha256": digest(a, "sha256", where)})
     role = {a["id"]: a["role"] for a in artifacts}
 
-    def artifact_ref(identifier, where, allowed):
+    def artifact_ref(identifier, where, allowed=("evidence", "definitions", "instances")):
         if identifier not in role:
             raise Invalid(f"{where}: unknown artifact {identifier}")
         if role[identifier] == "memory":
             raise Invalid(f"{where}: {identifier} is memory, which cannot stand as evidence, input or definition")
-        if role[identifier] not in allowed:
+        if role[identifier] not in allowed:   # only an approval narrows the roles, to definitions
             raise Invalid(f"{where}: an approval approves only definitions, and {identifier} is "
                           f"{role[identifier]}")
 
@@ -156,7 +156,7 @@ def read_record(path):
         row = {"id": d["id"], "status": d.get("status"), "question": text(d, "question", where),
                "evidence": id_list(d, "evidence", where)}
         for e in row["evidence"]:
-            artifact_ref(e, where, ("evidence", "definitions", "instances"))
+            artifact_ref(e, where)
         if row["status"] == "accepted":
             if "waiting_on" in d:
                 raise Invalid(f"{where}: an accepted decision is waiting on no one")
@@ -205,7 +205,7 @@ def read_record(path):
         if not isinstance(inputs, dict) or not inputs:
             raise Invalid(f"{where}: inputs must be a table of artifact id = sha256 it ran on")
         for name in inputs:
-            artifact_ref(name, where, ("evidence", "definitions", "instances"))
+            artifact_ref(name, where)
             digest(inputs, name, f"{where} input")
         if c.get("result") not in CHECK_RESULTS:
             raise Invalid(f"{where}: result must be one of {', '.join(CHECK_RESULTS)}")
@@ -245,11 +245,12 @@ def resolve(path, where):
         raise Invalid(f"{where}: cannot follow {path}: {exc}") from None
 
 
-def hash_files(record_path, artifacts):
-    """Each file artifact's sha256 now, or None when it is missing. A path that resolves outside the project
-    folder, or to something other than a file, is an input error."""
-    root = resolve(record_path, "the record").parent
-    current = {}
+def hash_files(record_file, artifacts):
+    """Each file artifact's sha256 now, or None when it is missing, and the resolved path of each. record_file
+    is the record's resolved path. A path that resolves outside the project folder, or to something other than
+    a file, is an input error."""
+    root = record_file.parent
+    current, paths = {}, []
     for a in artifacts:
         if a["role"] == "memory":
             continue
@@ -257,23 +258,25 @@ def hash_files(record_path, artifacts):
         resolved = resolve(path, f"artifact {a['id']}")
         if not resolved.is_relative_to(root):
             raise Invalid(f"artifact {a['id']}: {a['path']} leads outside the project folder")
+        paths.append(resolved)
         if not path.exists():
             current[a["id"]] = None
             continue
-        if not resolved.is_file():
+        if not resolved.is_file():   # checked first: opening a named pipe would wait for a writer
             raise Invalid(f"artifact {a['id']}: {a['path']} is not a file")
         try:
-            current[a["id"]] = hashlib.sha256(resolved.read_bytes()).hexdigest()
+            with open(resolved, "rb") as f:
+                current[a["id"]] = hashlib.file_digest(f, "sha256").hexdigest()
         except OSError as exc:
             raise Invalid(f"artifact {a['id']}: cannot read {a['path']}: {exc}") from None
-    return current
+    return current, paths
 
 
-def nesting_depth(text, limit=MAX_DEPTH):
+def nesting_depth(body, limit=MAX_DEPTH):
     """How deeply JSON text nests, counting brackets outside strings; stops counting past the limit."""
     depth = deepest = 0
     in_string = escaped = False
-    for ch in text:
+    for ch in body:
         if in_string:
             if escaped:
                 escaped = False
@@ -311,7 +314,7 @@ def read_memory(path):
         if nesting_depth(body) > MAX_DEPTH:
             raise Invalid(f"{where}: it nests deeper than {MAX_DEPTH} levels")
         data = json.loads(body, object_pairs_hook=unique, parse_constant=constant)
-        json.dumps(data, ensure_ascii=False).encode("utf-8")
+        json.dumps(data, ensure_ascii=False).encode("utf-8")   # a \\ud800 escape decodes to text UTF-8 cannot hold
     except (OSError, UnicodeError, ValueError, RecursionError) as exc:
         raise Invalid(f"cannot read {where}: {exc}") from None
     if not isinstance(data, dict) or set(data) != set(SUMMARY_FIELDS):
@@ -339,10 +342,14 @@ def write_json(target, value, inputs):
         raise Invalid(f"{target} would overwrite an input; give a new path")
     try:
         fd, temp = tempfile.mkstemp(dir=resolved.parent, prefix=".resume-", suffix=".json")
+    except OSError as exc:
+        raise Invalid(f"cannot write {target}: {exc}") from None
+    try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             out.write(json.dumps(value, indent=2, sort_keys=True) + "\n")
         os.replace(temp, resolved)
     except OSError as exc:
+        os.unlink(temp)
         raise Invalid(f"cannot write {target}: {exc}") from None
 
 
@@ -388,23 +395,24 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         raw, record = read_record(args.record)
-        current = hash_files(args.record, record["artifacts"])
-        memory = read_memory(args.memory) if args.memory else None
-        root = resolve(args.record, "the record").parent
-        inputs = [resolve(args.record, "the record")] + [resolve(root / a["path"], f"artifact {a['id']}")
-                                                         for a in record["artifacts"] if a["role"] != "memory"]
+        record_file = resolve(args.record, "the record")
+        current, artifact_files = hash_files(record_file, record["artifacts"])
+        inputs = [record_file, *artifact_files]
+        memory = None
         if args.memory:
+            memory = read_memory(args.memory)
             inputs.append(resolve(args.memory, "the memory summary"))
         record_sha256 = hashlib.sha256(raw).hexdigest()
         found = assess(record, current)
         fresh = summary(record_sha256, found)
-        reconciled = reconcile(memory, fresh) if memory is not None else None
+        reconciled = reconcile(memory, fresh) if memory else None
         code = 1 if found["invalidated"] else 0
         if args.report:
             write_json(args.report, {"report": REPORT_VERSION, "exit": code, "record_sha256": record_sha256,
-                                     **{k: v for k, v in found.items()}, "memory": reconciled}, inputs)
+                                     **found, "memory": reconciled}, inputs)
         if args.summary:
-            write_json(args.summary, fresh, inputs + ([resolve(args.report, "the report")] if args.report else []))
+            written = [resolve(args.report, "the report")] if args.report else []
+            write_json(args.summary, fresh, inputs + written)
     except Invalid as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return 2

@@ -3,6 +3,7 @@
 resume.py reads and checks the record, hashes every file it names, then calls assess(). Everything the
 resume report says comes from here, so the same record and the same files give the same report on any host.
 """
+from graphlib import CycleError, TopologicalSorter
 import hashlib
 import json
 
@@ -15,28 +16,16 @@ def canonical_sha256(value):
 
 
 def topological(after):
-    """The checks in an order where each comes after every check it runs after. Iterative, so a long chain
-    cannot reach the recursion limit. Raises ValueError naming a check that runs after itself."""
-    order, done, active = [], set(), set()
-    for root in sorted(after):
-        if root in done:
-            continue
-        active.add(root)
-        stack = [(root, iter(sorted(after[root])))]
-        while stack:
-            node, upstream = stack[-1]
-            nxt = next(upstream, None)
-            if nxt is None:
-                stack.pop()
-                active.discard(node)
-                done.add(node)
-                order.append(node)
-            elif nxt in active:
-                raise ValueError(f"check {nxt} runs after itself")
-            elif nxt not in done:
-                active.add(nxt)
-                stack.append((nxt, iter(sorted(after[nxt]))))
-    return order
+    """The checks in an order where each comes after every check it runs after. graphlib sorts without
+    recursion, so a long chain cannot reach the recursion limit. Raises ValueError naming a check that runs
+    after itself, directly or through others."""
+    sorter = TopologicalSorter()
+    for check in sorted(after):
+        sorter.add(check, *after[check])
+    try:
+        return list(sorter.static_order())
+    except CycleError as exc:
+        raise ValueError(f"check {exc.args[1][0]} runs after itself") from None
 
 
 def stale_checks(direct, after):
@@ -86,7 +75,7 @@ def assess(record, current):
     """The resume report's findings. record is what resume.read_record returns; current maps each file
     artifact's id to its sha256 now, or None when the file is missing."""
     artifacts = [artifact_row(a, current) for a in record["artifacts"]]
-    changed = [a["id"] for a in artifacts if a["state"] in ("changed", "missing")]
+    changed = {a["id"] for a in artifacts if a["state"] in ("changed", "missing")}
 
     checks = {c["id"]: c for c in record["checks"]}
     stale = stale_checks({c: input_reasons(checks[c]["inputs"], current) for c in checks},
@@ -130,18 +119,19 @@ def assess(record, current):
             "approvals": approvals, "decisions": decisions, "invalidated": invalidated}
 
 
+SUMMARY_VERSION = "ontology-project-summary/1"
+SUMMARY_FIELDS = ("summary", "record_sha256", "baseline_sha256", "next_action", "next_status",
+                  "open_decisions", "unresolved_approvals", "stale")
+
+
 def summary(record_sha256, found):
     """What a memory store may keep about this resume: a copy that can be checked against the records later."""
-    return {"summary": "ontology-project-summary/1", "record_sha256": record_sha256,
+    return {"summary": SUMMARY_VERSION, "record_sha256": record_sha256,
             "baseline_sha256": found["baseline"]["sha256"],
             "next_action": found["next"]["action"], "next_status": found["next"]["status"],
             "open_decisions": [d["id"] for d in found["decisions"] if d["status"] == "open"],
             "unresolved_approvals": [a["id"] for a in found["approvals"] if a["state"] != "granted"],
             "stale": found["invalidated"]}
-
-
-SUMMARY_FIELDS = ("summary", "record_sha256", "baseline_sha256", "next_action", "next_status",
-                  "open_decisions", "unresolved_approvals", "stale")
 
 
 def reconcile(memory, fresh):
