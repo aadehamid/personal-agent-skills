@@ -5,6 +5,7 @@ Run: uv run --no-project python -m unittest test_trace_claim
 import hashlib
 import itertools
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -1039,17 +1040,24 @@ class StructuralGuarantee(unittest.TestCase):
                                  ["basis 1: withheld as restricted evidence; a person with access must check it"])
 
     def test_a_link_into_restricted_material_tells_nothing_about_it(self):
-        outputs = []
-        for heading in ("## Approval", "## Something else"):
-            p = Project(self)
-            p.source("S1", "policy.md", POLICY)
-            p.source("S9", "private.md", f"# Board minutes\n\n{heading}\n", access="restricted")
-            (p.dir / "GLOSSARY.md").symlink_to(p.dir / "private.md")
-            p.claim([basis()], glossary="GLOSSARY.md#approval")
-            code, out, packet = p.run()
-            outputs.append((code, out, packet))
-        self.assertEqual(outputs[0], outputs[1])
-        self.assertEqual(outputs[0][0], 1)
+        for alias in ("symlink", "hard link", "copy"):
+            with self.subTest(alias=alias):
+                outputs = []
+                for heading in ("## Approval", "## Something else"):
+                    p = Project(self)
+                    p.source("S1", "policy.md", POLICY)
+                    p.source("S9", "private.md", f"# Board minutes\n\n{heading}\n", access="restricted")
+                    glossary, private = p.dir / "GLOSSARY.md", p.dir / "private.md"
+                    if alias == "symlink":
+                        glossary.symlink_to(private)
+                    elif alias == "hard link":
+                        os.link(private, glossary)
+                    else:
+                        shutil.copyfile(private, glossary)
+                    p.claim([basis()], glossary="GLOSSARY.md#approval")
+                    outputs.append(p.run())
+                self.assertEqual(outputs[0], outputs[1])
+                self.assertEqual(outputs[0][0], 1)
 
     def test_a_withheld_line_of_an_interview_does_not_reveal_its_kind(self):
         outputs = {}

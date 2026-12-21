@@ -47,8 +47,9 @@ compiled copy of an original with any restriction is restricted too. Restricted 
 recorded (a restricted file, or a file with restricted_lines, that cannot be read in full, is not the version
 recorded, or ends before its restricted_lines) is refused, and so are two entries for the same file and the same
 bytes recorded twice with different restrictions. A glossary or decision link into a file that holds restricted
-material is reported as not resolving, whatever the file holds. An error names the field, and the source, basis or pattern by
-its position; it never repeats a value, a name or a path from the inputs or the command line.
+material (by any path or link, or a byte-for-byte copy of it) is reported as not resolving, whatever it holds. An
+error names the field, and the source, basis or pattern by its position; it never repeats a value, a name or a path
+from the inputs or the command line.
 
 Screened, best effort: before writing, every string of the packet and the console summary, the claim author's own
 words included, is checked against each restricted source's id, title, path (also in its normalized form),
@@ -480,7 +481,8 @@ def unresolved_reason(doc, origin, original, current, in_range):
     if not doc.readable():
         return doc.error
     if origin is not None and not doc.all_readable():
-        return "the copy holds unreadable material (bytes that are not text), so it cannot be checked against its original"
+        return ("the copy holds unreadable material (bytes that are not text), so it cannot be checked against its "
+                "original")
     if origin is not None and not original.all_readable():
         return f"its original {origin['id']} cannot be read in full, so the copy cannot be checked against it"
     if not current:
@@ -621,8 +623,10 @@ def slug(heading):
 
 
 def unreadable_links(sources):
-    """The real paths a link may not be read from: every file that holds restricted material."""
-    return {s["real"] for s in sources.values() if withheld_whole(s, sources) or s["ranges"]}
+    """The digests a link may not be read from: those of every file that holds restricted material. Such a file
+    must be the version recorded or the run is refused, so its digest finds it by any path or link, and a
+    byte-for-byte copy of it too."""
+    return {s["sha256"] for s in sources.values() if withheld_whole(s, sources) or s["ranges"]}
 
 
 def link_resolves(link, folder, blocked):
@@ -630,10 +634,9 @@ def link_resolves(link, folder, blocked):
     material is reported as not resolving, whatever the file holds, so the answer tells nothing about it."""
     path, _, anchor = link.partition("#")
     try:
-        real = inside(folder, path, "link")
-        if real in blocked:
+        raw = read_regular(inside(folder, path, "link"), SOURCE_LIMIT)
+        if hashlib.sha256(raw).hexdigest() in blocked:
             return False
-        raw = read_regular(real, SOURCE_LIMIT)
         body = raw.decode("utf-8")
     except (Invalid, OSError, ValueError):   # UnicodeDecodeError is a ValueError
         return False
