@@ -62,11 +62,13 @@ This is the agent's design, made under a standing delegation from the owner for 
 
 ## What the tool guarantees (amended 21 December 2026)
 
-After five rounds of independent review, the check that refused a claim whose own words repeat restricted material was still missing new spellings. That check matches text against a list, so it can always be evaded by one more spelling, punctuation mark or line layout. The agent asked the owner to choose between keeping the full guarantee, hiding the author's text whenever restricted material exists, or splitting the guarantee. The owner chose:
+After five rounds of independent review, the check that refused a claim whose own words repeat restricted material was still missing new spellings. That check matches text against a list, so it can always be evaded by one more spelling, punctuation mark or line layout. On 21 December 2026 the agent asked the owner which guarantee the tracer should promise, with three options: split the guarantee, keep the full guarantee, or hide the author's text whenever restricted material exists. The question and options are saved in full in the [recorded answers](2026-12-21-ontology-claim-trace-answers.md). The owner chose:
 
 > Split it (Recommended)
 
-The option the owner chose read: "Guarantee that nothing the tool copies from a restricted source reaches the packet or an error. [...] Call the check on the claim author's own words a best-effort screen in the docs [...]. A person with access confirms the claim's own text before sharing."
+The option the owner chose read, in full:
+
+> Guarantee that nothing the tool copies from a restricted source reaches the packet or an error. Close the 5 defects in that class, plus the corrupt-write and crash bugs. Call the check on the claim author's own words a best-effort screen in the docs, with cheap fixes for the spellings Codex found. A person with access confirms the claim's own text before sharing. Then one review round focused on the guarantee.
 
 So the tool guarantees that nothing it copies from restricted material reaches the packet, the console or an error, and tests close each path by which it could. The screen of the author's own words, and of permitted text that happens to repeat restricted text, is best effort: it refuses a claim that repeats restricted names or six restricted words in a row, and a person with access confirms the claim's wording before the packet is shared. The design that carries this out is the agent's, made under the owner's standing delegation for this work; the owner can reverse it.
 

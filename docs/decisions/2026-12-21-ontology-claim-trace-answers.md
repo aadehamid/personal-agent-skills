@@ -1,6 +1,6 @@
 # Recorded answers, 2026-12-21: tracing a proposed ontology claim to its evidence
 
-Copied from the owner's design interview for the ontology skills, which the owner keeps privately with the rest of that design. The agent's questions and recommendations are quoted in full with their list numbers kept. The owner's words are exact. Times are US Central.
+The 19 December entries are copied from the owner's design interview for the ontology skills, which the owner keeps privately with the rest of that design. The 21 December entry is a decision question from the working session. The agent's questions and recommendations are quoted in full with their list numbers kept. The owner's words are exact. Times are US Central.
 
 ## The agent, 19 December 2026, Round 2
 
@@ -79,3 +79,26 @@ Recommendation: Yes. Show the plain-language claim, identifier, version, scope a
 > Approve Round 11 Q59 to Q67 as recommended and update the architecture and graph.
 
 The owner's next lines ask about packaging companion tools with the skills, not about this record.
+
+## The agent, 21 December 2026, 09:45, a decision question in the working session
+
+The agent asked this during the work, after the fifth review round, as a question with three options. The question and options are quoted in full.
+
+```text
+Guarantee
+Codex review round 5 of the claim tracer found 9 more defects, and five rounds was your limit before a rethink. The recurring cause is the check that refuses a claim whose own words (its statement, inference and links) repeat restricted material. It matches text against a list, so a reviewer can always find another spelling, punctuation or line layout that slips past. Leaks of what the tool itself copies from sources are a different class, and tests can close those for good. Which guarantee should the tracer promise?
+
+1. Split it (Recommended)
+   Guarantee that nothing the tool copies from a restricted source reaches the packet or an error. Close the 5 defects in that class, plus the corrupt-write and crash bugs. Call the check on the claim author's own words a best-effort screen in the docs, with cheap fixes for the spellings Codex found. A person with access confirms the claim's own text before sharing. Then one review round focused on the guarantee.
+2. Keep the full guarantee
+   Keep promising that the author's own words can never repeat restricted material either. Fix all 9 and run a sixth review round. Codex will likely find more spellings, because this is a list-matching check.
+3. Hide author text
+   When the sources record holds any restricted material, leave the claim's statement and inference text out of the packet and console entirely. The promise holds by construction, but a reviewer can't see the claim's wording in exactly the cases that matter.
+```
+
+## The owner, 21 December 2026, 09:53
+
+The owner chose the first option:
+
+> Split it (Recommended)
+
