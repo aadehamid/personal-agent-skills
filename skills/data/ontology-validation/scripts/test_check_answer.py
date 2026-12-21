@@ -92,11 +92,23 @@ class Case(unittest.TestCase):
         report = self.dir / "report.json"
         if report.exists():
             report.unlink()
-        argv = ["--contract", str(contract or self.contract()), "--report", str(report), *extra,
-                *map(str, candidates)]
+        contract = contract or self.contract()
+        argv = ["--contract", str(contract), "--report", str(report), *extra, *map(str, candidates)]
         code, out = run_main(argv)
-        result = json.loads(report.read_text())["results"][0] if report.exists() else None
-        return code, out, result
+        if not report.exists():
+            return code, out, None
+        self.assertReadsBack(report.read_bytes(), contract)
+        return code, out, json.loads(report.read_text())["results"][0]
+
+    def assertReadsBack(self, raw, contract):
+        """Every report this script writes is one parse_report accepts, and every result from the contract as it
+        reads is one recorded_problem accepts, so the readiness check never refuses a genuine report."""
+        data = check_answer.parse_report(raw)
+        fields, expectation, contract_sha256 = check_answer.read_contract(contract)
+        for result in data["results"]:
+            if result["contract_sha256"] == contract_sha256:
+                query = Path(contract).parent / fields["query"]
+                self.assertIsNone(check_answer.recorded_problem(fields, expectation, query, result))
 
     def presence(self, *candidates):
         out = io.StringIO()
@@ -500,6 +512,14 @@ class InvalidInput(Case):
         self.write("queries/broken.rq", "SELECT ?amount WHERE {\n")
         self.assert_invalid(self.contract(query="queries/broken.rq"), "cannot read query")
 
+    def test_a_nul_byte_in_a_path_is_invalid_input(self):
+        path = self.contract()
+        lines = [l if not l.startswith("query") else 'query = "queries/amount\\u0000.rq"'
+                 for l in path.read_text().splitlines()]
+        path.write_text("\n".join(lines) + "\n")   # a TOML escape, so the contract itself parses
+        self.assert_invalid(path, "cannot")
+        self.assert_invalid(["--contract", str(self.contract()), str(self.dir / "data\x00.ttl")], "cannot")
+
     def test_a_query_that_fails_while_running_is_invalid_input(self):
         with mock.patch.object(check_answer.Graph, "query", side_effect=RuntimeError("engine stopped")):
             self.assert_invalid(self.contract(), "cannot run query")
@@ -639,6 +659,24 @@ def judge_up_to_three(lexical: int, kind: int, a: int, a_kind: int, a_unbound: b
     """
     rows = [None if a_unbound else (a, a_kind), None if b_unbound else (b, b_kind), None if c_unbound else (c, c_kind)]
     return judge((lexical, kind), rows[:n])
+
+
+class ReadBack(Case):
+    def test_a_report_for_the_empty_question_reads_back(self):
+        """A contract may name the empty question; its report must still read back cleanly."""
+        data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
+        code, out, result = self.check(data, contract=self.contract(question=""))
+        self.assertEqual((code, result["question"]), (0, ""), out)
+
+    def test_a_report_with_an_iri_rdflib_decoded_reads_back(self):
+        """rdflib decodes \\u escapes in an IRI, a space included, and check_answer.py writes the IRI as rdflib
+        holds it; the report must still read back cleanly (check runs assertReadsBack)."""
+        for expected, term in (("<urn:a\\u0020b>", "<urn:a\\u0020b>"), ("<urn:a\\u003Eb>", "<urn:a\\u003Eb>"),
+                               ('"1"^^<urn:d\\u0020t>', '"1"^^<urn:d\\u0020t>')):
+            with self.subTest(expected=expected):
+                data = self.candidate(f"<urn:example:item> <urn:example:amount> {term} .\n", name="candidate.nt")
+                code, out, result = self.check(data, contract=self.contract(expected=expected))
+                self.assertEqual((code, result["status"]), (0, "pass"), out)
 
 if __name__ == "__main__":
     unittest.main()

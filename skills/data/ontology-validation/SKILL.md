@@ -3,17 +3,19 @@ name: ontology-validation
 description: >-
   Read-only check that an RDF ontology candidate returns the exact answer a question requires, not just a row:
   one typed term, or every row of a typed answer set with its units, tolerances, order and named graphs, under an
-  answer contract frozen before the run. Use when someone asks whether a query returns exactly an expected value
-  or set of rows; when a reviewer must validate a candidate or a third-party package without editing it; or when
-  writing an answer contract for a competency question. Not for building or releasing an ontology (the ontology skill), loading stores (rdf-store), or
-  presence and absence regression alone (the ontology skill's run_regression.py).
+  answer contract frozen before the run; then a readiness verdict per intended use from those results, held-out
+  cases, exceptions and the owner's authorization. Use when someone asks whether a query returns exactly an
+  expected value or set of rows; whether a candidate is ready for a use; when a reviewer must validate a candidate
+  or a third-party package without editing it; or when writing an answer contract or readiness profile. Not for
+  building or releasing an ontology (the ontology skill), loading stores (rdf-store), or presence and absence
+  regression alone (the ontology skill's run_regression.py).
 ---
 
 # Ontology validation
 
 You check a candidate. You never edit it and never approve a release: a pass is evidence for the people who
-decide, not a decision. The script is `scripts/check_answer.py`; its docstring holds the contract fields, the
-comparison rules and the exit codes.
+decide, not a decision. `scripts/check_answer.py` checks each contract; `scripts/check_readiness.py` weighs those
+results for each intended use. Each docstring holds its file formats, its rules and its exit codes.
 
 ## The steps
 
@@ -40,6 +42,14 @@ comparison rules and the exit codes.
    (for an answer set, the mismatch: its rows, variable and policy), the remedy from the report, and each
    candidate's SHA-256 before and after. Give the person the report path.
    Done when every contract has its verdict and every BLOCKED names what blocked it.
+6. **Weigh readiness per use, when asked whether a candidate is ready.** Copy `templates/readiness-profile.toml`
+   and list, for each intended use, its critical, held-out and noncritical contracts, as the people accountable
+   for that use agree them; freeze it before step 4. Add exceptions or an authorization only from records their
+   owners wrote (`templates/readiness-exceptions.toml`, `templates/readiness-authorization.toml`). Then run
+   `uv run --no-project --with rdflib python scripts/check_readiness.py --profile <readiness.toml> --evidence <report.json> [--exceptions <file>] [--authorization <file>] --report <readiness-report.json> <candidate>...`
+   with the same candidate files as step 4.
+   Done when the run ended with exit 0 or 1, and you have given each use its status with the reasons, every check
+   that is not a pass, and every exception or authorization the script did not apply, with why.
 
 ## Rules
 
@@ -55,6 +65,19 @@ comparison rules and the exit codes.
   an expected term only when its basis changes, and say so with the new basis in the contract.
 - **A candidate that changed during the run fails.** The report then shows both hashes. Run again on a copy that
   nothing else writes.
+- **Readiness is per use, and a pass is never an authorization.** A use is blocked when it has no held-out case or
+  a critical or held-out check did not pass for any reason, a missing or stale report included. It is pilot only
+  when a noncritical check did not pass and no valid exception excuses it. With every check passed or excused it is
+  ready for authorization; only a recorded authorization naming that use, the baseline digest (the profile with
+  every contract and query it lists) and the candidate digests makes it authorized, and none lifts a blocked use. Never write an exception or an authorization
+  yourself.
+- **Evidence counts only for the exact bytes, read the same way.** A report whose contract or query changed since it
+  ran is stale, and one produced from other candidate content, or from the same bytes under another name or in
+  another folder (another format or base IRI), does not count. A report that shows `check_answer.py` did not write
+  it is refused: a field missing, extra, of the wrong shape or at odds with its contract, results with different
+  candidates, or a pass its recorded observations do not give. A report edited so that the fields the check relies
+  on agree with each other is not detected, so rely only on evidence you produced in step 4.
+  After any change, run step 4 again; never edit a report.
 - **Write only the report.** The script refuses a report path that is a candidate, a contract or a query, or
   another name for one (a link, or a name that differs only in case). It writes the report before it prints, so a
-  report it cannot write prints no verdict and exits 2.
+  report it cannot write prints no verdict and exits 2. `check_readiness.py` refuses the same way for its inputs.

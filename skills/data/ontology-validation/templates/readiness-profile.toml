@@ -1,0 +1,24 @@
+# Readiness profile, read by scripts/check_readiness.py. Agree it with the people accountable for each use and
+# freeze it before any check runs: a profile changed after seeing results is a new profile, and an authorization
+# names the digest of the profile it relied on.
+
+profile = 'readiness/1'
+
+# Who agreed this profile, and when.
+basis = 'Replace with who agreed the uses and their checks, and when.'
+
+# One [[use]] table per intended use. Each list holds answer contracts, relative to this file. A contract may serve
+# several uses but only one role within a use, and each question has one contract file.
+[[use]]
+id = 'replace-with-the-use'
+
+# Checks the use cannot do without. Any outcome but a pass blocks the use, and no exception can excuse it.
+critical = ['contracts/cq1.toml']
+
+# Held-out cases: expected answers labelled independently and kept out of the build, such as known matches and known
+# non-matches. They must pass, and a use with none is blocked.
+held_out = ['held-out/ho1.toml']
+
+# Checks a named owner may excuse for a while with an exception. Any outcome but a pass, unexcused, leaves the use
+# pilot only.
+noncritical = []

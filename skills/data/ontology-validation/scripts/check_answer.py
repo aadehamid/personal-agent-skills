@@ -68,8 +68,9 @@ It parses each candidate from the bytes it hashed, hashes the file again after t
 changed while it ran.
 
 Prints one line per contract (PASS, FAIL or BLOCKED, the diagnostic and the typed terms), then one line per
-candidate with its SHA-256. --report writes the same results as JSON, with the remedy for each diagnostic; an
-answer-set result also holds every observed row and, when it fails, the mismatch.
+candidate with its SHA-256. --report writes the same results as JSON, with the remedy for each diagnostic and each
+candidate's path, format, base IRI and digests before and after the run; an answer-set result also holds every
+observed row and, when it fails, the mismatch. parse_report reads such a report back and refuses anything else.
 Exit 0 when every contract passes, 1 when any fails, 3 when none fails but any is blocked, 2 when the arguments
 are invalid, a contract, query or candidate cannot be read (a JSON-LD candidate is refused, because rdflib would
 fetch its remote @context), a query cannot run, or the report cannot be written.
@@ -78,6 +79,7 @@ The report is written before anything is printed, so a report that cannot be wri
 import argparse
 import hashlib
 import json
+import logging
 import os
 import platform
 import re
@@ -450,8 +452,14 @@ def sha256(path):
     try:
         with open(path, "rb") as f:
             return hashlib.file_digest(f, "sha256").hexdigest()
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise Invalid(f"cannot read candidate {path}: {exc}") from None
+
+
+def parse_context(path):
+    """How a candidate is read: the RDF format its name selects and the base IRI its absolute path gives, which
+    resolves its relative IRIs. The same bytes read in another context can hold other triples."""
+    return guess_format(str(path)) or "turtle", Path(path).absolute().as_uri()
 
 
 def load(paths):
@@ -465,15 +473,15 @@ def load(paths):
     for path in paths:
         try:
             data = Path(path).read_bytes()
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             raise Invalid(f"cannot read candidate {path}: {exc}") from None
         hashes[path] = hashlib.sha256(data).hexdigest()
-        rdf_format = guess_format(str(path)) or "turtle"
+        rdf_format, base = parse_context(path)
         if rdf_format == "json-ld":   # rdflib fetches a remote @context while parsing: content outside the hash
             raise Invalid(f"cannot read candidate {path}: JSON-LD is not accepted; convert it to Turtle or N-Triples")
         try:
-            graph.parse(data=data, format=rdf_format, publicID=Path(path).absolute().as_uri())
-            reserved = names_reserved_graph(data, rdf_format, Path(path).absolute().as_uri())
+            graph.parse(data=data, format=rdf_format, publicID=base)
+            reserved = names_reserved_graph(data, rdf_format, base)
         except Exception as exc:
             raise Invalid(f"cannot read candidate {path}: {exc}") from None
         if reserved:
@@ -510,15 +518,24 @@ def listed_graphs(present, iris):
     return scoped
 
 
+def written_fields(fields, expectation):
+    """The fields every result copies from its contract, as this script writes them: the contract's own fields
+    with the expected answer in the form the report shows. evaluate and evaluate_set start each result from
+    these, then name the query by its path; recorded_problem reads a report back against them."""
+    if fields["contract"] == SET_VERSION:
+        return {**fields, "expected": [[show(t) for t in row] for row in expectation.expected]}
+    return {**{key: fields[key] for key in FIELDS}, "expected": show(expectation)}
+
+
 def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
     if fields["contract"] == SET_VERSION:
         return evaluate_set(contract_path, fields, expected, contract_sha256, graph, named)
     query_path = Path(contract_path).parent / fields["query"]
     query, uses, query_sha256 = read_query(query_path, [fields["variable"]])
     scope = "dataset-query" if uses["dataset"] else "service-query" if uses["service"] else None
-    result = {key: fields[key] for key in FIELDS}
+    result = written_fields(fields, expected)
     result.update(contract_file=str(contract_path), contract_sha256=contract_sha256, query=str(query_path),
-                  query_sha256=query_sha256, expected=show(expected), observed=None)
+                  query_sha256=query_sha256, observed=None)
     blocked = next((f"unsupported-{key.replace('_', '-')}" for key, value in SUPPORTED.items()
                     if fields[key] != value), None)
     blocked = blocked or ("named-graph-input" if named else None) or scope
@@ -544,10 +561,9 @@ def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named):
     query, uses, query_sha256 = read_query(query_path, variables)
     if fields["order"] == "as-listed" and not uses["ordered"]:
         raise Invalid(f"{query_path}: order 'as-listed' needs a query with ORDER BY; without one SPARQL gives no order")
-    result = dict(fields)
+    result = written_fields(fields, spec)
     result.update(contract_file=str(contract_path), contract_sha256=contract_sha256, query=str(query_path),
-                  query_sha256=query_sha256, expected=[[show(t) for t in row] for row in spec.expected],
-                  observed=None, mismatch=None)
+                  query_sha256=query_sha256, observed=None, mismatch=None)
     blocked = set_blocked_reason(fields, uses, named)
     if blocked:
         result.update(status="blocked", diagnostic=blocked)
@@ -699,12 +715,15 @@ def check_report_path(report, inputs):
         raise Invalid("report path is empty")
     try:
         refuse_report_path(Path(report), inputs)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:   # RuntimeError: a symbolic link loop
         raise Invalid(f"cannot use report path {report}: {exc}") from None
 
 
 def refuse_report_path(path, inputs):
     report = str(path)
+    if path.is_symlink() and not path.exists():
+        # A loop or a link to nothing. Python 3.13 and later resolve a loop without raising, so test it directly.
+        raise Invalid(f"report is a symbolic link that leads nowhere (a loop or a missing target): {report}")
     if path.resolve() in inputs:
         raise Invalid(f"report would overwrite an input: {report}")
     if path.exists():
@@ -727,7 +746,7 @@ def refuse_repeated_candidates(files):
         for second in files[i + 1:]:
             try:
                 same = Path(first).resolve() == Path(second).resolve() or os.path.samefile(first, second)
-            except (OSError, ValueError):
+            except (OSError, ValueError, RuntimeError):
                 same = False
             if same:
                 raise Invalid(f"candidate named twice: {first} and {second}")
@@ -764,8 +783,11 @@ def main(argv):
             raise Invalid(f"usage: {p.format_usage().strip()}") from exc
         refuse_repeated_candidates(args.files)
         contracts = [(path, *read_contract(path)) for path in args.contract]
-        inputs = {Path(f).resolve() for f in args.files} | {Path(c).resolve() for c in args.contract}
-        inputs |= {(Path(c).parent / fields["query"]).resolve() for c, fields, *_ in contracts}
+        try:
+            inputs = {Path(f).resolve() for f in args.files} | {Path(c).resolve() for c in args.contract}
+            inputs |= {(Path(c).parent / fields["query"]).resolve() for c, fields, *_ in contracts}
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise Invalid(f"cannot resolve an input path: {exc}") from None
         if args.report is not None:
             check_report_path(args.report, inputs)
         graph, named, before = load(args.files)
@@ -773,7 +795,8 @@ def main(argv):
         after = {f: sha256(f) for f in args.files}
     except Invalid as exc:
         return error(exc)
-    candidates = [{"path": f, "sha256_before": before[f], "sha256_after": after[f]} for f in args.files]
+    candidates = [{"path": f, "format": rdf_format, "base_iri": base, "sha256_before": before[f],
+                   "sha256_after": after[f]} for f in args.files for rdf_format, base in [parse_context(f)]]
     changed = before != after
     tools = {"check_answer": CONTRACT_VERSION, "python": platform.python_version(), "rdflib": rdflib.__version__}
     for result in results:
@@ -782,8 +805,7 @@ def main(argv):
             if result["contract"] == SET_VERSION:
                 result["mismatch"] = None   # a verdict on content that changed is no verdict
         result.update(remedy=remedy(result), candidates=candidates, tools={**tools, "check_answer": result["contract"]})
-    statuses = {r["status"] for r in results}
-    code = 1 if "fail" in statuses else 3 if "blocked" in statuses else 0
+    code = exit_code(results)
     if args.report is not None:
         try:
             write_report(args.report, inputs, json.dumps({"report": REPORT_VERSION, "exit": code, "results": results},
@@ -798,6 +820,192 @@ def main(argv):
         state = "unchanged" if c["sha256_before"] == c["sha256_after"] else f"CHANGED to {c['sha256_after']}"
         print(f"candidate {c['path']} sha256 {c['sha256_before']} {state}")
     return code
+
+
+def exit_code(results):
+    statuses = {r["status"] for r in results}
+    return 1 if "fail" in statuses else 3 if "blocked" in statuses else 0
+
+
+SHA256 = re.compile(r"[0-9a-f]{64}")
+RESULT_KEYS = ("contract_file", "contract_sha256", "query_sha256", "observed", "status", "diagnostic", "remedy",
+               "candidates", "tools")
+CANDIDATE_KEYS = ("path", "format", "base_iri", "sha256_before", "sha256_after")
+
+
+def parse_report(raw):
+    """An answer-check report from its bytes, refused (Invalid) unless it has the shape this script writes.
+
+    The JSON must decode to one value: a key given twice in one object, which json.loads would settle silently by
+    keeping the last, or a NaN or Infinity, is refused. Then report_problem checks the shape.
+    """
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=one_value_per_key, parse_constant=no_constant)
+    except (ValueError, RecursionError) as exc:
+        raise Invalid(f"is not JSON ({exc})") from None
+    problem = report_problem(data)
+    if problem:
+        raise Invalid(problem)
+    return data
+
+
+def one_value_per_key(pairs):
+    found = {}
+    for key, value in pairs:
+        if key in found:
+            raise ValueError(f"key {key!r} appears twice in one object")
+        found[key] = value
+    return found
+
+
+def no_constant(name):
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def report_problem(data):
+    """What makes data other than a report this script writes, or None. It checks the exact keys of the report,
+    of each result for its contract version and of each candidate; the types of every field a reader of the
+    verdict relies on; and that the exit agrees with the results."""
+    if not isinstance(data, dict) or data.get("report") != REPORT_VERSION:
+        return f"is not an answer-check report ({REPORT_VERSION})"
+    if set(data) != {"report", "exit", "results"}:
+        return f"has report fields {sorted(set(data) ^ {'report', 'exit', 'results'})} this script does not write"
+    results = data["results"]
+    if not isinstance(results, list) or not results:
+        return "has no results"
+    for result in results:
+        if not isinstance(result, dict) or not isinstance(result.get("question"), str):
+            return "has a result with no question"   # a contract may name the empty question, so the report may
+        problem = result_problem(result)
+        if problem:
+            return f"the result for {result['question']} {problem}"
+    if any(result["candidates"] != results[0]["candidates"] for result in results):
+        return "gives its results different candidates, but one run reads one list of candidates"
+    if type(data["exit"]) is not int or data["exit"] != exit_code(results):
+        return f"gives exit {data['exit']!r}, but its results give {exit_code(results)}"
+    return None
+
+
+def result_problem(result):
+    version, status, diagnostic = result.get("contract"), result.get("status"), result.get("diagnostic")
+    if version not in (CONTRACT_VERSION, SET_VERSION):
+        return f"names a contract version this script does not write ({version!r})"
+    if status not in ("pass", "fail", "blocked"):
+        return "has no status pass, fail or blocked"
+    if status == "pass" and diagnostic is not None or status != "pass" and not (
+            isinstance(diagnostic, str) and diagnostic.strip()):
+        return "pairs its status with the wrong diagnostic"
+    if not all(isinstance(result.get(k), str) and SHA256.fullmatch(result[k]) for k in ("contract_sha256", "query_sha256")):
+        return "has no contract or query digest"
+    candidates = result.get("candidates")
+    if not isinstance(candidates, list) or not candidates or not all(
+            isinstance(c, dict) and set(c) == set(CANDIDATE_KEYS) and all(isinstance(c[k], str) for k in CANDIDATE_KEYS)
+            and SHA256.fullmatch(c["sha256_before"]) and SHA256.fullmatch(c["sha256_after"]) for c in candidates):
+        return "has no candidate digests and parse contexts"
+    if any(c["format"] != parse_context(c["path"])[0] or c["format"] == "json-ld" for c in candidates):
+        return "records a candidate format its path does not select, or one this script refuses"
+    if version == CONTRACT_VERSION:
+        keys = {*FIELDS, *RESULT_KEYS}
+        rows_ok = result.get("observed") is None or (
+            isinstance(result["observed"], list) and all(o is None or isinstance(o, str) for o in result["observed"]))
+    else:
+        keys = {*SET_FIELDS, *RESULT_KEYS, "mismatch", *(set(result) & set(SET_OPTIONAL))}
+        rows_ok = result.get("observed") is None or (isinstance(result["observed"], list) and all(
+            isinstance(row, list) and all(o is None or isinstance(o, str) for o in row) for row in result["observed"]))
+    if set(result) != keys:
+        return f"has fields {sorted(set(result) ^ keys)} this script does not write for {version}"
+    if not rows_ok or status == "pass" and result["observed"] is None:
+        return "has observed values of the wrong shape"
+    if version == SET_VERSION and status == "pass" and result["mismatch"] is not None:
+        return "pairs its status with the wrong mismatch"
+    if not (result["remedy"] is None or isinstance(result["remedy"], str)):
+        return "has a remedy that is not text"
+    if not (isinstance(result["contract_file"], str) and isinstance(result["query"], str)):
+        return "names its contract or query by something other than a path"
+    tools = result["tools"]
+    if not isinstance(tools, dict) or set(tools) != {"check_answer", "python", "rdflib"} or tools["check_answer"] != version \
+            or not all(isinstance(v, str) for v in tools.values()):
+        return "has tools this script does not write"
+    return None
+
+
+ABSENT = object()   # no JSON value equals it, so a field given in a report never matches a missing one
+SHOWN_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"(@.+|\^\^<.*>)', re.S)
+
+
+def recorded_term(text):
+    """A term as a report records it, read back as the exact inverse of show, and whether it is a literal that is
+    not a valid value of its datatype. Invalid when show could not have written the text: every text accepted is
+    show of the term returned. test_readiness checks the inverse over every short string of awkward characters."""
+    if text is None:
+        return None, False
+    found = SHOWN_LITERAL.fullmatch(text) if isinstance(text, str) else None
+    if found:
+        body = re.sub(r"\\(.)", lambda e: {"n": "\n", "r": "\r"}.get(e[1], e[1]), found[1], flags=re.S)
+        key = body, found[2] if found[2].startswith("@") else found[2][2:]
+    elif isinstance(text, str) and text.startswith("_:"):
+        key = text, "bnode"
+    elif isinstance(text, str) and text.startswith("<") and text.endswith(">"):
+        key = text[1:-1], "iri"   # show writes an IRI as rdflib holds it, whatever characters it decoded
+    else:
+        key = None
+    if key is None or show(key) != text:
+        raise Invalid(f"records a term this script could not have written: {text!r}")
+    if not key[1].startswith("<"):
+        return key, False
+    quiet = logging.getLogger("rdflib.term")   # rdflib logs a traceback for each ill-typed literal it builds
+    was, quiet.disabled = quiet.disabled, True
+    try:
+        return key, bool(Literal(key[0], datatype=key[1][1:-1]).ill_typed)
+    finally:
+        quiet.disabled = was
+
+
+def recorded_problem(fields, expectation, query_path, result):
+    """Why a report result, from the contract and query as they now read, is not one this script could have
+    written for them, or None.
+
+    The fields copied from the contract (written_fields) and the remedy must be what this script writes for that
+    contract and diagnostic. A pass must be the verdict this script's own judgement gives for the observations the
+    result records: the functions evaluate and evaluate_set call, on the terms read back from the report, so a
+    contract or query this script would block never passes, nor does an ill-typed value. report_problem checks
+    the shape, one candidate list per report and each candidate's format against its path. A report edited so
+    that the fields the readiness check relies on agree with each other cannot be detected; fields it never reads
+    (the paths as named, the tool versions) are checked for type only. Whether a candidate held named graphs is not recorded, so a pass is taken as given
+    on that; a fail or a blocked result can only hold a use back, so its verdict is not judged again.
+    """
+    is_set = fields["contract"] == SET_VERSION
+    written = written_fields(fields, expectation)
+    for name in (SET_FIELDS + SET_OPTIONAL if is_set else FIELDS):
+        if name != "query" and result.get(name, ABSENT) != written.get(name, ABSENT):   # query: named by its path
+            shown = [repr(d[name]) if name in d else "nothing" for d in (result, written)]
+            return f"records {name} {shown[0]}, but the contract gives {shown[1]}"
+    if result["remedy"] != remedy(result):
+        return f"records a remedy this script does not give for {result['diagnostic']!r}"
+    if result["status"] != "pass":
+        return None
+    variables = fields["variables"] if is_set else [fields["variable"]]
+    _, uses, _ = read_query(query_path, variables)
+    if is_set:
+        blocked = set_blocked_reason(fields, uses, False) or (
+            fields["order"] == "as-listed" and not uses["ordered"])
+        rows = [[recorded_term(cell) for cell in row] for row in result["observed"]]
+    else:
+        blocked = any(fields[k] != v for k, v in SUPPORTED.items()) or uses["dataset"] or uses["service"]
+        rows = [[recorded_term(cell)] for cell in result["observed"]]
+    if blocked:
+        return "claims a pass this script would block for the contract and query"
+    if any(ill for row in rows for _, ill in row) or any(len(row) != len(variables) for row in rows):
+        return "claims a pass for observations that are not valid values of their datatype"
+    keys = [[key for key, _ in row] for row in rows]
+    if is_set:
+        status, diagnostic, _ = judge_set(expectation.expected, keys, set_cells(expectation, variables),
+                                          fields["order"] == "as-listed")
+    else:
+        status, diagnostic = judge(expectation, [row[0] for row in keys])
+    if status != "pass":
+        return f"claims a pass, but its recorded observations give {status} ({diagnostic})"
+    return None
 
 
 def error(message):
