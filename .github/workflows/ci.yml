@@ -10,10 +10,24 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      # The TLC model checks in check.sh fail instead of skipping when the jar is missing.
+      REQUIRE_TLC: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v10.0.1
         with:
           enable-cache: true
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: TLC
+        # The model check refuses any jar but the 1.7.4 pin in
+        # skills/data/ontology-engineering/SOURCES.md; keep this version with it.
+        run: |
+          jar="$RUNNER_TEMP/tla2tools.jar"
+          curl -fsSL --retry 3 -o "$jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "TLA2TOOLS=$jar" >> "$GITHUB_ENV"
       - name: Checks
         run: ./scripts/check.sh
