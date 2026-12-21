@@ -426,8 +426,8 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     # before it is built.
     for k, pattern in enumerate(patterns["patterns"], 1):
         if tc.repeated(pattern["phrase"], names, runs) or tc.repeated(pattern["id"], names, runs):
-            raise Invalid(f"pattern {k} repeats restricted material; ask the steward to remove it; nothing was read "
-                          "or written")
+            raise Invalid(f"pattern {k} repeats restricted material; ask the steward to remove it; nothing was "
+                          "written")
     skipped = []
     if source["ranges"]:
         skipped.append(plural(len(source["ranges"]), "restricted passage was", "restricted passages were")

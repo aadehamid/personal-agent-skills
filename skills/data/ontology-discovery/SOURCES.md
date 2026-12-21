@@ -30,8 +30,8 @@ This file lists what the ontology-discovery skill draws on: what the skill took 
 
 | Tool | Version | Where used | What was taken |
 |---|---|---|---|
-| Python, https://www.python.org/ | 3.11 or later (`tomllib`) | `scripts/trace_claim.py`, `scripts/check_request.py` | The standard library only: `tomllib`, `hashlib`, `json`, `unicodedata`. |
-| CrossHair, https://crosshair.readthedocs.io/ | 0.0.118, with z3-solver 5.5.0.0, the pins in the repository's CrossHair decision record | `scripts/test_trace_claim.py`, `status_rule` and `overlap_rule` | The checker that confirms both contracts over all paths, run by the repository's `scripts/check.sh`. |
+| Python, https://www.python.org/ | 3.11 or later (`tomllib`) | `scripts/trace_claim.py`, `scripts/check_request.py`, `scripts/extract.py` | The standard library only: `tomllib`, `hashlib`, `json`, `unicodedata`, `bisect`, `re`. |
+| CrossHair, https://crosshair.readthedocs.io/ | 0.0.118, with z3-solver 5.5.0.0, the pins in the repository's CrossHair decision record | `scripts/test_trace_claim.py`, `status_rule` and `overlap_rule`; `scripts/test_extract.py`, `permitted_rule` | The checker that confirms the three contracts over all paths, run by the repository's `scripts/check.sh`. |
 | spaCy, https://spacy.io/ | 3.8.21 (released 9 December 2026), MIT licence; wheels for Python 3.10 to 3.15 | `scripts/extract.py`, `scripts/test_extract.py` | `spacy.blank`, the `sentencizer` and the `span_ruler` with phrase patterns matched on lower case. No trained pipeline or model download. Optional: without it, `extract.py` reports that extraction was skipped. |
 | grill-with-docs, https://github.com/mattpocock/skills | not pinned; a route pins the version the tools profile lists | offered by `scripts/check_request.py` through `request.py` | The interview companion offered for a focused expert interview. Optional: the skill works without it. |
 

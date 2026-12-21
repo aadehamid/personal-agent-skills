@@ -1,7 +1,8 @@
 # Finding ontology candidates locally with spaCy rules
 
 Status: Decided  
-Date: 2026-12-21
+Date: 2026-12-21  
+Answers: [2026-12-21-ontology-local-extraction-answers.md](2026-12-21-ontology-local-extraction-answers.md)
 
 ## Context
 
@@ -9,7 +10,7 @@ Date: 2026-12-21
 
 ## Decision
 
-The owner approved fetching spaCy on 21 December 2026:
+The owner approved fetching spaCy on 21 December 2026, at 08:09, answering the agent's question (saved in the [recorded answers](2026-12-21-ontology-local-extraction-answers.md)):
 
 > yes, fetch a pinned spaCy through uv
 
@@ -27,7 +28,7 @@ The design below is the agent's, made under a standing delegation from the owner
 
 ## What the tool guarantees (amended 21 December 2026)
 
-Three review rounds found eleven defects. Seven were ordinary bugs, each fixed for good. Four came from one check: withholding, before spaCy reads it, any line that repeats another restricted source's text or name. That check matches text against a list, as the tracer's screen of the author's own words does, so each round found another form that slipped past. On 21 December 2026 at 11:56 US Central the agent put the choice to the owner in the working session:
+Three review rounds found eleven defects. Seven were ordinary bugs, each fixed for good. Four came from one check: withholding, before spaCy reads it, any line that repeats another restricted source's text or name. That check matches text against a list, as the tracer's screen of the author's own words does, so each round found another form that slipped past. On 21 December 2026 at 11:56 US Central the agent put the choice to the owner in the working session (saved in full in the [recorded answers](2026-12-21-ontology-local-extraction-answers.md)):
 
 > The decision. I recommend the same split as the tracer:
 > - Guaranteed, by construction: spaCy never reads a restricted source, a compiled copy of one, or the chosen document's restricted lines. The report, errors and replay never carry restricted material.
@@ -42,6 +43,12 @@ The owner answered at 11:57:
 > yes please
 
 So extraction takes the split. Guaranteed: spaCy never reads a restricted source, a compiled copy of restricted material, or the chosen document's restricted lines, and the report, console, errors and replay never carry restricted material the tool reads; tests close each path. Best effort: other sources' restricted text or names inside the chosen document. Lines that repeat them are withheld before spaCy, and patterns that repeat them are refused, but the check cannot catch a paraphrase. When the record holds restricted material from other sources, the report says a person with access must check the candidates before they are shared. That report line is the agent's design, made under the owner's standing delegation for this work; the owner can reverse it.
+
+After the fifth review round, which found two more defects in the guarantee, the agent stopped instead of starting a sixth and offered three options (saved in full in the recorded answers). The owner answered at 13:02:
+
+> yes, make the two fixes and open the PR. lets go with option A
+
+Option A: fix both defects, with a test shown failing first; ask the independent reviewer to confirm only those two fixes; then open the pull request. The fixes: two entries for one file are found by the file's identity on disk, so hard links count as one file whatever digests they record; and the exit-code text says that exit 2 writes nothing unless the system refuses to remove a file the run created, in which case the error says it was left.
 
 ## Consequences
 
