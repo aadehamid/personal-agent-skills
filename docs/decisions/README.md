@@ -24,5 +24,6 @@ skipped question as agreement is recorded here.
 | 2026-12-18 | [Use CrossHair for pure-Python contract checks where applicable](2026-12-18-crosshair-symbolic-checks.md) | Decided |
 | 2026-12-20 | [An ontology-validation skill](2026-12-20-ontology-validation-skill.md) | Decided |
 | 2026-12-20 | [Use pstack formal-verification skills alongside existing stacks](2026-12-20-pstack-formal-verification.md) | Decided |
+| 2026-12-21 | [A portable ontology project record](2026-12-21-ontology-project-record.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.

@@ -235,6 +235,38 @@ class Resume(ProjectCase):
         self.assertEqual(self.item(report, "artifacts", "policy")["state"], "unchanged")
         self.assertEqual({c["id"]: c["state"] for c in report["checks"]}, {"C1": "stale", "C2": "stale"})
 
+    def test_an_approved_file_missing_on_the_new_host_makes_its_approval_stale(self):
+        (self.dir / "definitions/release.ttl").unlink()
+        code, out, report = self.resume()
+        self.assertEqual(code, 1, out)
+        a1 = self.item(report, "approvals", "A1")
+        self.assertEqual((a1["state"], a1["reason"]), ("stale", "release is missing"))
+        self.assertFalse(report["baseline"]["intact"])
+
+    def test_an_approval_holds_only_for_the_digest_it_approved(self):
+        new = b"<urn:ex:Loan> a <urn:ex:Revised> .\n"
+        self.write("definitions/release.ttl", new)
+        self.record["artifact"][1]["sha256"] = sha(new)   # the record moved on; the approval did not
+        for check in self.record["check"]:
+            check["inputs"]["release"] = sha(new)
+        self.save()
+        code, out, report = self.resume()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.item(report, "artifacts", "release")["state"], "unchanged")
+        self.assertEqual(self.item(report, "approvals", "A1")["state"], "stale")
+        self.assertEqual({c["id"]: c["state"] for c in report["checks"]}, {"C1": "current", "C2": "current"})
+
+    def test_a_check_run_on_the_current_file_stays_current_when_the_record_lags(self):
+        new = b"id,amount\nL1,12\nL3,9\n"
+        self.write("instances/loans.csv", new)
+        self.record["check"][1]["inputs"]["loans"] = sha(new)   # C2 ran again; the artifact entry was not updated
+        self.save()
+        code, out, report = self.resume()
+        self.assertEqual(code, 1, out)   # the record's digest for loans is out of date
+        self.assertEqual(self.item(report, "artifacts", "loans")["state"], "changed")
+        self.assertEqual(report["changed_files"], ["loans"])
+        self.assertEqual({c["id"]: c["state"] for c in report["checks"]}, {"C1": "current", "C2": "current"})
+
     def test_a_failed_check_or_a_pending_approval_blocks_the_next_action_without_invalidating_anything(self):
         self.record["check"][1]["result"] = "fail"
         self.record["next"]["needs"] = ["C2", "A2", "Q2"]
@@ -252,6 +284,32 @@ class Resume(ProjectCase):
         code, out, report = self.resume(directory=empty)
         self.assertEqual(code, 1, out)   # it names files this folder does not hold
         self.assertEqual({a["state"] for a in report["artifacts"] if a["role"] != "memory"}, {"missing"})
+
+    def test_the_console_report_is_the_same_whichever_way_the_record_is_named(self):
+        outputs = [subprocess.run([sys.executable, str(HERE / "resume.py"), name], cwd=self.dir,
+                                  capture_output=True, text=True).stdout
+                   for name in ("project.toml", str(self.dir / "project.toml"))]
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertNotIn(str(self.root), outputs[1])
+
+    def test_a_console_that_cannot_show_a_character_still_gets_the_whole_report(self):
+        self.record["next"]["action"] = "Évaluer 漢字"
+        self.save()
+        run_ = subprocess.run([sys.executable, str(HERE / "resume.py"), str(self.dir / "project.toml")],
+                              env={**os.environ, "PYTHONIOENCODING": "ascii"}, capture_output=True, text=True)
+        self.assertEqual(run_.returncode, 0, run_.stderr)
+        self.assertNotIn("Traceback", run_.stderr)
+        self.assertIn("NEXT ready", run_.stdout)
+
+    def test_resume_writes_no_bytecode_beside_its_scripts(self):
+        copy = self.root / "scripts"
+        copy.mkdir()
+        for name in ("resume.py", "project_state.py"):
+            shutil.copy(HERE / name, copy / name)
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+        subprocess.run([sys.executable, str(copy / "resume.py"), str(self.dir / "project.toml")], env=env,
+                       capture_output=True, check=True)
+        self.assertFalse((copy / "__pycache__").exists())
 
     def test_resume_changes_no_file(self):
         before = {p: p.read_bytes() for p in self.dir.rglob("*") if p.is_file()}
@@ -280,9 +338,8 @@ class Memory(ProjectCase):
         self.assertEqual({k: v for k, v in report.items() if k != "memory"},
                          {k: v for k, v in without.items() if k != "memory"})   # memory changes no result
         memory = report["memory"]
-        self.assertFalse(memory["record_matches"])
-        self.assertEqual({d["field"] for d in memory["differences"]}, {"next_action", "next_status",
-                                                                       "open_decisions"})
+        self.assertEqual({d["field"] for d in memory["differences"]}, {"record_sha256", "next_action",
+                                                                       "next_status", "open_decisions"})
         q = next(d for d in memory["differences"] if d["field"] == "open_decisions")
         self.assertEqual((q["memory"], q["records"]), (["Q2"], []))
         self.assertIn("MEMORY STALE open_decisions: memory says ['Q2'], the records give []", out)
@@ -294,10 +351,29 @@ class Memory(ProjectCase):
         self.assertEqual((code, report["next"]["status"]), (1, "blocked"))
         self.assertIn("next_status", {d["field"] for d in report["memory"]["differences"]})
 
+    def test_a_record_edited_only_in_a_comment_shows_its_old_and_new_digest(self):
+        old = self.summary()
+        self.write("project.toml", (self.dir / "project.toml").read_text() + "\n# a comment\n")
+        code, out, report = self.resume("--memory", str(old))
+        self.assertEqual(code, 0, out)
+        (difference,) = report["memory"]["differences"]
+        self.assertEqual(difference["field"], "record_sha256")
+        self.assertEqual(difference["memory"], json.loads(old.read_text())["record_sha256"])
+        self.assertNotIn("MEMORY agrees", out)
+
+    def test_the_summary_keeps_changed_files_apart_from_stale_results(self):
+        record = self.base_record()
+        record["artifact"].append({"id": "extra", "role": "evidence", "path": "sources/extra.md",
+                                   "sha256": sha(b"old\n")})
+        self.write("sources/extra.md", b"new\n")
+        self.save(record)
+        fields = json.loads(self.summary().read_text())
+        self.assertEqual((fields["changed_files"], fields["stale_results"]), (["extra"], []))
+
     def test_a_current_memory_summary_agrees(self):
         code, out, report = self.resume("--memory", str(self.summary()))
         self.assertEqual(code, 0, out)
-        self.assertEqual(report["memory"], {"record_matches": True, "differences": []})
+        self.assertEqual(report["memory"], {"differences": []})
         self.assertIn("MEMORY agrees with the records", out)
 
     def test_a_malformed_memory_summary_is_an_input_error(self):
@@ -305,11 +381,15 @@ class Memory(ProjectCase):
         for name, body in (
                 ("not JSON", "{"),
                 ("a list", "[]"),
-                ("a missing field", json.dumps({k: v for k, v in good.items() if k != "stale"})),
+                ("a missing field", json.dumps({k: v for k, v in good.items() if k != "stale_results"})),
                 ("an extra field", json.dumps({**good, "x": 1})),
                 ("a wrong version", json.dumps({**good, "summary": "other/1"})),
                 ("a wrong type", json.dumps({**good, "open_decisions": "Q2"})),
-                ("a duplicate key", json.dumps(good)[:-1] + ', "stale": []}'),
+                ("a duplicate key", json.dumps(good)[:-1] + ', "stale_results": []}'),
+                ("an unknown status", json.dumps({**good, "next_status": "unknown"})),
+                ("an id twice", json.dumps({**good, "open_decisions": ["Q2", "Q2"]})),
+                ("an invalid id", json.dumps({**good, "unresolved_approvals": [" ", "a/b"]})),
+                ("a malformed digest", json.dumps({**good, "record_sha256": "abc"})),
                 ("deep nesting", "[" * 100000 + "]" * 100000),
                 ("a lone surrogate", json.dumps({**good, "next_action": "__X__"}).replace("__X__", "\\ud800")),
                 ("bytes that are not UTF-8", b"\xff\xfe"),
@@ -341,6 +421,17 @@ class Roles(ProjectCase):
                 record["approval"][0]["subject"] = subject
                 self.save(record)
                 self.refused(self.resume(), "approves only definitions")
+
+    def test_one_file_under_another_name_cannot_hold_a_second_role(self):
+        os.symlink("policy.md", self.dir / "sources" / "alias.md")
+        os.link(self.dir / "sources" / "policy.md", self.dir / "sources" / "hard.md")
+        for alias in ("sources/alias.md", "sources/hard.md"):
+            with self.subTest(alias):
+                record = self.base_record()
+                record["artifact"].append({"id": "candidate", "role": "definitions", "path": alias,
+                                           "sha256": self.sha["sources/policy.md"]})
+                self.save(record)
+                self.refused(self.resume(), "a file holds one role")
 
     def test_one_file_cannot_hold_two_roles(self):
         record = self.base_record()
@@ -397,6 +488,10 @@ class InvalidRecords(ProjectCase):
             ("needs twice", "twice", lambda r: r["next"].update(needs=["C1", "C1"])),
             ("empty action", "action", lambda r: r["next"].update(action=" ")),
             ("number as text", "text", lambda r: r.update(name=3)),
+            ("the project folder as a path", "relative", artifact(0, path=".")),
+            ("the project folder with a slash", "relative", artifact(0, path="./")),
+            ("next without needs", "needs", lambda r: r["next"].pop("needs")),
+            ("needs an invalid id", "needs", lambda r: r["next"].update(needs=["a b"])),
             ("list as table", "table", lambda r: r.update(next=["a"])),
         ]
         for name, needle, change in cases:
@@ -413,6 +508,39 @@ class InvalidRecords(ProjectCase):
             with self.subTest(name):
                 self.write("project.toml", text)
                 self.refused(self.resume(), "record")
+
+    def test_a_file_that_cannot_be_read_is_refused_the_same_way_on_every_version(self):
+        os.symlink("loop.md", self.dir / "sources" / "loop.md")
+        private = self.dir / "private"
+        private.mkdir()
+        (private / "x.md").write_bytes(b"x\n")
+        private.chmod(0)
+        self.addCleanup(private.chmod, 0o755)
+        cases = [("a link to itself", "sources/loop.md"), ("a name too long", "sources/" + "a" * 300)]
+        if os.geteuid() != 0:   # root reads a folder whatever its mode
+            cases.append(("a file in a folder that cannot be read", "private/x.md"))
+        for name, path in cases:
+            with self.subTest(name):
+                record = self.base_record()
+                record["artifact"][0]["path"] = path
+                self.save(record)
+                self.refused(self.resume(), "artifact policy")
+
+    def test_a_named_pipe_is_refused_rather_than_waited_on(self):
+        fifo = self.root / "fifo"
+        os.mkfifo(fifo)
+        for argv in ([str(fifo)], [str(self.dir / "project.toml"), "--memory", str(fifo)]):
+            with self.subTest(argv[-1]):
+                run_ = subprocess.run([sys.executable, str(HERE / "resume.py"), *argv], capture_output=True,
+                                      text=True, timeout=20)
+                self.assertEqual(run_.returncode, 2, run_.stderr)
+                self.assertIn("not a regular file", run_.stderr)
+
+    def test_an_empty_argument_is_refused(self):
+        for flag in ("--memory", "--report", "--summary"):
+            with self.subTest(flag):
+                code, out = run([str(self.dir / "project.toml"), flag, ""])
+                self.assertEqual(code, 2, out)
 
     def test_a_path_that_leads_outside_the_project_folder_is_refused(self):
         outside = self.root / "outside.md"
@@ -434,7 +562,22 @@ class InvalidRecords(ProjectCase):
         run([str(self.dir / "project.toml"), "--summary", str(memory)])
         code, out = run([str(self.dir / "project.toml"), "--memory", str(memory), "--report", str(memory)])
         self.assertEqual(code, 2, out)
+        os.link(self.dir / "sources" / "policy.md", self.root / "hard.json")
+        code, out = run([str(self.dir / "project.toml"), "--report", str(self.root / "hard.json")])
+        self.assertEqual(code, 2, out)
+        if (self.dir / "PROJECT.TOML").exists():   # a folder whose names ignore case
+            code, out = run([str(self.dir / "project.toml"), "--report", str(self.dir / "PROJECT.TOML")])
+            self.assertEqual(code, 2, out)
         self.assertEqual((self.dir / "project.toml").read_bytes(), before)
+
+    def test_a_refused_output_leaves_no_other_output_behind(self):
+        report = self.root / "report.json"
+        for summary_path in (self.dir / "project.toml", self.root / "REPORT.json", report):
+            with self.subTest(summary_path.name):
+                code, out = run([str(self.dir / "project.toml"), "--report", str(report),
+                                 "--summary", str(summary_path)])
+                self.assertEqual(code, 2, out)
+                self.assertFalse(report.exists())
 
 
 class Invalidation(unittest.TestCase):

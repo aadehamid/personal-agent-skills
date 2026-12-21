@@ -32,15 +32,9 @@ The owner approved Round 3, which holds questions 6 and 9, as recommended:
 
 > Yes. The versioned project record must suffice when the graph is unavailable.
 
-On where memory for the reusable skills lives, the owner chose Option B, "Keep the graph in the Home Repo, logically separated", with separate graphs for each consuming project:
+Asked "Would you prefer Option A or Option B?", with Option B "Keep the graph in the Home Repo, logically separated" and the recommendation "I would choose Option B for developing the reusable ontology skills, and separate graphs for each consuming ontology project", the owner answered:
 
 > option B
-
-The ontology-engineering skill carries these out as a project record, `project.toml`, and `scripts/resume.py`, which reads it on any host with the Python standard library alone. The record's format is the agent's design, made under a standing delegation from the owner for this work, and the owner can reverse it:
-
-- Each file is listed once, by relative path and sha256, in one of the four roles of question 6: evidence, definitions, instances or memory. A memory entry is a locator only, so the record never relies on it: it cannot be a check input, an approval subject or a decision's evidence.
-- A check records the digest of each input it ran on and the checks it runs after, so a changed or missing file makes it and everything downstream stale. An approval records the digest approved and one intended use.
-- A memory summary can be checked against the records; the report lists each disagreement and the records' value wins.
 
 ## Alternatives considered
 
@@ -53,3 +47,4 @@ These are the agent's summary, not the owner's words.
 ## Evidence
 
 - The answers file holds the questions, the recommendations and the owner's words. Comments in the 14:14 answer on questions 4 and 5 are about other work; the answers file leaves them out.
+- How the skill carries this out is the agent's design, made under a standing delegation from the owner for this work; the owner can reverse it. The ontology-engineering skill keeps a project record, `project.toml`, and `scripts/resume.py` reads it on any host with the Python standard library alone. Each file is listed once, by relative path and sha256, in one of the four roles of question 6: evidence, definitions, instances or memory. A memory entry is a locator only, so the record never relies on it: it cannot be a check input, an approval subject or a decision's evidence. A check records the digest of each input it ran on and the checks it runs after, so a changed or missing file makes it and everything downstream stale. An approval records the digest approved and one intended use. A memory summary can be checked against the records; the report lists each disagreement and the records' value wins.

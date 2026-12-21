@@ -30,21 +30,27 @@ holds the record format, the report format and the exit codes.
    Python 3.11 or later and its standard library: no network, no memory store, no packages.
    Done when you can name the baseline digest, the next action and whether it is ready, each open decision and
    who must answer it, each unresolved approval, and each stale result with its reason.
-3. **Redo what is stale before relying on it.** Exit 1 means a file changed or went missing since the record was
-   written. Every check that read it is stale, and so is every check that runs after one; an approval of a changed
-   file is stale. An accepted decision whose evidence changed is flagged for review, not reopened: only its
-   decider can reopen it.
-   Done when every stale check is rerun and recorded with its new input digests, and every stale approval is
-   granted again for the new digest or recorded as pending.
+3. **Redo what is stale before relying on it.** Exit 1 means a file's digest differs from the record's or the
+   file is missing, or a check or approval was recorded on another digest of a file. A check is stale when an
+   input's file no longer has the digest the check ran on, and so is every check that runs after it; an approval
+   is stale when its file no longer has the approved digest. An accepted decision whose evidence changed is
+   flagged for review, not reopened: only its decider can reopen it.
+   Done when every stale check is rerun and recorded with its new input digests, every stale approval is granted
+   again for the new digest or recorded as pending, and every changed file's entry carries its new digest.
 4. **Check memory against the records.** If a memory store holds a summary of the project, pass it with
-   `--memory SUMMARY.json`. Each field that disagrees is listed with both values; take the records' value, and
-   then refresh the store with `--summary SUMMARY.json`, which writes what a store may keep.
+   `--memory SUMMARY.json`. Each field that disagrees, the record's digest included, is listed with both values;
+   take the records' value, and then refresh the store with `--summary SUMMARY.json`, which writes what a store
+   may keep.
    Done when the report says memory agrees with the records, or every disagreement is replaced in the store.
 
 ## Rules
 
 - **One file, one role.** Evidence (sources), definitions (the ontology and candidates for approval), instances
-  (operational facts) and memory (a pointer to a store) stay separate. A file listed under two roles is refused.
+  (operational facts) and memory (a pointer to a store) stay separate. A file listed twice, under another
+  spelling, a link or a hard link, is refused.
+- **Only artifacts are checked.** A decision's or approval's `recorded_in` and a check's `report` are locators for
+  people; `resume.py` never opens them. To have a decision record checked, list it as an evidence artifact and
+  name it in the decision's evidence.
 - **Memory is never evidence.** A memory artifact is a locator. It cannot be a check input, an approval subject or
   a decision's evidence, and a memory summary changes no result and no exit code.
 - **Approvals bind exact definitions.** An approval names one definitions file, the digest approved and one
@@ -52,5 +58,5 @@ holds the record format, the report format and the exit codes.
   report says the baseline is no longer intact.
 - **Reusable memory stays out of the project.** Memory that serves many projects lives in its own store; the
   record keeps only a pointer to it.
-- **Change nothing while resuming.** `resume.py` writes only the report and summary paths you give it, and refuses
-  a path that is one of its inputs.
+- **Change nothing while resuming.** `resume.py` writes only the report and summary paths you give it, after
+  every check has passed, and refuses a path that is one of its inputs under any name. It writes no bytecode.

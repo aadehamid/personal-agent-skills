@@ -15,7 +15,7 @@ work is not built yet.
 |---|---|
 | `SKILL.md` | The steps and rules an agent follows. |
 | `README.md` | This file: what each file does, and the skill's status. |
-| `scripts/resume.py` | Reads and checks the record (`ontology-project/1`), hashes every file it names, writes the report (`ontology-project-resume/1`) and the memory summary (`ontology-project-summary/1`), and compares a summary from a memory store with the records. Its docstring holds the formats and exit codes. |
+| `scripts/resume.py` | Reads and checks the record (`ontology-project/1`), hashes every artifact it names, writes the report (`ontology-project-resume/1`) and the memory summary (`ontology-project-summary/1`), and compares a summary from a memory store with the records. Its docstring holds the formats and exit codes. |
 | `scripts/project_state.py` | The pure assessment: which results are stale and why, the baseline, the next action's status, and the reconciliation of a memory summary. No file access, clock or network. |
 | `scripts/test_resume.py` | The tests, and `stale_up_to_three`, the bounded contract CrossHair checks. |
 | `templates/project.toml` | A commented record to copy into a project folder. |
@@ -29,9 +29,10 @@ check, a pending approval and an open decision block the next action that needs 
 
 CrossHair confirms over all paths, for three checks with every set of changed inputs and every `after` edge,
 that a check is stale exactly when it is directly stale or runs after a stale check
-(`test_resume.stale_up_to_three`, run by `scripts/check.sh`). A test checks the same rule against all 1,024 graphs
-of four checks, another that the result does not depend on the order the record lists checks in, and another that
-a chain of 5,000 checks does not reach Python's recursion limit.
+(`test_resume.stale_up_to_three`, run by `scripts/check.sh`). A test checks the same rule in 1,024 cases: every set
+of directly stale checks on each of the 64 graphs of four checks whose `after` edges point to an earlier check.
+Another checks that the result does not depend on the order the record lists checks in, and another that a chain
+of 5,000 checks does not reach Python's recursion limit.
 
 ## Status
 
@@ -39,11 +40,16 @@ a chain of 5,000 checks does not reach Python's recursion limit.
 - The tests resume a copy of the project in another folder, with the original deleted, from a process whose
   environment holds only a `PATH` with Python on it and an empty home folder, and check that the report is
   identical and holds no absolute path. They cover a changed source, changed approved definitions, a missing file,
-  a changed instance file, a check run on an older file than the one recorded, a failed check, a pending approval
-  and an open decision; a stale memory summary, one that claims a blocked action is ready, a current one, and
-  malformed ones; memory named as a check input, decision evidence or approval subject; approvals of evidence or
-  instances; one file under two roles; 38 kinds of malformed record; text that is not a record; a path that leads
-  out of the project folder through a link; and report paths that name an input.
+  a changed instance file, a missing approved file, a check run on an older file than the one recorded, a check
+  run on the current file while the record's entry lags, an approval of a digest the record has moved past, a
+  failed check, a pending approval and an open decision; a stale memory summary, one that claims a blocked action
+  is ready, one from a record changed only in a comment, a current one, and 14 kinds of malformed one; memory
+  named as a check input, decision evidence or approval subject; approvals of evidence or instances; one file
+  under two roles, also through a link or a hard link; 42 kinds of malformed record; text that is not a record; a
+  link loop, a name too long and an unreadable folder; a named pipe as the record or the memory summary; a path
+  that leads out of the project folder through a link; empty arguments; output paths that name an input
+  (directly, through a hard link or a case variant) or each other, which leave no output behind; the same console
+  report whichever way the record is named, a console that cannot show a character, and no bytecode written.
 - Open, each with what it needs:
   - A rehearsal on a second physical host: the tests change folder, environment and home; a run in a Linux
     container is recorded in the pull request that added this skill.

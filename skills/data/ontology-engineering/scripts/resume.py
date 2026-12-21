@@ -13,9 +13,15 @@ report on any host.
 --summary writes what a memory store may keep about this resume. --memory compares such a summary with the
 records and lists where it disagrees; the records always win, and memory changes no result.
 
-Exit 0: the record matches its files (the next action may still wait on a decision or approval).
-Exit 1: a file changed or went missing, so some recorded results are stale; the report names them.
-Exit 2: the record, the memory summary or an argument is not valid; nothing is reported.
+Each artifact path is hashed. The other text the record holds (a decision's or approval's recorded_in, a
+check's report, a memory locator) is a locator for people: resume.py never opens it. To have a decision
+record checked, list it as an evidence artifact and name it in the decision's evidence.
+
+Exit 0: every file matches the record and every recorded result is current (the next action may still
+        wait on a check that failed, a pending approval or an open decision).
+Exit 1: a file's digest differs from the record's or the file is missing, or a check or approval is stale
+        (it was recorded on another digest of a file); the report names each.
+Exit 2: the record, the memory summary or an argument is not valid; nothing is reported or written.
 """
 import argparse
 import hashlib
@@ -23,12 +29,14 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import sys
 import tempfile
 import tomllib
 
-from project_state import (CHECK_RESULTS, ROLES, SUMMARY_FIELDS, SUMMARY_VERSION, assess, reconcile, summary,
-                           topological)
+sys.dont_write_bytecode = True   # importing project_state must write no __pycache__ beside the scripts
+from project_state import (CHECK_RESULTS, NEXT_STATUSES, ROLES, SUMMARY_FIELDS, SUMMARY_VERSION,  # noqa: E402
+                           assess, reconcile, summary, topological)
 
 RECORD_VERSION = "ontology-project/1"
 REPORT_VERSION = "ontology-project-resume/1"
@@ -65,9 +73,9 @@ def digest(table, key, where, required=True):
     return value
 
 
-def id_list(table, key, where):
-    value = table.get(key, [])
-    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+def id_list(table, key, where, required=False):
+    value = table.get(key, None if required else [])
+    if not isinstance(value, list) or not all(isinstance(v, str) and IDENT.fullmatch(v) for v in value):
         raise Invalid(f"{where}: {key} must be a list of ids")
     if len(set(value)) != len(value):
         raise Invalid(f"{where}: {key} names an id twice")
@@ -93,17 +101,17 @@ def safe_path(value, where):
     if not isinstance(value, str) or not value or "\\" in value or "\x00" in value:
         raise Invalid(f"{where}: path must be a relative path with '/' separators")
     path = PurePosixPath(value)
-    if path.is_absolute() or ":" in path.parts[0] or any(p == ".." for p in path.parts):
+    if not path.parts or path.is_absolute() or ":" in path.parts[0] or ".." in path.parts:
         raise Invalid(f"{where}: path must be a relative path inside the project folder, got {value!r}")
     return str(path)   # sources/./policy.md and sources/policy.md name one file
 
 
 def read_record(path):
-    """The record's bytes, digest and checked contents."""
+    """The record's bytes, checked contents and (device, inode)."""
+    raw, identity = read_input(path, "record")
     try:
-        raw = Path(path).read_bytes()
         data = tomllib.loads(raw.decode("utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, ValueError) as exc:
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, ValueError) as exc:
         raise Invalid(f"cannot read record {path}: {exc}") from None
     only(data, ("project", "name", "artifact", "decision", "approval", "check", "next"), "the record")
     if data.get("project") != RECORD_VERSION:
@@ -226,50 +234,86 @@ def read_record(path):
     if not isinstance(nxt, dict):
         raise Invalid("the record needs a [next] table with action and needs")
     only(nxt, ("action", "needs"), "[next]")
-    needs = id_list(nxt, "needs", "[next]")
+    needs = id_list(nxt, "needs", "[next]", required=True)
     for need in needs:
         if seen.get(need) not in ("check", "approval", "decision"):
             raise Invalid(f"[next]: needs names {need}, which is {'an artifact' if need in role else 'unknown'};"
                           " it needs checks, approvals or decisions")
     record = {"artifacts": artifacts, "decisions": decisions, "approvals": approvals, "checks": checks,
               "next": {"action": text(nxt, "action", "[next]"), "needs": needs}}
-    return raw, record
+    return raw, record, identity
 
 
 def resolve(path, where):
     """path with every link followed. A link loop is an input error (Python 3.12 raises RuntimeError for it,
-    3.13 and later OSError)."""
+    3.13 and later OSError, or leave the loop for the open that follows to report)."""
     try:
         return Path(path).resolve()
     except (OSError, RuntimeError) as exc:
         raise Invalid(f"{where}: cannot follow {path}: {exc}") from None
 
 
+def open_regular(path):
+    """The open binary file at path and its (device, inode), or (None, None) when path is not a regular file.
+    The file is opened without blocking, so a named pipe is refused rather than waited on. Raises OSError as
+    os.open does."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        info = os.fstat(fd)
+    except OSError:
+        os.close(fd)
+        raise
+    if not stat.S_ISREG(info.st_mode):
+        os.close(fd)
+        return None, None
+    return os.fdopen(fd, "rb"), (info.st_dev, info.st_ino)
+
+
+def read_input(path, where):
+    """The bytes of an input file and its (device, inode); anything but a readable regular file is an error."""
+    try:
+        f, identity = open_regular(path)
+        if f is None:
+            raise Invalid(f"{where} {path} is not a regular file")
+        with f:
+            return f.read(), identity
+    except OSError as exc:
+        raise Invalid(f"cannot read {where} {path}: {exc}") from None
+
+
 def hash_files(record_file, artifacts):
-    """Each file artifact's sha256 now, or None when it is missing, and the resolved path of each. record_file
-    is the record's resolved path. A path that resolves outside the project folder, or to something other than
-    a file, is an input error."""
+    """Each file artifact's sha256 now, or None when it is missing, and the (device, inode) of each file found.
+    record_file is the record's resolved path. A path that resolves outside the project folder, names
+    something other than a regular file or cannot be read, or two artifacts that are one file under different
+    names (a link, a hard link, a case variant), is an input error."""
     root = record_file.parent
-    current, paths = {}, []
+    current, owner = {}, {}
     for a in artifacts:
         if a["role"] == "memory":
             continue
-        path = root / a["path"]
-        resolved = resolve(path, f"artifact {a['id']}")
+        where = f"artifact {a['id']}"
+        resolved = resolve(root / a["path"], where)
         if not resolved.is_relative_to(root):
-            raise Invalid(f"artifact {a['id']}: {a['path']} leads outside the project folder")
-        paths.append(resolved)
-        if not path.exists():
+            raise Invalid(f"{where}: {a['path']} leads outside the project folder")
+        try:
+            f, identity = open_regular(resolved)
+        except (FileNotFoundError, NotADirectoryError):
             current[a["id"]] = None
             continue
-        if not resolved.is_file():   # checked first: opening a named pipe would wait for a writer
-            raise Invalid(f"artifact {a['id']}: {a['path']} is not a file")
-        try:
-            with open(resolved, "rb") as f:
-                current[a["id"]] = hashlib.file_digest(f, "sha256").hexdigest()
         except OSError as exc:
-            raise Invalid(f"artifact {a['id']}: cannot read {a['path']}: {exc}") from None
-    return current, paths
+            raise Invalid(f"{where}: cannot read {a['path']}: {exc}") from None
+        if f is None:
+            raise Invalid(f"{where}: {a['path']} is not a file")
+        with f:
+            try:
+                current[a["id"]] = hashlib.file_digest(f, "sha256").hexdigest()
+            except OSError as exc:
+                raise Invalid(f"{where}: cannot read {a['path']}: {exc}") from None
+        if identity in owner:
+            raise Invalid(f"{where}: {a['path']} is the same file as artifact {owner[identity]}; "
+                          "a file holds one role")
+        owner[identity] = a["id"]
+    return current, set(owner)
 
 
 def nesting_depth(body, limit=MAX_DEPTH):
@@ -297,7 +341,7 @@ def nesting_depth(body, limit=MAX_DEPTH):
 
 
 def read_memory(path):
-    """A memory summary that resume.py wrote with --summary, checked field by field."""
+    """A memory summary that resume.py wrote with --summary, checked field by field, and its (device, inode)."""
     where = f"memory summary {path}"
 
     def unique(pairs):
@@ -309,13 +353,14 @@ def read_memory(path):
     def constant(name):
         raise Invalid(f"{where}: {name} is not a JSON value")
 
+    raw, identity = read_input(path, "memory summary")
     try:
-        body = Path(path).read_bytes().decode("utf-8")
+        body = raw.decode("utf-8")
         if nesting_depth(body) > MAX_DEPTH:
             raise Invalid(f"{where}: it nests deeper than {MAX_DEPTH} levels")
         data = json.loads(body, object_pairs_hook=unique, parse_constant=constant)
-        json.dumps(data, ensure_ascii=False).encode("utf-8")   # a \\ud800 escape decodes to text UTF-8 cannot hold
-    except (OSError, UnicodeError, ValueError, RecursionError) as exc:
+        json.dumps(data, ensure_ascii=False).encode("utf-8")   # a \ud800 escape decodes to text UTF-8 cannot hold
+    except (UnicodeError, ValueError, RecursionError) as exc:
         raise Invalid(f"cannot read {where}: {exc}") from None
     if not isinstance(data, dict) or set(data) != set(SUMMARY_FIELDS):
         raise Invalid(f"{where}: it must hold exactly {', '.join(SUMMARY_FIELDS)}")
@@ -323,39 +368,57 @@ def read_memory(path):
         raise Invalid(f"{where}: summary must be {SUMMARY_VERSION!r}")
     for key in ("record_sha256", "baseline_sha256"):
         digest(data, key, where)
-    for key in ("next_action", "next_status"):
-        text(data, key, where)
-    for key in ("open_decisions", "unresolved_approvals", "stale"):
-        if not isinstance(data[key], list) or not all(isinstance(v, str) for v in data[key]):
-            raise Invalid(f"{where}: {key} must be a list of ids")
-    return data
+    text(data, "next_action", where)
+    if data["next_status"] not in NEXT_STATUSES:
+        raise Invalid(f"{where}: next_status must be one of {', '.join(NEXT_STATUSES)}")
+    for key in SUMMARY_FIELDS[5:]:
+        id_list(data, key, where, required=True)
+    return data, identity
 
 
-def write_json(target, value, inputs):
-    """Write value as JSON to target, never over an input and never through a link; a temporary file in the
-    same folder is renamed into place, so a reader sees the old file or the whole new one."""
-    path = Path(target)
-    if os.path.lexists(path) and (path.is_symlink() or not path.is_file()):
-        raise Invalid(f"{target} is a link or not a regular file; give a new path")
-    resolved = resolve(path, "the output")
-    if any(resolved == i for i in inputs):
-        raise Invalid(f"{target} would overwrite an input; give a new path")
+def output_target(target, inputs):
+    """The resolved path to write an output to, and the (device, inode) of the file there, if any. A link, a
+    non-regular file or any input, under whatever name (a case variant, a hard link), is refused."""
+    if not target:
+        raise Invalid("an output path must not be empty")
     try:
-        fd, temp = tempfile.mkstemp(dir=resolved.parent, prefix=".resume-", suffix=".json")
+        info = os.lstat(target)
+    except FileNotFoundError:
+        info = None
     except OSError as exc:
-        raise Invalid(f"cannot write {target}: {exc}") from None
+        raise Invalid(f"cannot use {target}: {exc}") from None
+    identity = None
+    if info is not None:
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            raise Invalid(f"{target} is a link or not a regular file; give a new path")
+        identity = (info.st_dev, info.st_ino)
+        if identity in inputs:
+            raise Invalid(f"{target} would overwrite an input; give a new path")
+    return resolve(target, "the output"), identity
+
+
+def write_outputs(outputs):
+    """Write each (path, value) as JSON. Every output is written to a temporary file in its folder first and
+    then renamed into place, so a failed write leaves no partial output."""
+    temps = []
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            out.write(json.dumps(value, indent=2, sort_keys=True) + "\n")
-        os.replace(temp, resolved)
+        for path, value in outputs:
+            fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".resume-", suffix=".json")
+            temps.append(temp)
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                out.write(json.dumps(value, indent=2, sort_keys=True) + "\n")
+        for (path, _), temp in zip(outputs, temps):
+            os.replace(temp, path)
     except OSError as exc:
-        os.unlink(temp)
-        raise Invalid(f"cannot write {target}: {exc}") from None
+        for temp in temps:
+            if os.path.lexists(temp):
+                os.unlink(temp)
+        raise Invalid(f"cannot write {path}: {exc}") from None
 
 
-def lines(record_path, record_sha256, found, memory):
+def lines(record_name, record_sha256, found, memory):
     b = found["baseline"]
-    yield f"RECORD {record_path} sha256 {record_sha256}"
+    yield f"RECORD {record_name} sha256 {record_sha256}"
     yield (f"BASELINE {b['sha256']} ({len(b['approved'])} approved)"
            + ("" if b["intact"] else " NOT INTACT: an approved file changed"))
     for a in found["artifacts"]:
@@ -380,8 +443,7 @@ def lines(record_path, record_sha256, found, memory):
     yield f"NEXT {n['status']}: {n['action']}" + (f" ({'; '.join(n['reasons'])})" if n["reasons"] else "")
     if memory is not None:
         if not memory["differences"]:
-            yield "MEMORY agrees with the records" + ("" if memory["record_matches"]
-                                                      else " (written from an earlier record)")
+            yield "MEMORY agrees with the records"
         for d in memory["differences"]:
             yield f"MEMORY STALE {d['field']}: memory says {d['memory']!r}, the records give {d['records']!r}"
 
@@ -393,30 +455,39 @@ def main(argv=None):
     parser.add_argument("--summary", help="write a summary a memory store may keep")
     parser.add_argument("--memory", help="a summary from a memory store, to check against the records")
     args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):   # a console that cannot show a character shows its escape instead
+        sys.stdout.reconfigure(errors="backslashreplace")
     try:
-        raw, record = read_record(args.record)
+        if args.memory == "":
+            raise Invalid("--memory must name a file")
+        raw, record, record_identity = read_record(args.record)
         record_file = resolve(args.record, "the record")
-        current, artifact_files = hash_files(record_file, record["artifacts"])
-        inputs = [record_file, *artifact_files]
+        current, inputs = hash_files(record_file, record["artifacts"])
+        inputs.add(record_identity)
         memory = None
-        if args.memory:
-            memory = read_memory(args.memory)
-            inputs.append(resolve(args.memory, "the memory summary"))
+        if args.memory is not None:
+            memory, memory_identity = read_memory(args.memory)
+            inputs.add(memory_identity)
+        targets = [(name, output_target(path, inputs)) for name, path in (("report", args.report),
+                                                                         ("summary", args.summary))
+                   if path is not None]
+        if len(targets) == 2:
+            (_, (first, first_id)), (_, (second, second_id)) = targets
+            if str(first).casefold() == str(second).casefold() or (first_id and first_id == second_id):
+                raise Invalid("--report and --summary name the same file; give two paths")
         record_sha256 = hashlib.sha256(raw).hexdigest()
         found = assess(record, current)
         fresh = summary(record_sha256, found)
         reconciled = reconcile(memory, fresh) if memory else None
-        code = 1 if found["invalidated"] else 0
-        if args.report:
-            write_json(args.report, {"report": REPORT_VERSION, "exit": code, "record_sha256": record_sha256,
-                                     **found, "memory": reconciled}, inputs)
-        if args.summary:
-            written = [resolve(args.report, "the report")] if args.report else []
-            write_json(args.summary, fresh, inputs + written)
+        code = 1 if found["changed_files"] or found["stale_results"] else 0
+        values = {"report": {"report": REPORT_VERSION, "exit": code, "record_sha256": record_sha256, **found,
+                             "memory": reconciled},
+                  "summary": fresh}
+        write_outputs([(path, values[name]) for name, (path, _) in targets])
     except Invalid as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return 2
-    for line in lines(args.record, record_sha256, found, reconciled):
+    for line in lines(Path(args.record).name, record_sha256, found, reconciled):
         print(line)
     return code
 

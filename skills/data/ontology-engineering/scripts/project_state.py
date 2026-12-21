@@ -9,6 +9,7 @@ import json
 
 ROLES = ("evidence", "definitions", "instances", "memory")
 CHECK_RESULTS = ("pass", "fail", "blocked")
+NEXT_STATUSES = ("ready", "blocked")
 
 
 def canonical_sha256(value):
@@ -114,14 +115,15 @@ def assess(record, current):
             reasons.append(f"{need} is open, waiting on {decision[need]['waiting_on']}")
     nxt = {"action": record["next"]["action"], "status": "blocked" if reasons else "ready", "reasons": reasons}
 
-    invalidated = sorted(changed) + sorted(stale) + sorted(a["id"] for a in approvals if a["state"] == "stale")
+    stale_results = sorted(stale) + sorted(a["id"] for a in approvals if a["state"] == "stale")
     return {"baseline": baseline, "next": nxt, "artifacts": artifacts, "checks": check_rows,
-            "approvals": approvals, "decisions": decisions, "invalidated": invalidated}
+            "approvals": approvals, "decisions": decisions, "changed_files": sorted(changed),
+            "stale_results": stale_results}
 
 
 SUMMARY_VERSION = "ontology-project-summary/1"
 SUMMARY_FIELDS = ("summary", "record_sha256", "baseline_sha256", "next_action", "next_status",
-                  "open_decisions", "unresolved_approvals", "stale")
+                  "open_decisions", "unresolved_approvals", "changed_files", "stale_results")
 
 
 def summary(record_sha256, found):
@@ -131,12 +133,11 @@ def summary(record_sha256, found):
             "next_action": found["next"]["action"], "next_status": found["next"]["status"],
             "open_decisions": [d["id"] for d in found["decisions"] if d["status"] == "open"],
             "unresolved_approvals": [a["id"] for a in found["approvals"] if a["state"] != "granted"],
-            "stale": found["invalidated"]}
+            "changed_files": found["changed_files"], "stale_results": found["stale_results"]}
 
 
 def reconcile(memory, fresh):
     """Where a memory summary disagrees with the summary the records give now. The records win: the caller
     reports the differences and never takes a value from memory."""
-    differences = [{"field": f, "memory": memory[f], "records": fresh[f]} for f in SUMMARY_FIELDS[2:]
-                   if memory[f] != fresh[f]]
-    return {"record_matches": memory["record_sha256"] == fresh["record_sha256"], "differences": differences}
+    return {"differences": [{"field": f, "memory": memory[f], "records": fresh[f]} for f in SUMMARY_FIELDS[1:]
+                            if memory[f] != fresh[f]]}
