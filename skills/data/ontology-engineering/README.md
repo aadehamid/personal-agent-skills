@@ -1,6 +1,6 @@
 # ontology-engineering
 
-Keeps an ontology project resumable on any host. A portable project record links to the project's authoritative
+Keeps an ontology project resumable on any POSIX host (Linux or macOS). A portable project record links to the project's authoritative
 files by relative path and sha256, and records its decisions, approvals, checks and next action. `resume.py`
 hashes the files again and reports the approved baseline, the next action and whether it is ready, the open
 decisions, the unresolved approvals, and every recorded result that a changed or missing file has made stale. It
@@ -45,25 +45,27 @@ of 5,000 checks does not reach Python's recursion limit.
 - The tests resume a copy of the project in another folder, with the original deleted, from a process whose
   environment holds only a `PATH` with Python on it and an empty home folder, and check that the report is
   identical and holds no absolute path. They cover a changed source, changed approved definitions, a missing file,
-  a changed instance file, a missing approved file, a link whose target is missing, a check run on an older file
+  a changed instance file, a missing approved file, a check run on an older file
   than the one recorded, a check run on the current file while the record's entry lags, an upstream check run
   again before the checks after it, an approval of a digest the record has moved past, a decision whose evidence
   changed and whose artifact entry was then updated, a failed check, a pending approval and an open decision; a
   stale memory summary, one that claims a blocked action is ready, one from a record changed only in a comment, a
   current one, and 14 kinds of malformed one; memory named as a check input, decision evidence or approval
   subject, and a memory summary or report listed as evidence, with or without `--memory`, over 1 MiB
-  or re-serialized; a misspelled name through a link that leads outside; approvals of evidence or instances; one file under two
-  roles, also through a link or a hard link, and two missing files that may be one; names that match only in
-  another case or Unicode form, which read as missing; an identical rerun and a rerun with a new result;
-  56 kinds of malformed record;
-  text that is not a record, and values too large or too deep to print; a link loop, a name too long and an
-  unreadable folder; a named pipe as the record or the memory summary; a link to an absolute path, one that climbs
-  out of the project folder, and one that climbs out and back in; a misspelled link that would collide with
-  another artifact; empty arguments; output paths that name an input (directly, through a hard link, a case variant,
-  a missing folder or a missing input) or each other (also in another Unicode form), which leave no output
-  behind; a write that fails part way, which leaves every output as it was, and a rollback that fails too, which
-  keeps the earlier content and names where; the same console report whichever name reaches the record and
-  whatever the console's encoding; and no bytecode written.
+  or re-serialized; approvals of evidence or instances; one file under two roles, also through a hard link;
+  names that match only in another case or Unicode form, which read as missing, including a misspelled name
+  that is a link; an identical rerun and a rerun with a new result; 56 kinds of malformed record; text that is
+  not a record, and values too large or too deep to print; a name too long, an unreadable folder and a folder
+  that cannot be searched; a named pipe as the record or the memory summary; links on artifact paths (absolute,
+  climbing out, inside the project, missing, to themselves, to a folder), all refused; a file or folder replaced
+  by a link during the walk; empty arguments; output paths that name an input (directly, through a hard link, a
+  case variant, a missing folder or a missing input) or each other, and pairs of names a folder may treat as one
+  file, which never overwrite each other; output paths read as the operating system reads them (a trailing `/`,
+  `..` after a link); an output folder changed after the check; a write that fails part way, which leaves every
+  output as it was, and a rollback that fails too, which keeps the earlier content and names where; the same
+  console report whichever name reaches the record and whatever the console's encoding; and no bytecode written.
+- Cross-host: the reviewed branch's lookups were compared on macOS and two Linux containers over 300 random
+  project trees (10,140 lookups of names in other cases and Unicode forms), with identical answers.
 - Open, each with what it needs:
   - A rehearsal on a second physical host: the tests change folder, environment and home; a run in a Linux
     container is recorded in the pull request that added this skill.

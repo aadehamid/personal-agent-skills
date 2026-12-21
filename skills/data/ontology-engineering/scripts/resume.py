@@ -28,11 +28,14 @@ Exit 2: the record, the memory summary, an argument or an output path is not val
         be written; no output is written. If an output cannot be put back after a failed write, the error
         names it and the file that keeps its earlier content.
 
-resume.py walks each artifact path one name at a time. Each name, and each name in a link it follows, must
-match the name on disk byte for byte; otherwise the file reads as missing, on every host. A link must have a
-relative target that stays inside the project folder; a link to an absolute path, or one that climbs above
-the folder, is refused, since it names a different place on each host. The console report is UTF-8
-whatever the console's encoding, so its bytes too are the same on any host.
+resume.py walks each artifact path one name at a time, through open folder handles, asking the operating
+system at each step. Each name must match the name on disk byte for byte; otherwise the file reads as
+missing, on every host. A link anywhere on an artifact path is refused: list the file by its own path.
+Outputs are written through the folder handle opened when they were checked, so a folder changed during
+the run cannot redirect them. The project and output folders should not change during a run; if they do,
+nothing outside them is followed and no input is overwritten, but the report may describe either state.
+The console report is UTF-8 whatever the console's encoding, so its bytes too are the same on any host.
+resume.py needs a POSIX host (Linux or macOS): it relies on dir_fd file operations.
 """
 import argparse
 import contextlib
@@ -41,9 +44,9 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import secrets
 import stat
 import sys
-import tempfile
 import tomllib
 import unicodedata
 
@@ -322,18 +325,6 @@ def read_input(path, where):
         raise Invalid(f"cannot read {where} {path}: {exc}") from None
 
 
-def name_keys(path):
-    """Every spelling a folder that ignores case or Unicode normalization could treat as path: its absolute
-    path and its path with links followed, each normalized and case-folded. Two paths that share a key may be
-    one file, so an output that shares one with an input is refused even when neither file exists yet."""
-    forms = {os.path.abspath(path)}
-    try:
-        forms.add(os.path.realpath(path))
-    except (OSError, RuntimeError):
-        pass
-    return {key([form]) for form in forms}
-
-
 def own_output(f):
     """Whether the open file is a report or summary resume.py wrote. resume.py writes its contract as the first
     key, so its own output is recognized from the start of the file at any size. A copy re-serialized with
@@ -352,112 +343,106 @@ def own_output(f):
                                        or data.get("report") == REPORT_VERSION)
 
 
-MAX_LINKS = 40   # as POSIX systems allow, so a loop of links stops here
+DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+FILE_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
 
-def key(parts):
-    """A file's name for comparison: normalized and case-folded, so names that one folder treats as one file
-    and another treats as two compare equal on every host."""
-    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", "/".join(parts)).casefold())
+def walk(root_fd, rel, where):
+    """Open the artifact at rel, below the open folder root_fd, one name at a time, and return (f, file_id,
+    place): f is the open file, or None when it is missing; file_id its (device, inode); place the (device,
+    inode) of its folder and its name, or None when a folder on the way is missing.
 
-
-def locate(folder, rel, where):
-    """Walk rel below folder one name at a time, as the record states it, and return (found, parts): found is
-    True when a regular file is there, and parts its canonical path below folder, with every link expanded.
-
-    Each name must appear byte for byte in its folder's listing, so a name that matches only in another case
-    or Unicode form is missing on every host, before any link in it is followed. A link is expanded from its
-    stored target, which must be relative and must not climb above the project folder: an absolute target or
-    one that leaves the folder names a different place on each host. A missing name gives (False, the parts
-    walked so far and the rest unwalked). A loop of links, an unreadable folder, or a final name that is not a
-    regular file, is an input error."""
-    pending, parts, links = list(PurePosixPath(rel).parts), [], 0
-    while pending:
-        name = pending.pop(0)
-        if name in ("", "."):
-            continue
-        if name == "..":
-            if not parts:
-                raise Invalid(f"{where}: {rel} follows a link that climbs above the project folder")
-            parts.pop()
-            continue
-        here = os.path.join(folder, *parts)
-        try:
-            listed = name in os.listdir(here)
-            info = os.lstat(os.path.join(here, name)) if listed else None
-        except (FileNotFoundError, NotADirectoryError):
-            listed = False
-        except OSError as exc:
-            raise Invalid(f"{where}: cannot read {rel}: {exc}") from None
-        if not listed:
-            return False, parts + [name] + pending
-        if stat.S_ISLNK(info.st_mode):
-            links += 1
-            if links > MAX_LINKS:
-                raise Invalid(f"{where}: {rel} follows a loop of links")
+    The operating system answers every question: each step opens the next folder or file relative to the one
+    before, without following links, so nothing swapped in during the walk is followed. Each name must also
+    appear byte for byte in its folder's listing, so a name that matches only in another case or Unicode form
+    is missing on every host. A link anywhere on the path, a folder that cannot be searched or read, or a last
+    name that is not a regular file, is an input error."""
+    names = rel.split("/")
+    fd = os.dup(root_fd)
+    try:
+        for i, name in enumerate(names):
+            last = i == len(names) - 1
             try:
-                target = os.readlink(os.path.join(here, name))
+                os.stat(".", dir_fd=fd)   # needs search permission, as any lookup in the folder does
+                listed = name in os.listdir(fd)
+                folder = identity(os.fstat(fd))
+            except OSError as exc:
+                raise Invalid(f"{where}: cannot read the folder holding {'/'.join(names[:i + 1])}: {exc}") from None
+            if not listed:
+                return None, None, (folder, name) if last else None
+            try:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):
+                    raise Invalid(f"{where}: {rel} goes through a link at {'/'.join(names[:i + 1])}; list the "
+                                  "file by its own path")
+                if not last:
+                    if not stat.S_ISDIR(info.st_mode):
+                        return None, None, None   # a file where a folder should be: nothing is there
+                    next_fd = os.open(name, DIR_FLAGS | getattr(os, "O_NOFOLLOW", 0), dir_fd=fd)
+                    os.close(fd)
+                    fd = next_fd
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    raise Invalid(f"{where}: {rel} is not a file")
+                file_fd = os.open(name, FILE_FLAGS, dir_fd=fd)
+            except FileNotFoundError:
+                return None, None, (folder, name) if last else None
             except OSError as exc:
                 raise Invalid(f"{where}: cannot read {rel}: {exc}") from None
-            if target.startswith("/"):
-                raise Invalid(f"{where}: {rel} follows a link to an absolute path, which names another place on "
-                              "each host; give the link a relative target inside the project folder")
-            pending = target.split("/") + pending
-            continue
-        parts.append(name)
-        if pending and not stat.S_ISDIR(info.st_mode):
-            return False, parts + pending   # a file where a folder should be: nothing is there
-    if not parts:
-        raise Invalid(f"{where}: {rel} names the project folder, not a file")
-    if not stat.S_ISREG(info.st_mode):
-        raise Invalid(f"{where}: {rel} is not a file")
-    return True, parts
+            info = os.fstat(file_fd)
+            if not stat.S_ISREG(info.st_mode):
+                os.close(file_fd)
+                raise Invalid(f"{where}: {rel} is not a file")
+            return os.fdopen(file_fd, "rb"), identity(info), (folder, name)
+    finally:
+        os.close(fd)
 
 
 def hash_files(folder, artifacts):
     """Each file artifact's sha256 now, or None when it is missing; the (device, inode) of each file found,
-    mapped to its artifact id; and the name keys of every artifact path, found or not, for output protection.
+    mapped to its artifact id; and the place (folder identity, name) of each artifact, found or missing.
+    Two artifacts that are one file (a hard link), a report or summary resume.py wrote listed as an artifact,
+    or a file that cannot be read, is an input error."""
+    try:
+        root_fd = os.open(folder, DIR_FLAGS)
+    except OSError as exc:
+        raise Invalid(f"cannot read the record's folder: {exc}") from None
+    current, owner, places = {}, {}, {}
+    try:
+        for a in artifacts:
+            if a["role"] == "memory":
+                continue
+            where = f"artifact {a['id']}"
+            f, file_id, place = walk(root_fd, a["path"], where)
+            if place is not None:
+                places[place] = a["id"]
+            if f is None:
+                current[a["id"]] = None
+                continue
+            with f:
+                try:
+                    current[a["id"]] = hashlib.file_digest(f, "sha256").hexdigest()
+                    if own_output(f):
+                        raise Invalid(f"{where}: {a['path']} is a report or memory summary resume.py wrote; "
+                                      "memory and reports cannot stand as evidence, definitions or instances")
+                except OSError as exc:
+                    raise Invalid(f"{where}: cannot read {a['path']}: {exc}") from None
+            if file_id in owner:
+                raise Invalid(f"{where}: {a['path']} is the same file as artifact {owner[file_id]}; "
+                              "a file holds one role")
+            owner[file_id] = a["id"]
+    finally:
+        os.close(root_fd)
+    return current, owner, places
 
-    folder is the record's folder as the caller named it. locate() decides, once per artifact, whether the
-    file is there and what it is called; everything else uses that answer. Two artifacts whose canonical
-    names compare equal, or that are one file (a hard link), are an input error, as is a file that cannot
-    be read."""
-    current, owner, named, names = {}, {}, {}, set()
-    for a in artifacts:
-        if a["role"] == "memory":
-            continue
-        where = f"artifact {a['id']}"
-        found, parts = locate(folder, a["path"], where)
-        same = named.setdefault(key(parts), a["id"])
-        if same != a["id"]:
-            raise Invalid(f"{where}: {a['path']} may be the same file as artifact {same} (a link, or a name "
-                          "that differs only in case or Unicode form); a file holds one role")
-        names |= name_keys(folder / a["path"]) | name_keys(folder.joinpath(*parts))
-        if not found:
-            current[a["id"]] = None
-            continue
-        try:
-            f, file_id = open_regular(folder.joinpath(*parts))
-        except FileNotFoundError:
-            current[a["id"]] = None
-            continue
-        except OSError as exc:
-            raise Invalid(f"{where}: cannot read {a['path']}: {exc}") from None
-        if f is None:
-            raise Invalid(f"{where}: {a['path']} is not a file")
-        with f:
-            try:
-                current[a["id"]] = hashlib.file_digest(f, "sha256").hexdigest()
-                if own_output(f):
-                    raise Invalid(f"{where}: {a['path']} is a report or memory summary resume.py wrote; "
-                                  "memory and reports cannot stand as evidence, definitions or instances")
-            except OSError as exc:
-                raise Invalid(f"{where}: cannot read {a['path']}: {exc}") from None
-        if file_id in owner:
-            raise Invalid(f"{where}: {a['path']} is the same file as artifact {owner[file_id]}; "
-                          "a file holds one role")
-        owner[file_id] = a["id"]
-    return current, owner, names
+
+def place_of(path, where):
+    """The (device, inode) of path's folder and path's last name, as the operating system resolves it."""
+    head, tail = os.path.split(path)
+    try:
+        return identity(os.stat(head or ".")), tail
+    except OSError as exc:
+        raise Invalid(f"cannot read the folder of {where} {path}: {exc}") from None
 
 
 def nesting_depth(body, limit=MAX_DEPTH):
@@ -520,29 +505,106 @@ def read_memory(path):
     return data, memory_file
 
 
-def output_target(target, files, names):
-    """The path to write an output to, the (device, inode) of the file there, if any, and its name keys. The
-    output is written to target exactly as given, so the file checked here is the file written. A link, a
-    non-regular file, or anything that is or may be an input (the same file, or a name that shares a key with
-    an input's name), is refused."""
-    if not target:
-        raise Invalid("an output path must not be empty")
-    path = Path(target)
+class Output:
+    """An output destination, fixed when it is checked: the open folder it goes in and the name in it. It is
+    written through that folder, so a link changed after the check cannot move the write elsewhere."""
+
+    def __init__(self, target, files, places):
+        if not target:
+            raise Invalid("an output path must not be empty")
+        head, self.name = os.path.split(target)   # as given: no normalization, so '..' keeps its meaning
+        if self.name in ("", ".", ".."):
+            raise Invalid(f"{target} does not end in a file name")
+        self.shown = target
+        try:
+            self.fd = os.open(head or ".", DIR_FLAGS)
+        except OSError as exc:
+            raise Invalid(f"cannot use {target}: {exc}") from None
+        try:
+            self.place = identity(os.fstat(self.fd)), self.name
+            self.existing = self.lookup()
+            if self.existing is False:
+                raise Invalid(f"{target} is a link or not a regular file; give a new path")
+            if self.existing in files or self.place in places:
+                raise Invalid(f"{target} would overwrite an input; give a new path")
+        except BaseException:
+            self.close()
+            raise
+
+    def lookup(self):
+        """The (device, inode) of the file at this name now, None when nothing is there, or False when what is
+        there is not a regular file."""
+        try:
+            info = os.stat(self.name, dir_fd=self.fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise Invalid(f"cannot use {self.shown}: {exc}") from None
+        return identity(info) if stat.S_ISREG(info.st_mode) else False
+
+    def close(self):
+        with contextlib.suppress(OSError):
+            os.close(self.fd)
+
+
+def write_outputs(outputs, files):
+    """Write each (Output, value) as JSON, all or none. Each value goes to a new temporary file in its folder
+    first. They are then renamed into place one by one, with a hard link keeping any file each replaces. Just
+    before each rename the name is looked up again: if it is now an input, or an output already written (a
+    folder that treats both names as one file), the write stops. If a rename fails or stops, the outputs
+    already in place are put back as they were; if putting one back fails too, its earlier content stays in
+    the kept file, and the error names both."""
+    temps, done, stuck, written = [], [], [], set()
+    failed = None
     try:
-        info = os.lstat(path)
-    except FileNotFoundError:
-        info = None
-    except OSError as exc:
-        raise Invalid(f"cannot use {target}: {exc}") from None
-    found = None
-    if info is not None:
-        if not stat.S_ISREG(info.st_mode):
-            raise Invalid(f"{target} is a link or not a regular file; give a new path")
-        found = identity(info)
-    keys = name_keys(path)
-    if found in files or keys & names:
-        raise Invalid(f"{target} would overwrite an input; give a new path")
-    return path, found, keys
+        for out, value in outputs:
+            temp = f".resume-{secrets.token_hex(8)}.json"
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644,
+                         dir_fd=out.fd)
+            temps.append((out, temp))
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(as_json(value) + "\n")
+        for out, temp in temps:
+            failed = out
+            now = out.lookup()
+            if now is False or now in files or now in written:
+                raise Invalid(f"{out.shown} is now an input, another output or not a regular file; "
+                              "no output was written")
+            kept = None
+            if now is not None:
+                kept = temp + ".old"
+                os.link(out.name, kept, src_dir_fd=out.fd, dst_dir_fd=out.fd, follow_symlinks=False)
+            os.replace(temp, out.name, src_dir_fd=out.fd, dst_dir_fd=out.fd)
+            done.append((out, kept))
+            written.add(out.lookup())
+    except (OSError, Invalid) as exc:
+        for out, kept in reversed(done):
+            try:
+                if kept:
+                    os.replace(kept, out.name, src_dir_fd=out.fd, dst_dir_fd=out.fd)
+                else:
+                    os.unlink(out.name, dir_fd=out.fd)
+            except OSError:
+                stuck.append((out, kept))
+        if stuck:
+            outcome = "could not undo every output: " + "; ".join(
+                f"{out.shown} holds new output" + (
+                    f", and its earlier content is kept in {os.path.join(os.path.dirname(out.shown), kept)}"
+                    if kept else "") for out, kept in stuck)
+        else:
+            outcome = "no output was written"
+        if isinstance(exc, Invalid):
+            raise Invalid(f"{exc}".replace("no output was written", outcome)) from None
+        raise Invalid(f"cannot write {failed.shown if failed else 'an output'}: {exc}; {outcome}") from None
+    finally:
+        keep = {(id(out), kept) for out, kept in stuck}
+        for out, temp in temps:
+            for leftover in (temp, temp + ".old"):
+                if (id(out), leftover) not in keep:
+                    with contextlib.suppress(OSError):
+                        os.unlink(leftover, dir_fd=out.fd)
+        for out, _ in outputs:
+            out.close()
 
 
 def as_json(value):
@@ -551,51 +613,6 @@ def as_json(value):
     marker = next(k for k in ("report", "summary") if k in value)
     rest = json.dumps({k: v for k, v in value.items() if k != marker}, indent=2, sort_keys=True)
     return "{\n  " + json.dumps(marker) + ": " + json.dumps(value[marker]) + ",\n" + rest[2:]
-
-
-def write_outputs(outputs):
-    """Write each (path, value) as JSON, all or none. Each output goes to a temporary file in its folder
-    first. They are then renamed into place one by one, with a hard link keeping any file each replaces; if a
-    rename fails, the outputs already in place are put back as they were. If putting one back fails too, its
-    earlier content stays in the kept file, and the error names both."""
-    temps, done, stuck = [], [], []
-    try:
-        for path, value in outputs:
-            fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".resume-", suffix=".json")
-            temps.append(temp)
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
-                out.write(as_json(value) + "\n")
-        for (path, _), temp in zip(outputs, temps):
-            kept = None
-            if os.path.lexists(path):
-                kept = temp + ".old"
-                os.link(path, kept)
-            os.replace(temp, path)
-            done.append((path, kept))
-    except OSError as exc:
-        failed = path
-        for path, kept in reversed(done):
-            try:
-                if kept:
-                    os.replace(kept, path)
-                else:
-                    os.unlink(path)
-            except OSError:
-                stuck.append((path, kept))
-        if stuck:
-            outcome = "could not undo every output: " + "; ".join(
-                f"{path} holds new output" + (f", and its earlier content is kept in {kept}" if kept else "")
-                for path, kept in stuck)
-        else:
-            outcome = "no output was written"
-        raise Invalid(f"cannot write {failed}: {exc}; {outcome}") from None
-    finally:
-        keep = {kept for _, kept in stuck}
-        for temp in temps:
-            for leftover in (temp, temp + ".old"):
-                if leftover not in keep:
-                    with contextlib.suppress(OSError):
-                        os.unlink(leftover)
 
 
 def lines(record_sha256, found, memory):
@@ -644,25 +661,31 @@ def main(argv=None):
         if args.memory == "":
             raise Invalid("--memory must name a file")
         raw, record, record_file = read_record(args.record)
-        current, files, names = hash_files(Path(args.record).parent, record["artifacts"])
+        current, files, places = hash_files(os.path.dirname(args.record) or ".", record["artifacts"])
         if record_file in files:
             raise Invalid(f"artifact {files[record_file]} is the record itself")
         files[record_file] = "the record"
-        names |= name_keys(args.record)
+        places[place_of(args.record, "the record")] = "the record"
         memory = None
         if args.memory is not None:
             memory, memory_file = read_memory(args.memory)
             if memory_file in files:
                 raise Invalid(f"the memory summary is {files[memory_file]}; memory cannot stand as another role")
             files[memory_file] = "the memory summary"
-            names |= name_keys(args.memory)
-        targets = {name: output_target(path, files, names) for name, path in (("report", args.report),
-                                                                             ("summary", args.summary))
-                   if path is not None}
-        if len(targets) == 2:
-            (_, first, first_keys), (_, second, second_keys) = targets.values()
-            if first_keys & second_keys or (first and first == second):
-                raise Invalid("--report and --summary may name the same file; give two distinct paths")
+            places[place_of(args.memory, "the memory summary")] = "the memory summary"
+        targets = {}
+        try:
+            for name, path in (("report", args.report), ("summary", args.summary)):
+                if path is not None:
+                    targets[name] = Output(path, files, places)
+            if len(targets) == 2:
+                first, second = targets.values()
+                if first.place == second.place or (first.existing and first.existing == second.existing):
+                    raise Invalid("--report and --summary name the same file; give two distinct paths")
+        except Invalid:
+            for out in targets.values():
+                out.close()
+            raise
         record_sha256 = hashlib.sha256(raw).hexdigest()
         found = assess(record, current)
         fresh = summary(record_sha256, found)
@@ -671,7 +694,7 @@ def main(argv=None):
         values = {"report": {"report": REPORT_VERSION, "exit": code, "record_sha256": record_sha256, **found,
                              "memory": reconciled},
                   "summary": fresh}
-        write_outputs([(path, values[name]) for name, (path, _, _) in targets.items()])
+        write_outputs([(out, values[name]) for name, out in targets.items()], files)
     except Invalid as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return 2

@@ -440,15 +440,12 @@ class Roles(ProjectCase):
                 self.refused(self.resume(), "approves only definitions")
 
     def test_one_file_under_another_name_cannot_hold_a_second_role(self):
-        os.symlink("policy.md", self.dir / "sources" / "alias.md")
         os.link(self.dir / "sources" / "policy.md", self.dir / "sources" / "hard.md")
-        for alias in ("sources/alias.md", "sources/hard.md"):
-            with self.subTest(alias):
-                record = self.base_record()
-                record["artifact"].append({"id": "candidate", "role": "definitions", "path": alias,
-                                           "sha256": self.sha["sources/policy.md"]})
-                self.save(record)
-                self.refused(self.resume(), "a file holds one role")
+        record = self.base_record()
+        record["artifact"].append({"id": "candidate", "role": "definitions", "path": "sources/hard.md",
+                                   "sha256": self.sha["sources/policy.md"]})
+        self.save(record)
+        self.refused(self.resume(), "a file holds one role")
 
     def test_one_file_cannot_hold_two_roles(self):
         record = self.base_record()
@@ -456,17 +453,6 @@ class Roles(ProjectCase):
                                    "sha256": self.sha["sources/policy.md"]})
         self.save(record)
         self.refused(self.resume(), "artifact policy")
-
-    def test_two_missing_artifacts_that_may_be_one_file_cannot_hold_two_roles(self):
-        os.symlink("gone.md", self.dir / "sources" / "alias.md")
-        for name, path in (("a dangling link", "sources/alias.md"), ("another case", "sources/GONE.md")):
-            with self.subTest(name):
-                record = self.base_record()
-                record["artifact"][0]["path"] = "sources/gone.md"
-                record["artifact"].append({"id": "other", "role": "definitions", "path": path,
-                                           "sha256": "0" * 64})
-                self.save(record)
-                self.refused(self.resume(), "may be the same file")
 
     def test_the_memory_summary_cannot_stand_as_evidence(self):
         memory = self.dir / "memory.json"
@@ -614,15 +600,19 @@ class InvalidRecords(ProjectCase):
                 self.assertNotIn("Traceback", out)
 
     def test_a_file_that_cannot_be_read_is_refused_the_same_way_on_every_version(self):
-        os.symlink("loop.md", self.dir / "sources" / "loop.md")
         private = self.dir / "private"
         private.mkdir()
         (private / "x.md").write_bytes(b"x\n")
         private.chmod(0)
         self.addCleanup(private.chmod, 0o755)
-        cases = [("a link to itself", "sources/loop.md")]
+        searchless = self.dir / "searchless"
+        searchless.mkdir()
+        searchless.chmod(0o400)   # its names can be listed, but nothing in it can be looked up
+        self.addCleanup(searchless.chmod, 0o755)
+        cases = []
         if os.geteuid() != 0:   # root reads a folder whatever its mode
-            cases.append(("a file in a folder that cannot be read", "private/x.md"))
+            cases += [("a file in a folder that cannot be read", "private/x.md"),
+                      ("a missing file in a folder that cannot be searched", "searchless/x.md")]
         for name, path in cases:
             with self.subTest(name):
                 record = self.base_record()
@@ -646,22 +636,26 @@ class InvalidRecords(ProjectCase):
                 code, out = run([str(self.dir / "project.toml"), flag, ""])
                 self.assertEqual(code, 2, out)
 
-    def test_a_link_that_leaves_the_project_folder_is_refused(self):
+    def test_a_link_anywhere_on_an_artifact_path_is_refused(self):
         outside = self.root / "outside.md"
         outside.write_bytes(b"x\n")
-        cases = [("an absolute target", str(outside), "absolute path"),
-                 ("a target that climbs out", "../../outside.md", "climbs above"),
-                 ("a target that climbs out and back", "../../project/sources/policy.md", "climbs above")]
-        for name, target, needle in cases:
+        (self.dir / "folder-link").symlink_to("sources")
+        cases = [("an absolute target", "sources/link.md", str(outside)),
+                 ("a target that climbs out", "sources/link.md", "../../outside.md"),
+                 ("a target inside the project", "sources/link.md", "policy.md"),
+                 ("a missing target", "sources/link.md", "gone.md"),
+                 ("a link to itself", "sources/link.md", "link.md"),
+                 ("a link to a folder", "folder-link/policy.md", None)]
+        for name, path, target in cases:
             with self.subTest(name):
                 link = self.dir / "sources" / "link.md"
                 link.unlink(missing_ok=True)
-                link.symlink_to(target)
+                if target is not None:
+                    link.symlink_to(target)
                 record = self.base_record()
-                record["artifact"][0].update(path="sources/link.md", sha256=sha(b"x\n"))
+                record["artifact"][0]["path"] = path
                 self.save(record)
-                self.refused(self.resume(), needle)
-
+                self.refused(self.resume(), "goes through a link")
     def test_the_report_cannot_overwrite_an_input(self):
         before = (self.dir / "project.toml").read_bytes()
         for target in ("project.toml", "sources/policy.md"):
@@ -700,28 +694,79 @@ class InvalidRecords(ProjectCase):
         self.record["artifact"][0]["path"] = "sources/gone.md"
         self.save()
         missing = self.dir / "sources" / "gone.md"
-        for target in (missing, self.dir / "sources" / "GONE.md"):
-            with self.subTest(target.name):
-                code, out = run([str(self.dir / "project.toml"), "--report", str(target)])
-                self.assertEqual(code, 2, out)
-                self.assertFalse(missing.exists())
-
-    def test_two_output_names_one_folder_may_treat_as_one_file_are_refused(self):
-        composed, decomposed = self.root / "caf\u00e9.json", self.root / "cafe\u0301.json"
-        code, out = run([str(self.dir / "project.toml"), "--report", str(composed), "--summary", str(decomposed)])
+        code, out = run([str(self.dir / "project.toml"), "--report", str(missing)])
         self.assertEqual(code, 2, out)
-        self.assertFalse(composed.exists() or decomposed.exists())
+        self.assertFalse(missing.exists())
+        # another spelling is another name: written, and the artifact still reads as missing on every host
+        code, out = run([str(self.dir / "project.toml"), "--report", str(self.dir / "sources" / "GONE.md")])
+        self.assertEqual(code, 1, out)
+        code, out, report = self.resume()
+        self.assertEqual(self.item(report, "artifacts", "policy")["state"], "missing")
+
+    def test_two_output_names_the_folder_treats_as_one_file_never_overwrite_each_other(self):
+        pairs = [("caf\u00e9", "cafe\u0301"), ("\u1c89", "\u1c8a"), ("report", "REPORT")]
+        for first, second in pairs:
+            with self.subTest(first):
+                probe = self.root / f"probe-{first}"
+                probe.write_text("x")
+                one_file = (self.root / f"probe-{second}").exists()
+                probe.unlink()
+                a, b = self.root / f"{first}.json", self.root / f"{second}.json"
+                code, out = run([str(self.dir / "project.toml"), "--report", str(a), "--summary", str(b)])
+                if one_file:   # the folder treats the names as one file: refused, nothing written
+                    self.assertEqual(code, 2, out)
+                    self.assertFalse(a.exists())
+                else:
+                    self.assertEqual(code, 0, out)
+                    self.assertEqual(json.loads(a.read_text())["report"], "ontology-project-resume/1")
+                    self.assertEqual(json.loads(b.read_text())["summary"], "ontology-project-summary/1")
+                    a.unlink()
+                    b.unlink()
+
+    def test_an_output_path_keeps_its_meaning_as_the_operating_system_reads_it(self):
+        existing = self.root / "existing.json"
+        existing.write_text("keep\n")
+        code, out = run([str(self.dir / "project.toml"), "--report", str(existing) + "/"])
+        self.assertEqual(code, 2, out)
+        self.assertEqual(existing.read_text(), "keep\n")
+        (self.root / "b" / "child").mkdir(parents=True)
+        (self.root / "a").mkdir()
+        (self.root / "a" / "link").symlink_to("../b/child")
+        (self.root / "a").chmod(0o500)
+        self.addCleanup((self.root / "a").chmod, 0o755)
+        code, out = run([str(self.dir / "project.toml"), "--report", str(self.root / "a" / "link" / ".." / "r.json")])
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.root / "b" / "r.json").exists())   # '..' after the link, as the system reads it
+
+    def test_an_output_folder_changed_after_the_check_cannot_redirect_the_write(self):
+        safe = self.root / "safe"
+        safe.mkdir()
+        alias = self.root / "out"
+        alias.symlink_to(safe)
+        before = (self.dir / "sources" / "policy.md").read_bytes()
+        real = resume.write_outputs
+
+        def redirect(outputs, files):
+            alias.unlink()
+            alias.symlink_to(self.dir / "sources")
+            return real(outputs, files)
+
+        with mock.patch.object(resume, "write_outputs", redirect):
+            code, out = run([str(self.dir / "project.toml"), "--report", str(alias / "policy.md")])
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.dir / "sources" / "policy.md").read_bytes(), before)
+        self.assertEqual(json.loads((safe / "policy.md").read_text())["report"], "ontology-project-resume/1")
 
     def test_a_write_that_fails_part_way_leaves_every_output_as_it_was(self):
         report, summary_path = self.root / "report.json", self.root / "summary.json"
         summary_path.write_text("old summary\n")
         real_replace, calls = os.replace, []
 
-        def failing_second_rename(source, target):
+        def failing_second_rename(source, target, **dir_fds):
             calls.append(target)
             if len(calls) == 2:
                 raise PermissionError(1, "Operation not permitted", str(target))
-            return real_replace(source, target)
+            return real_replace(source, target, **dir_fds)
 
         with mock.patch.object(resume.os, "replace", failing_second_rename):
             code, out = run([str(self.dir / "project.toml"), "--report", str(report), "--summary",
@@ -738,11 +783,11 @@ class InvalidRecords(ProjectCase):
         summary_path.write_text("old summary\n")
         real_replace, calls = os.replace, []
 
-        def only_the_first_rename(source, target):
+        def only_the_first_rename(source, target, **dir_fds):
             calls.append(target)
             if len(calls) >= 2:
                 raise PermissionError(1, "Operation not permitted", str(target))
-            return real_replace(source, target)
+            return real_replace(source, target, **dir_fds)
 
         with mock.patch.object(resume.os, "replace", only_the_first_rename):
             code, out = run([str(self.dir / "project.toml"), "--report", str(report), "--summary",
@@ -753,6 +798,50 @@ class InvalidRecords(ProjectCase):
         self.assertEqual(Path(kept).read_text(), "old report\n")
         self.assertEqual(summary_path.read_text(), "old summary\n")
 
+
+class Races(ProjectCase):
+    """Something else changes the project while resume.py walks it. Nothing swapped in is followed."""
+
+    def test_a_file_replaced_by_a_link_before_it_is_opened_is_refused(self):
+        outside = self.root / "outside.md"
+        outside.write_bytes((self.dir / "sources" / "policy.md").read_bytes())
+        policy, real_open = self.dir / "sources" / "policy.md", os.open
+
+        def swap_first(path, flags, *args, **kwargs):
+            if str(path).endswith("policy.md") and policy.is_file() and not policy.is_symlink():
+                policy.unlink()
+                policy.symlink_to(outside)
+            return real_open(path, flags, *args, **kwargs)
+
+        with mock.patch.object(resume.os, "open", swap_first):
+            self.refused(self.resume(), "artifact policy")
+
+    def test_a_folder_replaced_by_a_link_after_it_is_listed_is_refused(self):
+        moved = self.root / "moved-sources"
+        sources, real_listdir = self.dir / "sources", os.listdir
+
+        def swap_after_listing(path="."):
+            names = real_listdir(path)
+            if "sources" in names and not sources.is_symlink():
+                sources.rename(moved)
+                sources.symlink_to(moved)
+            return names
+
+        with mock.patch.object(resume.os, "listdir", swap_after_listing):
+            self.refused(self.resume(), "artifact policy")
+
+    def test_a_folder_replaced_by_a_link_just_before_it_is_opened_is_refused(self):
+        moved = self.root / "moved-sources"
+        sources, real_open = self.dir / "sources", os.open
+
+        def swap_first(path, flags, *args, **kwargs):
+            if str(path).endswith("sources") and not sources.is_symlink():
+                sources.rename(moved)
+                sources.symlink_to(moved)
+            return real_open(path, flags, *args, **kwargs)
+
+        with mock.patch.object(resume.os, "open", swap_first):
+            self.refused(self.resume(), "artifact policy")
 
 class Provenance(ProjectCase):
     def test_rerunning_an_upstream_check_leaves_the_checks_after_it_stale_until_they_run_again(self):
@@ -802,9 +891,8 @@ class Provenance(ProjectCase):
 
     def test_a_name_that_matches_only_in_another_case_or_unicode_form_reads_as_missing(self):
         self.write("sources/caf\u00e9.md", b"x\n")
-        (self.dir / "sources" / "alias.md").symlink_to("Policy.md")
-        cases = [("another case", "sources/Policy.md", "policy.md"), ("a link in another case", "sources/alias.md",
-                 "policy.md"), ("another Unicode form", "sources/cafe\u0301.md", "caf\u00e9.md")]
+        cases = [("another case", "sources/Policy.md", "policy.md"),
+                 ("another Unicode form", "sources/cafe\u0301.md", "caf\u00e9.md")]
         for name, path, real in cases:
             with self.subTest(name):
                 record = self.base_record()
@@ -830,28 +918,17 @@ class Provenance(ProjectCase):
         self.assertEqual(code, 1, out)
         self.assertEqual(self.item(report, "artifacts", "policy")["state"], "missing")
 
-    def test_a_link_inside_the_project_is_followed_by_its_exact_target(self):
-        (self.dir / "sources" / "alias.md").symlink_to("../sources/./policy.md")
-        self.record["artifact"][0]["path"] = "sources/alias.md"
+    def test_a_misspelled_link_does_not_guard_its_target_as_an_input(self):
+        (self.dir / "sources" / "alias").symlink_to("fresh.json")
+        self.record["artifact"][0]["path"] = "sources/ALIAS"
         self.save()
-        code, out, report = self.resume()
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self.item(report, "artifacts", "policy")["state"], "unchanged")
-
-    def test_a_link_whose_target_is_missing_reads_as_missing(self):
-        (self.dir / "sources" / "alias.md").symlink_to("absent/../policy.md")
-        self.record["artifact"][0]["path"] = "sources/alias.md"
-        self.save()
-        code, out, report = self.resume()
-        self.assertEqual(code, 1, out)
-        self.assertEqual(self.item(report, "artifacts", "policy")["state"], "missing")
-        self.assertEqual(report["next"]["status"], "blocked")
+        output = self.dir / "sources" / "fresh.json"
+        code, out = run([str(self.dir / "project.toml"), "--report", str(output)])
+        self.assertEqual(code, 1, out)   # the same on every host: the artifact is missing, the output is written
+        self.assertTrue(output.exists())
 
     def test_the_report_is_the_same_whichever_name_reaches_the_record(self):
         (self.dir / "alias.toml").symlink_to("project.toml")
-        (self.dir / "sources" / "alias.md").symlink_to("../sources/policy.md")
-        self.record["artifact"][0]["path"] = "sources/alias.md"
-        self.save()
         names = [self.dir / "project.toml", self.dir / "alias.toml"]
         if (self.root / "PROJECT").exists():   # a folder whose names ignore case
             names.append(self.root / "PROJECT" / "project.toml")

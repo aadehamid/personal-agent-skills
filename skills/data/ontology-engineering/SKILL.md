@@ -1,7 +1,7 @@
 ---
 name: ontology-engineering
 description: >-
-  Resume an ontology project from its portable project record, on any host, without the conversation that
+  Resume an ontology project from its portable project record, on any POSIX host, without the conversation that
   produced it or a memory store: the approved baseline, the next action and whether it is ready, the open
   decisions and who must answer them, the unresolved approvals, and every recorded result that a changed or
   missing file has made stale. Use when picking up ontology work after an interruption or on another machine,
@@ -27,8 +27,9 @@ holds the record format, the report format and the exit codes.
    each approval the digest it approved and its intended use. Write the next action and what it needs.
    Done when `resume.py` exits 0 on the record and its next action is the one you would give a newcomer.
 2. **Resume from the record, not from recall.** On any host, run
-   `uv run --no-project python scripts/resume.py PATH/project.toml --report resume.json`. It needs only
-   Python 3.11 or later and its standard library: no network, no memory store, no packages.
+   `uv run --no-project python scripts/resume.py PATH/project.toml --report resume.json`. It needs only a POSIX
+   host (Linux or macOS) with Python 3.11 or later and its standard library: no network, no memory store, no
+   packages.
    Done when you can name the baseline digest, the next action and whether it is ready, each open decision and
    who must answer it, each unresolved approval, and each stale result with its reason.
 3. **Redo what is stale before relying on it.** Exit 1 means a file's digest differs from the record's or the
@@ -51,8 +52,8 @@ holds the record format, the report format and the exit codes.
 ## Rules
 
 - **One file, one role.** Evidence (sources), definitions (the ontology and candidates for approval), instances
-  (operational facts) and memory (a pointer to a store) stay separate. A file listed twice, under another
-  spelling, a link or a hard link, is refused.
+  (operational facts) and memory (a pointer to a store) stay separate. A file listed twice, or listed again
+  under another name through a hard link, is refused.
 - **Only artifacts are checked.** A decision's or approval's `recorded_in` and a check's `report` are locators for
   people; `resume.py` never opens them. To have a decision record checked, list it as an evidence artifact and
   name it in the decision's evidence.
@@ -73,5 +74,5 @@ holds the record format, the report format and the exit codes.
   names the file that keeps the earlier content. It writes no bytecode.
 - **Spell paths as they are on disk.** A name that matches only in another case or Unicode form reads as missing
   on every host, so a record behaves the same on a folder that ignores case and one that does not.
-- **Keep links inside the project, by relative targets.** A link to an absolute path, or one that climbs above
-  the project folder, is refused: it would name a different place on each host.
+- **List each file by its own path.** A link anywhere on an artifact path is refused: where a link leads depends
+  on the host, and a link can be changed while the record is read.
