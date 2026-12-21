@@ -9,7 +9,6 @@ runs check_answer.py for real evidence, then runs check_readiness.py through its
 describes two pumps: the capacity of each, and the vendor record that pump 1 matches.
 """
 import contextlib
-import hashlib
 import io
 import itertools
 import json
@@ -17,12 +16,14 @@ import shutil
 import tempfile
 import textwrap
 import unittest
+from datetime import date
 from pathlib import Path
 
 import check_answer
 import check_readiness
 from readiness import STATUSES, check_outcome, exception_state, judge_use
 from test_answer_set import toml_value
+from test_check_answer import sha256 as digest
 
 INTEGER = "<http://www.w3.org/2001/XMLSchema#integer>"
 MATCH = "<http://www.w3.org/2004/02/skos/core#exactMatch>"
@@ -68,10 +69,6 @@ def run(module, argv):
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         code = module.main([str(a) for a in argv])
     return code, out.getvalue()
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 class ReadinessCase(unittest.TestCase):
@@ -384,7 +381,7 @@ class JudgeProperties(unittest.TestCase):
         for required in itertools.product(outcomes, repeat=2):
             for held_out in (0, 1):
                 for noncritical in itertools.product(outcomes, (False, True)):
-                    for authorization in ("valid", "stale", "none"):
+                    for authorization in ("valid", "changed-digest", "profile-changed", "not-named", "none"):
                         status, reasons = judge_use(list(zip(("A", "B"), required)), held_out,
                                                     [("C", *noncritical)], authorization)
                         self.assertIn(status, STATUSES)
@@ -395,10 +392,9 @@ class JudgeProperties(unittest.TestCase):
                         self.assertEqual(status == "authorized",
                                          required_ok and not open_noncritical and authorization == "valid")
                         self.assertEqual(reasons == [], status == "authorized" or (
-                            status == "ready-for-authorization" and authorization != "stale"))
+                            status == "ready-for-authorization" and authorization in ("not-named", "none")))
 
     def test_exception_state_checks_scope_before_expiry_before_digest(self):
-        from datetime import date
         day, later = date(2027, 3, 31), date(2027, 4, 1)
         self.assertEqual(exception_state(None, day, later, ["a"], ["b"]), "out-of-scope")
         self.assertEqual(exception_state("critical", day, later, ["a"], ["b"]), "not-eligible")
@@ -439,7 +435,7 @@ def judge_up_to_two(r0: bool, r1: bool, held_out: int, n0: bool, e0: bool, n1: b
     post: (__return__ == 3) == (r0 and r1 and held_out > 0 and (n0 or e0) and (n1 or e1) and authorization == 0)
     post: (__return__ == 0) == (not (r0 and r1 and held_out > 0))
     """
-    state = ("valid", "stale", "none")[authorization]
+    state = ("valid", "changed-digest", "none")[authorization]
     status, _ = judge_use([("A", "pass" if r0 else "fail"), ("B", "pass" if r1 else "fail")], held_out,
                           [("C", "pass" if n0 else "fail", e0), ("D", "pass" if n1 else "fail", e1)], state)
     return STATUSES.index(status)

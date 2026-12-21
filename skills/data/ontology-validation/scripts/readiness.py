@@ -7,6 +7,13 @@ from datetime import date
 from typing import Optional
 
 STATUSES = ("blocked", "pilot-only", "ready-for-authorization", "authorized")
+OUT_OF_SCOPE = "out-of-scope"
+STALE_AUTHORIZATION = ("profile-changed", "changed-digest")
+
+
+def same_digests(a: list[str], b: list[str]) -> bool:
+    """Whether two lists name the same candidate content, as a multiset of digests in any order."""
+    return sorted(a) == sorted(b)
 
 
 def check_outcome(results: list[dict], contract_sha256: str, query_sha256: str,
@@ -24,7 +31,7 @@ def check_outcome(results: list[dict], contract_sha256: str, query_sha256: str,
                and r.get("query_sha256") == query_sha256]
     if not current:
         return "stale-evidence", None
-    same = [r for r in current if run_digests(r) == sorted(digests)]
+    same = [r for r in current if (found := run_digests(r)) is not None and same_digests(found, digests)]
     if not same:
         return "changed-digest", None
     verdicts = {(r.get("status"), r.get("diagnostic")) for r in same}
@@ -37,7 +44,7 @@ def check_outcome(results: list[dict], contract_sha256: str, query_sha256: str,
 
 
 def run_digests(result: dict) -> Optional[list[str]]:
-    """The sorted digests of the candidates a result was produced from, or None when one changed during its run."""
+    """The digests of the candidates a result was produced from, or None when one changed during its run."""
     candidates = result.get("candidates")
     if not isinstance(candidates, list) or not candidates:
         return None
@@ -46,7 +53,7 @@ def run_digests(result: dict) -> Optional[list[str]]:
         if not isinstance(c, dict) or c.get("sha256_before") != c.get("sha256_after"):
             return None
         digests.append(c.get("sha256_before"))
-    return sorted(digests)
+    return digests
 
 
 def exception_state(role: Optional[str], expires: date, as_of: date, bound: list[str],
@@ -58,12 +65,12 @@ def exception_state(role: Optional[str], expires: date, as_of: date, bound: list
     exact candidate digests it names.
     """
     if role is None:
-        return "out-of-scope"
+        return OUT_OF_SCOPE
     if role != "noncritical":
         return "not-eligible"
     if expires < as_of:
         return "expired"
-    if sorted(bound) != sorted(digests):
+    if not same_digests(bound, digests):
         return "changed-digest"
     return "valid"
 
@@ -73,8 +80,8 @@ def judge_use(required: list[tuple[str, str]], held_out: int, noncritical: list[
     """The readiness of one intended use, and the reasons for it.
 
     required holds (question, outcome) for every critical and held-out check; held_out counts the held-out checks;
-    noncritical holds (question, outcome, excused by a valid exception); authorization is 'valid', 'stale' or
-    'none'. A use with no held-out case, or with a required check that did not pass, is blocked. A noncritical
+    noncritical holds (question, outcome, excused by a valid exception); authorization is 'valid', a state in
+    STALE_AUTHORIZATION, or any other state, which means no authorization applies to this use. A use with no held-out case, or with a required check that did not pass, is blocked. A noncritical
     check that did not pass and has no valid exception leaves the use pilot only. Otherwise the use is ready for
     authorization, and authorized only by a valid authorization: passing checks never authorize a use.
     """
@@ -87,4 +94,4 @@ def judge_use(required: list[tuple[str, str]], held_out: int, noncritical: list[
         return "pilot-only", reasons
     if authorization == "valid":
         return "authorized", []
-    return "ready-for-authorization", ["stale-authorization"] if authorization == "stale" else []
+    return "ready-for-authorization", ["stale-authorization"] if authorization in STALE_AUTHORIZATION else []

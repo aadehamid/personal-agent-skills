@@ -44,6 +44,7 @@ Exit 0: every use is ready for authorization or authorized. Exit 1: a use is blo
 input cannot be read; the ERROR line says which.
 """
 import argparse
+from collections import Counter
 import hashlib
 import json
 import platform
@@ -55,7 +56,7 @@ from pathlib import Path
 
 from check_answer import (REPORT_VERSION as ANSWER_REPORT, Invalid, check_report_path, read_contract,
                           refuse_repeated_candidates, write_report)
-from readiness import check_outcome, exception_state, judge_use
+from readiness import OUT_OF_SCOPE, STATUSES, check_outcome, exception_state, judge_use, same_digests
 
 PROFILE_VERSION = "readiness/1"
 EXCEPTIONS_VERSION = "readiness-exceptions/1"
@@ -104,8 +105,15 @@ def digest_list(data, key, where):
 
 
 def read_profile(path):
-    """The profile's uses and, for each contract file it names, the question, contract digest and query digest."""
-    data = read_toml(path, "profile")
+    """The profile's uses, its digest, and for each contract file it names, the question, contract and query digests.
+
+    The digest is taken from the same bytes that were parsed, so it names exactly the profile that was read.
+    """
+    try:
+        raw = Path(path).read_bytes()
+        data = tomllib.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        raise Invalid(f"cannot read profile {path}: {exc}") from None
     refuse_unknown(data, ("profile", "basis", "use"), f"profile {path}")
     if data.get("profile") != PROFILE_VERSION:
         raise Invalid(f"profile must be {PROFILE_VERSION!r}, got {data.get('profile')!r}")
@@ -127,16 +135,17 @@ def read_profile(path):
             if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
                 raise Invalid(f"use {use['id']}: {key} must be a list of contract files")
             listed += files
+        repeated = sorted(name for name, n in Counter(listed).items() if n > 1)
+        if repeated:
+            raise Invalid(f"use {use['id']} lists {repeated[0]} twice")
         for name in listed:
-            if listed.count(name) > 1:
-                raise Invalid(f"use {use['id']} lists {name} twice")
             if name not in contracts:
                 contracts[name] = read_check(Path(path).parent / name)
             question = contracts[name]["question"]
             other = questions.setdefault(question, contracts[name]["contract_file"])
             if other != contracts[name]["contract_file"]:
                 raise Invalid(f"question {question} has two contracts: {other} and {contracts[name]['contract_file']}")
-    return uses, contracts
+    return uses, contracts, hashlib.sha256(raw).hexdigest()
 
 
 def read_check(contract_path):
@@ -210,9 +219,18 @@ def authorization_state(auth, use_id, profile_sha256, digests):
         return "not-named"
     if auth["profile_sha256"] != profile_sha256:
         return "profile-changed"
-    if sorted(auth["candidate_sha256"]) != sorted(digests):
+    if not same_digests(auth["candidate_sha256"], digests):
         return "changed-digest"
     return "valid"
+
+
+def shown(exc):
+    return {"question": exc["question"], "use": exc["use"], "owner": exc["owner"], "expires": exc["expires"].isoformat()}
+
+
+NOT_AUTHORIZED = {"none": "no authorization was given", "not-named": "the authorization does not name this use",
+                  "profile-changed": "the authorization names another profile (stale)",
+                  "changed-digest": "the authorization names other candidate content (stale)"}
 
 
 def assess(use, contracts, evidence, exceptions, auth, profile_sha256, digests, as_of):
@@ -235,21 +253,12 @@ def assess(use, contracts, evidence, exceptions, auth, profile_sha256, digests, 
         [(c["question"], c["outcome"]) for c in checks if c["role"] != "noncritical"],
         len(use["held_out"]),
         [(c["question"], c["outcome"], c["question"] in excused) for c in checks if c["role"] == "noncritical"],
-        "valid" if state == "valid" else "stale" if state in ("profile-changed", "changed-digest") else "none")
+        state)
     authorization = {"state": state, "applied": status == "authorized"}
     if state == "valid":
         authorization.update(who=auth["who"], words=auth["words"], recorded_in=auth["recorded_in"])
     return {"id": use["id"], "status": status, "reasons": reasons, "checks": checks, "exceptions": granted,
             "authorization": authorization}
-
-
-def shown(exc):
-    return {"question": exc["question"], "use": exc["use"], "owner": exc["owner"], "expires": exc["expires"].isoformat()}
-
-
-NOT_AUTHORIZED = {"none": "no authorization was given", "not-named": "the authorization does not name this use",
-                  "profile-changed": "the authorization names another profile (stale)",
-                  "changed-digest": "the authorization names other candidate content (stale)"}
 
 
 def lines(use):
@@ -294,7 +303,7 @@ def main(argv):
         except ValueError:
             raise Invalid(f"--as-of must be a date (YYYY-MM-DD), got {args.as_of!r}") from None
         refuse_repeated_candidates(args.files)
-        uses, contracts = read_profile(args.profile)
+        uses, contracts, profile_sha256 = read_profile(args.profile)
         evidence = read_evidence(args.evidence)
         exceptions = read_exceptions(args.exceptions) if args.exceptions else []
         auth = read_authorization(args.authorization) if args.authorization else None
@@ -303,14 +312,14 @@ def main(argv):
         inputs |= {Path(c[k]).resolve() for c in contracts.values() for k in ("contract_file", "query")}
         if args.report is not None:
             check_report_path(args.report, inputs)
-        profile_sha256 = digest(args.profile, "profile")
         digests = [digest(f, "candidate") for f in args.files]
     except Invalid as exc:
         return error(exc)
     assessed = [assess(use, contracts, evidence, exceptions, auth, profile_sha256, digests, as_of) for use in uses]
     use_ids = {use["id"] for use in uses}
-    unmatched = [{**shown(e), "state": "out-of-scope"} for e in exceptions if e["use"] not in use_ids]
-    code = 0 if all(u["status"] in ("ready-for-authorization", "authorized") for u in assessed) else 1
+    unmatched = [{**shown(e), "state": OUT_OF_SCOPE} for e in exceptions if e["use"] not in use_ids]
+    ready = STATUSES[STATUSES.index("ready-for-authorization"):]
+    code = 0 if all(u["status"] in ready for u in assessed) else 1
     candidates = [{"path": f, "sha256": d} for f, d in zip(args.files, digests)]
     if args.report is not None:
         report = {"report": REPORT_VERSION, "exit": code, "profile": args.profile, "profile_sha256": profile_sha256,
