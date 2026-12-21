@@ -450,7 +450,7 @@ def sha256(path):
     try:
         with open(path, "rb") as f:
             return hashlib.file_digest(f, "sha256").hexdigest()
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise Invalid(f"cannot read candidate {path}: {exc}") from None
 
 
@@ -465,7 +465,7 @@ def load(paths):
     for path in paths:
         try:
             data = Path(path).read_bytes()
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             raise Invalid(f"cannot read candidate {path}: {exc}") from None
         hashes[path] = hashlib.sha256(data).hexdigest()
         rdf_format = guess_format(str(path)) or "turtle"
@@ -764,8 +764,11 @@ def main(argv):
             raise Invalid(f"usage: {p.format_usage().strip()}") from exc
         refuse_repeated_candidates(args.files)
         contracts = [(path, *read_contract(path)) for path in args.contract]
-        inputs = {Path(f).resolve() for f in args.files} | {Path(c).resolve() for c in args.contract}
-        inputs |= {(Path(c).parent / fields["query"]).resolve() for c, fields, *_ in contracts}
+        try:
+            inputs = {Path(f).resolve() for f in args.files} | {Path(c).resolve() for c in args.contract}
+            inputs |= {(Path(c).parent / fields["query"]).resolve() for c, fields, *_ in contracts}
+        except (OSError, ValueError) as exc:
+            raise Invalid(f"cannot resolve an input path: {exc}") from None
         if args.report is not None:
             check_report_path(args.report, inputs)
         graph, named, before = load(args.files)

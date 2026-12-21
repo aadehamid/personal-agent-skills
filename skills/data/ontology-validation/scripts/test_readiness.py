@@ -371,7 +371,15 @@ class ReviewFindings(ReadinessCase):
                 self.assertIn("lists", out)
                 self.assertIn("twice", out)
         os.link(self.dir / "contracts/cq1.toml", self.dir / "contracts/cq1-hard.toml")
-        spellings = ["held-out/../contracts/cq1.toml", "contracts/cq1-hard.toml"]
+        (self.dir / "contracts/cq1-link.toml").symlink_to("cq1.toml")   # beside it, so it reaches the same query
+        with self.subTest(spelling="contracts/cq1-link.toml"):
+            self.profile(uses=[{"id": USE, "critical": ["contracts/cq1.toml"], "held_out": ["contracts/cq1-link.toml"],
+                                "noncritical": []}])
+            code, out, report = self.readiness()
+            self.assertEqual((code, report), (2, None), out)
+            self.assertIn("lists", out)
+            self.assertIn("twice", out)
+        spellings = ["held-out/../contracts/cq1.toml", "contracts/cq1-hard.toml", "contracts/cq1-link.toml"]
         if (self.dir / "contracts/CQ1.TOML").exists():   # a case-insensitive file system, such as default APFS
             spellings.append("contracts/CQ1.TOML")
         for spelling in spellings:
@@ -548,6 +556,107 @@ def judge_up_to_two(r0: bool, r1: bool, held_out: int, n0: bool, e0: bool, n1: b
     status, _ = judge_use([("A", "pass" if r0 else "fail"), ("B", "pass" if r1 else "fail")], held_out,
                           [("C", "pass" if n0 else "fail", e0), ("D", "pass" if n1 else "fail", e1)], state)
     return STATUSES.index(status)
+
+
+ASSESSED = ["a", "b"]
+LISTINGS = (["a", "b"], ["b", "a"], ["a"], ["a", "a", "b"], ["a", "c"])   # same set, same reordered, subset, extra, other
+DAY = date(2027, 1, 1).toordinal()
+
+
+def symbolic_results(present, current_contract, current_query, listing, changed, status):
+    """Zero or one report result for a check, built from small choices (see LISTINGS)."""
+    if not present:
+        return []
+    return [{"contract_sha256": "c" if current_contract else "c-old", "query_sha256": "q" if current_query else "q-old",
+             "candidates": [{"sha256_before": d, "sha256_after": "z" if changed and i == 0 else d}
+                            for i, d in enumerate(LISTINGS[listing])],
+             "status": ("pass", "fail", "blocked")[status], "diagnostic": None if status == 0 else "no match"}]
+
+
+def counts_as_pass(present, current_contract, current_query, listing, changed, status):
+    """The specification, written apart from the code: a pass from the current contract and query, read from exactly
+    the assessed candidate content (any order), which did not change during the run."""
+    return (present and current_contract and current_query and not changed
+            and sorted(LISTINGS[listing]) == sorted(ASSESSED) and status == 0)
+
+
+def one_check_counts_only_an_exact_pass(present: bool, current_contract: bool, current_query: bool, listing: int,
+                                       changed: bool, status: int) -> bool:
+    """Part 1 of the never-false-ready proof: check_outcome gives "pass" exactly when the one result counts.
+
+    pre: 0 <= listing < 5 and 0 <= status <= 2
+    post: __return__ == counts_as_pass(present, current_contract, current_query, listing, changed, status)
+    """
+    results = symbolic_results(present, current_contract, current_query, listing, changed, status)
+    return check_outcome(results, "c", "q", ASSESSED)[0] == "pass"
+
+
+def exception_valid_only_in_scope(role: int, expires: int, as_of: int, listing: int) -> bool:
+    """Part 2: an exception excuses its check only for a noncritical check, through its expiry day, for the exact
+    assessed content. role 0 is critical, 1 held-out, 2 noncritical, 3 a check the use does not list.
+
+    pre: 0 <= role <= 3 and 0 <= expires <= 3 and 0 <= as_of <= 3 and 0 <= listing < 5
+    post: __return__ == (role == 2 and expires >= as_of and sorted(LISTINGS[listing]) == sorted(ASSESSED))
+    """
+    state = exception_state(("critical", "held-out", "noncritical", None)[role], date.fromordinal(DAY + expires),
+                            date.fromordinal(DAY + as_of), LISTINGS[listing], ASSESSED)
+    return state == "valid"
+
+
+def authorization_valid_only_when_exact(given: bool, names_use: bool, same_profile: bool, listing: int) -> bool:
+    """Part 3: an authorization applies only when it names this use, this profile and the exact assessed content.
+
+    pre: 0 <= listing < 5
+    post: __return__ == (given and names_use and same_profile and sorted(LISTINGS[listing]) == sorted(ASSESSED))
+    """
+    auth = {"uses": [USE if names_use else "another use"], "profile_sha256": "p" if same_profile else "p-old",
+            "candidate_sha256": LISTINGS[listing]} if given else None
+    return check_readiness.authorization_state(auth, USE, "p", ASSESSED) == "valid"
+
+
+def never_false_ready(c_pass: bool, h_pass: bool, n_pass: bool, x_on: int, x_use: bool, x_unexpired: bool,
+                      x_exact: bool, a_given: bool, a_use: bool, a_profile: bool, a_exact: bool) -> int:
+    """Part 4, through check_readiness.assess itself: how the parts combine into one use's verdict.
+
+    One use with one critical check (c), one held-out check (h) and one noncritical check (n). Each has one result:
+    a counting pass or a current failure, the two classes part 1 separates. One exception names the check x_on (0
+    critical, 1 held-out, 2 noncritical) for this use or another, unexpired or a day past expiry, for the exact
+    content or a subset of it (part 2 covers every other date and listing). One authorization may be given, for
+    this use or another, this profile or another, the exact content or a subset (part 3 covers the rest).
+    FormalVerdict checks every one of these 3,072 cases; CrossHair could not exhaust them in 300 s per condition.
+    """
+    use = {"id": USE, "critical": ["c.toml"], "held_out": ["h.toml"], "noncritical": ["n.toml"]}
+    contracts = {f"{k}.toml": {"question": k.upper(), "contract_file": f"{k}.toml", "contract_sha256": "c",
+                               "query_sha256": "q"} for k in "chn"}
+    evidence = {k.upper(): symbolic_results(True, True, True, 0, False, 0 if passed else 1)
+                for k, passed in zip("chn", (c_pass, h_pass, n_pass))}
+    exceptions = [{"question": "CHN"[x_on], "use": USE if x_use else "another use", "owner": "o",
+                   "expires": date.fromordinal(DAY + (1 if x_unexpired else 0)),
+                   "candidate_sha256": LISTINGS[1 if x_exact else 2]}]
+    auth = {"who": "w", "words": "x", "recorded_in": "r", "uses": [USE if a_use else "another use"],
+            "profile_sha256": "p" if a_profile else "p-old",
+            "candidate_sha256": LISTINGS[1 if a_exact else 2]} if a_given else None
+    verdict = check_readiness.assess(use, contracts, evidence, exceptions, auth, "p", ASSESSED,
+                                     date.fromordinal(DAY + 1))
+    return STATUSES.index(verdict["status"])
+
+
+class FormalVerdict(unittest.TestCase):
+    def test_every_bounded_case_is_ready_only_by_the_rule(self):
+        """A use is ready only when every required check passes and the noncritical check passes or is excused by
+        an exception for this use, unexpired and for the exact content; authorized only when, in addition, an
+        authorization names this use, this profile and the exact content. A passing check never authorizes."""
+        flags = (False, True)
+        cases = itertools.product(flags, flags, flags, range(3), flags, flags, flags, flags, flags, flags, flags)
+        count = 0
+        for case in cases:
+            c_pass, h_pass, n_pass, x_on, x_use, x_unexpired, x_exact, a_given, a_use, a_profile, a_exact = case
+            ready = c_pass and h_pass and (n_pass or (x_on == 2 and x_use and x_unexpired and x_exact))
+            status = never_false_ready(*case)
+            self.assertEqual(status >= 2, ready, case)
+            self.assertEqual(status == 3, ready and a_given and a_use and a_profile and a_exact, case)
+            count += 1
+        self.assertEqual(count, 3072)
 
 
 if __name__ == "__main__":

@@ -70,6 +70,9 @@ echo "== ontology-validation answer-set pairing =="
 check_contract skills/data/ontology-validation/scripts test_answer_set.match_up_to_three --with rdflib
 echo "== ontology-validation readiness verdict =="
 check_contract skills/data/ontology-validation/scripts test_readiness.judge_up_to_two --with rdflib
+echo "== ontology-validation readiness proof and its guards =="
+(cd skills/data/ontology-validation/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project \
+  --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py)
 echo "== ontology release date width =="
 check_contract skills/data/ontology/scripts test_yaml_inputs.wrong_width_release_date \
   --with rdflib --with pyyaml --with pyshacl

@@ -20,7 +20,8 @@ This README is for people. Agents read `SKILL.md`.
 | `scripts/test_check_answer.py` | the check script | Tests for exact-answer contracts, run beside the ontology skill's presence runner on the same candidates, plus every short list of observations and a bounded CrossHair contract for the verdict logic. |
 | `scripts/check_readiness.py` | the agent | The readiness verdict per use. Its docstring gives the command line, the profile, exception and authorization formats, the statuses and the exit codes. Reads no candidate RDF, but needs rdflib to read the contracts. |
 | `scripts/readiness.py` | `check_readiness.py` | The readiness logic that reads no files: which report results count for a check, whether an exception applies, and each use's status. |
-| `scripts/test_readiness.py` | the check script | Tests for the readiness verdict on real reports from `check_answer.py`, every small combination of outcomes, and a bounded CrossHair contract for the status. |
+| `scripts/test_readiness.py` | the check script | Tests for the readiness verdict on real reports from `check_answer.py`, every small combination of outcomes, and the four parts of the readiness proof below. |
+| `scripts/verify_guards.py` | the check script | Removes each guard of the readiness proof in a scratch copy, expects a counterexample, then confirms every part on the code as it is. |
 | `scripts/test_answer_set.py` | the check script | Tests for answer-set contracts through the command line, every pairing of up to three by three rows, every small answer set, and a bounded CrossHair contract for the pairing. |
 | `templates/answer-contract.toml` | the agent and the person who supplies the expected answer | The exact-answer contract to copy for a question whose answer is one term, with each field explained. |
 | `templates/answer-set-contract.toml` | the agent and the person who supplies the expected answer | The answer-set contract to copy for a question whose answer is a set of rows. |
@@ -29,6 +30,31 @@ This README is for people. Agents read `SKILL.md`.
 | `templates/readiness-authorization.toml` | the release owner or delegate | An authorization of named uses for exact profile and candidate digests. |
 | `SOURCES.md` | maintainers | The standards and tools the check relies on, their versions, and how to check for updates. |
 | `README.md` | you | This page. |
+
+## Readiness proof
+
+**Property.** A use reads as ready for authorization only when every critical and held-out check has a pass from the current contract and query, read from exactly the assessed candidate content (any order) that did not change during the run, and its noncritical check passes the same way or is excused by an exception for that use, unexpired on the assessment date and naming exactly that content. It reads as authorized only when, in addition, an authorization names that use, the profile digest and exactly that content. **Harm if it breaks:** a use is offered for release on stale, borrowed or expired evidence.
+
+**Covered code.** `readiness.py`: `check_outcome`, `run_digests`, `same_digests`, `exception_state`, `judge_use`. `check_readiness.py`: `authorization_state`, `assess`. Reading files, hashing and parsing TOML are outside it; the tests through the command line cover those.
+
+**Parts, tools and bounds.** All four run on the real functions, with CrossHair 0.0.118 and z3-solver 5.5.0.0 at 10 seconds per condition.
+
+| Part | Function in `test_readiness.py` | Tool | Bound |
+|---|---|---|---|
+| 1. One result counts only when it is an exact pass | `one_check_counts_only_an_exact_pass` | CrossHair, every path | one result; five candidate listings (same, reordered, subset, with an extra copy, other content); a changed or unchanged run; three statuses |
+| 2. An exception excuses only in scope | `exception_valid_only_in_scope` | CrossHair, every path | four roles, expiry and assessment date within four days, five listings |
+| 3. An authorization applies only when exact | `authorization_valid_only_when_exact` | CrossHair, every path | given or not, this use or another, this profile or another, five listings |
+| 4. `assess` combines the parts into the verdict | `FormalVerdict` with `never_false_ready` | every case enumerated (3,072) | one use with one check of each role; one exception; one authorization |
+
+CrossHair could not exhaust part 4 within 300 seconds per condition, so it is enumerated. Parts 1 to 3 cover the values part 4 holds fixed. `judge_up_to_two` covers the status rule alone.
+
+**Assumptions and exclusions.** Each check has at most one report result in the proof; results that disagree are covered by the tests (`conflicting-evidence`). The digests are taken as given: the proof does not show that `check_answer.py` hashed the right bytes, which its own tests cover. More than one use, exception or authorization at a time is covered by the tests, not by the proof. A pass here is a bounded result, not a general proof, and it never authorizes a release.
+
+**Run it.** From `scripts/`: `uv run --no-project --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py`. The check script runs it. It removes nine guards in turn in a scratch copy and must print `CAUGHT` with a counterexample for each, then `HOLDS` for every part on the code as it is.
+
+**Reading a failure.** `MISSED` means a proof no longer notices a removed guard: the proof has drifted from the code, so update the part. `BROKEN` with a counterexample is a bug in the code unless the change meant to alter the rule; if it did, the rule change needs the owner's recorded decision before the property changes, never a weaker property to make it pass. `STALE` means the guarded code changed: re-read it, then update the guard text in `verify_guards.py`.
+
+**Kept in step.** The guard texts in `verify_guards.py` must match the covered code exactly once, so any edit to a guard fails the check until someone looks. Confirmed against the code in the commit that last changed this section.
 
 ## Status
 
@@ -45,7 +71,7 @@ This README is for people. Agents read `SKILL.md`.
 - CrossHair confirms the verdict logic over all paths for zero to three rows, with integers standing in for terms. A property test judges every list of up to four observations over four terms. Longer lists are not checked. A symbolic string has unbounded lengths and never confirms, so the reading of terms is covered by the tests through the command line instead.
 - Readiness verdicts (`check_readiness.py`) were added on 2026-12-20. They read `check_answer.py` reports and change nothing about them. The tests cover a planted false match that a held-out case catches while every other check passes, and its correction; a noncritical failure, with and without a valid exception; an exception on its expiry day and the day after, for a critical or held-out check, for another use and for another candidate; reports for a changed contract or query, for another candidate digest, from a run whose candidate changed, from more files than are assessed, and reports that disagree; missing reports; a use with no held-out case; and authorizations that are valid, for another candidate or profile, for another use, and given for a blocked use; one contract named through a symbolic link, a hard link, a case variant or a `..` path, and a contract reached from a folder that holds another query; malformed digests, blank diagnostics and a NUL byte in a path.
 - A held-out case is only as independent as its basis. The script checks that each use has one and that it passes; it cannot check who labelled the expected answer or that the build never saw it. The profile's basis and each contract's basis record that.
-- CrossHair confirms over all paths that a use is authorized only when every required check passes, a held-out case exists, every noncritical check passes or is excused and the authorization is valid, and that a failed required check always blocks. A test also judges every small combination of outcomes, exceptions and authorizations.
+- CrossHair confirms over all paths that a use is authorized only when every required check passes, a held-out case exists, every noncritical check passes or is excused and the authorization is valid, and that a failed required check always blocks. A test also judges every small combination of outcomes, exceptions and authorizations. The readiness proof below covers the evidence, exception and authorization guards.
 - Open, each with what it needs:
   - Inference profiles: only `none` is evaluated; any other profile is BLOCKED until a reasoner and its tests are chosen.
   - Relative tolerances and unit conversion: an answer-set contract compares absolute differences and units as written.

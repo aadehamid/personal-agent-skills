@@ -500,6 +500,14 @@ class InvalidInput(Case):
         self.write("queries/broken.rq", "SELECT ?amount WHERE {\n")
         self.assert_invalid(self.contract(query="queries/broken.rq"), "cannot read query")
 
+    def test_a_nul_byte_in_a_path_is_invalid_input(self):
+        path = self.contract()
+        lines = [l if not l.startswith("query") else 'query = "queries/amount\\u0000.rq"'
+                 for l in path.read_text().splitlines()]
+        path.write_text("\n".join(lines) + "\n")   # a TOML escape, so the contract itself parses
+        self.assert_invalid(path, "cannot")
+        self.assert_invalid(["--contract", str(self.contract()), str(self.dir / "data\x00.ttl")], "cannot")
+
     def test_a_query_that_fails_while_running_is_invalid_input(self):
         with mock.patch.object(check_answer.Graph, "query", side_effect=RuntimeError("engine stopped")):
             self.assert_invalid(self.contract(), "cannot run query")
