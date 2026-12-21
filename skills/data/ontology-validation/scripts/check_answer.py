@@ -518,15 +518,24 @@ def listed_graphs(present, iris):
     return scoped
 
 
+def written_fields(fields, expectation):
+    """The fields every result copies from its contract, as this script writes them: the contract's own fields
+    with the expected answer in the form the report shows. evaluate and evaluate_set start each result from
+    these, then name the query by its path; recorded_problem reads a report back against them."""
+    if fields["contract"] == SET_VERSION:
+        return {**fields, "expected": [[show(t) for t in row] for row in expectation.expected]}
+    return {**{key: fields[key] for key in FIELDS}, "expected": show(expectation)}
+
+
 def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
     if fields["contract"] == SET_VERSION:
         return evaluate_set(contract_path, fields, expected, contract_sha256, graph, named)
     query_path = Path(contract_path).parent / fields["query"]
     query, uses, query_sha256 = read_query(query_path, [fields["variable"]])
     scope = "dataset-query" if uses["dataset"] else "service-query" if uses["service"] else None
-    result = {key: fields[key] for key in FIELDS}
+    result = written_fields(fields, expected)
     result.update(contract_file=str(contract_path), contract_sha256=contract_sha256, query=str(query_path),
-                  query_sha256=query_sha256, expected=show(expected), observed=None)
+                  query_sha256=query_sha256, observed=None)
     blocked = next((f"unsupported-{key.replace('_', '-')}" for key, value in SUPPORTED.items()
                     if fields[key] != value), None)
     blocked = blocked or ("named-graph-input" if named else None) or scope
@@ -552,10 +561,9 @@ def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named):
     query, uses, query_sha256 = read_query(query_path, variables)
     if fields["order"] == "as-listed" and not uses["ordered"]:
         raise Invalid(f"{query_path}: order 'as-listed' needs a query with ORDER BY; without one SPARQL gives no order")
-    result = dict(fields)
+    result = written_fields(fields, spec)
     result.update(contract_file=str(contract_path), contract_sha256=contract_sha256, query=str(query_path),
-                  query_sha256=query_sha256, expected=[[show(t) for t in row] for row in spec.expected],
-                  observed=None, mismatch=None)
+                  query_sha256=query_sha256, observed=None, mismatch=None)
     blocked = set_blocked_reason(fields, uses, named)
     if blocked:
         result.update(status="blocked", diagnostic=blocked)
@@ -905,6 +913,8 @@ def result_problem(result):
         return "pairs its status with the wrong mismatch"
     if not (result["remedy"] is None or isinstance(result["remedy"], str)):
         return "has a remedy that is not text"
+    if not (isinstance(result["contract_file"], str) and isinstance(result["query"], str)):
+        return "names its contract or query by something other than a path"
     tools = result["tools"]
     if not isinstance(tools, dict) or set(tools) != {"check_answer", "python", "rdflib"} or tools["check_answer"] != version \
             or not all(isinstance(v, str) for v in tools.values()):
@@ -912,13 +922,14 @@ def result_problem(result):
     return None
 
 
-SHOWN_IRI = re.compile(r'<[^\x00-\x20<>"{}|^`\\]*>')
-SHOWN_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"(@\S+|\^\^<[^<>"\s]*>)', re.S)
+ABSENT = "(absent)"
+SHOWN_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"(@.+|\^\^<.*>)', re.S)
 
 
 def recorded_term(text):
     """A term as a report records it, read back as the exact inverse of show, and whether it is a literal that is
-    not a valid value of its datatype. Invalid when show could not have written the text."""
+    not a valid value of its datatype. Invalid when show could not have written the text: every text accepted is
+    show of the term returned. test_readiness checks the inverse over every short string of awkward characters."""
     if text is None:
         return None, False
     found = SHOWN_LITERAL.fullmatch(text) if isinstance(text, str) else None
@@ -927,8 +938,8 @@ def recorded_term(text):
         key = body, found[2] if found[2].startswith("@") else found[2][2:]
     elif isinstance(text, str) and text.startswith("_:"):
         key = text, "bnode"
-    elif isinstance(text, str) and SHOWN_IRI.fullmatch(text):
-        key = text[1:-1], "iri"
+    elif isinstance(text, str) and text.startswith("<") and text.endswith(">"):
+        key = text[1:-1], "iri"   # show writes an IRI as rdflib holds it, whatever characters it decoded
     else:
         key = None
     if key is None or show(key) != text:
@@ -947,16 +958,22 @@ def recorded_problem(fields, expectation, query_path, result):
     """Why a report result, from the contract and query as they now read, is not one this script could have
     written for them, or None.
 
-    Its expected answer must be the contract's. A pass must be the verdict this script's own judgement gives for
-    the observations the result records: the functions evaluate and evaluate_set call, on the terms read back from
-    the report. So a contract or query this script would block never passes, nor does an ill-typed value. Whether
-    a candidate held named graphs is not recorded, so a pass is taken as given on that; a fail or a blocked
-    result can only hold a use back, so its verdict is not judged again.
+    Every field of such a result is one of three kinds. The fields copied from the contract (written_fields) and
+    the remedy must be what this script writes for that contract and diagnostic. A pass must be the verdict this
+    script's own judgement gives for the observations the result records: the functions evaluate and evaluate_set
+    call, on the terms read back from the report, so a contract or query this script would block never passes,
+    nor does an ill-typed value. The rest is informational and the readiness check never reads it: the contract
+    and query paths as they were named, the Python and rdflib versions. The digests and candidates are checked
+    where evidence is matched. Whether a candidate held named graphs is not recorded, so a pass is taken as given
+    on that; a fail or a blocked result can only hold a use back, so its verdict is not judged again.
     """
     is_set = fields["contract"] == SET_VERSION
-    shown = [[show(t) for t in row] for row in expectation.expected] if is_set else show(expectation)
-    if result["expected"] != shown:
-        return f"expects {result['expected']!r}, but the contract expects {shown!r}"
+    written = written_fields(fields, expectation)
+    for name in (SET_FIELDS + SET_OPTIONAL if is_set else FIELDS):
+        if name != "query" and result.get(name, ABSENT) != written.get(name, ABSENT):   # query: named by its path
+            return f"records {name} {result.get(name, ABSENT)!r}, but the contract gives {written.get(name, ABSENT)!r}"
+    if result["remedy"] != remedy(result):
+        return f"records a remedy this script does not give for {result['diagnostic']!r}"
     if result["status"] != "pass":
         return None
     variables = fields["variables"] if is_set else [fields["variable"]]

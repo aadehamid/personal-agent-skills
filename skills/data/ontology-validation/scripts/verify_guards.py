@@ -34,7 +34,8 @@ PART_4 = ("unittest", "test_readiness.FormalVerdict")
 # Not a proof: the test that a pass the recorded observations do not give is refused, before any proof part reads
 # the evidence (the parts take parsed evidence as given).
 REPORTS = ("unittest", "test_readiness.InvalidInputs.test_a_failed_run_edited_to_pass_is_refused_and_a_stale_edit_is_ignored")
-PROOFS = (PART_1, PART_2, PART_3, PART_4, ("crosshair", "test_readiness.judge_up_to_two"), REPORTS)
+FIELDS = ("unittest", "test_readiness.InvalidInputs.test_a_pass_its_recorded_observations_do_not_give_is_refused")
+PROOFS = (PART_1, PART_2, PART_3, PART_4, ("crosshair", "test_readiness.judge_up_to_two"), REPORTS, FIELDS)
 
 GUARDS = (
     ("evidence from an older contract or query is stale", "readiness.py",
@@ -75,6 +76,9 @@ GUARDS = (
     ("a pass must be what the recorded observations give", "check_answer.py",
      '    if status != "pass":\n        return f"claims a pass, but its recorded observations give',
      '    if False:\n        return f"claims a pass, but its recorded observations give', REPORTS),
+    ("a current result carries its contract's fields", "check_answer.py",
+     '        if name != "query" and result.get(name, ABSENT) != written.get(name, ABSENT):',
+     '        if False:', FIELDS),
 )
 
 

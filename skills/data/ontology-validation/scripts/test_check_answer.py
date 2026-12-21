@@ -660,5 +660,17 @@ def judge_up_to_three(lexical: int, kind: int, a: int, a_kind: int, a_unbound: b
     rows = [None if a_unbound else (a, a_kind), None if b_unbound else (b, b_kind), None if c_unbound else (c, c_kind)]
     return judge((lexical, kind), rows[:n])
 
+
+class ReadBack(Case):
+    def test_a_report_with_an_iri_rdflib_decoded_reads_back(self):
+        """rdflib decodes \\u escapes in an IRI, a space included, and check_answer.py writes the IRI as rdflib
+        holds it; the report must still read back cleanly (check runs assertReadsBack)."""
+        for expected, term in (("<urn:a\\u0020b>", "<urn:a\\u0020b>"), ("<urn:a\\u003Eb>", "<urn:a\\u003Eb>"),
+                               ('"1"^^<urn:d\\u0020t>', '"1"^^<urn:d\\u0020t>')):
+            with self.subTest(expected=expected):
+                data = self.candidate(f"<urn:example:item> <urn:example:amount> {term} .\n", name="candidate.nt")
+                code, out, result = self.check(data, contract=self.contract(expected=expected))
+                self.assertEqual((code, result["status"]), (0, "pass"), out)
+
 if __name__ == "__main__":
     unittest.main()

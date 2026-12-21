@@ -20,9 +20,9 @@ candidates, the profile, and each contract and its query, and counts a report re
 those exact bytes, with each candidate read in the same format and against the same base IRI (its name and folder
 decide both, and the same bytes elsewhere can hold other triples). A report must have the shape check_answer.py
 writes (its parse_report): one unambiguous JSON value with every field in its place, an exit that agrees with its
-results, and the parse context of every candidate. A result from the current contract and query must expect the
-contract's answer, and a pass must be the verdict check_answer.py's own judgement gives for the observations it
-records (its recorded_problem). A report edited so that every field agrees cannot be told from a genuine one, so
+results, and the parse context of every candidate. A result from the current contract and query must carry the
+contract's fields and the remedy check_answer.py gives, and a pass must be the verdict check_answer.py's own
+judgement gives for the observations it records (its recorded_problem). A report edited so that every field agrees cannot be told from a genuine one, so
 produce the evidence you rely on with check_answer.py yourself. The outcome of a check is pass, fail or blocked from its results,
 or the reason none counts: missing-evidence, stale-evidence (the contract or query changed after the run),
 changed-digest (the run read other candidate content or the same bytes in another context, or a candidate

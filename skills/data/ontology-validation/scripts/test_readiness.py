@@ -227,7 +227,7 @@ class Verdicts(ReadinessCase):
     def test_reports_that_disagree_on_the_same_digests_conflict(self):
         evidence = self.answer()
         tampered = json.loads(evidence.read_text())
-        tampered["results"][0].update(status="fail", diagnostic="wrong-value")
+        tampered["results"][0].update(status="fail", diagnostic="wrong-value", remedy=check_answer.REMEDIES["wrong-value"])
         tampered["exit"] = 1   # another run that failed, written as check_answer.py would write it
         other = self.write("evidence/other.json", json.dumps(tampered))
         self.assertStatus(self.readiness(evidence=[evidence, other]), 1, "blocked", ["CQ1 conflicting-evidence"])
@@ -408,7 +408,13 @@ class InvalidInputs(ReadinessCase):
             ("give fail (duplicate)", "CQ1", dict(observed=[f'"40"^^{INTEGER}'] * 2)),
             ("not valid values of their datatype", "CQ1", dict(observed=[f'"forty"^^{INTEGER}'])),
             ("could not have written", "CQ1", dict(observed=['"40" ^^<x>'])),
-            ("but the contract expects", "CQ1", dict(expected=f'"41"^^{INTEGER}')),
+            ("records expected", "CQ1", dict(expected=f'"41"^^{INTEGER}')),
+            ("records variable ['wrong']", "CQ1", dict(variable=["wrong"])),
+            ("records basis None", "CQ1", dict(basis=None)),
+            ("records a remedy this script does not give", "CQ1", dict(remedy="not a real remedy")),
+            ("records tolerance", "HO1", dict(tolerance={"match": "1"})),
+            ("records order", "HO1", dict(order="as-listed")),
+            ("names its contract or query by something other than a path", "CQ1", dict(contract_file=None)),
             ("give fail (unexpected-row)", "HO1", dict(observed=[[VENDOR], [OTHER_VENDOR]])),
             ("give fail (wrong-value)", "HO1", dict(observed=[[OTHER_VENDOR]])),
             ("pairs its status with the wrong mismatch", "HO1", dict(mismatch={"policy": "x"})),
@@ -420,6 +426,22 @@ class InvalidInputs(ReadinessCase):
                 edited = self.write("evidence/edited.json", json.dumps(data))
                 self.refused(self.readiness(evidence=[edited], extra=["--authorization", self.authorization()]),
                              words)
+
+    def test_every_term_show_writes_reads_back_exactly(self):
+        """recorded_term inverts show over every string of up to three awkward characters, as a lexical form, an
+        IRI, a blank node label, a language tag and a datatype IRI: a bounded check of the whole inverse."""
+        from itertools import product
+        from check_answer import recorded_term, show
+        alphabet = ["a", " ", '"', "\\", "\n", "\r", "\t", "<", ">", "@", "^", "\u00e9"]
+        strings = ["".join(p) for n in range(4) for p in product(alphabet, repeat=n)]
+        kinds = ["<http://www.w3.org/2001/XMLSchema#string>", INTEGER, "<urn:a b>", "@en", '@x"y']
+        keys = [(s, "iri") for s in strings] + [("_:" + s, "bnode") for s in strings]
+        keys += [(s, kind) for s in strings for kind in kinds]
+        keys += [(lexical, "<" + s + ">") for s in strings for lexical in ("", "1", 'a"b\\')]
+        keys += [("x", "@" + s) for s in strings if s]
+        wrong = [key for key in keys if recorded_term(show(key))[0] != key]
+        self.assertEqual(wrong, [])
+        self.assertGreater(len(keys), 20000)
 
     def test_a_failed_run_edited_to_pass_is_refused_and_a_stale_edit_is_ignored(self):
         self.write("candidate.ttl", CANDIDATE.replace('"40"', '"41"'))
@@ -451,7 +473,7 @@ class InvalidInputs(ReadinessCase):
                 self.assertEqual(recorded_term(show(key)), (key, False))
         self.assertEqual(recorded_term(f'"forty"^^{INTEGER}'), (("forty", INTEGER), True))
         self.assertEqual(recorded_term(None), (None, False))
-        for text in ('"a"b"^^<x>', '"a\\"', "<a> <b>", "plain", '"x"@', '"\\q"@en', 42):
+        for text in ('"a"b"^^<x>', '"a\\"', "<", "plain", '"x"@', '"\\q"@en', '"x"^^dt', '"\\t"@en', 42):
             with self.subTest(text=text), self.assertRaises(AnswerInvalid):
                 recorded_term(text)
 
