@@ -331,8 +331,9 @@ def read_set_spec(path, fields):
     if not fields["basis"].strip():
         raise Invalid(f"{path}: basis must not be empty")
     variables = fields["variables"]
-    if (not isinstance(variables, list) or not variables or len(set(variables)) != len(variables)
-            or not all(isinstance(v, str) and VARIABLE_NAME.fullmatch(v) for v in variables)):
+    if (not isinstance(variables, list) or not variables   # every name a string before they are put in a set
+            or not all(isinstance(v, str) and VARIABLE_NAME.fullmatch(v) for v in variables)
+            or len(set(variables)) != len(variables)):
         raise Invalid(f"{path}: variables must be a non-empty array of distinct variable names, without '?'")
     rows = fields["expected"]
     if not isinstance(rows, list) or not all(isinstance(row, list) for row in rows):

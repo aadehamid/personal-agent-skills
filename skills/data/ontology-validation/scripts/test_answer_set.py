@@ -403,6 +403,8 @@ class InvalidContracts(SetCase):
         self.invalid("unknown colour", colour="red")
         self.invalid("variables must be", variables="item")
         self.invalid("variables must be", variables=["item", "item"])
+        self.invalid("variables must be", variables=[[]])   # once crashed: a list cannot go in a set
+        self.invalid("variables must be", variables=[{}])
         self.invalid("expected row 2 has 2 terms", expected=[ROWS[0], ROWS[1][:2]])
         self.invalid("expected must be one N-Triples term", expected=[ROWS[0], [B, "2.5", KG]])
         self.invalid("does not project ?colour", variables=["item", "amount", "unit", "colour"],
