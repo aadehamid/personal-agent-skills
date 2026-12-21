@@ -7,8 +7,11 @@ Without it, the tests that need it skip and the rest run; REQUIRE_OPENPYXL=1 tur
 import datetime
 import hashlib
 import importlib.util
+import io
+import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -85,6 +88,27 @@ def make_workbook(path, rows=ROWS, sheet="Limits", formats=None, formulas=None):
     return path
 
 
+def raw_workbook(path, cells, after=""):
+    """A workbook whose first sheet, Limits, holds the given sheet XML: for cells openpyxl never writes itself, such
+    as a formula with a saved result or an array formula's spill. Style 1 is a date format, style 2 is 00000."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Limits"
+    ws["A1"].number_format, ws["A2"].number_format = "yyyy-mm-dd", "00000"
+    built, out = io.BytesIO(), io.BytesIO()
+    wb.save(built)
+    with zipfile.ZipFile(built) as src, zipfile.ZipFile(out, "w") as z:
+        for info in src.infolist():
+            data = src.read(info)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                body = re.sub(r"<sheetData>.*</sheetData>", lambda _: f"<sheetData>{cells}</sheetData>{after}",
+                              data.decode(), flags=re.S)
+                data = body.encode()
+            z.writestr(info, data)
+    path.write_bytes(out.getvalue())
+
+
 class Project:
     """A temporary folder with a workbook, documents, a sources record and a workbook profile."""
 
@@ -110,6 +134,10 @@ class Project:
         make_workbook(self.dir / name, **kwargs)
         return self.entry(sid, name, "workbook", protected_columns=list(protected) if protected else None)
 
+    def raw(self, cells, after="", protected=("E",)):
+        raw_workbook(self.dir / "limits.xlsx", cells, after)
+        return self.entry("W1", "limits.xlsx", "workbook", protected_columns=list(protected) if protected else None)
+
     def document(self, sid, name, data, **extra):
         self.file(name, data)
         return self.entry(sid, name, "original", **extra)
@@ -124,7 +152,8 @@ class Project:
         body = (f'profile = "ontology-workbook-profile/1"\nsource = "W1"\nsheet = {toml_value(sheet)}\n'
                 f'header_row = {header_row}\nkey = {toml_value(key)}\nreviewed_by = "credit steward"\n{extra}')
         for column, name, kind, unit in columns:
-            body += f"\n[[column]]\ncolumn = {toml_value(column)}\nname = {toml_value(name)}\ntype = {toml_value(kind)}\n"
+            body += (f"\n[[column]]\ncolumn = {toml_value(column)}\nname = {toml_value(name)}\n"
+                     f"type = {toml_value(kind)}\n")
             if unit:
                 body += f"unit = {toml_value(unit)}\n"
         return self.file("profile.toml", body)
@@ -184,7 +213,8 @@ class Intake(unittest.TestCase):
         cell = record(report, "00456")["cells"]["limit"]
         self.assertEqual(cell, {"cell": "B3", "type": "empty", "value": None, "unit": "USD"})
         self.assertEqual(record(report, "00789")["cells"]["reviewed"]["type"], "empty")
-        self.assertNotIn(0, [c["value"] for r in report["records"] for c in r["cells"].values()])
+        self.assertFalse([c for r in report["records"] for c in r["cells"].values()
+                          if type(c["value"]) in (int, float) and c["value"] == 0])
 
     def test_a_number_shown_with_leading_zeros_keeps_its_value_and_format(self):
         rows = [ROWS[0], (123, 5000, True, None, 1, "x")]
@@ -211,7 +241,7 @@ class Intake(unittest.TestCase):
     def test_a_formula_without_a_saved_result_is_unresolved(self):
         rows = [ROWS[0], ("00123", None, True, None, 1, "x")]
         p = Project(self)
-        p.workbook(rows=rows, formulas={"B2": "=2500*2"})
+        p.workbook(rows=rows, formulas={"B2": "=2500*2"}, protected=None)
         code, out, report = p.intake()
         self.assertEqual(code, 1, out)
         cell = record(report, "00123")["cells"]["limit"]
@@ -230,6 +260,137 @@ class Intake(unittest.TestCase):
         self.assertEqual(report["denied_columns"], 1)
         self.assertTrue(all("owner salary" not in r["cells"] for r in report["records"]))
         self.assertTrue(any("1 column is protected" in line for line in report["to_review"]), report["to_review"])
+
+    def test_no_formula_result_is_shown_beside_a_protected_column(self):
+        # B2 copies the salary, B3 copies it through B2, and C2 does not touch it: tracing which formulas do is a
+        # list that is never finished, so none is shown, and neither is its text.
+        p = Project(self)
+        p.raw('<row r="1"/><row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c><c r="B2"><f>E2</f><v>91000</v></c>'
+              '<c r="C2" t="b"><f>1=1</f><v>1</v></c><c r="E2"><v>91000</v></c></row>'
+              '<row r="3"><c r="A3" t="inlineStr"><is><t>K2</t></is></c><c r="B3"><f>B2</f><v>91000</v></c></row>')
+        code, out, report = p.intake()
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("91000", json.dumps(report) + out)
+        self.assertNotIn("=", json.dumps([r["cells"] for r in report["records"]]))
+        for rid, name in (("K1", "limit"), ("K1", "secured"), ("K2", "limit")):
+            self.assertEqual(record(report, rid)["cells"][name]["type"], "withheld")
+        self.assertTrue(any("cells B2, C2 and B3" in line and "formula" in line for line in report["to_review"]),
+                        report["to_review"])
+
+    def test_an_array_result_beside_a_protected_column_is_withheld_in_every_cell_it_fills(self):
+        # Only B2 holds the formula. B3 and B4 hold the salaries as plain numbers.
+        rows = "".join(f'<row r="{n}"><c r="A{n}" t="inlineStr"><is><t>K{n}</t></is></c>{b}</row>' for n, b in (
+            (2, '<c r="B2"><f t="array" ref="B2:B4">E2:E4</f><v>91000</v></c>'),
+            (3, '<c r="B3"><v>87000</v></c>'), (4, '<c r="B4"><v>99000</v></c>'), (5, '<c r="B5"><v>12</v></c>')))
+        p = Project(self)
+        p.raw(rows)
+        code, out, report = p.intake()
+        for value in ("91000", "87000", "99000"):
+            self.assertNotIn(value, json.dumps(report) + out)
+        self.assertEqual(record(report, "K4")["cells"]["limit"]["type"], "withheld")
+        self.assertEqual(record(report, "K5")["cells"]["limit"]["value"], 12)
+
+    def test_a_data_table_result_beside_a_protected_column_is_withheld(self):
+        # The data table starts in a column the profile does not read, and fills one it does.
+        p = Project(self)
+        p.raw('<row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c>'
+              '<c r="C2"><f t="dataTable" ref="B2:C2" dt2D="0" dtr="0" r1="E1"/><v>1</v></c>'
+              '<c r="B2"><v>91000</v></c></row>')
+        p.profile(columns=COLUMNS[:2])
+        code, out, report = p.intake()
+        self.assertNotIn("91000", json.dumps(report) + out)
+        self.assertEqual(record(report, "K1")["cells"]["limit"]["type"], "withheld")
+
+    def test_a_warning_from_the_reader_never_shows_a_protected_value(self):
+        # openpyxl warns, with the value, about a date it cannot convert.
+        p = Project(self)
+        p.raw('<row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c><c r="E2" s="1"><v>91000919191</v></c></row>')
+        code, out, report = p.intake()
+        self.assertIn(code, (0, 1), out)
+        self.assertNotIn("91000919191", json.dumps(report) + out)
+
+    def test_a_formula_keeps_its_text_and_saved_result_when_nothing_is_protected(self):
+        p = Project(self)
+        p.raw('<row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c><c r="B2"><f>2500*2</f><v>5000</v></c></row>',
+              protected=None)
+        code, out, report = p.intake()
+        self.assertEqual(record(report, "K1")["cells"]["limit"],
+                         {"cell": "B2", "type": "number", "value": 5000, "number_format": "General", "unit": "USD",
+                          "formula": "=2500*2"})
+        self.assertEqual(code, 0, report["to_review"])
+
+    def test_a_cell_under_a_merged_cell_is_not_called_empty(self):
+        rows = '<row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c><c r="B2"><v>5</v></c></row>' \
+               '<row r="3"><c r="A3" t="inlineStr"><is><t>K2</t></is></c></row>'
+        p = Project(self)
+        p.raw(rows, after='<mergeCells count="1"><mergeCell ref="B2:B3"/></mergeCells>')
+        code, out, report = p.intake()
+        self.assertEqual(record(report, "K2")["cells"]["limit"]["type"], "merged")
+        self.assertTrue(any("B3" in line and "merged" in line for line in report["to_review"]), report["to_review"])
+
+    def test_a_number_or_date_the_reader_cannot_hold_is_unresolved(self):
+        p = Project(self)
+        p.raw('<row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c><c r="B2"><v>1E999</v></c>'
+              '<c r="D2" s="1"><v>-5000</v></c></row>'
+              '<row r="3"><c r="A3" t="inlineStr"><is><t>K2</t></is></c><c r="D3" s="1"><v>99999999999</v></c></row>')
+        code, out, report = p.intake()
+        self.assertEqual(code, 1, out)
+        for rid, name in (("K1", "limit"), ("K1", "reviewed"), ("K2", "reviewed")):
+            cell = record(report, rid)["cells"][name]
+            self.assertEqual((cell["type"], cell["value"]), ("unresolved", None), (rid, name))
+
+    def test_a_spreadsheet_error_is_shown_as_an_error(self):
+        p = Project(self)
+        p.raw('<row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c><c r="B2" t="e"><v>#N/A</v></c></row>')
+        code, out, report = p.intake()
+        cell = record(report, "K1")["cells"]["limit"]
+        self.assertEqual((cell["type"], cell["value"]), ("error", "#N/A"))
+        self.assertTrue(any("B2" in line and "error" in line for line in report["to_review"]))
+
+    def test_a_date_with_a_time_keeps_the_time(self):
+        rows = [ROWS[0], ("K1", 1, True, datetime.datetime(2026, 3, 1, 14, 30), 1, "x")]
+        p = Project(self)
+        p.workbook(rows=rows)
+        code, out, report = p.intake()
+        cell = record(report, "K1")["cells"]["reviewed"]
+        self.assertEqual((cell["type"], cell["value"]), ("datetime", "2026-03-01T14:30:00"))
+        self.assertTrue(any("D2" in line for line in report["to_review"]))
+
+    def test_a_number_and_a_text_that_read_alike_are_one_identifier_and_held(self):
+        rows = [ROWS[0], ("123", 1, True, None, 1, "x"), (123, 2, True, None, 1, "y")]
+        p = Project(self)
+        p.workbook(rows=rows)
+        code, out, report = p.intake()
+        self.assertEqual({r["status"] for r in report["records"]}, {"held: the identifier repeats"})
+
+    def test_a_restricted_workbook_elsewhere_in_the_record_asks_a_person_to_check(self):
+        p = Project(self)
+        p.workbook()
+        make_workbook(p.dir / "other.xlsx", rows=[("a",), ("b",)])
+        p.entry("W2", "other.xlsx", "workbook", access="restricted")
+        code, out, report = p.intake()
+        self.assertEqual(code, 1, out)
+        self.assertIn(workbook.tc.WORKBOOK_NOTE, report["to_review"])
+
+    def test_a_sheet_with_more_rows_than_the_limit_is_refused(self):
+        p = Project(self)
+        p.workbook()
+        old = workbook.ROW_LIMIT
+        workbook.ROW_LIMIT = 3
+        self.addCleanup(setattr, workbook, "ROW_LIMIT", old)
+        with self.assertRaises(workbook.Invalid) as caught:
+            workbook.run(p.write_sources(), p.profile(), p.dir / "cells.json")
+        self.assertIn("rows", str(caught.exception))
+        self.assertFalse((p.dir / "cells.json").exists())
+
+    def test_a_workbook_the_reader_cannot_open_is_an_input_error_without_its_words(self):
+        p = Project(self)
+        with zipfile.ZipFile(p.dir / "limits.xlsx", "w") as z:
+            z.writestr("chairman.xml", "<x/>")
+        p.entry("W1", "limits.xlsx", "workbook")
+        code, out, _ = p.intake()
+        self.assertEqual(code, 2, out)
+        self.assertNotIn("chairman", out)
 
     def test_columns_the_profile_does_not_name_are_not_read(self):
         p = Project(self)
@@ -284,6 +445,68 @@ class Intake(unittest.TestCase):
         self.assertNotIn("chairman", json.dumps(report) + out)
         self.assertEqual(record(report, "00999")["cells"]["notes"]["type"], "withheld")
         self.assertIn(workbook.SCREEN_NOTE, report["to_review"])
+
+    def test_the_profile_template_reads_the_sheet_it_describes(self):
+        p = Project(self)
+        p.workbook(protected=None)
+        shutil.copyfile(HERE.parent / "templates" / "workbook-profile.toml", p.dir / "profile.toml")
+        code, out, report = p.intake()
+        self.assertEqual(code, 0, out)
+        self.assertEqual([c["header"]["value"] for c in report["columns"]], ["Account", "Limit"])
+        self.assertEqual([r["id"] for r in report["records"]], ["00123", "00456", "00789"])
+
+    def test_an_error_from_the_reader_never_quotes_the_file(self):
+        # openpyxl names the missing part: There is no item named 'xl/chairman.xml' in the archive.
+        p = Project(self)
+        make_workbook(p.dir / "whole.xlsx")
+        with zipfile.ZipFile(p.dir / "whole.xlsx") as src, zipfile.ZipFile(p.dir / "limits.xlsx", "w") as z:
+            for info in src.infolist():
+                z.writestr(info, src.read(info).replace(b"/xl/workbook.xml", b"/xl/chairman.xml"))
+        p.entry("W1", "limits.xlsx", "workbook")
+        code, out, _ = p.intake()
+        self.assertEqual(code, 2, out)
+        self.assertIn("cannot be read", out)
+        self.assertNotIn("chairman", out)
+        self.assertFalse((p.dir / "cells.json").exists())
+
+    def test_a_protected_cell_the_reader_refuses_is_not_quoted(self):
+        p = Project(self)
+        p.raw('<row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c><c r="E2"><v>salary91000</v></c></row>')
+        code, out, _ = p.intake()
+        self.assertEqual(code, 2, out)
+        self.assertNotIn("91000", out)
+
+    def test_a_time_hidden_by_a_date_format_is_kept(self):
+        p = Project(self)
+        p.raw('<row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c><c r="D2" s="1"><v>45000.5</v></c></row>')
+        code, out, report = p.intake()
+        cell = record(report, "K1")["cells"]["reviewed"]
+        self.assertEqual((cell["type"], cell["value"]), ("datetime", "2023-03-15T12:00:00"))
+
+    def test_a_fraction_in_a_column_of_whole_numbers_is_listed(self):
+        p = Project(self)
+        p.workbook(rows=[ROWS[0], ("K1", 2.5, True, None, 1, "x"), ("K2", 3, True, None, 1, "x")], protected=None)
+        p.profile(columns=[COLUMNS[0], ("B", "limit", "integer", None)])
+        code, out, report = p.intake()
+        self.assertEqual(report["to_review"],
+                         ["cell B2: holds number where the profile expects integer; kept as it is"])
+
+    def test_a_profile_that_repeats_a_restricted_title_is_refused(self):
+        p = Project(self)
+        p.workbook()
+        p.document("S9", "private.md", SECRET + "\n", access="restricted", title="Salary ledger")
+        p.profile(columns=[COLUMNS[0], ("B", "salary ledger", "number", None)])
+        code, out, _ = p.intake()
+        self.assertEqual(code, 2, out)
+        self.assertNotIn("alary ledger", out)
+        self.assertFalse((p.dir / "cells.json").exists())
+
+    def test_a_protected_column_the_profile_leaves_out_is_counted_as_protected(self):
+        p = Project(self)
+        p.workbook()
+        p.profile(columns=COLUMNS[:4])
+        code, out, report = p.intake()
+        self.assertEqual((report["denied_columns"], report["unread_columns"]), (1, 1))
 
     def test_an_existing_report_is_not_replaced(self):
         p = Project(self)
@@ -373,7 +596,7 @@ class WithoutOpenpyxl(unittest.TestCase):
         p.file("profile.toml", body)
         code, out, _ = p.intake(env={"BLOCK_OPENPYXL": "1"})
         self.assertEqual(code, 2, out)
-        self.assertIn("workbook", out)
+        self.assertIn("source must be a workbook", out)
 
     def test_a_file_that_is_not_a_workbook_is_refused(self):
         p = self.project()
@@ -388,12 +611,92 @@ class WithoutOpenpyxl(unittest.TestCase):
         self.assertEqual(sources["W1"]["kind"], "workbook")
         self.assertEqual(sources["W1"]["protected"], [])
 
+    def test_a_column_or_a_name_given_twice_is_refused(self):
+        for second in (("A", "other", "text", None), ("B", "account", "text", None)):
+            p = self.project()
+            p.profile(columns=[("A", "account", "text", None), second])
+            code, out, _ = p.intake(env={"BLOCK_OPENPYXL": "1"})
+            self.assertEqual(code, 2, out)
+            self.assertIn("profile column 2", out)
+
+    def test_one_workbook_recorded_twice_with_different_protected_columns_is_refused(self):
+        p = self.project()
+        p.sources[0]["protected_columns"] = ["E"]
+        shutil.copyfile(p.dir / "limits.xlsx", p.dir / "copy.xlsx")
+        p.entry("W2", "copy.xlsx", "workbook")
+        with self.assertRaises(workbook.tc.Invalid) as caught:
+            workbook.tc.read_sources(p.write_sources())
+        self.assertIn("different restrictions", str(caught.exception))
+
+    def test_the_key_column_may_not_be_protected(self):
+        p = self.project()
+        p.sources[0]["protected_columns"] = ["A"]
+        p.profile()
+        code, out, _ = p.intake(env={"BLOCK_OPENPYXL": "1"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("protected", out)
+
+    def test_a_column_letter_no_sheet_has_is_refused(self):
+        # A protected column that cannot exist would protect nothing.
+        for letter in ("XFE", "e", "5", ""):
+            p = self.project()
+            p.sources[0]["protected_columns"] = [letter]
+            with self.assertRaises(workbook.tc.Invalid):
+                workbook.tc.read_sources(p.write_sources())
+        p = self.project()
+        p.sources[0]["protected_columns"] = ["E", "XFD"]
+        self.assertEqual(workbook.tc.read_sources(p.write_sources())["W1"]["protected"], ["E", "XFD"])
+
+    def test_restricted_lines_belong_to_documents_and_protected_columns_to_workbooks(self):
+        p = self.project()
+        p.sources[0]["restricted_lines"] = [[1, 2]]
+        with self.assertRaises(workbook.tc.Invalid):
+            workbook.tc.read_sources(p.write_sources())
+        p = self.project()
+        p.document("S1", "memo.md", "A memo.\n", protected_columns=["E"])
+        with self.assertRaises(workbook.tc.Invalid):
+            workbook.tc.read_sources(p.write_sources())
+
     def test_a_protected_column_must_be_a_column_letter(self):
         p = self.project()
         p.sources[0]["protected_columns"] = ["Owner salary"]
         with self.assertRaises(workbook.tc.Invalid) as caught:
             workbook.tc.read_sources(p.write_sources())
         self.assertNotIn("Owner salary", str(caught.exception))
+
+
+# What becomes of a cell, over every combination of its facts.
+
+def treatment_rule(protected_column: bool, workbook_protects: bool, formula: bool, repeats: bool, covered: bool,
+                   resolved: bool) -> str:
+    """A cell's value is shown only when nothing forbids it, and a protected column is denied whatever else holds.
+
+    post: (__return__ == "denied") == protected_column
+    post: __return__ != "shown" or not (protected_column or repeats or covered or (formula and workbook_protects))
+    post: __return__ != "shown" or resolved
+    post: __return__ == "withheld" or protected_column or not (repeats or (formula and workbook_protects))
+    """
+    return workbook.treatment(protected_column, workbook_protects, formula, repeats, covered, resolved)
+
+
+class TreatmentRule(unittest.TestCase):
+    def test_every_combination(self):
+        for facts in itertools.product((False, True), repeat=6):
+            protected_column, workbook_protects, formula, repeats, covered, resolved = facts
+            want = ("denied" if protected_column else
+                    "withheld" if repeats or (formula and workbook_protects) else
+                    "merged" if covered else
+                    "shown" if resolved else "unresolved")
+            self.assertEqual(workbook.treatment(*facts), want, facts)
+
+
+class LeadingZeros(unittest.TestCase):
+    def test_only_a_format_that_pads_this_number_is_flagged(self):
+        for fmt, value, pads in (("00000", 123, True), ("00000", 12345, False), ("General", 5, False),
+                                 ("0.00", 5, False), ("#,##0.00", 5, False), ("0,000", 5, True), ("0%", 0.05, False),
+                                 ("000-00-0000", 1234567, True), ('"00"0', 5, False), ("00000;-00000", -7, True),
+                                 ("00", 0, True), ("\\0\\00", 5, False), ("[$-409]00", 5, True)):
+            self.assertEqual(workbook.pads(fmt, value), pads, (fmt, value))
 
 
 class ZipCheck(unittest.TestCase):

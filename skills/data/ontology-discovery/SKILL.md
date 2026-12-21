@@ -6,8 +6,9 @@ description: >-
   cite, in a review packet that keeps original wording apart from inference, keeps unreadable material
   unresolved and withholds restricted evidence. Use when new ontology work starts from a document or an expert
   interview; when someone asks what a source actually says about a term or rule; when terms, claims and
-  exceptions should be found in a document locally with spaCy rules and no model; or when a proposed claim needs
-  its evidence checked before review. Not for formal modeling, validation or release (the ontology and
+  exceptions should be found in a document locally with spaCy rules and no model; when a workbook's cells are
+  evidence and must keep their types, units and references; or when a proposed claim needs its evidence checked
+  before review. Not for formal modeling, validation or release (the ontology and
   ontology-validation skills); it never approves a claim.
 ---
 
@@ -15,8 +16,8 @@ description: >-
 
 You propose; people decide. You read sources the owner permits, propose a claim in your own words, and prove each
 word you quote from them. `scripts/trace_claim.py` opens every cited passage and writes the review packet.
-`scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules. Each docstring holds
-its file formats, rules and exit codes.
+`scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules. `scripts/workbook.py`
+reads a permitted workbook's cells as typed evidence. Each docstring holds its file formats, rules and exit codes.
 
 ## The steps
 
@@ -28,7 +29,8 @@ its file formats, rules and exit codes.
 1. **Record each source before you read it for claims.** Copy `templates/sources.toml` beside the evidence. Give
    each file its id, path, sha256, version, title and kind. Write `access = 'permitted'` only for a source whose
    owner has said this audience may see it, and list any withheld lines in `restricted_lines`. A source whose
-   access you do not know stays restricted.
+   access you do not know stays restricted. For a workbook, ask its owner which columns this audience may not see,
+   and list their letters in `protected_columns`.
    Done when every file you will cite has an entry, and each permitted one names who permitted it in the request
    or the project record.
 2. **Optionally, find candidates locally.** When the owner has approved patterns, copy `templates/patterns.toml`
@@ -37,10 +39,17 @@ its file formats, rules and exit codes.
    on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
    against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
    place in the original file. Check the offsets with `--replay <report> --sources sources.toml`. Exit 3 means
-   spaCy or its language data is missing: say so, and continue by hand from step 3. When the report says a person
+   spaCy or its language data is missing: say so, and continue by hand from step 4. When the report says a person
    with access must check the candidates, say so before anyone shares them.
    Done when the report exists and replays with exit 0, or exit 3 is reported.
-3. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
+3. **Read a workbook, when one is evidence.** Copy `templates/workbook-profile.toml`, fill in the sheet, its key
+   column and the columns to read, and have someone who knows the sheet review it. Then run
+   `uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/workbook.py --sources sources.toml --profile workbook-profile.toml --report <new-file>.json`
+   Each value keeps its cell, type, number format and unit. Give each value with its cell reference, exactly as the
+   report has it: an `empty` cell is empty, not zero, and a `held` record is not one row or the other. Exit 3 means
+   openpyxl is missing: say so, and record the cells by hand as the report describes.
+   Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
+4. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
    relies on, give the lines and copy the words exactly. Put what you conclude beyond those words in `inference`.
    Record the exception the source states, if it states one, with its own passages, and each passage that
    contradicts the claim under `contrary` with a note. Cite the original document; cite a compiled copy only when
@@ -48,17 +57,17 @@ its file formats, rules and exit codes.
    Start from the draft claim when step 2 wrote one, and put it in your own words.
    Done when every quotation is copied from the lines you cite, and nothing in the claim's own words repeats a
    restricted passage, title or path.
-4. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
+5. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
    the caller and run it only after an explicit yes; it adds no action. Without it, write the transcript by hand,
    from `templates/interview-record.md` in ontology-engineering. Record the transcript as an `interview` source
    with the speaker, the attribution the speaker agreed to (named or withheld), the date and the scope. Link the
    claim to its glossary entry and decision record.
    Done when the transcript is recorded as a source and the claim names both links.
-5. **Trace the claim.**
+6. **Trace the claim.**
    `uv run --no-project python scripts/trace_claim.py --sources sources.toml --claim claim.toml --report <new-file>.json`
    Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read its ERROR line, correct the
    record or the claim, and run again with a new report path.
-6. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
+7. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
    quotation with its locator, the inference, the exception, each unresolved or rejected passage with its reason,
    the number withheld, and every `to_review` line.
    If the record holds restricted material, say that a person with access must confirm the claim's own wording
@@ -80,6 +89,8 @@ its file formats, rules and exit codes.
   restricted material, rewrite the claim; never move the material into another field or into your reply.
   If it refuses because restricted material cannot be checked, record the file's current version or correct
   its `restricted_lines` with the owner; never lift the restriction to get past the refusal.
+- **A cell is what the sheet says.** Never convert a type, fill an empty cell, pick between held rows, or work out a
+  value the report withholds. When a protected column blocks a formula's result, ask the owner for the value.
 - **An interview is evidence, never approval.** A claim that rests only on interviews needs an authoritative
   source before anyone accepts it. Keep the speaker's words, your interpretation and contrary evidence apart, and
   leave a disagreement open for its owner.

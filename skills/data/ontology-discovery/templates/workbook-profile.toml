@@ -1,0 +1,24 @@
+# How to read one sheet of a workbook (contract ontology-workbook-profile/1). Record the workbook in sources.toml
+# first, as kind = 'workbook'. A person who knows the sheet reviews this profile. Check every column letter again
+# when the file changes: a column added to the sheet moves the letters after it, and the profile and
+# protected_columns do not move with it.
+profile = 'ontology-workbook-profile/1'
+source = 'W1'                 # the workbook's id in sources.toml
+sheet = 'Limits'              # the worksheet's name, exactly
+header_row = 1                # records start on the row after it
+key = 'A'                     # the column that identifies each row; it must be one of the columns below
+reviewed_by = 'the role or person who checked this profile'
+
+# One table per column to read. type: text, number, integer, boolean, date, datetime, time or duration. It says what
+# you expect: a cell of another type is kept as it is and listed for review. unit is optional. A column left out is
+# not read; the report gives only how many there were.
+[[column]]
+column = 'A'
+name = 'account'
+type = 'text'                 # an identifier with leading zeros must be text in the sheet, too
+
+[[column]]
+column = 'B'
+name = 'limit'
+type = 'number'
+unit = 'USD'

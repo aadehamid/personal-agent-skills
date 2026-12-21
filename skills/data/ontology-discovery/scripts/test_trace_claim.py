@@ -1152,6 +1152,43 @@ class AuthorScreen(unittest.TestCase):
         self.assertIn("holds the same bytes as source", out)
         self.assertNotIn("vault", out)
 
+    def test_a_workbook_is_never_cited_by_lines(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("W1", "limits.xlsx", "PK a workbook", kind="workbook")
+        p.claim([basis(source="W1")])
+        code, out, _ = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIn("workbook.py", out)
+
+    def test_a_workbook_with_nothing_withheld_changes_no_packet(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("W1", "limits.xlsx", "PK a workbook", kind="workbook")
+        p.claim([basis()])
+        code, out, packet = p.run()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(packet["to_review"], [])
+
+    def test_cells_this_tool_cannot_read_ask_a_person_with_access_to_check(self):
+        for extra in ({"access": "restricted"}, {"protected_columns": ["E"]}):
+            p = Project(self)
+            p.source("S1", "policy.md", POLICY)
+            p.source("W1", "limits.xlsx", b"PK\xff\xfe a workbook", kind="workbook", **extra)
+            p.claim([basis()])
+            code, out, packet = p.run()
+            self.assertEqual(code, 1, out)
+            self.assertIn(tracer.WORKBOOK_NOTE, packet["to_review"])
+
+    def test_a_claim_naming_a_restricted_workbook_is_refused(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("W1", "limits.xlsx", "PK a workbook", kind="workbook", access="restricted", title="Salary ledger")
+        p.claim([basis()], statement="The salary ledger sets the limit.")
+        code, out, _ = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertNotIn("alary ledger", out)
+
     def test_two_hard_links_to_one_file_are_one_file_whatever_their_digests(self):
         p = Project(self)
         p.source("S1", "policy.md", POLICY)

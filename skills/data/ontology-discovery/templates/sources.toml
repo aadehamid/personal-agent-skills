@@ -29,6 +29,19 @@ access = 'permitted'
 # method = 'the converter and version that made it'
 # access = 'permitted'
 
+# A workbook (.xlsx), read cell by cell with workbook.py. protected_columns: the letters of columns whose values,
+# header and name nobody in this audience may see. They hold for every sheet. While any column is protected, no
+# formula or formula result from the workbook is shown, because it could carry a protected value.
+# [[source]]
+# id = 'W1'
+# path = 'evidence/credit-limits.xlsx'
+# sha256 = '...'
+# version = 'export of 2026-12-01'
+# title = 'Credit limits'
+# kind = 'workbook'
+# access = 'permitted'
+# protected_columns = ['E']
+
 # An interview transcript. attribution: 'named' shows the speaker in the packet; 'withheld' hides the name, and
 # a claim that mentions it is refused. date: YYYY-MM-DD. scope: what the speaker spoke for.
 # [[source]]
