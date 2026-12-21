@@ -66,9 +66,10 @@ def sha(data):
 
 
 def shown(report, out=""):
-    """What a person can read in a report (its text, or its data) and on the console. Digests are left out: a run of
-    digits can turn up in one by chance, which says nothing about the workbook."""
-    return re.sub(r"\b[0-9a-f]{64}\b", "", report if isinstance(report, str) else json.dumps(report)) + out
+    """A report (its text, or its data) and the console, without the digests in the report's own digest fields: a run
+    of digits can turn up in one by chance, which says nothing about the workbook."""
+    text = report if isinstance(report, str) else json.dumps(report)
+    return re.sub(r'"(sha256|digest)": "[0-9a-f]{64}"', r'"\1": ""', text) + out
 
 
 def toml_value(v):
@@ -240,6 +241,12 @@ def record(report, rid):
 
 @NEEDS_OPENPYXL
 class Intake(unittest.TestCase):
+    def test_only_digest_fields_are_left_out_of_a_search_for_a_protected_value(self):
+        digest = "91000".ljust(64, "a")
+        self.assertNotIn("91000", shown({"source": {"sha256": digest}, "digest": digest}))
+        self.assertIn("91000", shown({"cells": {"notes": {"value": digest}}}))
+        self.assertIn("91000", shown({}, f"cell B2: {digest}"))
+
     def test_types_leading_zeros_units_and_cell_references_are_kept(self):
         p = Project(self)
         w = p.workbook()
