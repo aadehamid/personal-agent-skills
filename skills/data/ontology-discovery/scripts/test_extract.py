@@ -623,18 +623,33 @@ class WithoutSpacy(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("pattern 2 repeats restricted material", out)
 
-    def test_a_hard_link_to_a_restricted_compiled_copy_is_refused(self):
+    def test_a_byte_copy_of_a_restricted_compiled_copy_is_refused(self):
         p = Project(self)
         p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted", title="Board minutes")
         p.source("S10", "minutes.txt", "Minutes, scanned\nThe treasurer keeps the vault keys at home.\n",
                  kind="compiled", compiled_from="S9", method="converter")
-        os.link(p.dir / "minutes.txt", p.dir / "memo.md")
+        shutil.copyfile(p.dir / "minutes.txt", p.dir / "memo.md")
         p.source("S1", "memo.md", (p.dir / "minutes.txt").read_text(encoding="utf-8"))
         p.patterns()
         code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
         self.assertEqual(code, 2, out)
         self.assertIn("holds the same bytes as source", out)
         self.assertFalse((p.dir / "candidates.json").exists())
+
+    def test_replay_refuses_a_hard_link_to_a_restricted_file_with_a_stale_digest(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Secret loan\n")
+        os.link(p.dir / "memo.md", p.dir / "private.md")
+        p.source("S9", "private.md", "Secret loan\n", access="restricted")
+        p.sources[-1]["sha256"] = "0" * 64   # a stale digest
+        p.write_sources()
+        p.file("r.json", json.dumps({"candidates": extract.CANDIDATES_VERSION,
+                                     "source": {"id": "S1", "sha256": sha(b"Secret loan\n")},
+                                     "items": [{"text": "Secret loan", "chars": [0, 11], "bytes": [0, 11]}]}))
+        code, out = p.replay("r.json")
+        self.assertEqual(code, 2, out)
+        self.assertIn("records the same file as source", out)
+        self.assertNotIn("OK item", out)
 
     def test_replay_refuses_a_field_given_twice(self):
         p = Project(self)

@@ -42,7 +42,8 @@ Lines are counted as trace_claim.py counts them: a line ends at LF, CRLF or a lo
 the position, never a value, name or path from the inputs or the command line.
 
 Exit codes: 0 the report is written with nothing for the reviewer to settle beyond its candidates; 1 it is
-written and lists what to settle (to_review); 2 invalid input or an existing output: nothing is written;
+written and lists what to settle (to_review); 2 invalid input or an existing output: nothing is written
+(if the system refuses to remove a file the run created, the error says that it was left);
 3 spaCy or its language data is missing: a report saying extraction was skipped is written, with the manual route.
 Replay: 0 every item replays, 1 some do not, 2 invalid input.
 """

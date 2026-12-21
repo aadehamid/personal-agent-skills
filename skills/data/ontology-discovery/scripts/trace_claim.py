@@ -61,7 +61,8 @@ confirms the claim's own wording before the packet is shared.
 
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
 1 the packet is written and lists what the reviewer must settle (to_review); 2 invalid input, an existing report,
-restricted material that cannot be checked, or a claim that repeats restricted material: nothing is written.
+restricted material that cannot be checked, or a claim that repeats restricted material: nothing is written (if the
+system refuses to remove a file the run created, the error says that it was left).
 """
 import argparse
 import hashlib
@@ -299,19 +300,30 @@ def read_sources(path):
     # One file, or the same bytes, under two entries could carry two different restrictions, and the looser one
     # would show what the other withholds. A compiled copy takes its original's restrictions, so the restrictions
     # compared are the ones in force (a hard link to a restricted compiled copy is the same bytes, withheld).
+    # A file is known by its identity on disk, so two hard links to it are one file whatever digests they record.
     by_path, by_digest = {}, {}
     for s in sources.values():
-        if s["real"] in by_path:
-            raise Invalid(f"source {s['position']} records the same file as source {by_path[s['real']]['position']}; "
+        key = file_identity(s["real"])
+        if key in by_path:
+            raise Invalid(f"source {s['position']} records the same file as source {by_path[key]['position']}; "
                           "record each file once")
         for other in by_digest.get(s["sha256"], []):
             if in_force(s, sources) != in_force(other, sources) and \
                     other["id"] != s.get("compiled_from") and s["id"] != other.get("compiled_from"):
                 raise Invalid(f"source {s['position']} holds the same bytes as source {other['position']} with "
                               "different restrictions; record the file once, or give both the same restrictions")
-        by_path[s["real"]] = s
+        by_path[key] = s
         by_digest.setdefault(s["sha256"], []).append(s)
     return sources
+
+
+def file_identity(real):
+    """The file's device and inode, or its resolved path when it cannot be found."""
+    try:
+        st = os.stat(real)
+    except OSError:
+        return real
+    return st.st_dev, st.st_ino
 
 
 def in_force(source, sources):
