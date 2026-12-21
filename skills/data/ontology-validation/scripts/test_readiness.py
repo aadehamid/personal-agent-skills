@@ -762,35 +762,38 @@ def where(d, elsewhere=False):
 ASSESSED_IDS = [identity(d, "turtle", where(d)) for d in ASSESSED]
 
 
-def run_candidates(listing, changed, elsewhere):
-    return [{"path": f"{d}.ttl", "format": "turtle", "base_iri": where(d, elsewhere and i == 0), "sha256_before": d,
+def run_candidates(listing, changed, context):
+    """The candidates of one run. context 0 reads them as assessed; 1 reads the first from another folder (another
+    base IRI); 2 reads the first as another format."""
+    return [{"path": f"{d}.ttl", "format": "nt" if context == 2 and i == 0 else "turtle",
+             "base_iri": where(d, context == 1 and i == 0), "sha256_before": d,
              "sha256_after": "z" if changed and i == 0 else d} for i, d in enumerate(LISTINGS[listing])]
 
 
-def symbolic_results(present, current_contract, current_query, listing, changed, elsewhere, status):
+def symbolic_results(present, current_contract, current_query, listing, changed, context, status):
     """Zero or one report result for a check, built from small choices (see LISTINGS)."""
     if not present:
         return []
     return [{"contract_sha256": "c" if current_contract else "c-old", "query_sha256": "q" if current_query else "q-old",
-             "candidates": run_candidates(listing, changed, elsewhere),
+             "candidates": run_candidates(listing, changed, context),
              "status": ("pass", "fail", "blocked")[status], "diagnostic": None if status == 0 else "no match"}]
 
 
-def counts_as_pass(present, current_contract, current_query, listing, changed, elsewhere, status):
+def counts_as_pass(present, current_contract, current_query, listing, changed, context, status):
     """The specification, written apart from the code: a pass from the current contract and query, read from exactly
     the assessed candidate content (any order), in the same folders, which did not change during the run."""
-    return (present and current_contract and current_query and not changed and not elsewhere
+    return (present and current_contract and current_query and not changed and context == 0
             and sorted(LISTINGS[listing]) == sorted(ASSESSED) and status == 0)
 
 
 def one_check_counts_only_an_exact_pass(present: bool, current_contract: bool, current_query: bool, listing: int,
-                                       changed: bool, elsewhere: bool, status: int) -> bool:
+                                       changed: bool, context: int, status: int) -> bool:
     """Part 1 of the never-false-ready proof: check_outcome gives "pass" exactly when the one result counts.
 
-    pre: 0 <= listing < 5 and 0 <= status <= 2
-    post: __return__ == counts_as_pass(present, current_contract, current_query, listing, changed, elsewhere, status)
+    pre: 0 <= listing < 5 and 0 <= context <= 2 and 0 <= status <= 2
+    post: __return__ == counts_as_pass(present, current_contract, current_query, listing, changed, context, status)
     """
-    results = symbolic_results(present, current_contract, current_query, listing, changed, elsewhere, status)
+    results = symbolic_results(present, current_contract, current_query, listing, changed, context, status)
     return check_outcome(results, "c", "q", ASSESSED_IDS)[0] == "pass"
 
 
@@ -818,13 +821,14 @@ def authorization_valid_only_when_exact(given: bool, names_use: bool, same_profi
 
 
 SHAPES = ("an exact pass", "a fail", "blocked", "no result", "an older contract", "an older query",
-          "other candidate content", "a candidate changed during the run", "the same bytes in another folder")
+          "other candidate content", "a candidate changed during the run", "the same bytes in another folder",
+          "the same bytes read as another format")
 
 
 def shaped_results(question, shape):
     """Zero or one result for one check, carrying that check's own current digests unless the shape says otherwise.
     Together the shapes reach every outcome check_outcome gives for one result."""
-    contract, query, listing, changed, elsewhere, status = f"c-{question}", f"q-{question}", 0, False, False, 0
+    contract, query, listing, changed, context, status = f"c-{question}", f"q-{question}", 0, False, 0, 0
     if shape == 1:
         status = 1
     elif shape == 2:
@@ -839,9 +843,9 @@ def shaped_results(question, shape):
         listing = 4
     elif shape == 7:
         changed = True
-    elif shape == 8:
-        elsewhere = True
-    return [{"contract_sha256": contract, "query_sha256": query, "candidates": run_candidates(listing, changed, elsewhere),
+    elif shape in (8, 9):
+        context = shape - 7
+    return [{"contract_sha256": contract, "query_sha256": query, "candidates": run_candidates(listing, changed, context),
              "status": ("pass", "fail", "blocked")[status], "diagnostic": None if status == 0 else "no match"}]
 
 
@@ -854,7 +858,7 @@ def never_false_ready(c_shape: int, h_shape: int, n_shape: int, x_on: int, x_use
     and one noncritical check (N), each with its own contract and query digests. Each check's evidence takes one of
     SHAPES, which between them give every outcome of check_outcome for one result. One exception names the check
     x_on (0 C, 1 H, 2 N) for this use or another, unexpired or a day past expiry, for the exact content or a subset.
-    The authorization is one of AUTHORIZATIONS. FormalVerdict checks every one of these 87,480 cases; parts 2 and 3
+    The authorization is one of AUTHORIZATIONS. FormalVerdict checks every one of these 120,000 cases; parts 2 and 3
     cover every other expiry, date and listing of an exception and an authorization.
     """
     use = {"id": USE, "critical": ["c.toml"], "held_out": ["h.toml"], "noncritical": ["n.toml"]}
@@ -924,7 +928,7 @@ class FormalVerdict(unittest.TestCase):
             self.assertEqual(status >= 2, ready, case)
             self.assertEqual(status == 3, ready and auth_kind == 1, case)
             count += 1
-        self.assertEqual(count, 87480)
+        self.assertEqual(count, 120000)
 
 
 if __name__ == "__main__":

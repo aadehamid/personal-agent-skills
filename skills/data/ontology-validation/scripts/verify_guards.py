@@ -46,6 +46,8 @@ GUARDS = (
      " and same_digests(found, identities)]", "]", PART_1),
     ("the base IRI a candidate was read against is part of its identity", "readiness.py",
      "    return sha256, rdf_format, base_iri\n", "    return sha256, rdf_format, None\n", PART_1),
+    ("the format a candidate was read as is part of its identity", "readiness.py",
+     "    return sha256, rdf_format, base_iri\n", "    return sha256, None, base_iri\n", PART_1),
     ("evidence from a run whose candidate changed does not count", "readiness.py",
      ' or c.get("sha256_before") != c.get("sha256_after")', "", PART_1),
     ("an exception holds only through its expiry date", "readiness.py",
