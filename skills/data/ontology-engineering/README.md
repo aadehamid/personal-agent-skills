@@ -1,7 +1,9 @@
 # ontology-engineering
 
 Coordinates ontology work. `route.py` routes a request to the one skill that serves it, with exactly the
-actions its grants allow, and `resume.py` keeps the project resumable on any POSIX host (Linux or macOS).
+actions its grants allow. `budget.py` holds billable work within the cost owner's limits, and `compare_routes.py`
+chooses a route for a task from held-out results. `resume.py` keeps the project resumable on any POSIX host
+(Linux or macOS).
 
 A request (new work, a read-only review, a change or an incident) names who asks, who owns the outcome, the
 pinned targets and each grant with who gave it. `route.py` checks it against an authority roster (who may grant
