@@ -443,6 +443,8 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     # The screen of other sources' restricted material is best effort, so a person with access checks the candidates.
     if names or any(sid != source["id"] for sid in docs):
         to_review.append(SCREEN_NOTE)
+    if tc.unread_workbooks(sources):
+        to_review.append(tc.WORKBOOK_NOTE)
     try:
         version, nlp = pipeline(patterns)
     except Skipped as exc:
