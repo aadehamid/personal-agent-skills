@@ -173,6 +173,17 @@ class Extraction(unittest.TestCase):
         self.assertNotEqual(loans[0]["chars"], loans[1]["chars"])
         self.assertEqual(p.replay()[0], 0)
 
+    def test_a_block_too_long_for_spacy_is_reported_and_the_rest_is_read(self):
+        long_line = "filler " * 160000
+        p = Project(self)
+        p.source("S1", "long.md", "# Notes\n" + long_line + "\n\nA secured loan needs two approvals.\n")
+        p.patterns()
+        code, out, report = p.extract()
+        self.assertEqual(code, 1, out)
+        self.assertEqual([i["text"] for i in items(report, "claim")], ["A secured loan needs two approvals."])
+        self.assertIn("lines 2-2 were not read: the block is longer than spaCy reads at once "
+                      "(1000000 characters); a person must check them", report["to_review"])
+
     def test_a_phrase_matches_whatever_its_case(self):
         p = Project(self)
         p.source("S1", "policy.md", "# Rules\nEvery SECURED LOAN Needs two approvals.\n")
@@ -385,7 +396,7 @@ class WithoutSpacy(unittest.TestCase):
 
     def test_inputs_are_checked_before_spacy_is_needed(self):
         cases = {
-            "an approve label": ([("p1", "approved", "loan")], 'label must be one of'),
+            "an unknown label": ([("p1", "approved", "loan")], 'label must be one of'),
             "a repeated pattern id": ([("p1", "term", "loan"), ("p1", "term", "bank")], "given twice"),
             "an empty phrase": ([("p1", "term", "  ")], "phrase"),
         }

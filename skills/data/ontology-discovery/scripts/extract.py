@@ -85,6 +85,8 @@ def normalize(text):
     character of the result, where its unit starts and ends in the original. A span on unit boundaries maps back
     exactly; one that cuts a unit is widened to the whole unit. If the units do not give the NFC form of the whole
     (as with Hangul jamo), the text is kept as it is, mapped one to one."""
+    if text.isascii():
+        return text, list(range(len(text))), list(range(1, len(text) + 1))
     out, starts, ends = [], [], []
     i = 0
     while i < len(text):
@@ -181,13 +183,17 @@ class Text:
 
 def repeating_lines(doc, first, last, runs):
     """The lines first..last whose words take part in a run of restricted words."""
-    found, words = set(), []
+    found, words, numbers = set(), [], []
+    if not runs:
+        return found
     for n in range(first, last + 1):
-        words += [(w, n) for w in tc.words(doc.line(n))]
+        line_words = tc.words(doc.line(n))
+        words += line_words
+        numbers += [n] * len(line_words)
     for k in {len(run) for run in runs}:
         for i in range(len(words) - k + 1):
-            if tuple(w for w, _ in words[i:i + k]) in runs:
-                found.update(n for _, n in words[i:i + k])
+            if tuple(words[i:i + k]) in runs:
+                found.update(numbers[i:i + k])
     return found
 
 
@@ -201,11 +207,12 @@ def blocks(doc, source, runs):
         start = None
         for n in range(first, last + 2):
             line = doc.line(n) if n <= last else ""
-            stop = n > last or n in repeating or not line.strip() or HEADING.match(line)
+            heading = HEADING.match(line)
+            stop = n > last or n in repeating or not line.strip() or heading
             if stop and start is not None:
                 out.append((start, n - 1))
                 start = None
-            if n <= last and HEADING.match(line) and n not in repeating:
+            if n <= last and heading and n not in repeating:
                 out.append((n, n))
             elif not stop and start is None:
                 start = n
@@ -239,9 +246,13 @@ def trim(doc, a, b):
 
 
 def extract_block(nlp, doc, first, last):
-    """The matches (label, pattern id, start, end) and the items of one block, offsets in the original file."""
+    """The matches (label, pattern id, start, end) and the items of one block, offsets in the original file, and
+    whether its NFC form could not be mapped back; None when the block is longer than spaCy reads at once."""
     base = doc.starts[first - 1]
-    normalized, starts, ends = normalize(doc.text[base:doc.ends[last - 1]])
+    block = doc.text[base:doc.ends[last - 1]]
+    normalized, starts, ends = normalize(block)
+    if len(normalized) > nlp.max_length:
+        return None
     spacy_doc = nlp(normalized)
 
     def original(a, b):
@@ -259,15 +270,16 @@ def extract_block(nlp, doc, first, last):
             found.append(("claim", pid, *trim(doc, *sentence)))
         else:
             found.append(("exception", pid, *trim(doc, a, sentence[1])))
-    return matches, found, normalized != unicodedata.normalize("NFC", doc.text[base:doc.ends[last - 1]])
+    return matches, found, normalized != unicodedata.normalize("NFC", block)
 
 
 def item(doc, label, a, b, pids):
     text = doc.text[a:b]
     entry = {"label": label, "text": text, "chars": [a, b], "bytes": [doc.byte(a), doc.byte(b)],
              "lines": [doc.line_of(a), doc.line_of(b - 1)], "patterns": sorted(pids), "status": "candidate"}
-    if unicodedata.normalize("NFC", text) != text:
-        entry["normalized"] = unicodedata.normalize("NFC", text)
+    nfc = unicodedata.normalize("NFC", text)
+    if nfc != text:
+        entry["normalized"] = nfc
     return entry
 
 
@@ -365,7 +377,8 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
         if os.path.lexists(path):
             raise Invalid(f"{path} already exists; nothing is replaced")
     doc = Text(source)
-    docs = {sid: tc.Document(s) for sid, s in sources.items()}
+    # Only sources with restricted material are read to protect it.
+    docs = {sid: tc.Document(s) for sid, s in sources.items() if s["restricted"] or s["ranges"]}
     names, runs = tc.restricted_material(sources, docs)
     parts, withheld_lines = blocks(doc, source, runs)
     skipped = []
@@ -386,10 +399,16 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
         report.update({"extraction": "skipped", "reason": str(exc), "profile": None, "skipped": skipped,
                        "items": [], "to_review": [f"local extraction was skipped ({exc}): {MANUAL}"] + to_review})
         return finish(report, names, runs, report_path, None, 3)
-    found, matches, unmapped = {}, [], 0
+    found, ambiguous, too_long, unmapped = {}, [], [], 0
     for first, last in parts:
-        block_matches, block_items, fell_back = extract_block(nlp, doc, first, last)
-        matches += block_matches
+        result = extract_block(nlp, doc, first, last)
+        if result is None:
+            too_long.append(f"lines {first}-{last} were not read: the block is longer than spaCy reads at once "
+                            f"({nlp.max_length} characters); a person must check them")
+            continue
+        block_matches, block_items, fell_back = result
+        # Matches in different blocks never overlap, so each block's are compared only with each other.
+        ambiguous += ambiguities(doc, block_matches)
         unmapped += fell_back
         for label, pid, a, b in block_items:
             if a < b:
@@ -403,7 +422,7 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
         items.append(entry)
     for n, entry in enumerate(items, 1):
         entry["n"] = n
-    to_review += ambiguities(doc, matches)
+    to_review += ambiguous
     if dropped:
         to_review.append(plural(dropped, "candidate was withheld: it repeats", "candidates were withheld: they repeat")
                          + " restricted material; a person with access must check it")
@@ -411,6 +430,7 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
         to_review.append(plural(unmapped, "block was matched without NFC normalization: its NFC form cannot",
                                 "blocks were matched without NFC normalization: their NFC form cannot")
                          + " be mapped back to the original")
+    to_review += too_long
     if not any(i["label"] == "claim" for i in items):
         to_review.append("no claim candidate was found; this does not show the source makes no claim")
     draft = None
@@ -485,7 +505,7 @@ def replay(report_path, sources_path):
 
 def replay_item(entry, raw, text):
     def span(key, limit):
-        v = entry.get(key) if isinstance(entry, dict) else None
+        v = entry.get(key)
         if not (isinstance(v, list) and len(v) == 2 and all(type(x) is int for x in v) and 0 <= v[0] < v[1] <= limit):
             return None
         return v
