@@ -74,6 +74,8 @@ NO_VALUE = ("empty", "merged", "unresolved", "withheld", "error")
 SEAL = re.compile(rb',\n  "digest": "([0-9a-f]{64})"\n}\n')
 SEAL_LENGTH = len(b',\n  "digest": ""\n}\n') + 64
 LINK_LIMIT = 9999       # a link's number says nothing about what it joins
+RESTYLED_NOTE = ("a conditional format changes how some numbers are shown, which the number formats here do not say; a "
+                 "person must check what the sheet shows")
 SCREEN_NOTE = ("the sources record holds restricted material; the check for it here is best effort, so a person with "
                "access must check this report before it is shared")
 
@@ -345,6 +347,8 @@ def run(sources_path, extraction_path, profile_path, identifiers_path, report_pa
         if earlier:
             to_review += since(before, pairs)
     to_review += [f"workbook: {line}" for line in taken["to_review"]]
+    if facts.get("restyled"):
+        to_review.append(f"workbook: {RESTYLED_NOTE}")
     if names or docs or tc.unread_workbooks(sources):
         to_review.append(SCREEN_NOTE)
     report.update({"pairs": pairs, "to_review": to_review})

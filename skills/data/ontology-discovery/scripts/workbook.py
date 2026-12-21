@@ -19,9 +19,8 @@ same identifiers. Each cell keeps its reference, type, value, number format and 
   - withheld: it repeats restricted material, or it is a formula in a workbook with protected columns.
 Values are read from the file itself by strict rules and never guessed. A date, time or duration kept as a day count
 is shown with that count (serial). A cell of another type than the profile expects is kept as it is and listed in
-to_review, and so is a conditional format that changes how numbers are shown. A formula's value is the result saved
-in the file; nothing is recalculated. Hidden rows and columns are read like any other. Rows that share an identifier
-are held, not merged.
+to_review. A formula's value is the result saved in the file; nothing is recalculated. Hidden rows and columns are
+read like any other. Rows that share an identifier are held, not merged.
 
 Guaranteed: a restricted workbook is not read into a report. A protected column's cells are skipped when the sheet
 is read, and nothing of it is shown: not its values, its header or the name the profile gives it. A formula can
@@ -692,10 +691,6 @@ def console(report):
     return "".join(tc.visible(line) + "\n" for line in lines)
 
 
-RESTYLED_NOTE = ("a conditional format changes how some numbers are shown, which the number formats here do not say; a "
-                 "person must check what the sheet shows")
-
-
 def run(sources_path, profile_path, report_path):
     sources = tc.read_sources(sources_path)
     profile = read_profile(profile_path)
@@ -759,8 +754,6 @@ def take_in(sources, profile):
     seen = {index(c) for c in source["protected"]} | {index(c["column"]) for c in profile["columns"]}
     unread = sum(n not in seen for n in range(1, sheet.last_column + 1))
     to_review = intake.to_review()
-    if sheet.restyled:
-        to_review.append(RESTYLED_NOTE)
     if not records:
         to_review.append("no record was read below the header row; this does not show that the sheet holds none")
     report.update({"intake": "done", "tool": {"openpyxl": openpyxl.__version__}, "columns": columns,

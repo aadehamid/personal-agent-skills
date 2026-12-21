@@ -818,6 +818,19 @@ class Intake(unittest.TestCase):
         self.assertTrue(any(line.startswith("cell B1: a spreadsheet error") for line in report["to_review"]), out)
         self.assertTrue(any(line.startswith("cell C1: a number whose display") for line in report["to_review"]), out)
 
+    def test_a_conditional_format_leaves_this_tools_own_report_as_it_was(self):
+        # reconcile.py asks a person about it, because only a comparison relies on how the number is shown.
+        rule = '<conditionalFormatting sqref="B2"><cfRule type="expression" dxfId="0" priority="1">' \
+               '<formula>TRUE</formula></cfRule></conditionalFormatting>'
+        dxf = b'<dxfs count="1"><dxf><numFmt numFmtId="9" formatCode="0%"/></dxf></dxfs>'
+
+        def styles(d):
+            return re.sub(rb"<dxfs[^>]*/>", b"", d).replace(b"</cellStyles>", b"</cellStyles>" + dxf)
+        reports = [self.one('<c r="B2"><v>5000</v></c>', after=after, parts={"xl/styles.xml": styles})
+                   for after in ("", rule)]
+        self.assertEqual(reports[0][0], reports[1][0])
+        self.assertEqual(reports[0][3]["to_review"], reports[1][3]["to_review"])
+
     def test_a_number_format_is_found_by_its_number_not_its_spelling(self):
         def spell(d):
             self.assertIn(b'<numFmt numFmtId="164"', d)
