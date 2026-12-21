@@ -1,0 +1,81 @@
+# Tracing a proposed ontology claim to its evidence
+
+Status: Decided  
+Date: 2026-12-21  
+Answers: [2026-12-21-ontology-claim-trace-answers.md](2026-12-21-ontology-claim-trace-answers.md)
+
+## Context
+
+Routing (2026-12-21) sends new work to ontology-discovery, a skill that did not exist yet. Discovery has to turn a document into a proposal that a person can check: what the document says, what the proposer concludes from it, and what the reader may not see. The owner's design interview settled the principles on 19 December 2026. The answers file quotes the questions, the recommendations and the owner's words.
+
+## Decision
+
+The owner approved these recommendations (19 December 2026):
+
+> Yes, agree with all four recommendations (Q2 through Q5)
+
+4. Should discovery be a separate skill from formal ontology construction?
+
+> Yes. Discovery proposes terms, relationships, evidence and questions. The ontology skill handles formal modeling and validation. A project with reviewed inputs can skip discovery.
+
+> I agree with all of your recommendations. his mean we shoudl alos review the relate project memmory skill as part of this engineering
+
+7. Should OKF be the preferred interchange for compiled documents, with Neo4j optional?
+
+> Yes, subject to a lossless compatibility test. Keep originals authoritative and let a project run without a graph server.
+
+> Yest to all of your recommendations with comments below.
+
+13. Should discovery produce an evidence-backed proposal rather than directly modifying the approved ontology?
+
+> Yes. Include source locations, conflicting interpretations, unsupported claims, unanswered questions and candidate tests. Keep proposals separate from approved definitions.
+
+> Approve Round 7 Q27 to Q33 as recommended and update the architecture and graph
+
+27. Should we record how a claim was obtained separately from whether it was approved?
+
+> Yes. Distinguish source statements, observed data patterns, model suggestions and formal derivations. Record the extraction method separately. Preserve the existing APPROVE, STAND and HOLD verdicts.
+
+> Approve Q51 to Q58 as recommended and update the architecture and graph
+
+57. Should access control apply to derived answers and evidence as well as source data?
+
+> Yes. Enforce permissions at every interface, including caches, exports, search, reasoning and source excerpts. Default to denial when authority is unknown. Test indirect disclosure and permission changes.
+
+> Approve Round 11 Q59 to Q67 as recommended and update the architecture and graph.
+
+60. Should every displayed claim have an inspectable path to its meaning and permitted evidence?
+
+> Yes. Show the plain-language claim, identifier, version, scope and status. Distinguish source statements, derived conclusions, hypotheses and explanatory text. Show permitted evidence and counterevidence without exposing restricted information.
+
+## How it is carried out
+
+This is the agent's design, made under a standing delegation from the owner for this work; the owner can reverse it.
+
+- A new skill, `skills/data/ontology-discovery`, starts with one tool: `scripts/trace_claim.py`. It reads a sources record (`ontology-sources/1`) and one claim (`ontology-claim/1`), and writes a review packet (`ontology-trace/1`). It changes nothing and approves nothing (questions 4 and 13). Its entry, `check_request.py`, runs the coordinator's own request checks (Routing, 2026-12-21).
+- Each source records its path, sha256, version, title and access. Each cited passage names its source, its lines and its exact words. The tool opens those lines. A quotation that is there, on word boundaries, is shown as original wording. The claim's statement and inference are always shown as proposed wording (questions 27 and 60).
+- A passage the tool cannot read is unresolved: a missing or changed file, lines past the end, or bytes that are not text. It is listed in the packet with its reason, never dropped.
+- A compiled copy counts only when its words match its original's in order. Otherwise it is rejected, and the original must be cited (question 7).
+- A source with no recorded access is restricted (question 57). A passage from a restricted source or restricted lines is withheld: the packet says only that evidence was withheld, with no title, path, version, digest, locator or text. Before writing, the tool checks every string of the packet and of its console summary against restricted ids, titles, paths, versions, digests and withheld speakers' names, each as a whole word, and against restricted text. Six words in a row count, or all of a shorter passage. An error names fields and positions, never a value, name or path from the inputs. Restricted material that cannot be checked as recorded is refused rather than passed. A claim whose own words repeat restricted material is refused, and nothing is written (questions 57 and 60).
+- An interview transcript is a source with a speaker, an attribution (named or withheld), a date and a scope. A claim that cites one must link its glossary entry and decision record. A claim that rests only on interviews is flagged as needing an authoritative source. A dispute and its contrary evidence stay in the packet until the claim's owner settles them (questions 13 and 27).
+- A claim's disposition is open, disputed, accepted-for-review or rejected; the tool refuses "approved" (questions 13 and 27). An interview companion is offered with consent, and the same record written by hand works without it (Routing, 2026-12-21).
+
+## What the tool guarantees (amended 21 December 2026)
+
+After five rounds of independent review, the check that refused a claim whose own words repeat restricted material was still missing new spellings. That check matches text against a list, so it can always be evaded by one more spelling, punctuation mark or line layout. On 21 December 2026 the agent asked the owner which guarantee the tracer should promise, with three options: split the guarantee, keep the full guarantee, or hide the author's text whenever restricted material exists. The question and options are saved in full in the [recorded answers](2026-12-21-ontology-claim-trace-answers.md). The owner chose:
+
+> Split it (Recommended)
+
+The option the owner chose read, in full:
+
+> Guarantee that nothing the tool copies from a restricted source reaches the packet or an error. Close the 5 defects in that class, plus the corrupt-write and crash bugs. Call the check on the claim author's own words a best-effort screen in the docs, with cheap fixes for the spellings Codex found. A person with access confirms the claim's own text before sharing. Then one review round focused on the guarantee.
+
+So the tool guarantees that nothing it copies from restricted material reaches the packet, the console or an error, and tests close each path by which it could. The screen of the author's own words, and of permitted text that happens to repeat restricted text, is best effort: it refuses a claim that repeats restricted names or six restricted words in a row, and a person with access confirms the claim's wording before the packet is shared. The design that carries this out is the agent's, made under the owner's standing delegation for this work; the owner can reverse it.
+
+## Alternatives considered
+
+These are the agent's summary, not the owner's words.
+
+- **Search the whole document for each quotation**, as the knowledge-ingest skill's `kb quotes` does. That proves the words exist somewhere in the document, not at the cited locator, which is what a reviewer opens.
+- **Accept a compiled copy after a fuzzy comparison.** A dropped or changed word in a rule changes its meaning, and question 7 keeps originals authoritative.
+- **Hide only the restricted source's text.** Its title or path can reveal as much, and question 60 forbids exposing restricted information.

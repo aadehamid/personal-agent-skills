@@ -1,0 +1,36 @@
+# One proposed claim for review (contract ontology-claim/1). trace_claim.py opens every cited passage; nothing
+# here approves anything.
+claim = 'ontology-claim/1'
+id = 'C1'
+# The claim in your own words. It is always reported as proposed wording, never as a quotation.
+statement = 'A loan above one million dollars needs two approvals.'
+# open, disputed, accepted-for-review or rejected. Approval belongs to the claim's owner, outside this file.
+disposition = 'open'
+# Optional: what you conclude beyond the quoted words. Reported as inference.
+# inference = 'The credit committee gives the second approval.'
+# Links, relative to this file, with an optional #heading. Required when any passage comes from an interview.
+# glossary = 'GLOSSARY.md#approval'
+# decision = 'docs/decisions/approvals.md'
+
+# Each passage the claim relies on: the source id, the lines to open, and the exact words, copied character for
+# character. Spacing and line breaks may differ; anything else is a mismatch.
+[[basis]]
+source = 'S1'
+lines = [12, 12]
+quote = 'A loan above one million dollars needs two approvals.'
+
+# Optional: the exception the source states, with its own passages.
+# [exception]
+# statement = 'A secured loan to a public body needs one approval.'
+#
+# [[exception.basis]]
+# source = 'S1'
+# lines = [20, 20]
+# quote = 'A secured loan to a public body needs one approval.'
+
+# Optional: each passage that contradicts the claim, with a note. It stays in the packet until the owner settles it.
+# [[contrary]]
+# source = 'S2'
+# lines = [3, 3]
+# quote = 'One approval is enough for any loan.'
+# note = 'The memo contradicts the policy.'

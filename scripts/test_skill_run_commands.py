@@ -10,7 +10,7 @@ every system, where `python3` does not exist on a default Windows install. The c
 tracks under the data skills, so a SKILL.md, reference, README, template, docstring or test that brings back
 another form fails here.
 
-The check is a best-effort guard on how the six data skills write run commands. It is tested on the forms
+The check is a best-effort guard on how the data skills in SKILLS write run commands. It is tested on the forms
 the skills use and the forms reviewers have raised; an unusual shell form it misses is a review matter, not a
 defect in the check. It reads commands as a person types them in a document. A command inside another program's string (a
 `sh -c '...'` argument, a string passed to subprocess or os.system, a command held in a YAML or JSON value) is
@@ -26,7 +26,7 @@ import subprocess
 import unittest
 
 REPO = Path(__file__).resolve().parent.parent
-SKILLS = ("ontology", "ontology-change", "ontology-engineering", "ontology-validation", "rdf-store", "ontology-to-lpg", "ontology-visualization")
+SKILLS = ("ontology", "ontology-change", "ontology-discovery", "ontology-engineering", "ontology-validation", "rdf-store", "ontology-to-lpg", "ontology-visualization")
 TEXT = {".md", ".py", ".sh", ".yaml", ".yml", ".ttl", ".html", ".json", ".toml", ".txt"}
 
 # Where one shell command ends and another starts, on one line: ; | & && || ( ) $( outside quotes, and a

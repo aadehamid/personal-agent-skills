@@ -9,7 +9,8 @@ description: >-
   or a formal checker; before a paid call, a retry after a timeout, or parallel workers sharing an allowance;
   when choosing between a deterministic tool and a model for a task; when picking up ontology
   work after an interruption or on another machine; or when checking a memory summary against the records. Not
-  for checking answers or readiness (ontology-validation), building or releasing an ontology (ontology), or
+  for checking answers or readiness (ontology-validation), tracing a claim to its sources
+  (ontology-discovery), building or releasing an ontology (ontology), or
   loading stores (rdf-store).
 ---
 

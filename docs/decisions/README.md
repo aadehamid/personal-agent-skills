@@ -27,5 +27,6 @@ skipped question as agreement is recorded here.
 | 2026-12-21 | [A portable ontology project record](2026-12-21-ontology-project-record.md) | Decided |
 | 2026-12-21 | [Routing an ontology request without widening authority](2026-12-21-ontology-request-routing.md) | Decided |
 | 2026-12-21 | [Holding ontology work within spending limits](2026-12-21-ontology-spend-limits.md) | Decided |
+| 2026-12-21 | [Tracing a proposed ontology claim to its evidence](2026-12-21-ontology-claim-trace.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.
