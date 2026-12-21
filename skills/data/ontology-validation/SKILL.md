@@ -19,6 +19,12 @@ results for each intended use. Each docstring holds its file formats, its rules 
 
 ## The steps
 
+0. **When you start without the coordinator, check the request first.** Run
+   `uv run --no-project python scripts/check_request.py request.toml --authority authority.toml --tools tools.toml`
+   with the request, authority roster and tools profile from ontology-engineering's templates. It runs the
+   coordinator's own checks: a review allows only reading and testing, and any other kind of request goes back to
+   ontology-engineering's `route.py`.
+   Done when it exits 0 and allows read and test, or you have reported each STOP line to the owner and stopped.
 1. **Pin the candidate.** List every RDF file the questions run on: the released packages, or the files the
    reviewer was handed. Treat them as read-only.
    Done when you can name every candidate file, and each sits outside the folder you will write the report to.

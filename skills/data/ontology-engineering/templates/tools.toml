@@ -1,0 +1,25 @@
+# What is installed on this host (contract ontology-tools/1), each with the version a route pins. List only
+# what is installed: a missing skill stops only the requests it serves, and a missing checker blocks only its
+# own claims. Nothing is installed for you.
+tools = 'ontology-tools/1'
+
+# Skills that serve requests: ontology-discovery or ontology (new work), ontology-validation (review),
+# ontology-change (change), ontology-lifecycle (incident).
+[[skill]]
+name = 'ontology-validation'
+version = 'the commit or release you installed'
+
+# Formal checkers: crosshair, tlc, lean.
+[[checker]]
+name = 'crosshair'
+version = '0.0.118'
+
+# Interview companions (optional): grill-with-docs, wayfinder.
+# [[companion]]
+# name = 'grill-with-docs'
+# version = 'the revision you installed'
+
+# pstack workflows (optional): create-formal-verification-skill, maintain-formal-verification-skill, statechart.
+# [[workflow]]
+# name = 'statechart'
+# version = 'pstack version'

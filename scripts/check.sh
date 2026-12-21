@@ -66,6 +66,10 @@ echo "== clear-writing reply length =="
 check_contract skills/writing/clear-writing/evals grade.shorter_reply
 echo "== ontology-engineering stale results =="
 check_contract skills/data/ontology-engineering/scripts test_resume.stale_up_to_three
+echo "== ontology-engineering routing authority =="
+for kind in new_work review change incident; do
+  check_contract skills/data/ontology-engineering/scripts "test_route.${kind}_never_widens"
+done
 echo "== ontology-validation exact-answer verdict =="
 check_contract skills/data/ontology-validation/scripts test_check_answer.judge_up_to_three --with rdflib
 echo "== ontology-validation answer-set pairing =="
@@ -90,6 +94,7 @@ echo "== check guard and way-of-working scripts =="
 # matter. Keep it so when adding a case. Each file still runs alone with python3 <file>.
 suites=(
   scripts/test_tree_state.py
+  scripts/test_shared_request.py
   scripts/test_pre_push_hook.py
   scripts/test_link_skills.py
   scripts/test_update_pstack.py
@@ -135,9 +140,9 @@ echo "== ontology skill scripts =="
 
 echo
 echo "== ontology-engineering skill scripts =="
-(cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_resume)
+(cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_resume test_route)
 echo "== ontology-validation skill scripts =="
-(cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python3 -m unittest -q test_check_answer test_answer_set test_readiness)
+(cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python3 -m unittest -q test_check_answer test_answer_set test_readiness test_check_request)
 
 echo
 echo "== ontology-to-lpg skill scripts =="

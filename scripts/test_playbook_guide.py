@@ -101,9 +101,10 @@ SCANNED_KINDS = ("a company or its filer names", "a refining or oil and gas term
 PUBLIC_SOURCE_REPOSITORIES = (
     "apache/jena", "cmader/qSKOS", "databricks/databricks-sql-python", "databrickslabs/ontobricks",
     "DataTreehouse/maplib", "dbpedia/archivo", "dgarijo/Widoco", "ernestojimenezruiz/logmap-matcher",
-    "jbarrasa/goingmeta", "kvistgaard/horoi", "linked-statistics/xkos", "monarch-initiative/ontogpt",
+    "jbarrasa/goingmeta", "kvistgaard/horoi", "linked-statistics/xkos", "mattpocock/skills", "monarch-initiative/ontogpt",
     "neo4j/mcp", "neo4j/neo4j", "neo4j-contrib/mcp-neo4j", "neo4j-contrib/neo4j-skills", "neo4j-labs/neosemantics",
     "oeg-upm/fair_ontologies", "oeg-upm/OOPS", "ontodev/robot", "RDFLib/rdflib", "SteveHedden/open-knowledge-graphs",
+    "tlaplus/tlaplus",
     # Cited as GitHub Pages sites, <owner>.github.io/<repo>.
     "mapping-commons/sssom", "rd-alliance/metadata-directory", "semiceu/DCAT-AP", "w3c/rdf-canon",
 )

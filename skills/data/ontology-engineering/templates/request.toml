@@ -1,0 +1,44 @@
+# A request to route (contract ontology-request/1). Copy it, fill it in, and run
+#   uv run --no-project python scripts/route.py request.toml --authority authority.toml --tools tools.toml
+# A specialist that can start directly (ontology-validation's check_request.py) takes the same file and gives a
+# request it serves the same answer. Ids are letters, digits, '_' and '-'; text is one line.
+request = 'ontology-request/1'
+id = 'REQ-1'
+# new-work (discovery and drafting), review (read-only validation), change (to a released ontology) or incident.
+kind = 'review'
+caller = 'reviewer'    # who asks
+owner = 'steward'      # who owns the outcome and its decisions
+purpose = 'Check that the loans release answers CQ1 exactly'
+scope = ['release/loans.ttl']
+# Optional: actions beyond the kind's own needs (new work: read, extract, draft; review: read, test; change:
+# read, draft, test; incident: read, test, contain). Each must be granted below. Installing, network fetches,
+# tracker writes, delegation and paid calls are never needed: ask for them here only when the work needs them.
+# actions = ['read', 'test']
+
+# Each file the work acts on, pinned by its path from the project folder and its sha256.
+[[target]]
+path = 'release/loans.ttl'
+sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+
+# Each action the caller holds, and who granted it. The giver must be in the authority roster and allowed to
+# grant that action; otherwise the grant is unknown authority and the route stops.
+[[grant]]
+action = 'read'
+granted_by = 'steward'
+
+[[grant]]
+action = 'test'
+granted_by = 'steward'
+
+# Optional: an interview to offer. A focused interview offers grill-with-docs; decisions that span sessions or
+# depend on each other offer wayfinder. Either is invoked only after the caller says yes, and adds no action.
+# [interview]
+# wanted = true
+# decisions_span_sessions = false
+# decisions_have_dependencies = false
+
+# Optional: each property to verify formally. A pure function goes to CrossHair, a race to a TLA+ state model
+# (TLC), and a theorem to a proof assistant (Lean) only when general_proof_warranted is true.
+# [[property]]
+# id = 'P1'
+# kind = 'pure-function'

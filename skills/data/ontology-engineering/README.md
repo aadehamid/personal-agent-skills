@@ -1,13 +1,22 @@
 # ontology-engineering
 
-Keeps an ontology project resumable on any POSIX host (Linux or macOS). A portable project record links to the project's authoritative
+Coordinates ontology work. `route.py` routes a request to the one skill that serves it, with exactly the
+actions its grants allow, and `resume.py` keeps the project resumable on any POSIX host (Linux or macOS).
+
+A request (new work, a read-only review, a change or an incident) names who asks, who owns the outcome, the
+pinned targets and each grant with who gave it. `route.py` checks it against an authority roster (who may grant
+what) and a tools profile (what this host has installed), and prints the entry point with its pinned version,
+the allowed actions, every stop, the owner, scope, risk and prerequisites, an interview companion to offer and a
+verifier for each property. It reads those three files and nothing else, and writes nothing. A specialist that
+can start directly, such as ontology-validation, runs a byte-identical copy of `request.py` and gives a request
+it serves the same answer.
+
+A portable project record links to the project's authoritative
 files by relative path and sha256, and records its decisions, approvals, checks and next action. `resume.py`
 hashes the files again and reports the approved baseline, the next action and whether it is ready, the open
 decisions, the unresolved approvals, and every recorded result that a changed or missing file has made stale. It
 needs only the Python standard library: no network, no memory store and no conversation history.
 
-This version covers durable project state only. Routing a request to discovery, validation, change or lifecycle
-work is not built yet.
 
 ## Files
 
@@ -15,10 +24,39 @@ work is not built yet.
 |---|---|
 | `SKILL.md` | The steps and rules an agent follows. |
 | `README.md` | This file: what each file does, and the skill's status. |
+| `SOURCES.md` | The decisions, companions, checkers and workflows the skill names, their versions, and how to check for updates. |
+| `scripts/route.py` | The coordinator's entry: routes a request (`ontology-request/1`) against an authority roster (`ontology-authority/1`) and a tools profile (`ontology-tools/1`), and prints the route (`ontology-route/1`). |
+| `scripts/request.py` | The routing rules and formats, shared byte for byte with each specialist that can start directly; `scripts/test_shared_request.py` at the repository root keeps the copies equal. Its docstring holds the formats and exit codes. |
+| `scripts/test_route.py` | The routing tests, and four bounded contracts CrossHair checks, one per kind (`new_work_never_widens` and the like). |
+| `templates/request.toml` | A commented request to copy. |
+| `templates/authority.toml` | A commented authority roster: who may grant which actions. |
+| `templates/tools.toml` | A commented tools profile: the skills, checkers, companions and workflows a host has installed. |
+| `templates/interview-record.md` | The manual record to keep when an interview companion is missing or declined. |
 | `scripts/resume.py` | Reads and checks the record (`ontology-project/1`), hashes every artifact it names, writes the report (`ontology-project-resume/1`) and the memory summary (`ontology-project-summary/1`), and compares a summary from a memory store with the records. Its docstring holds the formats and exit codes. |
 | `scripts/project_state.py` | The pure assessment: which results are stale and why, the baseline, the next action's status, and the reconciliation of a memory summary. No file access, clock or network. |
 | `scripts/test_resume.py` | The tests, and `stale_up_to_three`, the bounded contract CrossHair checks. |
 | `templates/project.toml` | A commented record to copy into a project folder. |
+
+## How a route is decided
+
+Each kind needs some actions and permits a fixed set: new work needs read, extract and draft, and may also test;
+a review needs read and test and permits nothing else; a change needs read, draft and test, and may propose,
+approve, release and deploy; an incident needs read, test and contain, and may approve and release. Installing,
+network fetches, tracker writes, delegation and paid calls are never needed, and any kind may have them only
+when asked for and granted. An action is allowed only when the request asks for it, the kind permits it, and
+someone the roster lets grant it did. A grant from anyone else is unknown authority. Any stop, a missing entry
+skill included, allows nothing.
+
+CrossHair confirms over all paths, for every kind and action and whether it is requested, granted and granted
+validly, that the action is allowed exactly when all three hold and the kind permits it
+(one contract per kind, such as `test_route.review_never_widens`, run by `scripts/check.sh`). A test enumerates every set of up to three
+actions with every combination of those flags, 769,216 cases, and checks that any stop allows nothing.
+
+Interview companions and checkers are offered, not used. A focused interview offers grill-with-docs; decisions
+that span sessions or depend on each other offer wayfinder. A pure function goes to CrossHair, a race to a TLA+
+state model checked by TLC, and a theorem to Lean only when the request says a general proof is warranted;
+otherwise CrossHair checks it on a bound. A missing companion names its limitation and points at the manual
+record; a missing checker blocks its claim, and the route says a fallback test is not a formal pass.
 
 ## How staleness is decided
 
@@ -41,7 +79,16 @@ of 5,000 checks does not reach Python's recursion limit.
 
 ## Status
 
-- Added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-project-record.md`.
+- Resuming added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-project-record.md`.
+- Routing added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-request-routing.md`. The tests
+  route each kind to its own entry point, fall back from ontology-discovery to ontology for new work, stop an
+  incident while ontology-lifecycle is missing and still route a review, refuse an edit, approval, release or
+  deployment on a review whatever is granted, stop on missing and unknown authority, keep approval from a
+  drafting grant, need a grant for an install or network fetch, offer each companion and checker without adding
+  an action, block a claim whose checker is missing or whose route lacks test authority, give a specialist and
+  the coordinator the same answer, refuse 22 kinds of malformed request, an integer too long to read and 6 of malformed roster or profile,
+  open no network connection and write no file. ontology-validation's `test_check_request.py` runs a real
+  read-only review through the specialist's entry and checks that nothing but the report is written.
 - The tests resume a copy of the project in another folder, with the original deleted, from a process whose
   environment holds only a `PATH` with Python on it and an empty home folder, and check that the report is
   identical and holds no absolute path. They cover a changed source, changed approved definitions, a missing file,
@@ -75,4 +122,6 @@ of 5,000 checks does not reach Python's recursion limit.
     container is recorded in the pull request that added this skill.
   - Writing the record: `resume.py` reads it; an agent writes it by hand from the template. A helper that records
     a check's input digests as it runs would remove the hand step.
-  - Routing requests (discovery, validation, change, lifecycle) and the coordinator's other duties.
+  - Entry points still to build: ontology-discovery (new work falls back to ontology) and ontology-lifecycle
+    (an incident stops until it is installed). Only ontology-validation ships a specialist entry so far.
+  - The tools profile is written by hand. A helper that lists what a host has installed would remove that step.
