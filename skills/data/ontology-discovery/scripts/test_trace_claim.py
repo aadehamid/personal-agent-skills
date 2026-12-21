@@ -1038,6 +1038,33 @@ class StructuralGuarantee(unittest.TestCase):
                 self.assertEqual(outputs["interview"][2]["to_review"],
                                  ["basis 1: withheld as restricted evidence; a person with access must check it"])
 
+    def test_a_link_into_restricted_material_tells_nothing_about_it(self):
+        outputs = []
+        for heading in ("## Approval", "## Something else"):
+            p = Project(self)
+            p.source("S1", "policy.md", POLICY)
+            p.source("S9", "private.md", f"# Board minutes\n\n{heading}\n", access="restricted")
+            (p.dir / "GLOSSARY.md").symlink_to(p.dir / "private.md")
+            p.claim([basis()], glossary="GLOSSARY.md#approval")
+            code, out, packet = p.run()
+            outputs.append((code, out, packet))
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual(outputs[0][0], 1)
+
+    def test_a_withheld_line_of_an_interview_does_not_reveal_its_kind(self):
+        outputs = {}
+        for kind in ("original", "interview"):
+            p = Project(self)
+            p.source("S1", "policy.md", POLICY)
+            extra = {"kind": "interview", "speaker": "Morgan Carter", "attribution": "named", "date": "2026-12-20",
+                     "scope": "Large loans"} if kind == "interview" else {}
+            p.source("S2", "notes.txt", "Opening remarks.\nThe committee meets every Thursday.\n",
+                     restricted_lines=[[2, 2]], **extra)
+            p.claim([basis(), basis(source="S2", lines=(2, 2), quote="The committee meets every Thursday.")])
+            outputs[kind] = p.run()
+        self.assertEqual(outputs["original"], outputs["interview"])
+        self.assertEqual(outputs["interview"][0], 1, outputs["interview"][1])
+
     def test_a_quote_cannot_cut_a_word_with_a_separate_accent_or_a_curly_apostrophe(self):
         cases = {"Jose\u0301's authorization is required.": "s authorization is required.",
                  "Operators can\u2018t restart rotating equipment.": "t restart rotating equipment.",

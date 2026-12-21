@@ -46,7 +46,8 @@ withheld passage leaves no trace of its source: no id, title, path, version, dig
 compiled copy of an original with any restriction is restricted too. Restricted material that cannot be checked as
 recorded (a restricted file, or a file with restricted_lines, that cannot be read in full, is not the version
 recorded, or ends before its restricted_lines) is refused, and so are two entries for the same file and the same
-bytes recorded twice with different restrictions. An error names the field, and the source, basis or pattern by
+bytes recorded twice with different restrictions. A glossary or decision link into a file that holds restricted
+material is reported as not resolving, whatever the file holds. An error names the field, and the source, basis or pattern by
 its position; it never repeats a value, a name or a path from the inputs or the command line.
 
 Screened, best effort: before writing, every string of the packet and the console summary, the claim author's own
@@ -356,7 +357,7 @@ def read_claim(path, sources):
     # Only an interview whose passages can be shown: a withheld source's kind stays hidden, and the person with
     # access who checks its passage checks the links too.
     if any(sources[b["source"]]["kind"] == "interview" and not withheld_whole(sources[b["source"]], sources)
-           for b in cited(claim)):
+           and not overlaps(b["lines"], sources[b["source"]]["ranges"]) for b in cited(claim)):
         for key, name in (("glossary", "glossary entry"), ("decision", "decision record")):
             if claim[key] is None:
                 raise Invalid(f"a claim that cites an interview must link its {name} ({key} = ...)")
@@ -593,7 +594,7 @@ def build(claim, sources, docs, runs):
         to_review.append("the claim rests only on interviews: it needs an authoritative source before it can be "
                          "accepted")
     for key in ("glossary", "decision"):
-        if claim[key] is not None and not link_resolves(claim[key], claim["folder"]):
+        if claim[key] is not None and not link_resolves(claim[key], claim["folder"], unreadable_links(sources)):
             to_review.append(f"the {key} link {claim[key]} does not resolve")
     every = basis + exception_basis + contrary
     return {
@@ -619,10 +620,20 @@ def slug(heading):
     return t.replace(" ", "-")
 
 
-def link_resolves(link, folder):
+def unreadable_links(sources):
+    """The real paths a link may not be read from: every file that holds restricted material."""
+    return {s["real"] for s in sources.values() if withheld_whole(s, sources) or s["ranges"]}
+
+
+def link_resolves(link, folder, blocked):
+    """Whether the link names a readable file, and a heading in it when it has an anchor. A link into restricted
+    material is reported as not resolving, whatever the file holds, so the answer tells nothing about it."""
     path, _, anchor = link.partition("#")
     try:
-        raw = read_regular(inside(folder, path, "link"), SOURCE_LIMIT)
+        real = inside(folder, path, "link")
+        if real in blocked:
+            return False
+        raw = read_regular(real, SOURCE_LIMIT)
         body = raw.decode("utf-8")
     except (Invalid, OSError, ValueError):   # UnicodeDecodeError is a ValueError
         return False
