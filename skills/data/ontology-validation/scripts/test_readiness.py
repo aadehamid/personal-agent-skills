@@ -1,0 +1,449 @@
+"""Tests for check_readiness.py: a verdict per intended use from answer-check reports, held-out cases, exceptions
+and an authorization.
+
+Run from this folder:
+  uv run --no-project --with rdflib python -m unittest test_readiness
+
+Each case writes a tiny synthetic candidate, three answer contracts and a readiness profile to a temporary folder,
+runs check_answer.py for real evidence, then runs check_readiness.py through its public entry point. The candidate
+describes two pumps: the capacity of each, and the vendor record that pump 1 matches.
+"""
+import contextlib
+import hashlib
+import io
+import itertools
+import json
+import shutil
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+import check_answer
+import check_readiness
+from readiness import STATUSES, check_outcome, exception_state, judge_use
+from test_answer_set import toml_value
+
+INTEGER = "<http://www.w3.org/2001/XMLSchema#integer>"
+MATCH = "<http://www.w3.org/2004/02/skos/core#exactMatch>"
+PUMP1, PUMP2 = "<urn:example:pump:1>", "<urn:example:pump:2>"
+VENDOR, OTHER_VENDOR = "<urn:vendor:p-100>", "<urn:vendor:p-200>"
+CANDIDATE = (f"{PUMP1} {MATCH} {VENDOR} .\n"
+             f'{PUMP1} <urn:example:capacity> "40"^^{INTEGER} .\n'
+             f'{PUMP2} <urn:example:capacity> "25"^^{INTEGER} .\n')
+FALSE_MATCH = f"{PUMP1} {MATCH} {OTHER_VENDOR} .\n"
+USE = "maintenance-planning"
+AS_OF = "2026-12-20"
+
+
+def exact(question, pump, value):
+    return {"contract": "exact-answer/1", "question": question, "query": f"queries/{question.lower()}.rq",
+            "variable": "capacity", "expected": f'"{value}"^^{INTEGER}', "multiplicity": "exactly-one",
+            "comparison": "rdf-term", "graph_scope": "default", "inference": "none",
+            "basis": f"The capacity of {pump} on its nameplate, read by the reviewer before the build."}
+
+
+HELD_OUT = {"contract": "answer-set/1", "question": "HO1", "query": "queries/ho1.rq", "variables": ["match"],
+            "expected": [[VENDOR]], "multiplicity": "multiset", "order": "any", "comparison": "rdf-term",
+            "graph_scope": "default", "inference": "none",
+            "basis": "Vendor records for pump 1, labelled by an independent reviewer and kept out of the build."}
+CONTRACTS = {
+    "contracts/cq1.toml": (exact("CQ1", PUMP1, 40), f"SELECT ?capacity WHERE {{ {PUMP1} <urn:example:capacity> ?capacity }}\n"),
+    "contracts/cq7.toml": (exact("CQ7", PUMP2, 25), f"SELECT ?capacity WHERE {{ {PUMP2} <urn:example:capacity> ?capacity }}\n"),
+    "held-out/ho1.toml": (HELD_OUT, f"SELECT ?match WHERE {{ {PUMP1} {MATCH} ?match }}\n"),
+}
+PROFILE = {"critical": ["contracts/cq1.toml"], "held_out": ["held-out/ho1.toml"], "noncritical": ["contracts/cq7.toml"]}
+
+
+def toml_table(fields):
+    return "".join(f"{k} = {v if isinstance(v, Raw) else toml_value(v)}\n" for k, v in fields.items())
+
+
+class Raw(str):
+    """A TOML value written as it is, such as a date."""
+
+
+def run(module, argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = module.main([str(a) for a in argv])
+    return code, out.getvalue()
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+class ReadinessCase(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        for name, (fields, query) in CONTRACTS.items():
+            self.write(name, toml_table(fields))
+            self.write(str(Path(name).parent / fields["query"]), query)
+        self.profile()
+        self.cand = self.write("candidate.ttl", CANDIDATE)
+
+    def write(self, name, text):
+        path = self.dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(text), encoding="utf-8")
+        return path
+
+    def profile(self, name="readiness.toml", uses=None, **top):
+        fields = {"profile": "readiness/1", "basis": "Agreed with the planning lead before evaluation.", **top}
+        text = toml_table(fields)
+        for use in uses if uses is not None else [{"id": USE, **PROFILE}]:
+            text += "\n[[use]]\n" + toml_table(use)
+        return self.write(name, text)
+
+    def answer(self, report="evidence/report.json", contracts=tuple(CONTRACTS), candidate=None):
+        """Run check_answer.py for real evidence; return the report path."""
+        path = self.dir / report
+        path.parent.mkdir(parents=True, exist_ok=True)
+        argv = [a for c in contracts for a in ("--contract", self.dir / c)]
+        code, out = run(check_answer, argv + ["--report", path, candidate or self.cand])
+        self.assertIn(code, (0, 1, 3), out)
+        return path
+
+    def exceptions(self, *entries):
+        text = "exceptions = 'readiness-exceptions/1'\n"
+        for entry in entries:
+            fields = {"question": "CQ7", "use": USE, "owner": "Planning lead",
+                      "justification": "Pump 2 is out of service until its overhaul.",
+                      "impact": "Plans for pump 2 use the overhaul figure, not the candidate.",
+                      "mitigation": "The planner checks pump 2 by hand.",
+                      "retest_trigger": "Pump 2 returns to service.", "expires": Raw("2027-03-31"),
+                      "candidate_sha256": [digest(self.cand)], **entry}
+            text += "\n[[exception]]\n" + toml_table({k: v for k, v in fields.items() if v is not None})
+        return self.write("exceptions.toml", text)
+
+    def authorization(self, **changes):
+        fields = {"authorization": "readiness-authorization/1", "who": "Release owner",
+                  "words": "I authorize this candidate for maintenance planning.",
+                  "recorded_in": "decision record 2026-12-20", "uses": [USE],
+                  "profile_sha256": digest(self.dir / "readiness.toml"), "candidate_sha256": [digest(self.cand)],
+                  **changes}
+        return self.write("authorization.toml", toml_table({k: v for k, v in fields.items() if v is not None}))
+
+    def readiness(self, evidence=None, candidates=None, extra=(), profile="readiness.toml", as_of=AS_OF):
+        """Run the readiness check with a JSON report; return (exit code, output, report or None)."""
+        report = self.dir / "readiness-report.json"
+        report.unlink(missing_ok=True)
+        evidence = [self.answer()] if evidence is None else evidence
+        argv = ["--profile", self.dir / profile, "--as-of", as_of, "--report", report]
+        argv += [a for e in evidence for a in ("--evidence", e)]
+        code, out = run(check_readiness, argv + list(extra) + list(candidates or [self.cand]))
+        return code, out, json.loads(report.read_text()) if report.exists() else None
+
+    def use(self, report, use_id=USE):
+        return next(u for u in report["uses"] if u["id"] == use_id)
+
+    def check(self, report, question, use_id=USE):
+        return next(c for c in self.use(report, use_id)["checks"] if c["question"] == question)
+
+    def assertStatus(self, outcome, code, status, reasons=None):
+        exit_code, out, report = outcome
+        self.assertEqual(exit_code, code, out)
+        use = self.use(report)
+        self.assertEqual(use["status"], status, out)
+        if reasons is not None:
+            self.assertEqual(use["reasons"], reasons, out)
+        return report, out
+
+
+class Verdicts(ReadinessCase):
+    def test_passing_checks_make_a_use_ready_for_authorization_never_authorized(self):
+        report, out = self.assertStatus(self.readiness(), 0, "ready-for-authorization", [])
+        self.assertIn(f"READY-FOR-AUTHORIZATION {USE}", out)
+        self.assertIn("not authorized", out)
+        self.assertEqual([c["outcome"] for c in self.use(report)["checks"]], ["pass", "pass", "pass"])
+        self.assertEqual(report["candidates"], [{"path": str(self.cand), "sha256": digest(self.cand)}])
+        self.assertEqual(report["profile_sha256"], digest(self.dir / "readiness.toml"))
+
+    def test_a_planted_false_match_blocks_the_use_and_the_correction_clears_it(self):
+        self.write("candidate.ttl", CANDIDATE + FALSE_MATCH)
+        report, out = self.assertStatus(self.readiness(), 1, "blocked", ["HO1 fail"])
+        self.assertEqual(self.check(report, "HO1")["diagnostic"], "unexpected-row")
+        self.assertEqual(self.check(report, "HO1")["role"], "held-out")
+        self.assertEqual(self.check(report, "CQ1")["outcome"], "pass")   # a passing answer cannot mask the match
+        self.assertIn(f"BLOCKED {USE}: HO1 fail", out)
+        self.write("candidate.ttl", CANDIDATE)
+        self.assertStatus(self.readiness(), 0, "ready-for-authorization", [])
+
+    def test_a_noncritical_failure_leaves_the_use_pilot_only(self):
+        self.write("candidate.ttl", CANDIDATE.replace('"25"', '"26"'))
+        report, out = self.assertStatus(self.readiness(), 1, "pilot-only", ["CQ7 fail"])
+        self.assertIn(f"PILOT-ONLY {USE}: CQ7 fail", out)
+
+    def test_a_use_with_no_held_out_case_is_blocked(self):
+        self.profile(uses=[{"id": USE, "critical": ["contracts/cq1.toml"], "held_out": [], "noncritical": []}])
+        self.assertStatus(self.readiness(), 1, "blocked", ["no-held-out-case"])
+
+    def test_missing_evidence_is_a_missing_check_not_a_pass(self):
+        partial = self.answer(contracts=["contracts/cq1.toml", "contracts/cq7.toml"])
+        report, _ = self.assertStatus(self.readiness(evidence=[partial]), 1, "blocked", ["HO1 missing-evidence"])
+        self.assertStatus(self.readiness(evidence=[]), 1, "blocked",
+                          ["CQ1 missing-evidence", "HO1 missing-evidence"])
+
+    def test_evidence_for_a_changed_contract_or_query_is_stale(self):
+        evidence = self.answer()
+        self.write("contracts/cq1.toml", toml_table({**exact("CQ1", PUMP1, 40), "basis": "Revised after the run."}))
+        self.assertStatus(self.readiness(evidence=[evidence]), 1, "blocked", ["CQ1 stale-evidence"])
+        self.answer()
+        query = self.dir / "held-out/queries/ho1.rq"
+        query.write_text(query.read_text() + "# edited after the run\n")
+        self.assertStatus(self.readiness(evidence=[evidence]), 1, "blocked", ["HO1 stale-evidence"])
+
+    def test_evidence_on_another_candidate_digest_is_rejected(self):
+        evidence = self.answer()
+        self.write("candidate.ttl", CANDIDATE + "# changed after the evidence was produced\n")
+        report, _ = self.assertStatus(self.readiness(evidence=[evidence]), 1, "blocked",
+                                      ["CQ1 changed-digest", "HO1 changed-digest"])
+        self.assertEqual(self.check(report, "CQ7")["outcome"], "changed-digest")
+
+    def test_evidence_from_a_run_whose_candidate_changed_or_from_more_files_is_rejected(self):
+        evidence = json.loads(self.answer().read_text())
+        for result in evidence["results"]:
+            result["candidates"][0]["sha256_after"] = "0" * 64
+        changed = self.write("evidence/changed.json", json.dumps(evidence))
+        self.assertStatus(self.readiness(evidence=[changed]), 1, "blocked", ["CQ1 changed-digest", "HO1 changed-digest"])
+        extra = self.write("extra.ttl", f"{PUMP2} {MATCH} <urn:vendor:p-300> .\n")
+        argv = [a for c in CONTRACTS for a in ("--contract", self.dir / c)]
+        code, out = run(check_answer, argv + ["--report", self.dir / "evidence/both.json", self.cand, extra])
+        self.assertEqual(code, 0, out)
+        self.assertStatus(self.readiness(evidence=[self.dir / "evidence/both.json"]), 1, "blocked",
+                          ["CQ1 changed-digest", "HO1 changed-digest"])
+
+    def test_reports_that_disagree_on_the_same_digests_conflict(self):
+        evidence = self.answer()
+        tampered = json.loads(evidence.read_text())
+        tampered["results"][0].update(status="fail", diagnostic="wrong-value")
+        other = self.write("evidence/other.json", json.dumps(tampered))
+        self.assertStatus(self.readiness(evidence=[evidence, other]), 1, "blocked", ["CQ1 conflicting-evidence"])
+        self.assertStatus(self.readiness(evidence=[evidence, evidence]), 0, "ready-for-authorization", [])
+
+    def test_each_use_gets_its_own_verdict(self):
+        self.profile(uses=[{"id": USE, **PROFILE},
+                           {"id": "capacity-report", "critical": ["contracts/cq7.toml"],
+                            "held_out": ["held-out/ho1.toml"], "noncritical": []}])
+        self.write("candidate.ttl", CANDIDATE.replace('"25"', '"26"'))
+        code, out, report = self.readiness()
+        self.assertEqual(code, 1, out)
+        self.assertEqual([(u["id"], u["status"]) for u in report["uses"]],
+                         [(USE, "pilot-only"), ("capacity-report", "blocked")])
+
+
+class Exceptions(ReadinessCase):
+    def setUp(self):
+        super().setUp()
+        self.write("candidate.ttl", CANDIDATE.replace('"25"', '"26"'))
+
+    def test_a_legitimate_exception_with_owner_expiry_and_scope_excuses_a_noncritical_failure(self):
+        report, out = self.assertStatus(self.readiness(extra=["--exceptions", self.exceptions({})]), 0,
+                                        "ready-for-authorization", [])
+        [exc] = self.use(report)["exceptions"]
+        self.assertEqual((exc["question"], exc["state"], exc["owner"], exc["expires"]),
+                         ("CQ7", "valid", "Planning lead", "2027-03-31"))
+        self.assertEqual(self.check(report, "CQ7")["outcome"], "fail")   # excused, still reported as failing
+        self.assertIn("CQ7 excused by exception (owner Planning lead, expires 2027-03-31)", out)
+
+    def test_an_exception_holds_through_its_expiry_date_and_not_after(self):
+        exceptions = self.exceptions({})
+        self.assertStatus(self.readiness(extra=["--exceptions", exceptions], as_of="2027-03-31"), 0,
+                          "ready-for-authorization", [])
+        report, _ = self.assertStatus(self.readiness(extra=["--exceptions", exceptions], as_of="2027-04-01"), 1,
+                                      "pilot-only", ["CQ7 fail"])
+        self.assertEqual(self.use(report)["exceptions"][0]["state"], "expired")
+
+    def test_an_exception_cannot_excuse_a_critical_or_held_out_check(self):
+        self.write("candidate.ttl", CANDIDATE.replace('"40"', '"41"') + FALSE_MATCH)
+        exceptions = self.exceptions({"question": "CQ1"}, {"question": "HO1"}, {})
+        report, _ = self.assertStatus(self.readiness(extra=["--exceptions", exceptions]), 1, "blocked",
+                                      ["CQ1 fail", "HO1 fail"])
+        self.assertEqual([(e["question"], e["state"]) for e in self.use(report)["exceptions"]],
+                         [("CQ1", "not-eligible"), ("HO1", "not-eligible"), ("CQ7", "valid")])
+
+    def test_an_exception_for_another_use_or_another_candidate_is_rejected(self):
+        exceptions = self.exceptions({"use": "capacity-report"}, {"candidate_sha256": ["0" * 64]})
+        code, out, report = self.readiness(extra=["--exceptions", exceptions])
+        self.assertEqual((code, self.use(report)["status"]), (1, "pilot-only"), out)
+        self.assertEqual([e["state"] for e in self.use(report)["exceptions"]], ["changed-digest"])
+        self.assertEqual([(e["use"], e["state"]) for e in report["unmatched_exceptions"]],
+                         [("capacity-report", "out-of-scope")])
+
+
+class Authorization(ReadinessCase):
+    def test_a_recorded_authorization_for_the_exact_digests_authorizes_the_use(self):
+        report, out = self.assertStatus(self.readiness(extra=["--authorization", self.authorization()]), 0,
+                                        "authorized", [])
+        self.assertEqual(self.use(report)["authorization"]["state"], "valid")
+        self.assertIn(f"AUTHORIZED {USE}: by Release owner, recorded in decision record 2026-12-20", out)
+
+    def test_an_authorization_for_another_candidate_or_profile_is_stale(self):
+        stale = self.authorization(candidate_sha256=["0" * 64])
+        report, out = self.assertStatus(self.readiness(extra=["--authorization", stale]), 0,
+                                        "ready-for-authorization", ["stale-authorization"])
+        self.assertEqual(self.use(report)["authorization"]["state"], "changed-digest")
+        old_profile = self.authorization(profile_sha256="1" * 64)
+        report, _ = self.assertStatus(self.readiness(extra=["--authorization", old_profile]), 0,
+                                      "ready-for-authorization", ["stale-authorization"])
+        self.assertEqual(self.use(report)["authorization"]["state"], "profile-changed")
+
+    def test_an_authorization_cannot_lift_a_blocked_use(self):
+        self.write("candidate.ttl", CANDIDATE + FALSE_MATCH)
+        report, out = self.assertStatus(self.readiness(extra=["--authorization", self.authorization()]), 1, "blocked",
+                                        ["HO1 fail"])
+        self.assertEqual(self.use(report)["authorization"], {"state": "valid", "applied": False, "who": "Release owner",
+                                                             "words": "I authorize this candidate for maintenance planning.",
+                                                             "recorded_in": "decision record 2026-12-20"})
+        self.assertIn("authorization not applied: an authorization never lifts a use that is blocked", out)
+
+    def test_an_authorization_for_another_use_does_not_apply(self):
+        report, _ = self.assertStatus(self.readiness(extra=["--authorization", self.authorization(uses=["other"])]),
+                                      0, "ready-for-authorization", [])
+        self.assertEqual(self.use(report)["authorization"]["state"], "not-named")
+
+
+class InvalidInputs(ReadinessCase):
+    def refused(self, outcome, words):
+        code, out, report = outcome
+        self.assertEqual((code, report), (2, None), out)
+        self.assertIn(words, out)
+
+    def test_a_malformed_profile_is_refused(self):
+        cases = {
+            "profile must be 'readiness/1'": dict(profile="readiness/2"),
+            "use 1 has no id": dict(uses=[{"critical": [], "held_out": [], "noncritical": []}]),
+            "use maintenance-planning is listed twice": dict(uses=[{"id": USE, **PROFILE}, {"id": USE, **PROFILE}]),
+            "lists contracts/cq1.toml twice": dict(uses=[{"id": USE, **PROFILE, "noncritical": ["contracts/cq1.toml"]}]),
+            "cannot read contract": dict(uses=[{"id": USE, **PROFILE, "critical": ["contracts/none.toml"]}]),
+            "unknown keys: owner": dict(owner="x"),
+            "profile has no use": dict(uses=[]),
+        }
+        evidence = self.answer()
+        for words, changes in cases.items():
+            with self.subTest(words=words):
+                self.profile(**changes)
+                self.refused(self.readiness(evidence=[evidence]), words)
+
+    def test_two_contract_files_for_one_question_are_refused(self):
+        self.write("contracts/copy.toml", toml_table(exact("CQ1", PUMP2, 25)))
+        self.write("contracts/queries/cq1.rq", CONTRACTS["contracts/cq1.toml"][1])
+        self.profile(uses=[{"id": USE, **PROFILE, "noncritical": ["contracts/copy.toml"]}])
+        self.refused(self.readiness(), "question CQ1 has two contracts")
+
+    def test_a_malformed_exception_or_authorization_is_refused(self):
+        evidence = self.answer()
+        for words, entry in {"has no owner": {"owner": ""}, "expires must be a date": {"expires": "2027-03-31"},
+                             "missing mitigation": {"mitigation": None}}.items():
+            with self.subTest(words=words):
+                self.refused(self.readiness(evidence=[evidence], extra=["--exceptions", self.exceptions(entry)]), words)
+        self.refused(self.readiness(evidence=[evidence], extra=["--authorization", self.authorization(words="")]),
+                     "authorization has no words")
+        self.refused(self.readiness(evidence=[evidence], extra=["--authorization", self.authorization(uses=[])]),
+                     "authorization names no use")
+
+    def test_evidence_that_is_not_an_answer_report_is_refused(self):
+        for words, text in {"is not JSON": "not json", "is not an answer-check report": '{"report": "other/1"}'}.items():
+            with self.subTest(words=words):
+                self.refused(self.readiness(evidence=[self.write("evidence/bad.json", text)]), words)
+
+    def test_the_report_never_overwrites_an_input_and_a_candidate_is_named_once(self):
+        evidence = self.answer()
+        code, out = run(check_readiness, ["--profile", self.dir / "readiness.toml", "--evidence", evidence,
+                                          "--report", evidence, self.cand])
+        self.assertEqual(code, 2, out)
+        self.assertIn("report would overwrite an input", out)
+        code, out = run(check_readiness, ["--profile", self.dir / "readiness.toml", "--evidence", evidence,
+                                          self.cand, self.cand])
+        self.assertEqual(code, 2, out)
+        self.assertIn("candidate named twice", out)
+        self.refused(self.readiness(as_of="tomorrow"), "--as-of must be a date")
+
+
+class Templates(ReadinessCase):
+    def test_each_template_is_read_once_its_placeholders_are_filled(self):
+        templates = Path(__file__).parent.parent / "templates"
+        sha = digest(self.cand)
+        for name, flag in (("readiness-exceptions.toml", "--exceptions"), ("readiness-authorization.toml", "--authorization")):
+            with self.subTest(template=name):
+                filled = (templates / name).read_text().replace("replace-with-64-hex-digits", sha)
+                filled = filled.replace("replace-with-the-use", USE)
+                code, out, report = self.readiness(extra=[flag, self.write(name, filled)])
+                self.assertEqual(code, 0, out)
+        profile = (templates / "readiness-profile.toml").read_text().replace("replace-with-the-use", USE)
+        self.write("readiness.toml", profile.replace("noncritical = []", "noncritical = ['contracts/cq7.toml']"))
+        code, out, report = self.readiness()
+        self.assertEqual((code, self.use(report)["status"]), (0, "ready-for-authorization"), out)
+
+
+class JudgeProperties(unittest.TestCase):
+    def test_judge_use_over_every_small_case(self):
+        outcomes = ("pass", "fail", "blocked", "missing-evidence")
+        for required in itertools.product(outcomes, repeat=2):
+            for held_out in (0, 1):
+                for noncritical in itertools.product(outcomes, (False, True)):
+                    for authorization in ("valid", "stale", "none"):
+                        status, reasons = judge_use(list(zip(("A", "B"), required)), held_out,
+                                                    [("C", *noncritical)], authorization)
+                        self.assertIn(status, STATUSES)
+                        required_ok = held_out > 0 and all(o == "pass" for o in required)
+                        open_noncritical = noncritical[0] != "pass" and not noncritical[1]
+                        self.assertEqual(status == "blocked", not required_ok)
+                        self.assertEqual(status == "pilot-only", required_ok and open_noncritical)
+                        self.assertEqual(status == "authorized",
+                                         required_ok and not open_noncritical and authorization == "valid")
+                        self.assertEqual(reasons == [], status == "authorized" or (
+                            status == "ready-for-authorization" and authorization != "stale"))
+
+    def test_exception_state_checks_scope_before_expiry_before_digest(self):
+        from datetime import date
+        day, later = date(2027, 3, 31), date(2027, 4, 1)
+        self.assertEqual(exception_state(None, day, later, ["a"], ["b"]), "out-of-scope")
+        self.assertEqual(exception_state("critical", day, later, ["a"], ["b"]), "not-eligible")
+        self.assertEqual(exception_state("held-out", day, day, ["a"], ["a"]), "not-eligible")
+        self.assertEqual(exception_state("noncritical", day, later, ["a"], ["b"]), "expired")
+        self.assertEqual(exception_state("noncritical", day, day, ["a"], ["b"]), "changed-digest")
+        self.assertEqual(exception_state("noncritical", day, day, ["b", "a"], ["a", "b"]), "valid")
+
+    def test_check_outcome_takes_only_current_results_for_the_exact_candidates(self):
+        def result(status="pass", contract="c", query="q", before=("d",), after=None):
+            after = before if after is None else after
+            return {"status": status, "diagnostic": None, "contract_sha256": contract, "query_sha256": query,
+                    "candidates": [{"sha256_before": b, "sha256_after": a} for b, a in zip(before, after)]}
+        self.assertEqual(check_outcome([], "c", "q", ["d"]), ("missing-evidence", None))
+        self.assertEqual(check_outcome([result(contract="old")], "c", "q", ["d"]), ("stale-evidence", None))
+        self.assertEqual(check_outcome([result(query="old")], "c", "q", ["d"]), ("stale-evidence", None))
+        self.assertEqual(check_outcome([result(before=("e",))], "c", "q", ["d"]), ("changed-digest", None))
+        self.assertEqual(check_outcome([result(after=("e",))], "c", "q", ["d"]), ("changed-digest", None))
+        self.assertEqual(check_outcome([result(before=("d", "e"))], "c", "q", ["d"]), ("changed-digest", None))
+        self.assertEqual(check_outcome([result(contract="old", status="fail"), result()], "c", "q", ["d"]),
+                         ("pass", None))
+        self.assertEqual(check_outcome([result(), result(status="fail")], "c", "q", ["d"]),
+                         ("conflicting-evidence", None))
+        self.assertEqual(check_outcome([result(status="maybe")], "c", "q", ["d"]), ("conflicting-evidence", None))
+
+
+def judge_up_to_two(r0: bool, r1: bool, held_out: int, n0: bool, e0: bool, n1: bool, e1: bool,
+                    authorization: int) -> int:
+    """Bounded symbolic check of judge_use: two required checks, two noncritical checks, every authorization.
+
+    A required check passes when its flag is true; a noncritical check passes when n is true and is excused when e
+    is true. The condition says the use is authorized only when every required check passes, a held-out case
+    exists, every noncritical check passes or is excused, and the authorization is valid: passing checks alone
+    never authorize. It also says a failed required check always blocks, whatever the exceptions and authorization.
+
+    pre: 0 <= held_out <= 2
+    pre: 0 <= authorization <= 2
+    post: (__return__ == 3) == (r0 and r1 and held_out > 0 and (n0 or e0) and (n1 or e1) and authorization == 0)
+    post: (__return__ == 0) == (not (r0 and r1 and held_out > 0))
+    """
+    state = ("valid", "stale", "none")[authorization]
+    status, _ = judge_use([("A", "pass" if r0 else "fail"), ("B", "pass" if r1 else "fail")], held_out,
+                          [("C", "pass" if n0 else "fail", e0), ("D", "pass" if n1 else "fail", e1)], state)
+    return STATUSES.index(status)
+
+
+if __name__ == "__main__":
+    unittest.main()

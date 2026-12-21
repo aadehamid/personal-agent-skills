@@ -68,6 +68,8 @@ echo "== ontology-validation exact-answer verdict =="
 check_contract skills/data/ontology-validation/scripts test_check_answer.judge_up_to_three --with rdflib
 echo "== ontology-validation answer-set pairing =="
 check_contract skills/data/ontology-validation/scripts test_answer_set.match_up_to_three --with rdflib
+echo "== ontology-validation readiness verdict =="
+check_contract skills/data/ontology-validation/scripts test_readiness.judge_up_to_two --with rdflib
 echo "== ontology release date width =="
 check_contract skills/data/ontology/scripts test_yaml_inputs.wrong_width_release_date \
   --with rdflib --with pyyaml --with pyshacl
@@ -128,7 +130,7 @@ echo "== ontology skill scripts =="
 
 echo
 echo "== ontology-validation skill scripts =="
-(cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python3 -m unittest -q test_check_answer test_answer_set)
+(cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python3 -m unittest -q test_check_answer test_answer_set test_readiness)
 
 echo
 echo "== ontology-to-lpg skill scripts =="
