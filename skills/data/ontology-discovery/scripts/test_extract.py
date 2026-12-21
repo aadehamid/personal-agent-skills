@@ -173,6 +173,15 @@ class Extraction(unittest.TestCase):
         self.assertNotEqual(loans[0]["chars"], loans[1]["chars"])
         self.assertEqual(p.replay()[0], 0)
 
+    def test_a_phrase_matches_whatever_its_case(self):
+        p = Project(self)
+        p.source("S1", "policy.md", "# Rules\nEvery SECURED LOAN Needs two approvals.\n")
+        p.patterns([("term-secured-loan", "term", "Secured Loan"), ("claim-needs", "claim", "needs")])
+        code, out, report = p.extract()
+        self.assertEqual(code, 0, out)
+        self.assertEqual([i["text"] for i in items(report, "term")], ["SECURED LOAN"])
+        self.assertEqual([i["text"] for i in items(report, "claim")], ["Every SECURED LOAN Needs two approvals."])
+
     def test_a_decomposed_accent_matches_and_the_offsets_stay_original(self):
         p = policy_project(self)
         code, out, report = p.extract()
@@ -232,9 +241,35 @@ class Extraction(unittest.TestCase):
                 written = (p.dir / "candidates.json").read_text(encoding="utf-8") + out
                 self.assertNotIn("chairman", written)
                 lines = memo.count("\n") - 2
-                self.assertIn(f"{lines} line{'s were' if lines > 1 else ' was'} withheld before processing: it "
-                              "repeats restricted material; a person with access must check it", report["to_review"])
+                verb = "lines were withheld before processing: they repeat" if lines > 1 else \
+                    "line was withheld before processing: it repeats"
+                self.assertIn(f"{lines} {verb} restricted material; a person with access must check it",
+                              report["to_review"])
                 self.assertEqual([i["text"] for i in items(report, "claim")], ["A secured loan needs two approvals."])
+
+    def test_a_candidate_naming_a_restricted_source_is_withheld(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nThe audit minutes say a secured loan needs two approvals.\n")
+        p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted", title="Audit minutes")
+        p.patterns(PATTERNS + [("term-audit", "term", "audit minutes")])
+        code, out, report = p.extract()
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("audit minutes", (p.dir / "candidates.json").read_text(encoding="utf-8").casefold())
+        # The term and the sentence holding it both name the restricted source.
+        self.assertIn("2 candidates were withheld: they repeat restricted material; a person with access must "
+                      "check it", report["to_review"])
+        self.assertEqual([i["text"] for i in report["items"]], ["secured loan"])
+
+    def test_a_report_that_would_repeat_restricted_material_is_refused(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nThe audit minutes needs two approvals.\n")
+        p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted", title="Audit minutes")
+        p.patterns([("term-audit", "term", "audit minutes"), ("exception-audit", "exception", "audit minutes")])
+        code, out, report = p.extract()
+        self.assertEqual(code, 2, out)
+        self.assertIn("the report would repeat a restricted source's title; nothing was written", out)
+        self.assertNotIn("audit minutes", out.casefold())
+        self.assertFalse((p.dir / "candidates.json").exists())
 
     def test_an_ambiguous_match_is_listed_and_not_merged(self):
         p = Project(self)
@@ -371,12 +406,14 @@ class WithoutSpacy(unittest.TestCase):
         self.assertIn("not the version recorded", out)
 
     def test_a_file_that_is_not_text_is_refused(self):
-        p = Project(self)
-        p.source("S1", "scan.txt", POLICY.encode() + b"caf\xe9\n")
-        p.patterns()
-        code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
-        self.assertEqual(code, 2, out)
-        self.assertIn("not UTF-8 text", out)
+        for tail in (b"caf\xe9\n", "caf\ufffd\n".encode()):
+            with self.subTest(tail=tail):
+                p = Project(self)
+                p.source("S1", "scan.txt", POLICY.encode() + tail)
+                p.patterns()
+                code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+                self.assertEqual(code, 2, out)
+                self.assertIn("not UTF-8 text", out)
 
     def test_only_an_original_document_is_read(self):
         p = Project(self)

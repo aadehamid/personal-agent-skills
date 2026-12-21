@@ -377,9 +377,9 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
                          "sha256": doc.sha256}}
     to_review = []
     if withheld_lines:
-        to_review.append(plural(len(withheld_lines), "line was", "lines were")
-                         + " withheld before processing: it repeats restricted material; a person with access "
-                           "must check it")
+        to_review.append(plural(len(withheld_lines), "line was withheld before processing: it repeats",
+                                "lines were withheld before processing: they repeat")
+                         + " restricted material; a person with access must check it")
     try:
         version, nlp = pipeline(patterns)
     except Skipped as exc:
@@ -405,11 +405,12 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
         entry["n"] = n
     to_review += ambiguities(doc, matches)
     if dropped:
-        to_review.append(plural(dropped, "candidate was", "candidates were")
-                         + " withheld: it repeats restricted material; a person with access must check it")
+        to_review.append(plural(dropped, "candidate was withheld: it repeats", "candidates were withheld: they repeat")
+                         + " restricted material; a person with access must check it")
     if unmapped:
-        to_review.append(plural(unmapped, "block was", "blocks were")
-                         + " matched without NFC normalization: its NFC form cannot be mapped back to the original")
+        to_review.append(plural(unmapped, "block was matched without NFC normalization: its NFC form cannot",
+                                "blocks were matched without NFC normalization: their NFC form cannot")
+                         + " be mapped back to the original")
     if not any(i["label"] == "claim" for i in items):
         to_review.append("no claim candidate was found; this does not show the source makes no claim")
     draft = None
