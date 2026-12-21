@@ -4,6 +4,10 @@ ontology-engineering's request.py is the master. Each specialist that can start 
 copy, so it accepts and refuses the same requests for the same reasons. After editing the master, copy it:
 
     cp skills/data/ontology-engineering/scripts/request.py skills/data/ontology-validation/scripts/request.py
+    cp skills/data/ontology-engineering/scripts/request.py skills/data/ontology-discovery/scripts/request.py
+
+A specialist serves some kinds of request. For those it must give the coordinator's answer; for any other kind it
+stops and sends the request back to the coordinator.
 
 Run from the repository root: python3 -m unittest discover -s scripts -p test_shared_request.py
 """
@@ -16,23 +20,29 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 MASTER = REPO / "skills" / "data" / "ontology-engineering" / "scripts" / "request.py"
 COORDINATOR = MASTER.parent / "route.py"
-SPECIALISTS = {"ontology-validation": REPO / "skills" / "data" / "ontology-validation" / "scripts"}
+DATA = REPO / "skills" / "data"
+SPECIALISTS = {"ontology-validation": (DATA / "ontology-validation" / "scripts", ("review",)),
+               "ontology-discovery": (DATA / "ontology-discovery" / "scripts", ("new-work",))}
 
 ROSTER = """authority = 'ontology-authority/1'
 
 [[holder]]
 who = 'steward'
-may_grant = ['read', 'test', 'draft', 'approve', 'release']
+may_grant = ['read', 'test', 'extract', 'draft', 'approve', 'release']
 """
 TOOLS = """tools = 'ontology-tools/1'
 
 [[skill]]
 name = 'ontology-validation'
 version = 'v1'
+
+[[skill]]
+name = 'ontology-discovery'
+version = 'v1'
 """
 BASE = """request = 'ontology-request/1'
 id = 'REQ-1'
-kind = 'review'
+kind = '{kind}'
 caller = 'reviewer'
 owner = 'steward'
 purpose = 'Check the release answers CQ1 exactly'
@@ -47,23 +57,39 @@ action = 'read'
 granted_by = 'steward'
 
 [[grant]]
-action = 'test'
+action = '{second}'
 granted_by = '{giver}'
-"""
+{more}"""
+DRAFT = "\n[[grant]]\naction = 'draft'\ngranted_by = 'steward'\n"
+
+
+def review(extra="", sha="a" * 64, giver="steward"):
+    return BASE.format(kind="review", extra=extra, sha=sha, giver=giver, second="test", more="")
+
+
+def new_work(extra="", sha="a" * 64, giver="steward"):
+    return BASE.format(kind="new-work", extra=extra, sha=sha, giver=giver, second="extract", more=DRAFT)
+
+
+# Each request with its kind and the coordinator's expected exit code.
 REQUESTS = {
-    "a ready review": BASE.format(extra="", sha="a" * 64, giver="steward"),
-    "unknown authority": BASE.format(extra="", sha="a" * 64, giver="mallory"),
-    "a review asking to release": BASE.format(extra="actions = ['read', 'test', 'release']", sha="a" * 64,
-                                              giver="steward"),
-    "an invalid packet": BASE.format(extra="", sha="not-a-digest", giver="steward"),
-    "an unknown field": BASE.format(extra="colour = 'blue'", sha="a" * 64, giver="steward"),
-    "not TOML": "request = \n",
+    "a ready review": ("review", review(), 0),
+    "unknown authority": ("review", review(giver="mallory"), 1),
+    "a review asking to release": ("review", review(extra="actions = ['read', 'test', 'release']"), 1),
+    "an invalid packet": ("review", review(sha="not-a-digest"), 2),
+    "an unknown field": ("review", review(extra="colour = 'blue'"), 2),
+    "not TOML": (None, "request = \n", 2),
+    "ready new work": ("new-work", new_work(), 0),
+    "new work with unknown authority": ("new-work", new_work(giver="mallory"), 1),
+    "new work asking to approve": ("new-work", new_work(extra="actions = ['read', 'extract', 'draft', 'approve']"),
+                                   1),
+    "invalid new work": ("new-work", new_work(sha="not-a-digest"), 2),
 }
 
 
 class SharedRequest(unittest.TestCase):
     def test_every_specialist_copy_is_byte_identical_to_the_master(self):
-        for name, folder in SPECIALISTS.items():
+        for name, (folder, _) in SPECIALISTS.items():
             with self.subTest(name):
                 self.assertEqual((folder / "request.py").read_bytes(), MASTER.read_bytes(),
                                  f"copy {MASTER.relative_to(REPO)} to {name}'s scripts folder")
@@ -73,20 +99,25 @@ class SharedRequest(unittest.TestCase):
             folder = Path(tmp)
             (folder / "authority.toml").write_text(ROSTER)
             (folder / "tools.toml").write_text(TOOLS)
-            for label, text in REQUESTS.items():
+            for label, (kind, text, expected) in REQUESTS.items():
                 (folder / "request.toml").write_text(text)
                 argv = ["request.toml", "--authority", "authority.toml", "--tools", "tools.toml"]
                 results = {}
                 for name, script in [("coordinator", COORDINATOR)] + [
-                        (n, f / "check_request.py") for n, f in SPECIALISTS.items()]:
+                        (n, f / "check_request.py") for n, (f, _) in SPECIALISTS.items()]:
                     run = subprocess.run([sys.executable, str(script), *argv], cwd=folder, capture_output=True,
                                          text=True, env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
                     results[name] = (run.returncode, run.stdout, run.stderr)
                 with self.subTest(label):
-                    expected = {"a ready review": 0, "unknown authority": 1, "a review asking to release": 1}
-                    self.assertEqual(results["coordinator"][0], expected.get(label, 2), results["coordinator"])
-                    for name in SPECIALISTS:
-                        self.assertEqual(results[name], results["coordinator"], name)
+                    self.assertEqual(results["coordinator"][0], expected, results["coordinator"])
+                    for name, (_, serves) in SPECIALISTS.items():
+                        if expected == 2 or kind in serves:
+                            self.assertEqual(results[name], results["coordinator"], name)
+                        else:
+                            code, out, _ = results[name]
+                            self.assertEqual(code, 1, (name, out))
+                            self.assertIn(f"{name} does not serve", out)
+                            self.assertIn("route.py", out)
 
 
 if __name__ == "__main__":

@@ -74,6 +74,10 @@ echo "== ontology-engineering spending arithmetic =="
 for rule in reservation settlement; do
   check_contract skills/data/ontology-engineering/scripts "test_budget.${rule}_arithmetic"
 done
+echo "== ontology-discovery claim status and restricted lines =="
+for rule in status overlap; do
+  check_contract skills/data/ontology-discovery/scripts "test_trace_claim.${rule}_rule"
+done
 echo "== ontology-validation exact-answer verdict =="
 check_contract skills/data/ontology-validation/scripts test_check_answer.judge_up_to_three --with rdflib
 echo "== ontology-validation answer-set pairing =="
@@ -145,6 +149,8 @@ echo "== ontology skill scripts =="
 echo
 echo "== ontology-engineering skill scripts =="
 (cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_resume test_route test_budget test_compare_routes)
+echo "== ontology-discovery skill scripts =="
+(cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_trace_claim test_check_request)
 echo "== ontology-validation skill scripts =="
 (cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python3 -m unittest -q test_check_answer test_answer_set test_readiness test_check_request)
 

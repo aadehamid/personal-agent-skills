@@ -10,8 +10,8 @@ pinned targets and each grant with who gave it. `route.py` checks it against an 
 what) and a tools profile (what this host has installed), and prints the entry point with its pinned version,
 the allowed actions, every stop, the owner, scope, risk and prerequisites, an interview companion to offer and a
 verifier for each property. It reads those three files and nothing else, and writes nothing. A specialist that
-can start directly, such as ontology-validation, runs a byte-identical copy of `request.py` and gives a request
-it serves the same answer.
+can start directly, ontology-validation or ontology-discovery, runs a byte-identical copy of `request.py` and
+gives a request it serves the same answer.
 
 A portable project record links to the project's authoritative
 files by relative path and sha256, and records its decisions, approvals, checks and next action. `resume.py`
@@ -145,7 +145,8 @@ of 5,000 checks does not reach Python's recursion limit.
   an action, block a claim whose checker is missing or whose route lacks test authority, give a specialist and
   the coordinator the same answer, refuse 22 kinds of malformed request, an integer too long to read and 6 of malformed roster or profile,
   open no network connection and write no file. ontology-validation's `test_check_request.py` runs a real
-  read-only review through the specialist's entry and checks that nothing but the report is written.
+  read-only review through the specialist's entry and checks that nothing but the report is written;
+  ontology-discovery's does the same for new work, tracing a claim to its pinned document.
 - The tests resume a copy of the project in another folder, with the original deleted, from a process whose
   environment holds only a `PATH` with Python on it and an empty home folder, and check that the report is
   identical and holds no absolute path. They cover a changed source, changed approved definitions, a missing file,
@@ -179,8 +180,8 @@ of 5,000 checks does not reach Python's recursion limit.
     container is recorded in the pull request that added this skill.
   - Writing the record: `resume.py` reads it; an agent writes it by hand from the template. A helper that records
     a check's input digests as it runs would remove the hand step.
-  - Entry points still to build: ontology-discovery (new work falls back to ontology) and ontology-lifecycle
-    (an incident stops until it is installed). Only ontology-validation ships a specialist entry so far.
+  - Entry point still to build: ontology-lifecycle (an incident stops until it is installed).
+    ontology-validation and ontology-discovery ship specialist entries.
   - The tools profile is written by hand. A helper that lists what a host has installed would remove that step.
   - `formal/Budget.tla` is kept in step with `budget.py` by hand. CI runs TLC on the model, but nothing checks
     that the model still matches the code: when the ledger operations change, update the model with them.

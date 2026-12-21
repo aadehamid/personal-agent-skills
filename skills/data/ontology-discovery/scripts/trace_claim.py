@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""Trace one proposed claim to the passages it cites, and write a review packet. Nothing here approves anything.
+
+    uv run --no-project python trace_claim.py --sources SOURCES.toml --claim CLAIM.toml --report PACKET.json
+
+Two files go in, both TOML; nothing is changed and one new file is written.
+
+SOURCES (ontology-sources/1, templates/sources.toml) records each source the claim may cite:
+  id, path (relative to the sources file, inside its folder), sha256 (of the file as recorded), version, title,
+  kind (original, compiled or interview), access (permitted or restricted; anything else, or no access field, is
+  restricted), and optionally restricted_lines, a list of [first, last] line ranges withheld from a permitted
+  source. A compiled source (a converted copy) also gives compiled_from, the id of an original source, and
+  method, how it was made. An interview source (a transcript) also gives speaker, attribution (named or withheld),
+  date (YYYY-MM-DD) and scope.
+
+CLAIM (ontology-claim/1, templates/claim.toml) is one proposal for review:
+  id, statement (the claim in the proposer's words), disposition (open, disputed, accepted-for-review or rejected;
+  never approved), optionally inference (what the proposer concludes beyond the quoted words), glossary and
+  decision (links to the glossary entry and decision record, relative to the claim file, with an optional
+  #heading), then one or more [[basis]] tables, an optional [exception] table with its own statement and
+  [[exception.basis]], and optional [[contrary]] tables, each with a note. A basis or contrary table names a
+  source, lines = [first, last] and quote, the exact words it relies on. A claim that cites an interview must
+  give both glossary and decision.
+
+Each cited passage gets one status, decided in this order:
+  withheld    the source is restricted, the lines overlap restricted_lines, the passage comes from a compiled
+              copy of an original with any restriction, or the text the packet would show repeats restricted
+              text (six words in a row, or all of a shorter restricted passage). The packet says only that
+              evidence was withheld: no id, title, path, version, digest, locator or text.
+  unresolved  the file cannot be read, is not the version recorded (sha256), the lines run past its end, or a
+              cited line holds bytes that are not UTF-8 or a replacement character (unreadable material). For a
+              compiled copy, its original must also be readable in full and the version recorded. Unresolved
+              material is listed, never dropped.
+  rejected    a compiled copy whose words differ from its original's in any way: a changed, dropped or added
+              word (spacing and line breaks aside). Cite the original instead.
+  verified    the quote, with spacing normalized, appears in the cited lines starting and ending on word
+              boundaries. Only a verified quote is shown as original wording.
+  mismatch    otherwise; the packet shows the text that is at the cited lines.
+The claim's statement and inference are always reported as proposed wording, never as a quotation.
+
+Before writing, every string of the packet and of the console summary is checked against each restricted
+source's title, path, version and digest, each withheld speaker's name, and the restricted text. A claim whose
+own words repeat any of them is refused, and nothing is written.
+
+Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
+1 the packet is written and lists what the reviewer must settle (to_review); 2 invalid input, an existing report
+or a claim that repeats restricted material: nothing is written.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import stat
+import sys
+import tomllib
+import unicodedata
+
+SOURCES_VERSION = "ontology-sources/1"
+CLAIM_VERSION = "ontology-claim/1"
+PACKET_VERSION = "ontology-trace/1"
+INPUT_LIMIT = 1 << 20          # a sources record or a claim
+SOURCE_LIMIT = 16 << 20        # a cited document
+WINDOW = 6                     # words in a row that count as repeating restricted text
+KINDS = ("original", "compiled", "interview")
+DISPOSITIONS = ("open", "disputed", "accepted-for-review", "rejected")
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+ONE_LINE_BREAKERS = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+OPEN_OK = "([{\"'‘“«—–"        # a quotation may start after one of these, or after a space
+CLOSE_OK = ".,;:!?)]}\"'’”»—–"  # and end before one of these, or before a space
+TRIM = "".join(chr(c) for c in range(0x21, 0x30)) + ":;<=>?@[\\]^_`{|}~‘’“”«»—–…"
+REPLACEMENT = "\ufffd"
+
+
+class Invalid(Exception):
+    """An input that is not valid: exit 2, nothing written."""
+
+
+# The rules, as pure functions.
+
+def status(restricted, readable, current, in_range, copy_lossless, found):
+    """A cited passage's status from its facts: withheld, unresolved, rejected, verified or mismatch."""
+    if restricted:
+        return "withheld"
+    if not (readable and current and in_range):
+        return "unresolved"
+    if not copy_lossless:
+        return "rejected"
+    return "verified" if found else "mismatch"
+
+
+def words(text):
+    """The words of a text for the leak check: split on spacing, punctuation trimmed from each end, case folded."""
+    return [w for w in (part.strip(TRIM).casefold() for part in text.split()) if w]
+
+
+def windows(passage):
+    """Every run of WINDOW words of a passage, or the whole passage when it is shorter."""
+    ws = words(passage)
+    k = min(WINDOW, len(ws))
+    return {tuple(ws[i:i + k]) for i in range(len(ws) - k + 1)} if k else set()
+
+
+def repeats(text, runs):
+    """Whether the text holds any of the runs of words, as whole words."""
+    ws = words(text)
+    for k in {len(run) for run in runs}:
+        for i in range(len(ws) - k + 1):
+            if tuple(ws[i:i + k]) in runs:
+                return True
+    return False
+
+
+def leaks(text, passage):
+    """Whether the text repeats the passage: six of its words in a row, or all of it when shorter."""
+    return repeats(text, windows(passage))
+
+
+def spaced(text):
+    return " ".join(text.split())
+
+
+def found_in(quote, passage):
+    """Whether the quote, spacing normalized, appears in the passage starting and ending on word boundaries."""
+    before = r"(?:(?<=^)|(?<=\s)|(?<=[" + re.escape(OPEN_OK) + r"]))"
+    after = r"(?=$|\s|[" + re.escape(CLOSE_OK) + r"])"
+    return re.search(before + re.escape(spaced(quote)) + after, spaced(passage)) is not None
+
+
+# Reading inputs.
+
+def read_regular(path, limit):
+    """The bytes of a regular file of at most limit bytes; OSError or ValueError otherwise."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise ValueError("not a regular file")
+        raw = f.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"over {limit} bytes")
+    return raw
+
+
+def read_toml(path, what):
+    try:
+        return tomllib.loads(read_regular(path, INPUT_LIMIT).decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError) as exc:
+        raise Invalid(f"cannot read the {what} {path}: {str(exc):.200}") from None
+
+
+def fields(table, where, required, optional=()):
+    if not isinstance(table, dict):
+        raise Invalid(f"{where} must be a table")
+    unknown = sorted(set(table) - set(required) - set(optional))
+    if unknown:
+        raise Invalid(f"{where}: unknown field {unknown[0]}")
+    missing = [k for k in required if k not in table]
+    if missing:
+        raise Invalid(f"{where}: missing field {missing[0]}")
+    return table
+
+
+def text(value, where):
+    if not isinstance(value, str) or not value.strip() or ONE_LINE_BREAKERS.search(value):
+        raise Invalid(f"{where} must be text on one line")
+    return value
+
+
+def ident(value, where):
+    if not isinstance(value, str) or not ID.fullmatch(value):
+        raise Invalid(f"{where} must be an id: letters, digits, '_' and '-', starting with a letter or digit")
+    return value
+
+
+def line_range(value, where):
+    if (not isinstance(value, list) or len(value) != 2 or not all(type(n) is int for n in value)
+            or not 1 <= value[0] <= value[1] <= 10**9):
+        raise Invalid(f"{where} must be lines = [first, last], whole numbers with 1 <= first <= last")
+    return tuple(value)
+
+
+def table_list(value, where, nonempty=True):
+    if not isinstance(value, list) or not all(isinstance(v, dict) for v in value) or (nonempty and not value):
+        raise Invalid(f"{where} must be a{' non-empty' if nonempty else ''} list of tables")
+    return value
+
+
+def inside(base, relative, where):
+    """The real path of a relative path that stays inside base, after following links."""
+    if not isinstance(relative, str) or not relative or os.path.isabs(relative) or ONE_LINE_BREAKERS.search(relative):
+        raise Invalid(f"{where} must be a relative path")
+    real = os.path.realpath(os.path.join(base, relative))
+    if os.path.commonpath([real, base]) != base:
+        raise Invalid(f"{where} leaves the folder {base}")
+    return real
+
+
+def read_sources(path):
+    data = read_toml(path, "sources record")
+    fields(data, "the sources record", ("sources", "source"))
+    if data["sources"] != SOURCES_VERSION:
+        raise Invalid(f"the sources record must say sources = \"{SOURCES_VERSION}\"")
+    base = os.path.realpath(os.path.dirname(os.path.abspath(path)))
+    sources = {}
+    for i, s in enumerate(table_list(data["source"], "source"), 1):
+        where = f"source {i}"
+        if not isinstance(s, dict) or s.get("kind") not in KINDS:
+            raise Invalid(f"{where}: kind must be one of {', '.join(KINDS)}")
+        extra = {"original": (), "compiled": ("compiled_from", "method"),
+                 "interview": ("speaker", "attribution", "date", "scope")}[s["kind"]]
+        fields(s, where, ("id", "path", "sha256", "version", "title", "kind") + extra, ("access", "restricted_lines"))
+        sid = ident(s["id"], f"{where} id")
+        if sid in sources:
+            raise Invalid(f"source id {sid} is given twice")
+        if not isinstance(s["sha256"], str) or not SHA256.fullmatch(s["sha256"]):
+            raise Invalid(f"source {sid}: sha256 must be 64 lowercase hex digits")
+        for key in ("version", "title") + tuple(k for k in extra if k != "compiled_from"):
+            text(s[key], f"source {sid} {key}")
+        if s["kind"] == "interview":
+            if s["attribution"] not in ("named", "withheld"):
+                raise Invalid(f"source {sid}: attribution must be named or withheld")
+            if not DATE.fullmatch(s["date"]):
+                raise Invalid(f"source {sid}: date must be YYYY-MM-DD")
+        ranges = s.get("restricted_lines", [])
+        if not isinstance(ranges, list):
+            raise Invalid(f"source {sid} restricted_lines must be a list of [first, last] ranges")
+        sources[sid] = {**s, "real": inside(base, s["path"], f"source {sid} path"),
+                        "restricted": s.get("access") != "permitted",
+                        "ranges": [line_range(r, f"source {sid} restricted_lines") for r in ranges]}
+    for sid, s in sources.items():
+        if s["kind"] == "compiled":
+            origin = sources.get(s["compiled_from"]) if isinstance(s["compiled_from"], str) else None
+            if origin is None or origin["kind"] != "original":
+                raise Invalid(f"source {sid}: compiled_from must name an original source in this record")
+    return sources
+
+
+def read_passages(tables, where, sources, note=False):
+    out = []
+    for i, b in enumerate(tables, 1):
+        w = f"{where} {i}"
+        fields(b, w, ("source", "lines", "quote") + (("note",) if note else ()))
+        if not isinstance(b["source"], str) or b["source"] not in sources:
+            raise Invalid(f"{w}: source {str(b['source'])[:80]!r} is not in the sources record")
+        quote = text(b["quote"], f"{w} quote")
+        if sum(ch.isalnum() for ch in quote) < 3:
+            raise Invalid(f"{w}: the quote must hold at least three letters or digits to be checked")
+        out.append({"source": b["source"], "lines": line_range(b["lines"], f"{w} lines"), "quote": quote,
+                    **({"note": text(b["note"], f"{w} note")} if note else {})})
+    return out
+
+
+def read_claim(path, sources):
+    c = read_toml(path, "claim")
+    fields(c, "the claim", ("claim", "id", "statement", "disposition", "basis"),
+           ("inference", "glossary", "decision", "exception", "contrary"))
+    if c["claim"] != CLAIM_VERSION:
+        raise Invalid(f"the claim must say claim = \"{CLAIM_VERSION}\"")
+    if c["disposition"] == "approved":
+        raise Invalid("a discovery claim is never approved: approval belongs to its owner, outside this packet; "
+                      f"dispositions are {', '.join(DISPOSITIONS)}")
+    if c["disposition"] not in DISPOSITIONS:
+        raise Invalid(f"the claim's disposition must be one of {', '.join(DISPOSITIONS)}")
+    claim = {"id": ident(c["id"], "the claim id"), "statement": text(c["statement"], "the claim statement"),
+             "disposition": c["disposition"], "inference": None, "glossary": None, "decision": None,
+             "folder": os.path.realpath(os.path.dirname(os.path.abspath(path)))}
+    for key in ("inference", "glossary", "decision"):
+        if key in c:
+            claim[key] = text(c[key], f"the claim {key}")
+    claim["basis"] = read_passages(table_list(c["basis"], "basis"), "basis", sources)
+    claim["exception"] = None
+    if "exception" in c:
+        e = fields(c["exception"], "the exception", ("statement", "basis"))
+        claim["exception"] = {"statement": text(e["statement"], "the exception statement"),
+                              "basis": read_passages(table_list(e["basis"], "exception basis"), "exception basis",
+                                                     sources)}
+    claim["contrary"] = read_passages(table_list(c.get("contrary", []), "contrary", nonempty=False), "contrary",
+                                      sources, note=True)
+    if any(sources[b["source"]]["kind"] == "interview" for b in cited(claim)):
+        for key, name in (("glossary", "glossary entry"), ("decision", "decision record")):
+            if claim[key] is None:
+                raise Invalid(f"a claim that cites an interview must link its {name} ({key} = ...)")
+    return claim
+
+
+def cited(claim):
+    return claim["basis"] + claim["contrary"] + (claim["exception"]["basis"] if claim["exception"] else [])
+
+
+# Opening documents.
+
+class Document:
+    """A source file's lines as read: each line's text, or None where its bytes are not readable text."""
+
+    def __init__(self, source):
+        self.error, self.lines, self.digest, self.current = None, [], None, False
+        try:
+            raw = read_regular(source["real"], SOURCE_LIMIT)
+        except (OSError, ValueError) as exc:
+            self.error = f"the file cannot be read ({type(exc).__name__})"
+            return
+        self.digest = hashlib.sha256(raw).hexdigest()
+        self.current = self.digest == source["sha256"]
+        body = raw[:-1] if raw.endswith(b"\n") else raw
+        for line in (body.split(b"\n") if raw else []):
+            try:
+                decoded = line.removesuffix(b"\r").decode("utf-8")
+            except UnicodeDecodeError:
+                decoded = None
+            self.lines.append(None if decoded is None or REPLACEMENT in decoded else decoded)
+
+    def readable(self):
+        return self.error is None
+
+    def all_readable(self):
+        return self.error is None and None not in self.lines
+
+    def text(self, first=1, last=None):
+        return " ".join(line for line in self.lines[first - 1:last] if line is not None)
+
+
+def overlap(first, last, a, b):
+    """Whether lines first..last share a line with lines a..b."""
+    return first <= b and a <= last
+
+
+def overlaps(lines, ranges):
+    return any(overlap(lines[0], lines[1], a, b) for a, b in ranges)
+
+
+def trace(passage, sources, docs, runs):
+    """The packet entry for one cited passage."""
+    source = sources[passage["source"]]
+    origin = sources[source["compiled_from"]] if source["kind"] == "compiled" else None
+    first, last = passage["lines"]
+    doc = docs[source["id"]]
+    original = docs[origin["id"]] if origin else None
+    readable = doc.readable() and (origin is None or original.all_readable())
+    current = readable and doc.current and (origin is None or original.current)
+    in_range = readable and last <= len(doc.lines)
+    lines = doc.lines[first - 1:last] if in_range else []
+    readable = readable and None not in lines
+    shown = spaced(" ".join(line for line in lines if line is not None))
+    restricted = (source["restricted"] or overlaps(passage["lines"], source["ranges"])
+                  or (origin is not None and (origin["restricted"] or bool(origin["ranges"])))
+                  or repeats(shown, runs))
+    lossless = origin is None or (readable and current and doc.text().split() == original.text().split())
+    result = status(restricted, readable, current, in_range, lossless, in_range and found_in(passage["quote"], shown))
+    if result == "withheld":
+        return {"status": "withheld", "reason": "restricted evidence"}
+    item = {"status": result, "locator": {"source": source["id"], "lines": [first, last],
+                                          "version": source["version"], "title": source["title"]}}
+    if source["kind"] == "interview":
+        item["interview"] = {"speaker": source["speaker"] if source["attribution"] == "named" else "withheld",
+                             "date": source["date"], "scope": source["scope"]}
+    if origin is not None:
+        item["compiled_from"] = {"source": origin["id"], "version": origin["version"], "title": origin["title"]}
+        item["compiled_by"] = source["method"]
+    if result == "unresolved":
+        item["reason"] = unresolved_reason(doc, origin, original, current, in_range)
+    elif result == "rejected":
+        item["reason"] = f"lossy compiled copy: its words differ from {origin['id']}'s; cite the original instead"
+    elif result == "verified":
+        item["original_wording"] = passage["quote"]
+    else:
+        item["reason"] = "the quote is not at the cited lines"
+        item["text_at_locator"] = shown
+    if "note" in passage:
+        item["note"] = passage["note"]
+    return item
+
+
+def unresolved_reason(doc, origin, original, current, in_range):
+    if not doc.readable():
+        return doc.error
+    if origin is not None and not original.all_readable():
+        return f"its original {origin['id']} cannot be read in full, so the copy cannot be checked against it"
+    if not current:
+        return "the file is not the version recorded (its sha256 differs)"
+    if not in_range:
+        return f"the cited lines run past the end of the file ({len(doc.lines)} lines)"
+    return "unreadable material in the cited lines (bytes that are not text)"
+
+
+# The restricted material nothing in the packet may repeat.
+
+def restricted_material(sources, docs):
+    """Names (label, string) and runs of words that no string in the packet may repeat."""
+    names, runs = [], set()
+    for s in sources.values():
+        if s["kind"] == "interview" and s["attribution"] == "withheld":
+            names.append(("a withheld speaker's name", s["speaker"]))
+        if s["restricted"]:
+            names += [(f"a restricted source's {key}", s[key]) for key in ("title", "path", "version", "sha256")]
+            runs |= windows(docs[s["id"]].text())
+        for a, b in s["ranges"]:
+            runs |= windows(docs[s["id"]].text(a, b))
+    return names, runs
+
+
+def repeated(value, names, runs):
+    """What the value repeats of the restricted material, or None."""
+    for label, name in names:
+        if name.casefold() in value.casefold():
+            return label
+    return "restricted text" if repeats(value, runs) else None
+
+
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield k
+            yield from strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from strings(v)
+
+
+# The packet.
+
+def build(claim, sources, docs, runs):
+    basis = [trace(b, sources, docs, runs) for b in claim["basis"]]
+    exception = None
+    if claim["exception"]:
+        exception = {"statement": claim["exception"]["statement"],
+                     "basis": [trace(b, sources, docs, runs) for b in claim["exception"]["basis"]]}
+    contrary = [trace(b, sources, docs, runs) for b in claim["contrary"]]
+    to_review = []
+    for role, items in (("basis", basis), ("exception basis", exception["basis"] if exception else []),
+                        ("contrary evidence", contrary)):
+        for i, item in enumerate(items, 1):
+            if item["status"] == "withheld":
+                to_review.append(f"{role} {i}: withheld as restricted evidence; a person with access must check it")
+            elif item["status"] != "verified":
+                to_review.append(f"{role} {i}: {item['status']}: {item['reason']}")
+    if contrary:
+        to_review.append(f"contrary evidence: {len(contrary)} passage(s) cited against the claim; settle them")
+    if claim["disposition"] == "disputed":
+        to_review.append("the claim is disputed: the disagreement stays open until its owner settles it")
+    if all(sources[b["source"]]["kind"] == "interview" for b in claim["basis"]):
+        to_review.append("the claim rests only on interviews: it needs an authoritative source before it can be "
+                         "accepted")
+    for key in ("glossary", "decision"):
+        if claim[key] is not None and not link_resolves(claim[key], claim["folder"]):
+            to_review.append(f"the {key} link {claim[key]} does not resolve")
+    every = basis + (exception["basis"] if exception else []) + contrary
+    return {
+        "packet": PACKET_VERSION,
+        "claim": {"id": claim["id"], "status": "proposed", "statement": claim["statement"],
+                  "statement_is": "proposed wording, not a quotation", "inference": claim["inference"],
+                  "disposition": claim["disposition"], "glossary": claim["glossary"], "decision": claim["decision"]},
+        "basis": basis,
+        "exception": exception,
+        "contrary": contrary,
+        "unresolved": [dict(item) for item in every if item["status"] == "unresolved"],
+        "withheld": sum(item["status"] == "withheld" for item in every),
+        "to_review": to_review,
+        "sources": [{"id": sid, "kind": sources[sid]["kind"], "version": sources[sid]["version"],
+                     "title": sources[sid]["title"], "sha256": docs[sid].digest}
+                    for sid in sorted({b["source"] for b in cited(claim)}) if not sources[sid]["restricted"]],
+    }
+
+
+def slug(heading):
+    t = re.sub(r"[^\w\- ]", "", unicodedata.normalize("NFKC", heading).strip().casefold())
+    return t.replace(" ", "-")
+
+
+def link_resolves(link, folder):
+    path, _, anchor = link.partition("#")
+    try:
+        raw = read_regular(inside(folder, path, "link"), SOURCE_LIMIT)
+        body = raw.decode("utf-8")
+    except (Invalid, OSError, ValueError):   # UnicodeDecodeError is a ValueError
+        return False
+    return not anchor or any(slug(m.group(1)) == anchor
+                             for m in re.finditer(r"^#{1,6}\s+(.+?)\s*#*\s*$", body, re.M))
+
+
+def console(packet):
+    """The summary printed for the person, one line per item, with control characters made visible."""
+    c = packet["claim"]
+    lines = [f"Claim {c['id']} ({c['status']}, {c['disposition']}): {c['statement']}",
+             "  The statement is proposed wording, not a quotation."]
+    if c["inference"]:
+        lines.append(f"  Inference (proposed): {c['inference']}")
+    sections = [("Basis", packet["basis"]), ("Contrary evidence", packet["contrary"])]
+    if packet["exception"]:
+        lines.append(f"Exception (proposed): {packet['exception']['statement']}")
+        sections.insert(1, ("Exception basis", packet["exception"]["basis"]))
+    else:
+        lines.append("Exception: none recorded")
+    for title, items in sections:
+        for i, item in enumerate(items, 1):
+            if item["status"] == "withheld":
+                lines.append(f"{title} {i}: WITHHELD restricted evidence")
+                continue
+            loc = item["locator"]
+            where = f"{loc['source']} lines {loc['lines'][0]}-{loc['lines'][1]} ({loc['title']}, {loc['version']})"
+            if item["status"] == "verified":
+                lines.append(f"{title} {i}: VERIFIED {where}: original wording \"{item['original_wording']}\"")
+            else:
+                lines.append(f"{title} {i}: {item['status'].upper()} {where}: {item['reason']}")
+                if "text_at_locator" in item:
+                    lines.append(f"  text at the cited lines: \"{item['text_at_locator']}\"")
+    lines += [f"TO REVIEW {line}" for line in packet["to_review"]]
+    return "".join(visible(line) + "\n" for line in lines)
+
+
+def visible(line):
+    return "".join(f"\\u{ord(ch):04x}" if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch
+                   for ch in line)
+
+
+def run(sources_path, claim_path, report_path):
+    sources = read_sources(sources_path)
+    claim = read_claim(claim_path, sources)
+    docs = {sid: Document(s) for sid, s in sources.items()}
+    names, runs = restricted_material(sources, docs)
+    own = [("id", claim["id"]), ("statement", claim["statement"]), ("inference", claim["inference"]),
+           ("glossary link", claim["glossary"]), ("decision link", claim["decision"]),
+           ("exception statement", claim["exception"]["statement"] if claim["exception"] else None)]
+    own += [(f"contrary note {i}", c["note"]) for i, c in enumerate(claim["contrary"], 1)]
+    for where, value in own:
+        hit = value and repeated(value, names, runs)
+        if hit:
+            raise Invalid(f"the claim's {where} repeats {hit}; rewrite it without the restricted material")
+    packet = build(claim, sources, docs, runs)
+    summary = console(packet)
+    for value in [*strings(packet), summary]:
+        hit = repeated(value, names, runs)
+        if hit:
+            raise Invalid(f"the packet would repeat {hit}; nothing was written")
+    data = (json.dumps(packet, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    try:
+        fd = os.open(report_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        raise Invalid(f"the report {report_path} already exists; nothing is replaced") from None
+    except OSError as exc:
+        raise Invalid(f"cannot create the report {report_path}: {exc}") from None
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    return (1 if packet["to_review"] else 0), summary
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--sources", required=True)
+    parser.add_argument("--claim", required=True)
+    parser.add_argument("--report", required=True)
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    try:
+        code, summary = run(args.sources, args.claim, args.report)
+    except Invalid as exc:
+        print(f"ERROR {visible(str(exc))}", file=sys.stderr)
+        return 2
+    sys.stdout.write(summary)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

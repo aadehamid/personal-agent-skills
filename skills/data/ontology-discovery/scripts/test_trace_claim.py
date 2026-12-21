@@ -1,0 +1,796 @@
+"""Tests for trace_claim.py: trace one proposed claim to the passages it cites, for a reviewer.
+
+Run: uv run --no-project python -m unittest test_trace_claim
+"""
+import hashlib
+import itertools
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+import trace_claim as tracer  # noqa: E402
+
+POLICY = """# Credit policy, issue 4
+
+1. Scope
+A loan above one million dollars needs two approvals.
+The second approval comes from the credit committee.
+
+2. Exceptions
+A secured loan to a public body needs one approval.
+"""
+SECRET = "The committee waives the second approval for the chairman's own projects."
+PRIVATE = """# Board minutes
+
+Item 3.
+""" + SECRET + "\n"
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class Project:
+    """A temporary project folder with source files, a sources record and a claim."""
+
+    def __init__(self, case):
+        self.case = case
+        self.dir = Path(tempfile.mkdtemp())
+        case.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.dir)]))
+        self.sources = []
+
+    def file(self, name, data):
+        path = self.dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode("utf-8") if isinstance(data, str) else data)
+        return path
+
+    def source(self, sid, name, data, **extra):
+        path = self.file(name, data)
+        entry = {"id": sid, "path": name, "sha256": sha(path.read_bytes()), "version": f"{sid} version 4",
+                 "title": f"{sid} title", "kind": "original", "access": "permitted"}
+        entry.update(extra)
+        self.sources.append({k: v for k, v in entry.items() if v is not None})
+        return entry
+
+    def write_sources(self):
+        return self.file("sources.toml", 'sources = "ontology-sources/1"\n' + "".join(
+            "\n[[source]]\n" + toml_fields(s) for s in self.sources))
+
+    def claim(self, basis, statement="A loan above one million dollars needs two approvals.", **extra):
+        body = 'claim = "ontology-claim/1"\nid = "C1"\n' + toml_fields(
+            {"statement": statement, "disposition": "open", **{k: v for k, v in extra.items()
+                                                                if not isinstance(v, (dict, list))}})
+        for b in basis:
+            body += "\n[[basis]]\n" + toml_fields(b)
+        if "exception" in extra:
+            exc = extra["exception"]
+            body += "\n[exception]\n" + toml_fields({"statement": exc["statement"]})
+            for b in exc["basis"]:
+                body += "\n[[exception.basis]]\n" + toml_fields(b)
+        for c in extra.get("contrary", []):
+            body += "\n[[contrary]]\n" + toml_fields(c)
+        return self.file("claim.toml", body)
+
+    def run(self, claim=None, report="packet.json", sources=None):
+        sources = sources or self.write_sources()
+        claim = claim or self.dir / "claim.toml"
+        r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(sources), "--claim", str(claim),
+                            "--report", str(self.dir / report)], capture_output=True, text=True)
+        packet = None
+        if r.returncode != 2:   # exit 2 writes nothing, so a file there is not this run's
+            packet = json.loads((self.dir / report).read_text(encoding="utf-8"))
+        else:
+            self.case.assertFalse((self.dir / report).exists() and report == "packet.json"
+                                  and (self.dir / report).read_text() != "keep me")
+        return r.returncode, r.stdout + r.stderr, packet
+
+
+def toml_fields(table):
+    out = []
+    for key, value in table.items():
+        out.append(f"{key} = {json.dumps(value)}")
+    return "\n".join(out) + "\n"
+
+
+def basis(source="S1", lines=(4, 4), quote="A loan above one million dollars needs two approvals."):
+    return {"source": source, "lines": list(lines), "quote": quote}
+
+
+class Original(unittest.TestCase):
+    """The cited passage is opened, and its exact words are kept apart from what the claim infers."""
+
+    def test_a_quote_at_its_locator_is_original_wording(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()], inference="So two people review every large loan.")
+        code, out, packet = p.run()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(packet["claim"]["status"], "proposed")
+        [item] = packet["basis"]
+        self.assertEqual(item["status"], "verified")
+        self.assertEqual(item["original_wording"], "A loan above one million dollars needs two approvals.")
+        self.assertEqual(item["locator"], {"source": "S1", "lines": [4, 4], "version": "S1 version 4",
+                                           "title": "S1 title"})
+        self.assertEqual(packet["claim"]["inference"], "So two people review every large loan.")
+        self.assertEqual(packet["claim"]["statement_is"], "proposed wording, not a quotation")
+
+    def test_a_quote_inside_a_longer_passage_is_verified_on_word_boundaries(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(lines=(4, 5), quote="needs two approvals. The second approval")])
+        code, out, packet = p.run()
+        self.assertEqual((code, packet["basis"][0]["status"]), (0, "verified"), out)
+
+    def test_part_of_a_word_is_not_a_quotation(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(quote="pprovals")])
+        code, out, packet = p.run()
+        self.assertEqual((code, packet["basis"][0]["status"]), (1, "mismatch"), out)
+
+    def test_a_quote_that_stops_inside_a_word_is_not_a_quotation(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(quote="A loan above one million dollars needs two approv")])
+        self.assertEqual(p.run()[2]["basis"][0]["status"], "mismatch")
+
+    def test_a_quote_elsewhere_in_the_document_is_a_mismatch_and_shows_the_cited_text(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(lines=(8, 8))])
+        code, out, packet = p.run()
+        self.assertEqual(code, 1, out)
+        [item] = packet["basis"]
+        self.assertEqual(item["status"], "mismatch")
+        self.assertNotIn("original_wording", item)
+        self.assertEqual(item["text_at_locator"], "A secured loan to a public body needs one approval.")
+
+    def test_changed_punctuation_or_case_is_a_mismatch(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(quote="A loan above one million dollars needs two approvals")])   # no full stop is fine
+        self.assertEqual(p.run()[2]["basis"][0]["status"], "verified")
+        p.claim([basis(quote="a loan above one million dollars needs two approvals.")])
+        self.assertEqual(p.run(report="p2.json")[2]["basis"][0]["status"], "mismatch")
+        p.claim([basis(quote="A loan above one million dollars needs two approvals!")])
+        self.assertEqual(p.run(report="p3.json")[2]["basis"][0]["status"], "mismatch")
+
+    def test_line_breaks_and_spacing_inside_the_passage_do_not_matter(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY.replace("needs two approvals.\n", "needs two\n   approvals.\n"))
+        p.claim([basis(lines=(4, 5), quote="needs two approvals.")])
+        self.assertEqual(p.run()[2]["basis"][0]["status"], "verified")
+
+    def test_the_exception_is_traced_separately(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()], exception={"statement": "Secured loans to public bodies need one approval.",
+                                      "basis": [basis(lines=(8, 8),
+                                                      quote="A secured loan to a public body needs one approval.")]})
+        code, out, packet = p.run()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(packet["exception"]["statement"], "Secured loans to public bodies need one approval.")
+        self.assertEqual([b["status"] for b in packet["exception"]["basis"]], ["verified"])
+        self.assertEqual(packet["exception"]["basis"][0]["original_wording"],
+                         "A secured loan to a public body needs one approval.")
+
+    def test_a_claim_without_an_exception_says_none_was_recorded(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()])
+        self.assertEqual(p.run()[2]["exception"], None)
+
+    def test_contrary_evidence_and_a_disputed_disposition_are_kept(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "memo.md", "Memo\nOne approval is enough for any loan.\n")
+        p.claim([basis()], disposition="disputed",
+                contrary=[{"source": "S2", "lines": [2, 2], "quote": "One approval is enough for any loan.",
+                           "note": "The memo contradicts the policy."}])
+        code, out, packet = p.run()
+        self.assertEqual(code, 1, out)   # a dispute is for the reviewer to settle
+        self.assertEqual(packet["claim"]["disposition"], "disputed")
+        [c] = packet["contrary"]
+        self.assertEqual((c["status"], c["note"]), ("verified", "The memo contradicts the policy."))
+        self.assertIn("disputed", " ".join(packet["to_review"]))
+
+    def test_contrary_evidence_is_for_review_even_on_an_open_claim(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "memo.md", "Memo\nOne approval is enough for any loan.\n")
+        p.claim([basis()], contrary=[{"source": "S2", "lines": [2, 2], "quote": "One approval is enough for any loan.",
+                                      "note": "The memo contradicts the policy."}])
+        code, out, packet = p.run()
+        self.assertEqual(code, 1, out)
+        self.assertIn("contrary evidence", " ".join(packet["to_review"]))
+
+    def test_a_discovery_claim_is_never_approved(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()], disposition="approved")
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIsNone(packet)
+        self.assertIn("never approved", out)
+
+    def test_inputs_are_unchanged(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()])
+        p.write_sources()
+        before = {f: f.read_bytes() for f in p.dir.iterdir()}
+        p.run()
+        after = {f: f.read_bytes() for f in p.dir.iterdir() if f.name != "packet.json"}
+        self.assertEqual(before, after)
+
+
+class Unresolved(unittest.TestCase):
+    """Unreadable or unavailable material stays unresolved: never verified, never dropped."""
+
+    def check(self, p, reason):
+        code, out, packet = p.run()
+        self.assertEqual(code, 1, out)
+        [item] = packet["basis"]
+        self.assertEqual(item["status"], "unresolved")
+        self.assertIn(reason, item["reason"])
+        self.assertNotIn("original_wording", item)
+        self.assertIn(item, packet["unresolved"])
+        return packet
+
+    def test_unreadable_bytes_in_the_cited_lines(self):
+        p = Project(self)
+        p.source("S1", "scan.txt", POLICY.encode().replace(b"two approvals", b"two appr\xff\xfeals"))
+        p.claim([basis()])
+        self.check(p, "unreadable")
+
+    def test_a_replacement_character_in_the_cited_lines(self):
+        p = Project(self)
+        p.source("S1", "ocr.txt", POLICY.replace("two approvals", "two appr\ufffdvals"))
+        p.claim([basis()])
+        self.check(p, "unreadable")
+
+    def test_unreadable_bytes_elsewhere_leave_the_cited_lines_readable(self):
+        p = Project(self)
+        p.source("S1", "scan.txt", POLICY.encode().replace(b"public body", b"public b\xffdy"))
+        p.claim([basis()])
+        self.assertEqual(p.run()[2]["basis"][0]["status"], "verified")
+
+    def test_a_changed_file(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()])
+        p.write_sources()
+        (p.dir / "policy.md").write_text(POLICY + "Amended.\n", encoding="utf-8")
+        code, out, packet = p.run(sources=p.dir / "sources.toml")
+        self.assertEqual(packet["basis"][0]["status"], "unresolved")
+        self.assertIn("not the version recorded", packet["basis"][0]["reason"])
+
+    def test_a_missing_file(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()])
+        p.write_sources()
+        (p.dir / "policy.md").unlink()
+        code, out, packet = p.run(sources=p.dir / "sources.toml")
+        self.assertEqual((code, packet["basis"][0]["status"]), (1, "unresolved"))
+        self.assertIn("cannot be read", packet["basis"][0]["reason"])
+
+    def test_lines_past_the_end(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(lines=(40, 41))])
+        self.check(p, "past the end")
+
+    def test_a_folder_in_place_of_a_file(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()])
+        p.write_sources()
+        (p.dir / "policy.md").unlink()
+        (p.dir / "policy.md").mkdir()
+        code, out, packet = p.run(sources=p.dir / "sources.toml")
+        self.assertEqual(packet["basis"][0]["status"], "unresolved")
+
+
+class Compiled(unittest.TestCase):
+    """A compiled copy counts only when it loses nothing of its original."""
+
+    def test_a_lossless_copy_is_traced_back_to_its_original(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "policy.txt", POLICY.replace("\n2. Exceptions\n", "\n2.   Exceptions\n\n"),
+                 kind="compiled", compiled_from="S1", method="reflowed by a converter")
+        p.claim([basis(source="S2")])
+        code, out, packet = p.run()
+        self.assertEqual(code, 0, out)
+        item = packet["basis"][0]
+        self.assertEqual(item["status"], "verified")
+        self.assertEqual(item["compiled_from"], {"source": "S1", "version": "S1 version 4", "title": "S1 title"})
+
+    def test_a_copy_that_changed_a_word_is_rejected(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "policy.txt", POLICY.replace("one approval.", "no approval."), kind="compiled",
+                 compiled_from="S1", method="converter")
+        p.claim([basis(source="S2")])
+        code, out, packet = p.run()
+        self.assertEqual((code, packet["basis"][0]["status"]), (1, "rejected"), out)
+        self.assertIn("lossy", packet["basis"][0]["reason"])
+        self.assertNotIn("original_wording", packet["basis"][0])
+
+    def test_a_copy_that_dropped_a_passage_is_rejected_even_when_the_cited_words_survive(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "policy.txt", POLICY.replace("A secured loan to a public body needs one approval.\n", ""),
+                 kind="compiled", compiled_from="S1", method="converter")
+        p.claim([basis(source="S2")])
+        self.assertEqual(p.run()[2]["basis"][0]["status"], "rejected")
+
+    def test_a_copy_that_added_text_is_rejected(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "policy.txt", POLICY + "Page 3 of 3\n", kind="compiled", compiled_from="S1",
+                 method="converter")
+        p.claim([basis(source="S2")])
+        self.assertEqual(p.run()[2]["basis"][0]["status"], "rejected")
+
+    def test_a_copy_whose_original_is_unreadable_is_unresolved(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "policy.txt", POLICY, kind="compiled", compiled_from="S1", method="converter")
+        p.claim([basis(source="S2")])
+        p.write_sources()
+        (p.dir / "policy.md").unlink()
+        code, out, packet = p.run(sources=p.dir / "sources.toml")
+        self.assertEqual(packet["basis"][0]["status"], "unresolved")
+
+    def test_a_copy_must_name_an_original_source(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "a.txt", POLICY, kind="compiled", compiled_from="S1", method="converter")
+        p.source("S3", "b.txt", POLICY, kind="compiled", compiled_from="S2", method="converter")
+        p.claim([basis(source="S3")])
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIn("compiled_from", out)
+
+
+class Restricted(unittest.TestCase):
+    """A restricted passage cannot appear in the packet or its metadata, nor can its title, path or version."""
+
+    def forbidden(self, p, entry):
+        return [entry["title"], entry["path"], entry["version"], entry["sha256"], SECRET, "chairman"]
+
+    def assert_hidden(self, p, entry, out, packet):
+        written = (p.dir / "packet.json").read_text(encoding="utf-8")
+        for value in self.forbidden(p, entry):
+            self.assertNotIn(value, written)
+            self.assertNotIn(value, out)
+
+    def test_a_restricted_source_is_withheld_without_a_trace_of_it(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        entry = p.source("S9", "board/minutes-2026.md", PRIVATE, access="restricted")
+        p.claim([basis(), basis(source="S9", lines=(4, 4), quote=SECRET)])
+        code, out, packet = p.run()
+        self.assertEqual(code, 1, out)
+        self.assertEqual([b["status"] for b in packet["basis"]], ["verified", "withheld"])
+        self.assertEqual(packet["basis"][1], {"status": "withheld", "reason": "restricted evidence"})
+        self.assertEqual(packet["withheld"], 1)
+        self.assert_hidden(p, entry, out, packet)
+        self.assertNotIn('"S9"', (p.dir / "packet.json").read_text(encoding="utf-8"))
+
+    def test_access_not_recorded_or_unknown_is_restricted(self):
+        for access in (None, "internal", "PERMITTED"):
+            with self.subTest(access=access):
+                p = Project(self)
+                entry = p.source("S9", "minutes.md", PRIVATE, access=access)
+                if access is None:
+                    p.sources[-1].pop("access", None)
+                p.claim([basis(source="S9", lines=(4, 4), quote=SECRET)], statement="The committee can waive it.")
+                code, out, packet = p.run()
+                self.assertEqual(packet["basis"][0]["status"], "withheld", out)
+                self.assert_hidden(p, entry, out, packet)
+
+    def test_restricted_lines_of_a_permitted_source_are_withheld(self):
+        p = Project(self)
+        entry = p.source("S1", "policy.md", POLICY + SECRET + "\n", restricted_lines=[[9, 9]])
+        p.claim([basis(), basis(lines=(9, 9), quote=SECRET)])
+        code, out, packet = p.run()
+        self.assertEqual([b["status"] for b in packet["basis"]], ["verified", "withheld"])
+        written = (p.dir / "packet.json").read_text(encoding="utf-8")
+        self.assertNotIn(SECRET, written + out)
+        self.assertNotIn("9", json.dumps(packet["basis"][1]))
+
+    def test_a_mismatch_never_shows_restricted_lines(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY + SECRET + "\n", restricted_lines=[[9, 9]])
+        p.claim([basis(lines=(8, 9), quote="something that is not there")])
+        code, out, packet = p.run()
+        self.assertEqual(packet["basis"][0]["status"], "withheld")
+        self.assertNotIn("chairman", (p.dir / "packet.json").read_text(encoding="utf-8") + out)
+
+    def test_an_unreadable_restricted_line_is_withheld_not_shown_as_unresolved(self):
+        for lines in ((9, 9), (8, 9), (9, 10)):
+            with self.subTest(lines=lines):
+                p = Project(self)
+                p.source("S1", "scan.txt", POLICY.encode() + b"The committee wa\xffves it.\nEnd.\n",
+                         restricted_lines=[[9, 9]])
+                p.claim([basis(lines=lines, quote="The committee waives it.")])
+                code, out, packet = p.run()
+                self.assertEqual(packet["basis"][0], {"status": "withheld", "reason": "restricted evidence"})
+
+    def test_restricted_line_ranges_overlap_on_every_shared_line(self):
+        for first, last, a, b in itertools.product(range(1, 6), repeat=4):
+            if first <= last and a <= b:
+                shared = set(range(first, last + 1)) & set(range(a, b + 1))
+                self.assertEqual(tracer.overlaps((first, last), [(a, b)]), bool(shared), (first, last, a, b))
+
+    def test_a_copy_of_a_restricted_original_is_withheld_even_when_lossy(self):
+        p = Project(self)
+        entry = p.source("S9", "minutes.md", PRIVATE, access="restricted")
+        p.source("S2", "minutes.txt", PRIVATE.replace("Item 3.", "Item 4."), kind="compiled", compiled_from="S9",
+                 method="converter")
+        p.claim([basis(source="S2", lines=(3, 3), quote="Item 4.")], statement="The minutes have an item four.")
+        code, out, packet = p.run()
+        self.assertEqual(packet["basis"][0]["status"], "withheld", out)
+        self.assertNotIn("S2", json.dumps(packet["basis"]))
+
+    def test_a_permitted_passage_that_repeats_restricted_text_is_withheld_alone(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "memo.md", "Memo\nWe heard that " + SECRET + "\n")
+        p.source("S9", "minutes.md", PRIVATE, access="restricted")
+        p.claim([basis(), basis(source="S2", lines=(2, 2), quote="We heard that")])
+        code, out, packet = p.run()
+        self.assertEqual(code, 1, out)
+        self.assertEqual([b["status"] for b in packet["basis"]], ["verified", "withheld"])
+        self.assertNotIn("chairman", (p.dir / "packet.json").read_text(encoding="utf-8") + out)
+
+    def test_a_packet_that_would_show_a_restricted_title_is_refused(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY, title="Board minutes March, public summary")
+        p.source("S9", "minutes.md", PRIVATE, access="restricted", title="Board minutes March")
+        p.claim([basis()])
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIsNone(packet)
+        self.assertIn("the packet would repeat a restricted source's title", out)
+        self.assertNotIn("Board minutes March", out)
+
+    def test_a_claim_that_repeats_a_restricted_passage_is_refused_and_nothing_is_written(self):
+        for field in ("statement", "inference", "exception"):
+            with self.subTest(field=field):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                p.source("S9", "minutes.md", PRIVATE, access="restricted")
+                extra = {"inference": "Fine."}
+                statement = "A loan above one million dollars needs two approvals."
+                if field == "statement":
+                    statement = "Note: " + SECRET
+                elif field == "inference":
+                    extra["inference"] = "Because " + SECRET
+                else:
+                    extra["exception"] = {"statement": SECRET, "basis": [basis()]}
+                p.claim([basis()], statement=statement, **extra)
+                code, out, packet = p.run()
+                self.assertEqual(code, 2, out)
+                self.assertIsNone(packet)
+                self.assertNotIn("chairman", out)
+                where = {"statement": "statement", "inference": "inference", "exception": "exception statement"}
+                self.assertIn(f"the claim's {where[field]} repeats restricted text", out)
+
+    def test_six_words_of_a_restricted_passage_are_enough_to_refuse(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S9", "minutes.md", PRIVATE, access="restricted")
+        p.claim([basis()], inference="They say the second approval for the chairman's own projects is waived.")
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+
+    def test_a_restricted_title_in_the_claim_is_refused(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S9", "minutes.md", PRIVATE, access="restricted", title="Board minutes March")
+        p.claim([basis()], inference="As the Board minutes March say.")
+        self.assertEqual(p.run()[0], 2)
+
+
+class Interview(unittest.TestCase):
+    """An interview answer is evidence with a speaker, a date, a locator and a scope; never an approval."""
+
+    TRANSCRIPT = ("Interview with the credit steward\n"
+                  "Q: When does a loan need two approvals?\n"
+                  "A: Anything above one million goes to the committee as well.\n"
+                  "Q: Always?\n"
+                  "A: I think public bodies are different, but check the policy.\n")
+
+    def project(self, attribution="named", links=True):
+        p = Project(self)
+        p.source("I1", "interviews/steward.txt", self.TRANSCRIPT, kind="interview", speaker="Dana Credit",
+                 attribution=attribution, date="2026-12-01", scope="retail lending only")
+        if links:
+            p.file("GLOSSARY.md", "# Glossary\n\n## Approval\n")
+            p.file("docs/decisions/approvals.md", "# Approvals\n")
+        return p
+
+    def links(self):
+        return {"glossary": "GLOSSARY.md#approval", "decision": "docs/decisions/approvals.md"}
+
+    def test_the_speakers_words_are_kept_apart_from_the_interpretation(self):
+        p = self.project()
+        p.claim([basis(source="I1", lines=(3, 3), quote="Anything above one million goes to the committee as well.")],
+                inference="The committee gives the second approval.", **self.links())
+        code, out, packet = p.run()
+        [item] = packet["basis"]
+        self.assertEqual(item["status"], "verified")
+        self.assertEqual(item["original_wording"], "Anything above one million goes to the committee as well.")
+        self.assertEqual(item["interview"], {"speaker": "Dana Credit", "date": "2026-12-01",
+                                             "scope": "retail lending only"})
+        self.assertEqual(packet["claim"]["inference"], "The committee gives the second approval.")
+        self.assertEqual(packet["claim"]["glossary"], "GLOSSARY.md#approval")
+        self.assertEqual(packet["claim"]["decision"], "docs/decisions/approvals.md")
+
+    def test_an_interview_alone_is_not_an_authoritative_source(self):
+        p = self.project()
+        p.claim([basis(source="I1", lines=(3, 3), quote="Anything above one million goes to the committee as well.")],
+                **self.links())
+        code, out, packet = p.run()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(packet["claim"]["status"], "proposed")
+        self.assertIn("needs an authoritative source", " ".join(packet["to_review"]))
+
+    def test_an_interview_beside_a_document_needs_no_flag(self):
+        p = self.project()
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(), basis(source="I1", lines=(3, 3),
+                                quote="Anything above one million goes to the committee as well.")], **self.links())
+        code, out, packet = p.run()
+        self.assertEqual(code, 0, out)
+
+    def test_a_withheld_attribution_hides_the_speaker(self):
+        p = self.project(attribution="withheld")
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(), basis(source="I1", lines=(3, 3),
+                                quote="Anything above one million goes to the committee as well.")], **self.links())
+        code, out, packet = p.run()
+        self.assertNotIn("Dana", (p.dir / "packet.json").read_text(encoding="utf-8") + out)
+        self.assertEqual(packet["basis"][1]["interview"]["speaker"], "withheld")
+
+    def test_a_claim_that_names_a_withheld_speaker_is_refused(self):
+        p = self.project(attribution="withheld")
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(), basis(source="I1", lines=(3, 3),
+                                quote="Anything above one million goes to the committee as well.")],
+                inference="Dana Credit says the committee decides.", **self.links())
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIn("a withheld speaker's name", out)
+        self.assertNotIn("Dana", out)
+
+    def test_an_interview_claim_links_its_glossary_entry_and_decision_record(self):
+        p = self.project(links=False)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(), basis(source="I1", lines=(3, 3),
+                                quote="Anything above one million goes to the committee as well.")])
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIn("glossary", out)
+        p.claim([basis(), basis(source="I1", lines=(3, 3),
+                                quote="Anything above one million goes to the committee as well.")], **self.links())
+        code, out, packet = p.run()
+        self.assertEqual(code, 1, out)   # the links are given but do not resolve
+        self.assertIn("does not resolve", " ".join(packet["to_review"]))
+
+    def test_unresolved_disagreement_in_an_interview_is_kept(self):
+        p = self.project()
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()], disposition="disputed", **self.links(),
+                contrary=[{"source": "I1", "lines": [5, 5],
+                           "quote": "I think public bodies are different, but check the policy.",
+                           "note": "The steward is unsure about public bodies."}])
+        code, out, packet = p.run()
+        self.assertEqual(packet["claim"]["disposition"], "disputed")
+        self.assertEqual(packet["contrary"][0]["status"], "verified")
+
+    def test_a_restricted_interview_passage_is_withheld(self):
+        p = self.project()
+        p.source("S1", "policy.md", POLICY)
+        p.sources[0]["restricted_lines"] = [[5, 5]]
+        p.claim([basis(), basis(source="I1", lines=(5, 5), quote="I think public bodies are different")],
+                **self.links())
+        code, out, packet = p.run()
+        self.assertEqual(packet["basis"][1]["status"], "withheld")
+        self.assertNotIn("public bodies are different", (p.dir / "packet.json").read_text(encoding="utf-8") + out)
+
+
+class Inputs(unittest.TestCase):
+    """Anything that is not a valid sources record, claim or report path exits 2 and writes nothing."""
+
+    def refused(self, p, words, **run):
+        code, out, packet = p.run(**run)
+        self.assertEqual(code, 2, out)
+        self.assertIsNone(packet)
+        self.assertIn(words, out)
+
+    def test_a_report_that_exists_is_never_replaced(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()])
+        p.file("packet.json", "keep me")
+        code, out, _ = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertEqual((p.dir / "packet.json").read_text(), "keep me")
+
+    def test_unknown_or_missing_fields(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY, colour="red")
+        p.claim([basis()])
+        self.refused(p, "unknown field colour")
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.sources[0].pop("sha256")
+        p.claim([basis()])
+        self.refused(p, "missing field sha256")
+
+    def test_a_basis_that_names_no_known_source(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(source="S7")])
+        self.refused(p, "S7")
+
+    def test_bad_locators(self):
+        for lines in ([0, 1], [3, 2], [1], ["1", "2"], [True, 2]):
+            with self.subTest(lines=lines):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                p.claim([{"source": "S1", "lines": lines, "quote": "A loan above one million"}])
+                self.refused(p, "lines")
+
+    def test_a_quote_too_short_to_check(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis(quote="A a")])
+        self.refused(p, "quote")
+
+    def test_repeated_source_ids(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S1", "other.md", POLICY)
+        p.claim([basis()])
+        self.refused(p, "S1")
+
+    def test_a_claim_with_no_basis(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([])
+        self.refused(p, "basis")
+
+    def test_wrong_format_versions(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        claim = p.claim([basis()])
+        claim.write_text(claim.read_text().replace("ontology-claim/1", "ontology-claim/2"))
+        self.refused(p, "ontology-claim/1")
+
+    def test_a_source_path_that_leaves_the_project(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.sources[0]["path"] = "../policy.md"
+        p.claim([basis()])
+        self.refused(p, "path")
+
+
+class Templates(unittest.TestCase):
+    def test_the_templates_filled_in_as_their_comments_say_trace_a_verified_claim(self):
+        p = Project(self)
+        lines = ["filler"] * 11 + ["A loan above one million dollars needs two approvals."]
+        policy = p.file("evidence/credit-policy.md", "\n".join(lines) + "\n")
+        templates = HERE.parent / "templates"
+        sources = (templates / "sources.toml").read_text(encoding="utf-8").replace(
+            "replace with the 64 hex digits of the file", sha(policy.read_bytes()))
+        p.file("sources.toml", sources)
+        p.file("claim.toml", (templates / "claim.toml").read_text(encoding="utf-8"))
+        code, out, packet = p.run(sources=p.dir / "sources.toml")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(packet["basis"][0]["status"], "verified")
+
+
+# The rule that decides each cited passage's status, over every combination of its facts.
+
+FACTS = ("restricted", "readable", "current", "in_range", "copy_lossless", "found")
+
+
+def status_rule(restricted: bool, readable: bool, current: bool, in_range: bool, copy_lossless: bool,
+                found: bool) -> str:
+    """Restricted evidence is withheld whatever else holds; only readable, current, lossless, found words verify.
+
+    post: (__return__ == "withheld") == restricted
+    post: (__return__ == "verified") == (not restricted and readable and current and in_range and copy_lossless and found)
+    post: __return__ != "unresolved" or (not restricted and not (readable and current and in_range))
+    post: __return__ != "rejected" or (not restricted and readable and current and in_range and not copy_lossless)
+    """
+    return tracer.status(restricted, readable, current, in_range, copy_lossless, found)
+
+
+class StatusRule(unittest.TestCase):
+    def test_every_combination(self):
+        for values in itertools.product((False, True), repeat=len(FACTS)):
+            facts = dict(zip(FACTS, values))
+            got = tracer.status(**facts)
+            if facts["restricted"]:
+                want = "withheld"
+            elif not (facts["readable"] and facts["current"] and facts["in_range"]):
+                want = "unresolved"
+            elif not facts["copy_lossless"]:
+                want = "rejected"
+            else:
+                want = "verified" if facts["found"] else "mismatch"
+            self.assertEqual(got, want, facts)
+
+
+# Restricted lines: the overlap test, over every whole number.
+
+def overlap_rule(first: int, last: int, a: int, b: int) -> bool:
+    """Cited lines touch a restricted range exactly when some line is in both.
+
+    pre: 1 <= first <= last and 1 <= a <= b
+    post: __return__ == (max(first, a) <= min(last, b))
+    """
+    return tracer.overlap(first, last, a, b)
+
+
+# The leak guard, over every short text and passage of a small vocabulary.
+
+# Each token and the word it must count as: case and end punctuation do not hide a word.
+VOCABULARY = {"x": "x", "X.": "x", "y": "y", "(y": "y", "z,": "z"}
+
+
+def expected_leak(text, passage, window):
+    t = [VOCABULARY[w] for w in text]
+    p = [VOCABULARY[w] for w in passage]
+    k = min(window, len(p))
+    runs = [p[i:i + k] for i in range(len(p) - k + 1)]
+    return any(t[i:i + k] == run for run in runs for i in range(len(t) - k + 1))
+
+
+class LeakRule(unittest.TestCase):
+    def test_every_text_and_passage_of_a_small_vocabulary(self):
+        tokens = list(VOCABULARY)
+        cases = 0
+        for window in (2, 3):
+            with unittest.mock.patch.object(tracer, "WINDOW", window):
+                for n in range(1, 5):
+                    for passage in itertools.product(tokens, repeat=n):
+                        for m in range(0, 5):
+                            for text in itertools.product(tokens, repeat=m):
+                                got = tracer.leaks(" ".join(text), " ".join(passage))
+                                self.assertEqual(got, expected_leak(text, passage, window), (text, passage))
+                                cases += 1
+        self.assertGreater(cases, 1_000_000)
+
+    def test_every_window_of_six_words_is_caught(self):
+        words = SECRET.split()
+        for start in range(len(words) - 5):
+            window = " ".join(words[start:start + 6])
+            self.assertTrue(tracer.leaks("prefix " + window + " suffix", SECRET), window)
+
+    def test_five_words_alone_are_not_a_leak(self):
+        self.assertFalse(tracer.leaks("the second approval for the", SECRET))
+
+    def test_a_short_passage_is_caught_whole(self):
+        self.assertTrue(tracer.leaks("as said: Limit  five\nmillion.", "Limit five million."))
+        self.assertFalse(tracer.leaks("Limit five", "Limit five million."))
+
+
+if __name__ == "__main__":
+    unittest.main()

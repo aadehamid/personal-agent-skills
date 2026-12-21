@@ -1,0 +1,45 @@
+# The sources a claim may cite (contract ontology-sources/1). Keep this file beside the evidence: every path is
+# relative to this file's folder and must stay inside it. Record a source before citing it, from the copy you
+# were given; trace_claim.py treats any later change to the file as unresolved.
+sources = 'ontology-sources/1'
+
+# An original document. sha256: `shasum -a 256 <path>` (or `sha256sum`) on the file as recorded.
+# access: 'permitted' only when the source owner allows this audience to see it. Leave it out, or write anything
+# else, and the source is restricted: nothing about it appears in a review packet.
+[[source]]
+id = 'S1'
+path = 'evidence/credit-policy.md'
+sha256 = 'replace with the 64 hex digits of the file'
+version = 'issue 4, March 2026'
+title = 'Credit policy'
+kind = 'original'
+access = 'permitted'
+# Optional: line ranges withheld from a permitted source, as [first, last].
+# restricted_lines = [[40, 42]]
+
+# A compiled copy (a converted or extracted version). It counts only when its words match the original's.
+# [[source]]
+# id = 'S2'
+# path = 'evidence/credit-policy.txt'
+# sha256 = '...'
+# version = 'converted from issue 4'
+# title = 'Credit policy, plain text'
+# kind = 'compiled'
+# compiled_from = 'S1'
+# method = 'the converter and version that made it'
+# access = 'permitted'
+
+# An interview transcript. attribution: 'named' shows the speaker in the packet; 'withheld' hides the name, and
+# a claim that mentions it is refused. date: YYYY-MM-DD. scope: what the speaker spoke for.
+# [[source]]
+# id = 'I1'
+# path = 'interviews/credit-steward.txt'
+# sha256 = '...'
+# version = 'transcript reviewed by the speaker'
+# title = 'Interview with the credit steward'
+# kind = 'interview'
+# speaker = 'the speaker as they agreed to be named'
+# attribution = 'named'
+# date = '2026-12-01'
+# scope = 'retail lending only'
+# access = 'permitted'
