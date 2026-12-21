@@ -338,6 +338,14 @@ def file_identity(real):
     return st.st_dev, st.st_ino
 
 
+def is_current(source):
+    """Whether the source's file can be read and is the version recorded."""
+    try:
+        return hashlib.sha256(read_regular(source["real"], SOURCE_LIMIT)).hexdigest() == source["sha256"]
+    except (OSError, ValueError):
+        return False
+
+
 def in_force(source, sources):
     """The restrictions in force on a source: withheld whole, the lines withheld, or the columns protected."""
     return withheld_whole(source, sources), source["ranges"], source["protected"]
@@ -544,6 +552,10 @@ def restricted_material(sources, docs):
         if s["kind"] == "interview" and s["attribution"] == "withheld":
             names.append(("a withheld speaker's name", s["speaker"]))
         hidden = withheld_whole(s, sources)
+        if s["protected"] and not hidden and not is_current(s):
+            # A copy of this workbook could be recorded without the protection, and only a true digest shows that.
+            raise Invalid(f"source {s['position']}: its protected columns cannot be checked: the file cannot be read "
+                          "or is not the version recorded; nothing was written")
         if not (hidden or s["ranges"]):
             continue
         doc = docs[s["id"]]

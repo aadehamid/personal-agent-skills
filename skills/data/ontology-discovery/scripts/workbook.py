@@ -13,20 +13,23 @@ same identifiers. Each cell keeps its reference, type, value, number format and 
   - text, number, boolean, date, datetime, time, duration, or error (a spreadsheet error such as #N/A);
   - empty: the cell holds nothing. It is never read as zero;
   - merged: the cell is covered by a merged cell, so it is not empty and its own value is not known;
-  - unresolved: a formula with no saved result, a number or date the reader cannot hold, or a serial date before
-    1 March 1900, which spreadsheets and the calendar count differently;
+  - unresolved: a formula with no saved result, a stored value that breaks the file format's rules or uses a number
+    format the file does not define, or a serial date before 1 March 1900, which spreadsheets and the calendar count
+    differently;
   - withheld: it repeats restricted material, or it is a formula in a workbook with protected columns.
-Values are kept as stored and never converted: a cell of another type than the profile expects is listed in
+Values are read from the file itself by strict rules and never guessed. A date, time or duration kept as a day count
+is shown with that count (serial). A cell of another type than the profile expects is kept as it is and listed in
 to_review. A formula's value is the result saved in the file; nothing is recalculated. Hidden rows and columns are
 read like any other. Rows that share an identifier are held, not merged.
 
-Guaranteed: a restricted workbook is not read into a report. Nothing read from a protected column is shown: not its
-values, its header or the name the profile gives it. A formula can carry a protected value into any cell, directly,
-through other cells or across an array, so in a workbook with protected columns no formula and no formula's result is
-shown, and a sheet with a pivot table is refused. What a formula fills is what the file says it fills. Screened, best
-effort: a cell that repeats another source's restricted text or name is withheld, and the report asks a person with
-access to check. A protected value that a person, a macro or a query put in an unprotected column as a plain value is
-shown: the owner who protects a column must protect every column that holds it.
+Guaranteed: a restricted workbook is not read into a report. A protected column's values are not even decoded, and
+nothing of it is shown: not its values, its header or the name the profile gives it. A formula can carry a protected
+value into any cell, directly, through other cells or across an array, so in a workbook with protected columns no
+formula and no formula's result is shown, and a sheet with a pivot table is refused. What a formula fills is what
+the file says it fills. Screened, best effort: a cell that repeats another source's restricted text or name is
+withheld, and the report asks a person with access to check. A protected value that a person, a macro or a query put
+in an unprotected column as a plain value is shown: the owner who protects a column must protect every column that
+holds it.
 
 The limits on size and rows stop a workbook too large to read; they do not make a hostile file safe to open.
 
@@ -38,6 +41,7 @@ the manual route.
 import bisect
 import contextlib
 import datetime
+import decimal
 import functools
 import hashlib
 import io
@@ -47,6 +51,7 @@ import os
 import re
 import sys
 import warnings
+import xml.etree.ElementTree as ET
 import zipfile
 
 import extract
@@ -89,13 +94,130 @@ def fits(kind, value, expected):
     return kind == expected
 
 
+def sections(number_format):
+    """A number format's sections without what they only decorate: quoted, escaped and spacing characters, colors and
+    locales. Elapsed time ([h], [mm]) stays."""
+    plain = re.sub(r'"[^"]*"|\\.|[_*].|\[(?!h+\]|m+\]|s+\])[^\]]*\]', "", number_format, flags=re.I)
+    return plain.lower().split(";")
+
+
 def pads(number_format, value):
-    """Whether the format shows this number with leading zeros the stored number does not have."""
-    plain = re.sub(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]', "", number_format)
-    sections = plain.split(";")
-    section = sections[1] if value < 0 and len(sections) > 1 else \
-        sections[2] if value == 0 and len(sections) > 2 else sections[0]
-    return re.split(r"[.Ee]", section)[0].count("0") > len(str(int(abs(value))))
+    """Whether the format can show this number with leading zeros the stored number does not have. A format with
+    conditions of its own ([<100]) picks its section by them, so any section that pads counts."""
+    parts = sections(number_format)
+    if not re.search(r"\[[<>=]", number_format):
+        parts = [parts[1] if value < 0 and len(parts) > 1 else parts[2] if value == 0 and len(parts) > 2 else parts[0]]
+    return any(re.split(r"[.e]", part)[0].count("0") > len(str(int(abs(value)))) for part in parts)
+
+
+def clock(number_format):
+    """What a number format shows: 'date', 'time', 'datetime', 'duration', or None for a plain number."""
+    shown = sections(number_format)[0]
+    if re.search(r"\[[hms]+\]", shown):
+        return "duration"
+    letters = set(shown) & set("dmyhs") if shown != "general" else set()
+    time = bool(letters & set("hs"))
+    date = bool(letters & set("dy")) or (bool(letters) and not time)
+    return "datetime" if date and time else "date" if date else "time" if time else None
+
+
+# Stored values. Each function takes the file's own text and returns None for what breaks the format's rules, so
+# nothing is guessed: a cell it cannot read is unresolved.
+
+NUMBER = re.compile(r"-?((0|[1-9][0-9]*)(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?")
+STAMPS = {"datetime": re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z?"),
+          "date": re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}"),
+          "time": re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?")}
+DAY = 86_400_000               # milliseconds
+LAST_SERIAL = 2_958_465        # 31 December 9999 in the 1900 calendar
+
+
+def number(text):
+    """The number the text writes, whole when it is written whole. Too large, or too small to tell from zero: None."""
+    if not NUMBER.fullmatch(text):
+        return None
+    value = float(text)
+    if not math.isfinite(value) or (value == 0 and re.search("[1-9]", re.split("[eE]", text)[0])):
+        return None
+    return int(text) if re.fullmatch("-?[0-9]+", text) else value
+
+
+def plain_text(text):
+    """The text with its _xHHHH_ escapes read, once each."""
+    text = re.sub("_x([0-9A-Fa-f]{4})_", lambda m: chr(int(m[1], 16)), text)
+    try:
+        return text.encode("utf-16", "surrogatepass").decode("utf-16")
+    except UnicodeDecodeError:   # half of a character pair
+        return None
+
+
+def stamp(text):
+    """The kind of a date or time stored as text, which is kept as written."""
+    for kind, pattern in STAMPS.items():
+        if pattern.fullmatch(text):
+            try:
+                getattr(datetime, kind).fromisoformat(text.removesuffix("Z"))
+            except ValueError:
+                return None
+            return kind, text
+    return None
+
+
+def from_serial(text, shown, from_1904):
+    """The date, time or duration a stored day count means, by the file's calendar and what the format shows. Excel's
+    1900 calendar has a 29 February that never was, so its days before 1 March 1900 have two readings: None."""
+    if abs(float(text)) > LAST_SERIAL + 1:
+        return None
+    serial = decimal.Decimal(text)
+    if shown == "duration":
+        ms = int((abs(serial) * DAY).to_integral_value(decimal.ROUND_HALF_UP))
+        rest = f"{ms % 60_000 // 1000}" + (f".{ms % 1000:03}" if ms % 1000 else "")
+        return "duration", f"{'-' if serial < 0 and ms else ''}PT{ms // 3_600_000}H{ms // 60_000 % 60}M{rest}S"
+    if serial < 0:
+        return None
+    whole = int(serial)
+    ms = int(((serial - whole) * DAY).to_integral_value(decimal.ROUND_HALF_UP))
+    if shown == "time" and whole == 0:
+        return None if ms == DAY else ("time", (datetime.datetime.min + datetime.timedelta(milliseconds=ms)).time()
+                                       .isoformat())
+    if whole < (0 if from_1904 else 61):
+        return None
+    first = datetime.datetime(1904, 1, 1) if from_1904 else datetime.datetime(1899, 12, 30)
+    try:
+        at = first + datetime.timedelta(days=whole, milliseconds=ms)
+    except OverflowError:
+        return None
+    if shown == "date" and at.time() == datetime.time():
+        return "date", at.date().isoformat()
+    return "datetime", at.isoformat()
+
+
+def stored_value(kind, text, number_format, strings, from_1904):
+    """A cell's type, its value and, for a date, the day count stored for it."""
+    if kind == "n":
+        text = text.strip()
+        value = number(text)
+        if value is None or number_format is None:
+            return None
+        shown = clock(number_format)
+        if shown is None:
+            return "number", value, None
+        read = from_serial(text, shown, from_1904)
+        return read and (*read, value)
+    if kind == "s":
+        value = strings[int(text)] if re.fullmatch("[0-9]{1,9}", text) and int(text) < len(strings) else None
+    elif kind in ("str", "inlineStr"):
+        value = plain_text(text)
+    elif kind == "b":
+        return ("boolean", text == "1", None) if text in ("0", "1") else None
+    elif kind == "e":
+        return ("error", text, None) if re.fullmatch("#[A-Z0-9/_]+[!?]?", text) else None
+    elif kind == "d":
+        read = stamp(text)
+        return read and (*read, None)
+    else:
+        return None
+    return None if value is None else ("text", value, None)
 
 
 # The inputs.
@@ -151,8 +273,12 @@ def read_bytes(source):
         raise Invalid("the workbook is not the version recorded (its sha256 differs)")
     try:
         size = unpacked_size(io.BytesIO(raw))
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            names = [name.casefold() for name in z.namelist()]
     except (zipfile.BadZipFile, ValueError, NotImplementedError):
         raise Invalid("the file is not a workbook (.xlsx)") from None
+    if len(set(names)) != len(names):
+        raise Invalid("the workbook holds two parts with one name, so which one holds is unknown")
     if size > UNPACKED_LIMIT:
         raise Invalid(f"the workbook is larger than {UNPACKED_LIMIT} bytes once unpacked; split it")
     return raw
@@ -184,119 +310,210 @@ def merged_spans(spans):
     return out
 
 
-def stored_cells(openpyxl, book, shared_strings, part, wanted):
-    """What the sheet's file says of each cell in the wanted columns, before openpyxl arranges the cells: (row,
-    column) -> (stored type, whether a result is saved, formula or None). Also each column's filled row spans.
-    openpyxl drops a formula that a merged cell covers or a second entry for the cell replaces, though the results the
-    formula saved elsewhere stay, so no formula is looked for in the arranged sheet."""
-    from openpyxl.worksheet._reader import FORMULA_TAG, VALUE_TAG, WorkSheetParser
-    seen, stored, spans = set(), {}, {n: [] for n in wanted}
+MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+CELL = re.compile("([A-Za-z]{1,3})([1-9][0-9]{0,6})")
+RANGE = re.compile(r"\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})(?::\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6}))?")
 
-    class Parser(WorkSheetParser):
-        def parse_cell(self, element):
-            cell = super().parse_cell(element)
-            at = cell["row"], cell["column"]
-            if at in seen:
-                raise Invalid("the sheet gives one cell twice, so which one holds is unknown")
-            seen.add(at)
-            formula = None
-            for f in element.findall(FORMULA_TAG):
-                # An array formula or a data table fills the cells of its ref: only its first cell says so, and the
-                # rest look like plain values. A shared formula is written in each cell that has it.
-                if f.get("t") in ("array", "dataTable") or (f.get("ref") and f.get("t") != "shared"):
-                    left, top, right, bottom = openpyxl.utils.cell.range_boundaries(f.get("ref"))
-                    for n in wanted:
-                        if min(left, right) <= n <= max(left, right):
-                            spans[n].append((min(top, bottom), max(top, bottom)))
-                if formula is None:
-                    value = self.parse_formula(element)
-                    formula = getattr(value, "text", value if isinstance(value, str) else "") or ""
-            if at[1] in spans:
-                stored[at] = element.get("t", "n"), element.find(VALUE_TAG) is not None, formula
-            return cell
 
-    parser = Parser(part, shared_strings, data_only=True, epoch=book.epoch, date_formats=book._date_formats,
-                    timedelta_formats=book._timedelta_formats)
-    for _ in parser.parse():
-        pass
-    return stored, {n: merged_spans(s) for n, s in spans.items()}
+def rich_text(element):
+    """The text of a string item: its own, or its runs' one after another. How to pronounce it is left out."""
+    parts = []
+    for child in element:
+        if child.tag == MAIN + "t":
+            parts.append(child.text or "")
+        elif child.tag == MAIN + "r":
+            parts += [t.text or "" for t in child.findall(MAIN + "t")]
+    return "".join(parts)
+
+
+def children(element, allowed):
+    """The element's children by name. One it may not have, or has twice, refuses the file: it could hide a cell."""
+    found = {}
+    for child in element:
+        name = child.tag.removeprefix(MAIN)
+        if name not in allowed or name in found:
+            raise Invalid("the sheet holds markup this tool does not read")
+        found[name] = child
+    return found
+
+
+class Package:
+    """The workbook's parts. openpyxl finds them; the strings and formats are read as the file has them, because
+    openpyxl changes some strings and accepts an index that points nowhere."""
+
+    def __init__(self, openpyxl, raw):
+        from openpyxl.packaging.relationship import get_dependents, get_rels_path
+        from openpyxl.reader.excel import ExcelReader
+        self.builtin = openpyxl.styles.numbers.BUILTIN_FORMATS
+        reader = ExcelReader(io.BytesIO(raw), keep_links=False)
+        reader.read_manifest()
+        reader.read_workbook()
+        self.archive = reader.archive
+        self.from_1904 = reader.wb.epoch != openpyxl.utils.datetime.WINDOWS_EPOCH
+        self.sheets = [(sheet.name, rel) for sheet, rel in reader.parser.find_sheets()]
+        self.links = reader.parser.rels.values()
+        self.strings = [plain_text(rich_text(si)) for si in self.items("/sharedStrings", "si")]
+        self.formats = self.read_formats() or ["General"]
+        self.dependents = lambda part: get_dependents(self.archive, get_rels_path(part)) \
+            if get_rels_path(part) in self.archive.namelist() else []
+
+    def items(self, link, *tags):
+        """Each element with one of the tags in the one part of this kind, if the workbook has it."""
+        parts = [rel.target for rel in self.links if rel.Type.endswith(link)]
+        if len(parts) > 1:
+            raise Invalid("the workbook has two parts where one is allowed")
+        for part in parts:
+            with self.archive.open(part) as f:
+                yield from (e for _, e in ET.iterparse(f) if e.tag in [MAIN + tag for tag in tags])
+
+    def read_formats(self):
+        """The number format of each cell style, or None for one the file does not define."""
+        own, styles = {}, []
+        for e in self.items("/styles", "numFmt", "cellXfs"):
+            if e.tag == MAIN + "numFmt":
+                own[e.get("numFmtId")] = e.get("formatCode")
+            else:
+                styles += [xf.get("numFmtId", "0") for xf in e]
+        return [own[n] if n in own else self.builtin.get(int(n)) for n in styles]
+
+    def sheet_part(self, name):
+        if len({title.casefold() for title, _ in self.sheets}) != len(self.sheets):
+            raise Invalid("two sheets of the workbook have the same name")
+        for title, rel in self.sheets:
+            if title == name and rel.Type.endswith("/worksheet"):
+                return rel.target
+        raise Invalid("the workbook has no worksheet with the name the profile gives")
 
 
 class Sheet:
-    """One sheet's cells: the results saved in the file, and what the file says of each cell."""
+    """One sheet's cells in the wanted columns, decoded from the file itself. No other column's value is decoded."""
 
     def __init__(self, openpyxl, raw, name, wanted, protects):
-        from openpyxl.reader.excel import ExcelReader
-        self.openpyxl = openpyxl
-        reader = ExcelReader(io.BytesIO(raw), data_only=True, keep_links=False)
-        reader.read()
-        parts = [(sheet.name, rel.target) for sheet, rel in reader.parser.find_sheets()]
-        if len({title.casefold() for title, _ in parts}) != len(parts):
-            raise Invalid("two sheets of the workbook have the same name")
-        self.cells = next((ws for ws in reader.wb.worksheets if ws.title == name), None)
-        part = dict(parts).get(name)
-        if self.cells is None or part is None:
-            raise Invalid("the workbook has no worksheet with the name the profile gives")
-        if protects and self.cells._pivots:
+        self.index = openpyxl.utils.cell.column_index_from_string
+        self.translator = openpyxl.formula.translate.Translator
+        self.package = Package(openpyxl, raw)
+        part = self.package.sheet_part(name)
+        if protects and any(rel.Type.endswith("/pivotTable") for rel in self.package.dependents(part)):
             raise Invalid("the sheet holds a pivot table, which can copy values from a protected column; ask the owner "
                           "for a sheet without one")
-        self.last_row, self.last_column = self.cells.max_row, self.cells.max_column
+        self.cells, self.seen, self.shared = {}, set(), {}
+        self.filled, self.merged = {n: [] for n in wanted}, {n: [] for n in wanted}
+        self.last_row = self.last_column = row = 0
+        with self.package.archive.open(part) as f:
+            for _, element in ET.iterparse(f):
+                if element.tag == MAIN + "row":
+                    row = self.read_row(element, row)
+                    element.clear()
+                elif element.tag == MAIN + "mergeCell":
+                    left, top, right, bottom = self.box(element.get("ref"))
+                    for n in wanted:
+                        if left <= n <= right:
+                            # The first cell of a merge holds its value; the rest are covered.
+                            self.merged[n].append((top + (n == left), bottom))
+                            self.last_row = max(self.last_row, bottom)
+        if element.tag != MAIN + "worksheet":
+            raise Invalid("the sheet holds markup this tool does not read")
         if self.last_row > ROW_LIMIT:
             raise Invalid(f"the sheet reaches past {ROW_LIMIT} rows; split it, or remove the formatting below its data")
-        with zipfile.ZipFile(io.BytesIO(raw)) as z, z.open(part) as f:
-            self.stored, self.filled = stored_cells(openpyxl, reader.wb, reader.shared_strings, f, wanted)
-        # Excel's 1900 calendar has a 29 February that never was, so the days before 1 March 1900 have two readings.
-        epoch = reader.wb.epoch
-        self.first_day = datetime.datetime(1900, 3, 1) if epoch == openpyxl.utils.datetime.WINDOWS_EPOCH else epoch
+        self.filled = {n: merged_spans(s) for n, s in self.filled.items()}
+        self.merged = {n: merged_spans((a, b) for a, b in s if a <= b) for n, s in self.merged.items()}
 
-    def is_filled(self, row, n):
-        spans = self.filled[n]
-        k = bisect.bisect_right(spans, row, key=lambda span: span[0])
-        return k > 0 and row <= spans[k - 1][1]
+    def box(self, ref):
+        """A range as (left, top, right, bottom), whichever corner it starts from."""
+        m = RANGE.fullmatch(ref or "")
+        if not m:
+            raise Invalid("the sheet holds a range this tool cannot read")
+        columns = sorted(self.index(c.upper()) for c in (m[1], m[3] or m[1]))
+        rows = sorted(int(r) for r in (m[2], m[4] or m[2]))
+        return columns[0], rows[0], columns[1], rows[1]
+
+    def read_row(self, element, previous):
+        """Read a row's cells. A row or cell without a reference follows the one before it."""
+        given = element.get("r")
+        if given is not None and not re.fullmatch("[1-9][0-9]{0,6}", given):
+            raise Invalid("the sheet holds a row number this tool cannot read")
+        row, n = int(given) if given else previous + 1, 0
+        for c in element:
+            if c.tag == MAIN + "extLst":
+                continue
+            m = CELL.fullmatch(c.get("r", "A1"))
+            if c.tag != MAIN + "c" or not m:
+                raise Invalid("the sheet holds markup this tool does not read")
+            if c.get("r") is not None:
+                n = self.index(m[1].upper())
+                if int(m[2]) != row:
+                    raise Invalid("the sheet holds a cell outside its own row")
+            else:
+                n += 1
+            if (row, n) in self.seen:
+                raise Invalid("the sheet gives one cell twice, so which one holds is unknown")
+            self.seen.add((row, n))
+            self.last_row, self.last_column = max(self.last_row, row), max(self.last_column, n)
+            self.read_cell(c, row, n)
+        return row
+
+    def read_cell(self, element, row, n):
+        found = children(element, ("f", "v", "is", "extLst"))
+        formula = self.read_formula(found["f"], f"{self.letter(n)}{row}") if "f" in found else None
+        if n not in self.filled:
+            return
+        style = element.get("s", "0")
+        if not re.fullmatch("[0-9]{1,6}", style) or int(style) >= len(self.package.formats):
+            raise Invalid("a cell names a style the workbook does not have")
+        number_format = self.package.formats[int(style)]
+        kind = element.get("t", "n")
+        text = rich_text(found["is"]) if kind == "inlineStr" and "is" in found else \
+            found["v"].text or "" if "v" in found else None
+        if text is None or (text == "" and kind not in ("str", "inlineStr")):
+            value = ("empty" if formula is None else "unresolved"), None, None
+        else:
+            value = stored_value(kind, text, number_format, self.package.strings, self.package.from_1904) or \
+                ("unresolved", None, None)
+        self.cells[row, n] = *value, number_format, formula
+
+    def letter(self, n):
+        out = ""
+        while n:
+            n, rest = divmod(n - 1, 26)
+            out = chr(65 + rest) + out
+        return out
+
+    def read_formula(self, f, ref):
+        """The formula's text as this cell has it. The cells an array formula or a data table fills are noted: only its
+        first cell says so, and the rest look like plain values."""
+        kind, text = f.get("t", "normal"), f.text or ""
+        if kind in ("array", "dataTable"):
+            left, top, right, bottom = self.box(f.get("ref"))
+            for n in self.filled:
+                if left <= n <= right:
+                    self.filled[n].append((top, bottom))
+        elif kind == "shared":
+            if text:
+                self.shared.setdefault(f.get("si"), self.translator("=" + text, ref))
+            elif f.get("si") in self.shared:
+                return self.shared[f.get("si")].translate_formula(ref)
+            else:
+                raise Invalid("a cell shares a formula the sheet does not hold")
+        elif kind != "normal":
+            raise Invalid("the sheet holds a kind of formula this tool does not read")
+        return "=" + text if text else ""
 
     def read(self, row, n):
-        """The cell's kind and value, its number format, and its formula ('' for a cell another formula fills)."""
-        stored, saved, formula = self.stored.get((row, n), ("n", False, None))
-        if formula is None and self.is_filled(row, n):
+        """The cell's kind, its value, the day count stored for a date, its number format, and its formula ('' for a
+        cell another formula fills)."""
+        kind, value, serial, number_format, formula = self.cells.get((row, n), ("empty", None, None, "General", None))
+        if formula is None and inside(self.filled[n], row):
             formula = ""
-        cell = self.cells.cell(row, n)
-        if isinstance(cell, self.openpyxl.cell.cell.MergedCell):
-            return "merged", None, None, formula
-        kind, value = self.typed(cell, stored)
-        if formula is not None and kind == "empty":
-            # A formula can give an empty text, which openpyxl reads as no value.
-            kind, value = ("text", "") if stored == "str" and saved else ("unresolved", None)
-        return kind, value, cell.number_format, formula
+            kind = "unresolved" if kind == "empty" else kind
+        if inside(self.merged[n], row):
+            return "merged", None, None, None, formula
+        return kind, value, serial, number_format, formula
 
-    def typed(self, cell, stored):
-        value, shown_as = cell.value, self.openpyxl.styles.numbers.is_datetime(cell.number_format)
-        if value is None:
-            return "empty", None
-        if cell.data_type == "e":
-            # openpyxl also writes an error of its own, over a serial number it cannot turn into a date.
-            return ("error", str(value)) if stored == "e" else ("unresolved", None)
-        if isinstance(value, bool):
-            return "boolean", value
-        if isinstance(value, (int, float)):
-            return ("number", value) if math.isfinite(value) else ("unresolved", None)
-        if stored != "d":
-            # A date kept as a serial number, whose format says which part of it is meant.
-            if isinstance(value, datetime.datetime):
-                if value < self.first_day:
-                    return "unresolved", None
-                if value.time() == datetime.time() and shown_as != "datetime":
-                    value = value.date()
-            elif isinstance(value, datetime.time) and shown_as == "date":
-                return "unresolved", None
-        if isinstance(value, datetime.datetime):
-            return "datetime", value.isoformat()
-        if isinstance(value, datetime.date):
-            return "date", value.isoformat()
-        if isinstance(value, datetime.time):
-            return "time", value.isoformat()
-        if isinstance(value, datetime.timedelta):
-            return "duration", self.openpyxl.utils.datetime.to_ISO8601(value)
-        return "text", str(value)
+
+def inside(spans, row):
+    """Whether one of the sorted, separate spans holds the row."""
+    k = bisect.bisect_right(spans, row, key=lambda span: span[0])
+    return k > 0 and row <= spans[k - 1][1]
 
 
 # The report.
@@ -323,7 +540,7 @@ class Intake:
 
     def cell(self, row, column):
         """The report's entry for one cell."""
-        kind, value, number_format, formula = self.sheet.read(row, column["n"])
+        kind, value, serial, number_format, formula = self.sheet.read(row, column["n"])
         ref = f"{column['column']}{row}"
         repeats = any(self.repeats(s) for s in (value, formula, number_format) if isinstance(s, str) and s)
         outcome = treatment(False, bool(self.source["protected"]), formula is not None, repeats,
@@ -336,13 +553,14 @@ class Intake:
             elif outcome == "merged":
                 self.note(2, "covered by a merged cell, so not empty; a person must say what value applies", ref)
             else:
-                self.note(3, "a formula with no saved result, or a number or date that cannot be read", ref)
+                self.note(3, "a formula with no saved result, or a stored value that cannot be read", ref)
             shown = {"formula": formula} if outcome == "unresolved" and formula else {}
             return {"cell": ref, "type": outcome, "value": None, **unit, **shown}
         if kind == "empty":
             return {"cell": ref, "type": "empty", "value": None, **unit}
         filled = {} if formula is None else {"formula": formula or "filled by a formula in another cell"}
-        return {"cell": ref, "type": kind, "value": value, "number_format": number_format, **unit, **filled}
+        stored = {} if serial is None else {"serial": serial}
+        return {"cell": ref, "type": kind, "value": value, **stored, "number_format": number_format, **unit, **filled}
 
     def settle_types(self, cells):
         for column in self.columns:
@@ -352,7 +570,7 @@ class Intake:
             elif c["type"] in TYPES and not fits(c["type"], c["value"], column["type"]):
                 self.note(5, f"holds {c['type']} where the profile expects {column['type']}; kept as it is", c["cell"])
             if c["type"] == "number" and pads(c["number_format"], c["value"]):
-                self.note(6, "a number whose leading zeros are only in its display format, not in the stored value",
+                self.note(6, "a number whose display format can show leading zeros that the stored value does not have",
                           c["cell"])
 
     def records(self):
@@ -434,6 +652,7 @@ def run(sources_path, profile_path, report_path):
         notes.append(tc.WORKBOOK_NOTE)
     try:
         import openpyxl
+        import openpyxl.formula.translate
         import openpyxl.utils.datetime
     except ImportError:
         skipped = f"openpyxl is not installed, so the workbook was not read: {MANUAL}"

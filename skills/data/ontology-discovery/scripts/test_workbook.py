@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -92,17 +94,20 @@ PIVOT = '''<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spread
  cacheId="1" dataCaption="Values"><location ref="B2:B3" firstHeaderRow="1" firstDataRow="1" firstDataCol="0"/>
 </pivotTableDefinition>'''
 PIVOT_CACHE = '''<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
- recordCount="0"><cacheSource type="worksheet"><worksheetSource ref="E1:E3" sheet="Limits"/></cacheSource><cacheFields count="1">
+ recordCount="0"><cacheSource type="worksheet"><worksheetSource ref="E1:E3" sheet="Limits"/></cacheSource>
+<cacheFields count="1">
 <cacheField name="Pay" numFmtId="0"><sharedItems/></cacheField></cacheFields></pivotCacheDefinition>'''
 RELS = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}</Relationships>'
 REL = ('<Relationship Id="{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{}" '
        'Target="{}"/>')
 
 
-def raw_workbook(path, cells, after="", pivot=False, twin=False, from_1904=False):
+def raw_workbook(path, cells, after="", pivot=False, twin=False, from_1904=False, strings=None, parts=None):
     """A workbook whose first sheet, Limits, holds the given sheet XML: for cells openpyxl never writes itself, such
     as a formula with a saved result or an array formula's spill. Style 1 is a date format, style 2 is 00000.
-    pivot adds a pivot table to the sheet; twin adds a second sheet named limits; from_1904 counts days from 1904."""
+    pivot adds a pivot table to the sheet; twin adds a second sheet named limits; from_1904 counts days from 1904;
+    strings is the shared-string table; parts maps a part's name to a function that changes its bytes, or to a
+    second copy of it."""
     import openpyxl
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -130,7 +135,18 @@ def raw_workbook(path, cells, after="", pivot=False, twin=False, from_1904=False
             elif info.filename == "xl/_rels/workbook.xml.rels" and pivot:
                 link = REL.format("rIdP", "pivotCacheDefinition", "/xl/pivotCache/pivotCacheDefinition1.xml")
                 data = data.replace(b"</Relationships>", link.encode() + b"</Relationships>")
+            if info.filename == "xl/_rels/workbook.xml.rels" and strings is not None:
+                link = REL.format("rIdS", "sharedStrings", "/xl/sharedStrings.xml")
+                data = data.replace(b"</Relationships>", link.encode() + b"</Relationships>")
+            change = (parts or {}).get(info.filename)
+            if callable(change):
+                data = change(data)
+            elif change is not None:
+                z.writestr(info.filename, change)
             z.writestr(info, data)
+        if strings is not None:   # openpyxl writes every text inside its cell, so it never makes this part
+            items = "".join(f"<si><t>{t}</t></si>" for t in strings)
+            z.writestr("xl/sharedStrings.xml", f'<sst xmlns="{workbook.MAIN[1:-1]}">{items}</sst>')
         if pivot:
             z.writestr("xl/pivotCache/pivotCacheDefinition1.xml", PIVOT_CACHE)
             z.writestr("xl/pivotTables/pivotTable1.xml", PIVOT)
@@ -499,12 +515,16 @@ class Intake(unittest.TestCase):
         self.assertNotIn("chairman", out)
         self.assertFalse((p.dir / "cells.json").exists())
 
-    def test_a_protected_cell_the_reader_refuses_is_not_quoted(self):
+    def test_a_protected_cell_is_not_even_decoded(self):
+        # openpyxl refuses this cell and quotes it: invalid literal for int() with base 10: 'salary91000'.
         p = Project(self)
         p.raw('<row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c><c r="E2"><v>salary91000</v></c></row>')
-        code, out, _ = p.intake()
-        self.assertEqual(code, 2, out)
-        self.assertNotIn("91000", out)
+        with unittest.mock.patch.object(workbook, "stored_value", wraps=workbook.stored_value) as decoded:
+            report = p.dir / "cells.json"
+            code, out = workbook.run(p.write_sources(), p.profile(), report)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("91000", report.read_text() + out)
+        self.assertEqual([call.args[1] for call in decoded.call_args_list], ["K1"])
 
     KEY = '<c r="A2" t="inlineStr"><is><t>K1</t></is></c>'
     KEY3 = '<c r="A3" t="inlineStr"><is><t>K2</t></is></c>'
@@ -521,11 +541,14 @@ class Intake(unittest.TestCase):
         self.assertEqual(record(report, "K2")["cells"]["secured"]["type"], "withheld")
 
     def test_a_range_written_backwards_is_still_filled(self):
-        p = Project(self)
-        p.raw(f'<row r="2">{self.KEY}<c r="C2"><f t="array" ref="C3:C2">E2:E3</f><v>94123</v></c></row>'
-              f'<row r="3">{self.KEY3}<c r="C3"><v>94678</v></c></row>')
-        code, out, report = p.intake()
-        self.assertNotIn("94678", json.dumps(report) + out)
+        for ref in ("C3:C2", "D2:C3", "c2:$C$3"):
+            p = Project(self)
+            p.raw(f'<row r="2">{self.KEY}<c r="C2"><f t="array" ref="{ref}">E2:E3</f><v>94123</v></c></row>'
+                  f'<row r="3">{self.KEY3}<c r="C3"><v>94678</v></c></row>')
+            code, out, report = p.intake()
+            self.assertEqual(code, 1, out)
+            self.assertNotIn("94678", json.dumps(report) + out)
+            self.assertEqual(record(report, "K2")["cells"]["secured"]["type"], "withheld")
 
     def test_a_shared_formula_and_a_formula_in_a_cell_without_a_reference_are_withheld(self):
         p = Project(self)
@@ -608,6 +631,169 @@ class Intake(unittest.TestCase):
         p.raw(f'<row r="2">{self.KEY}</row>', protected=(), twin=True)
         code, out, _ = p.intake()
         self.assertEqual(code, 2, out)
+
+    def one(self, cell, column="B", protected=(), columns=COLUMNS, **kwargs):
+        """The report's entry for one stored cell of row 2, with the report and the console."""
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}{cell}</row>', protected=protected, **kwargs)
+        p.profile(columns=columns)
+        code, out, report = p.intake()
+        name = next(c[1] for c in columns if c[0] == column)
+        return code, out, report and record(report, "K1")["cells"][name], report
+
+    def test_a_sheet_the_reader_would_rename_is_not_confused_with_another(self):
+        # openpyxl names a sheet without a name "Sheet", and then renames the real Sheet to Sheet1.
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}<c r="B2"><f>E2</f><v>94123</v></c></row>', twin=True, parts={
+            "xl/workbook.xml": lambda d: d.replace(b'name="Limits"', b'name=""').replace(b'name="limits"',
+                                                                                        b'name="Sheet"')})
+        p.profile(sheet="Sheet")
+        code, out, report = p.intake()
+        self.assertNotIn("94123", json.dumps(report) + out)
+
+    def test_a_hyperlink_is_not_read_as_a_cells_value(self):
+        # openpyxl writes a link's place into an empty cell, and moves a covered cell's link to the merge's first cell.
+        link = '<hyperlinks><hyperlink ref="{}" location="Salary_Carp"/></hyperlinks>'
+        merge = '<mergeCells count="1"><mergeCell ref="B2:E2"/></mergeCells>'
+        for after in (merge + link.format("E2"), link.format("B2")):
+            code, out, cell, report = self.one("", protected=("E",), after=after)
+            self.assertNotIn("Carp", json.dumps(report) + out)
+            self.assertEqual(cell["type"], "empty")
+        code, out, cell, report = self.one('<c r="B2"><f>D2</f></c>', after=link.format("B2"))
+        self.assertEqual(cell["type"], "unresolved")
+
+    def test_an_index_that_points_nowhere_shows_nothing(self):
+        # Python reads index -1 as the last entry, which can belong to a protected column.
+        for index in ("-1", "2", "x", ""):
+            code, out, cell, report = self.one(f'<c r="B2" t="s"><v>{index}</v></c>', protected=("E",),
+                                               strings=["fine", "salary94123"])
+            self.assertNotIn("94123", json.dumps(report) + out)
+            self.assertEqual(cell["type"], "unresolved" if index else "empty")
+        code, out, cell, report = self.one('<c r="B2" t="s"><v>1</v></c>', strings=["fine", "salary94123"])
+        self.assertEqual(cell["value"], "salary94123")
+        code, out, cell, report = self.one('<c r="B2" s="-1"><v>5</v></c>', protected=("E",))
+        self.assertEqual(code, 2, out)
+
+    def test_a_number_format_the_file_does_not_define_is_not_guessed(self):
+        formats = lambda d: d.replace(b'numFmtId="165" formatCode', b'numFmtId="190" formatCode')
+        code, out, cell, report = self.one('<c r="B2" s="2"><v>5</v></c>', parts={"xl/styles.xml": formats})
+        self.assertEqual(cell["type"], "unresolved")
+
+    def test_a_workbook_with_two_parts_of_one_name_is_refused(self):
+        for name in ("xl/worksheets/sheet1.xml", "xl/worksheets/Sheet1.xml"):
+            p = Project(self)
+            p.raw(f'<row r="2">{self.KEY}<c r="B2"><v>94123</v></c></row>')
+            with warnings.catch_warnings(), zipfile.ZipFile(p.dir / "limits.xlsx", "a") as z:
+                warnings.simplefilter("ignore")
+                z.writestr(name, "<a/>")
+            p.sources[0]["sha256"] = sha((p.dir / "limits.xlsx").read_bytes())
+            code, out, _ = p.intake()
+            self.assertEqual(code, 2, out)
+            self.assertIn("two parts with one name", out)
+
+    def test_a_warning_from_the_reader_is_not_shown(self):
+        # openpyxl warns about a sheet that names no part.
+        extra = b'<sheet name="Salary" sheetId="9" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/' \
+                b'relationships" r:id=""/></sheets>'
+        code, out, _, _ = self.one("", parts={"xl/workbook.xml": lambda d: d.replace(b"</sheets>", extra)})
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("arn", out)
+
+    def test_rows_a_merge_covers_below_the_last_cell_are_listed(self):
+        code, out, _, report = self.one("", after='<mergeCells count="1"><mergeCell ref="A2:A4"/></mergeCells>')
+        self.assertEqual(code, 1, out)
+        self.assertTrue(any(line.startswith("rows 3 and 4 not recorded") for line in report["to_review"]), out)
+
+    def test_a_protected_workbook_recorded_at_another_version_is_refused(self):
+        # W2 is a copy of W1 with a protected column. Its stale digest hides that the two are the same bytes.
+        p = Project(self)
+        p.workbook(protected=None)
+        shutil.copyfile(p.dir / "limits.xlsx", p.dir / "copy.xlsx")
+        p.entry("W2", "copy.xlsx", "workbook", protected_columns=["E"], sha256="0" * 64)
+        code, out, _ = p.intake()
+        self.assertEqual(code, 2, out)
+        self.assertIn("source 2", out)
+
+    def test_every_merge_the_sheet_lists_counts(self):
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}</row><row r="3">{self.KEY3}</row>',
+              '<mergeCells count="1"><mergeCell ref="A2:A3"/></mergeCells>'
+              '<mergeCells count="1"><mergeCell ref="H8:H9"/></mergeCells>', protected=())
+        code, out, report = p.intake()
+        self.assertEqual([r["id"] for r in report["records"]], ["K1"])
+        self.assertEqual(code, 1, out)
+
+    def test_a_serial_date_is_read_by_the_files_calendar_and_format(self):
+        day, moment, clock = "yyyy-mm-dd", "yyyy-mm-dd hh:mm", "hh:mm"
+        for text, fmt, from_1904, expected in (
+                ("0", day, True, ("date", "1904-01-01")), ("0.5", moment, True, ("datetime", "1904-01-01T12:00:00")),
+                ("0.5", moment, False, None), ("60.9999999999", day, False, None),
+                ("61", day, False, ("date", "1900-03-01")), ("0.5", clock, False, ("time", "12:00:00")),
+                ("45000.5", clock, False, ("datetime", "2023-03-15T12:00:00")),
+                ("45000", moment, False, ("datetime", "2023-03-15T00:00:00")),
+                ("45000", "[Red]YYYY\\-MM", False, ("date", "2023-03-15")),
+                ("45000.75", "mmm", False, ("datetime", "2023-03-15T18:00:00")),
+                ("2.125", "[h]:mm", False, ("duration", "PT51H0M0S")),
+                ("-0.5", "[h]:mm", False, ("duration", "-PT12H0M0S")),
+                ("2958465", day, False, ("date", "9999-12-31")), ("2958466", day, False, None),
+                ("2958465.99999999999", moment, False, None), ("1e300", day, False, None),
+                ("1e300", "[h]:mm", False, None), ("0.99999999999", clock, False, None),
+                ("-0.5", clock, False, None), ("-0.5", moment, True, None),
+                ("45000", "mmm", False, ("date", "2023-03-15")),
+                ("0.5", "[Red]h:mm", False, ("time", "12:00:00"))):
+            self.assertEqual(workbook.from_serial(text, workbook.clock(fmt), from_1904), expected, (text, fmt))
+
+    def test_a_format_that_only_looks_like_a_date_is_a_number(self):
+        for fmt in ("General", "0.00", "[Red]0", '0 "days"', "0\\d", "0_d", "[$USD-409]#,##0", "@"):
+            self.assertIsNone(workbook.clock(fmt), fmt)
+
+    def test_a_duration_is_read_and_a_protected_one_is_withheld(self):
+        # Style 1 becomes the elapsed-hours format.
+        elapsed = {"xl/styles.xml": lambda d: d.replace(b"yyyy-mm-dd", b"[h]:mm:ss")}
+        code, out, cell, _ = self.one('<c r="B2" s="1"><v>2.125</v></c>', parts=elapsed)
+        self.assertEqual((cell["type"], cell["value"], cell["serial"]), ("duration", "PT51H0M0S", 2.125))
+        code, out, cell, _ = self.one('<c r="B2" s="1"><f>E2</f><v>2.125</v></c>', parts=elapsed, protected=("E",))
+        self.assertEqual(cell["type"], "withheld")
+
+    def test_a_shared_formula_is_translated_to_the_cell_that_has_it(self):
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}<c><f t="shared" ref="B2:B3" si="0">D2</f><v>1</v></c></row>'
+              f'<row r="3">{self.KEY3}<c><f t="shared" si="0"/><v>2</v></c></row>', protected=())
+        code, out, report = p.intake()
+        self.assertEqual([record(report, k)["cells"]["limit"]["formula"] for k in ("K1", "K2")], ["=D2", "=D3"])
+
+    def test_a_text_is_the_same_however_the_file_stores_it(self):
+        for stored, expected in (("IDx005F_009", "IDx005F_009"), ("ID_x005F_x0041_", "ID_x0041_"),
+                                 ("a_x0009_b", "a\tb"),
+                                 ("_xD83D__xDE00_", "\U0001F600"), (" 007 ", " 007 ")):
+            for cell, strings in (('<c r="B2" t="s"><v>0</v></c>', [stored]),
+                                  (f'<c r="B2" t="inlineStr"><is><t>{stored}</t></is></c>', None),
+                                  (f'<c r="B2" t="inlineStr"><is><r><t>{stored}</t></r>'
+                                   '<rPh sb="0" eb="1"><t>zz</t></rPh></is></c>', None),
+                                  (f'<c r="B2" t="str"><v>{stored}</v></c>', None)):
+                code, out, entry, _ = self.one(cell, strings=strings)
+                self.assertEqual((entry["type"], entry["value"]), ("text", expected), cell)
+
+    def test_a_format_with_conditions_is_listed_when_it_can_pad(self):
+        self.assertTrue(workbook.pads("[<100]0;00000", 123))
+        self.assertFalse(workbook.pads("[<100]0;0.00", 123))
+
+    def test_a_stored_value_that_breaks_the_files_own_rules_is_unresolved(self):
+        for t, v in (("b", "2"), ("mystery", "123"), ("d", "2026-01-01T00:00:00garbage"), ("d", "2026-02-30"),
+                     ("d", "2026-01-01T00:00:00+05:00"),
+                     ("n", "1e-999"), ("n", "1e999"), ("n", "9" * 311), ("n", "9" * 5000), ("n", "00123"), ("n", "NaN"),
+                     ("n", "1_000"), ("n", "\u0661"), ("e", "salary"), ("str", "_xD83D_")):
+            code, out, cell, _ = self.one(f'<c r="B2" t="{t}"><v>{v}</v></c>')
+            self.assertEqual((code, cell["type"], cell["value"]), (1, "unresolved", None), (t, v[:20]))
+
+    def test_a_sheet_with_markup_the_reader_does_not_know_is_refused(self):
+        for cell in ('<c r="B9"><v>94123</v></c>', '<c r="2B"><v>94123</v></c>', '<c r="B2"><v>1</v><v>94123</v></c>',
+                     '<c r="B2"><odd/><v>94123</v></c>', '<odd r="B2"><v>94123</v></odd>',
+                     '<c r="B2"><f t="array">E2</f><v>94123</v></c>', '<c r="B2"><f t="odd">E2</f><v>94123</v></c>',
+                     '<c r="B2"><f t="shared" si="4"/><v>94123</v></c>'):
+            code, out, _, _ = self.one(cell)
+            self.assertEqual(code, 2, cell + out)
+            self.assertNotIn("94123", out)
 
     def test_a_time_hidden_by_a_date_format_is_kept(self):
         p = Project(self)
