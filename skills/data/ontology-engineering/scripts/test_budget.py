@@ -487,14 +487,12 @@ class Model(unittest.TestCase):
             self.fail("REQUIRE_TLC=1 needs TLA2TOOLS to name tla2tools.jar 1.7.4")
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work)
-        jar = Path(os.environ["TLA2TOOLS"]).read_bytes()
-        self.assertEqual(hashlib.sha256(jar).hexdigest(), TLC_SHA256,
-                         f"{os.environ['TLA2TOOLS']} is not tla2tools.jar 1.7.4")
-        # Run the bytes just checked, so the jar cannot change between the check and the run.
-        (work / "tla2tools.jar").write_bytes(jar)
+        jar = os.environ["TLA2TOOLS"]
+        self.assertEqual(hashlib.sha256(Path(jar).read_bytes()).hexdigest(), TLC_SHA256,
+                         f"{jar} is not tla2tools.jar 1.7.4")
         shutil.copy(FORMAL / "Budget.tla", work)
         shutil.copy(FORMAL / config, work)
-        r = subprocess.run([os.environ.get("JAVA", "java"), "-XX:+UseParallelGC", "-cp", str(work / "tla2tools.jar"),
+        r = subprocess.run([os.environ.get("JAVA", "java"), "-XX:+UseParallelGC", "-cp", jar,
                             "tlc2.TLC", "-config", config, "-workers", "1", "-deadlock", "Budget.tla"],
                            capture_output=True, text=True, cwd=work, timeout=600)
         return r.returncode, r.stdout + r.stderr
@@ -514,7 +512,10 @@ class Model(unittest.TestCase):
 
 class TlcPin(unittest.TestCase):
     def test_the_model_check_and_the_source_record_pin_the_same_jar(self):
-        self.assertIn(f"sha256 `{TLC_SHA256}`", (HERE.parent / "SOURCES.md").read_text(encoding="utf-8"))
+        rows = [line for line in (HERE.parent / "SOURCES.md").read_text(encoding="utf-8").splitlines()
+                if line.startswith("| TLC,")]
+        self.assertEqual(len(rows), 1, "SOURCES.md needs exactly one TLC row")
+        self.assertEqual(re.findall(r"sha256 `([0-9a-f]{64})`", rows[0]), [TLC_SHA256])
 
 
 # The arithmetic the rules rely on, checked by CrossHair from scripts/check.sh over every integer.

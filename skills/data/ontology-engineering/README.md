@@ -94,7 +94,7 @@ refuses the second. Two processes racing for the last allowance, twelve rounds, 
 The model does not cover costs that vary per attempt, more than two workers or attempts, the elapsed and
 locality limits (checked by the tests), or a file system whose flock does not work. To check the model, set
 `TLA2TOOLS` to `tla2tools.jar` 1.7.4 and run `test_budget.Model`; without it those two tests are skipped, which
-is not a pass. The tests run TLC only from a jar whose sha256 is the pin in `SOURCES.md`. CI installs that jar
+is not a pass. The tests refuse a jar whose sha256 is not the pin in `SOURCES.md`. CI installs that jar
 and sets `REQUIRE_TLC=1`, which turns a missing jar into a failure.
 
 ## How staleness is decided
