@@ -64,6 +64,8 @@ check_contract() (
 
 echo "== clear-writing reply length =="
 check_contract skills/writing/clear-writing/evals grade.shorter_reply
+echo "== ontology-engineering stale results =="
+check_contract skills/data/ontology-engineering/scripts test_resume.stale_up_to_three
 echo "== ontology-validation exact-answer verdict =="
 check_contract skills/data/ontology-validation/scripts test_check_answer.judge_up_to_three --with rdflib
 echo "== ontology-validation answer-set pairing =="
@@ -132,6 +134,8 @@ echo "== ontology skill scripts =="
 (cd skills/data/ontology/scripts && TABULAR_ENGINE=maplib uv run --no-project --with maplib==0.20.26 --with polars --with rdflib python3 -m unittest -q test_tabular)
 
 echo
+echo "== ontology-engineering skill scripts =="
+(cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_resume)
 echo "== ontology-validation skill scripts =="
 (cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python3 -m unittest -q test_check_answer test_answer_set test_readiness)
 

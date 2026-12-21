@@ -26,7 +26,7 @@ import subprocess
 import unittest
 
 REPO = Path(__file__).resolve().parent.parent
-SKILLS = ("ontology", "ontology-change", "ontology-validation", "rdf-store", "ontology-to-lpg", "ontology-visualization")
+SKILLS = ("ontology", "ontology-change", "ontology-engineering", "ontology-validation", "rdf-store", "ontology-to-lpg", "ontology-visualization")
 TEXT = {".md", ".py", ".sh", ".yaml", ".yml", ".ttl", ".html", ".json", ".toml", ".txt"}
 
 # Where one shell command ends and another starts, on one line: ; | & && || ( ) $( outside quotes, and a
