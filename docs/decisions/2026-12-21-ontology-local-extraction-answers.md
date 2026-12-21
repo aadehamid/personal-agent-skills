@@ -4,7 +4,7 @@ The agent asked these questions in the working session. The owner's words are ex
 
 ## The agent, 21 December 2026, 08:08
 
-The question that ended a status message. One private planning label in it is replaced in square brackets; nothing else is changed.
+The question that ended a status message. One internal label in it is replaced with its meaning in square brackets; nothing else is changed.
 
 ```text
 May I fetch a pinned spaCy version through uv, the way the repository already fetches CrossHair, so the [local language processing] extraction can run here and in CI?
