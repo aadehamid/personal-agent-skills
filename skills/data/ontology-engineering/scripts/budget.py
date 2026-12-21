@@ -29,8 +29,8 @@ pass the limit. Each reservation has a key: delivering the same operation again 
 and reusing a key for different terms is refused.
 
 Each operation reads, decides and writes under one exclusive lock on LEDGER.lock, so two workers racing for the
-last of the allowance cannot both win. The ledger is replaced atomically, so an interrupted worker leaves the old
-ledger or the new one, and a worker that restarts reads its open reservations with status. The ledger, its lock
+last of the allowance cannot both win. The ledger is created and replaced atomically, so an interrupted worker
+leaves no ledger, the old one or the new one, and a worker that restarts reads its open reservations with status. The ledger, its lock
 and a temporary file while it is replaced are the only files written; nothing opens a network connection. The
 lock needs a POSIX host (Linux or macOS) whose file system supports flock. Nothing else may write the ledger
 while workers use it.
@@ -50,6 +50,7 @@ import time
 
 LEDGER_VERSION = "ontology-budget/1"
 INPUT_LIMIT = 4 << 20
+INTEGER_LIMIT = 10 ** 15  # far above any real cost or time, so no sum or printout overflows
 STATES = ("reserved", "unknown", "settled", "released")
 OPEN = ("reserved", "unknown")
 FIELDS = ("ledger", "owner", "unit", "limit", "started_at", "max_elapsed_seconds", "localities", "max_workers",
@@ -173,8 +174,8 @@ def reserve(after, current, op, now):
 # Reading, checking and writing a ledger.
 
 def integer(value, what, low=0):
-    if type(value) is not int or value < low:
-        raise Invalid(f"{what} must be an integer of at least {low}")
+    if type(value) is not int or not low <= value <= INTEGER_LIMIT:
+        raise Invalid(f"{what} must be an integer from {low} to {INTEGER_LIMIT}")
     return value
 
 
@@ -218,6 +219,8 @@ def check(ledger):
             raise Invalid(f"{where} must have exactly the fields {', '.join(ENTRY_FIELDS)}")
         for field in ("key", "step", "worker", "locality"):
             name(e[field], f"{where}'s {field}")
+        if e["locality"] not in locs:
+            raise Invalid(f"{where}'s locality {e['locality']} is not one the ledger allows")
         if e["key"] in keys:
             raise Invalid(f"{where} repeats the key {e['key']}")
         keys.add(e["key"])
@@ -273,9 +276,7 @@ def read_bytes(path):
         raw = os.read(fd, INPUT_LIMIT + 1)
         while len(raw) <= INPUT_LIMIT and (more := os.read(fd, INPUT_LIMIT + 1 - len(raw))):
             raw += more
-        if len(raw) > INPUT_LIMIT:
-            raise Invalid("the ledger is larger than 4 MiB")
-        return raw
+        return raw  # parse refuses anything over INPUT_LIMIT
     finally:
         os.close(fd)
 
@@ -296,20 +297,22 @@ def write_all(fd, data):
     os.fsync(fd)
 
 
-def store(path, ledger):
-    """Replace the ledger at path atomically. Holds no lock: transact calls it under the lock."""
+def write_temporary(path, ledger):
+    """Write the whole ledger to a temporary file beside path; return the folder and the temporary file."""
     folder = os.path.dirname(os.path.abspath(path))
     tmp = os.path.join(folder, f".{os.path.basename(path)}.{os.getpid()}.tmp")
-    data = encode(ledger)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     try:
-        write_all(fd, data)
+        write_all(fd, encode(ledger))
     except BaseException:
         os.close(fd)
         os.unlink(tmp)
         raise
     os.close(fd)
-    os.replace(tmp, path)
+    return folder, tmp
+
+
+def sync_folder(folder):
     dfd = os.open(folder, os.O_RDONLY)
     try:
         os.fsync(dfd)
@@ -349,19 +352,30 @@ def transact(path, op, now=None):
         return outcome
 
 
+def store(path, ledger):
+    """Replace the ledger at path atomically. Holds no lock: transact calls it under the lock."""
+    folder, tmp = write_temporary(path, ledger)
+    os.replace(tmp, path)
+    sync_folder(folder)
+
+
 def init(path, values):
+    """Create the ledger whole or not at all; an existing file, or a link, at path is never replaced."""
     ledger = check({"ledger": LEDGER_VERSION, **values, "entries": []})
     with Locked(path):
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            folder, tmp = write_temporary(path, ledger)
+        except OSError as exc:
+            raise Invalid(f"cannot create the ledger {path}: {exc.strerror}") from None
+        try:
+            os.link(tmp, path)
         except FileExistsError:
             raise Invalid(f"the ledger {path} already exists; init never replaces one") from None
         except OSError as exc:
             raise Invalid(f"cannot create the ledger {path}: {exc.strerror}") from None
-        try:
-            write_all(fd, encode(ledger))
         finally:
-            os.close(fd)
+            os.unlink(tmp)
+        sync_folder(folder)
 
 
 def status_lines(ledger, now):

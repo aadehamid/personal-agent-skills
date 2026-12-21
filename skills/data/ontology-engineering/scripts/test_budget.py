@@ -316,6 +316,25 @@ class InvalidInput(LedgerCase):
         self.assertEqual(code, 2, out)
         self.assertIn("already exists", out)
 
+    def test_a_crash_while_creating_the_ledger_leaves_none_and_init_can_run_again(self):
+        values = {"owner": "o", "unit": "u", "limit": 10, "started_at": 0, "max_elapsed_seconds": 10,
+                  "localities": ["local"], "max_workers": 1, "max_attempts": 1}
+        pid = os.fork()
+        if pid == 0:
+            try:
+                def crash(fd, data):
+                    os.write(fd, data[:10])
+                    os._exit(99)
+                budget.write_all = crash
+                budget.init(str(self.ledger), values)
+            finally:
+                os._exit(98)
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 99)
+        self.assertFalse(self.ledger.exists())
+        budget.init(str(self.ledger), values)
+        self.assertEqual(budget.load(self.ledger)["limit"], 10)
+
     def test_malformed_ledgers_are_refused_and_left_alone(self):
         self.init()
         self.reserve("k1", 100)
@@ -330,6 +349,9 @@ class InvalidInput(LedgerCase):
             "more held than the limit": {**good, "limit": 50},
             "an unknown field": {**good, "extra": 1},
             "a non-integer number": {**good, "limit": 300.5},
+            "an integer above the cap": {**good, "limit": budget.INTEGER_LIMIT + 1},
+            "an entry outside the allowed localities": {**good, "entries": [{**good["entries"][0],
+                                                                              "locality": "hosted"}]},
             "two open attempts at one step": {**good, "entries": [good["entries"][0],
                                                                    {**good["entries"][0], "key": "k9"}]},
             "more attempts than allowed": {**good, "max_attempts": 1, "entries": [

@@ -174,6 +174,8 @@ class InvalidInput(CompareCase):
         good = passing("sparql")
         cases = {
             "a negative cost": (good_routes, [{**good[0], "cost": -1}] + good[1:]),
+            "a cost above the cap": (good_routes, [{**good[0], "cost": compare_routes.INTEGER_LIMIT + 1}] + good[1:]),
+            "a list as the route": (good_routes, [{**good[0], "route": ["sparql"]}] + good[1:]),
             "a fractional cost": (good_routes, [{**good[0], "cost": 1.5}] + good[1:]),
             "an unknown outcome": (good_routes, [{**good[0], "outcome": "maybe"}] + good[1:]),
             "an attempt for an unlisted route": (good_routes, good + [attempt("ghost", "t", "loans")]),

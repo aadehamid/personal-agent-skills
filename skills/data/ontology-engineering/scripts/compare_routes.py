@@ -29,7 +29,6 @@ Exit 0: a route is selected. Exit 1: no route qualifies; each EXCLUDED line says
 import argparse
 import json
 import sys
-from decimal import ROUND_CEILING, Decimal
 from fractions import Fraction
 
 sys.dont_write_bytecode = True
@@ -45,9 +44,12 @@ ATTEMPT_FIELDS = ("route", "task", "domain", "outcome", "cost", "elapsed_seconds
                   "unsupported_claims", "missed_exceptions")
 
 
-def count(value, where, high=None):
-    if type(value) is not int or value < 0 or (high is not None and value > high):
-        raise Invalid(f"{where} must be a whole number of at least 0{f' and at most {high}' if high else ''}")
+INTEGER_LIMIT = 10 ** 15  # far above any real cost, time or count, so no sum overflows a printout
+
+
+def count(value, where, high=INTEGER_LIMIT):
+    if type(value) is not int or not 0 <= value <= high:
+        raise Invalid(f"{where} must be a whole number from 0 to {high}")
     return value
 
 
@@ -95,8 +97,8 @@ def read_metering(data, route_ids):
     for i, a in enumerate(rows(data["attempt"], "the metering's attempt"), 1):
         where = f"attempt {i}"
         fields(a, where, ATTEMPT_FIELDS)
-        if a["route"] not in route_ids:
-            raise Invalid(f"{where}: route {a['route']!s:.80} is not in the routes file")
+        if ident(a["route"], f"{where}'s route") not in route_ids:
+            raise Invalid(f"{where}: route {a['route']} is not in the routes file")
         if a["outcome"] not in OUTCOMES:
             raise Invalid(f"{where}: the outcome must be one of {', '.join(OUTCOMES)}")
         attempts.append({"route": a["route"], "task": ident(a["task"], f"{where}'s task"),
@@ -170,8 +172,9 @@ def per_accepted(total, m):
 
 def show(value, places=2):
     """A fraction rounded up for display; the comparison itself uses the exact fraction."""
-    q = Decimal(1).scaleb(-places)
-    return str((Decimal(value.numerator) / Decimal(value.denominator)).quantize(q, rounding=ROUND_CEILING))
+    scaled = value * 10 ** places
+    digits = str(-(-scaled.numerator // scaled.denominator)).rjust(places + 1, "0")
+    return f"{digits[:-places]}.{digits[-places:]}" if places else digits
 
 
 def compare(task, routes, attempts):

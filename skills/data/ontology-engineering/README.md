@@ -123,12 +123,13 @@ of 5,000 checks does not reach Python's recursion limit.
   outcome is unknown until the meter settles it, allow one open attempt per step and no more attempts than the
   limit, take a repeated operation as a duplicate that changes nothing and refuse a reused key, refuse a locality
   outside the ledger, work past the elapsed limit and a worker beyond the delegation limit, read a restarted
-  worker's open reservation, refuse 12 kinds of malformed ledger, a ledger over 4 MiB, a ledger through a link and
-  bad arguments, and write nothing but the ledger and its lock. The comparison tests exclude a route for its
-  locality, permission, capability or validation, count failed and rejected attempts and reviewer time per
-  accepted result, choose a deterministic route that meets the bar over a cheaper model, exclude a route below
-  each bar, with no accepted task even when the bar allows none, or with held-out tasks from one domain, stop when
-  none qualifies, and refuse malformed inputs.
+  worker's open reservation, leave no ledger when a crash interrupts its creation, refuse 14 kinds of malformed
+  ledger (an entry in a locality the ledger does not allow and an integer above 10^15 among them), a ledger over 4
+  MiB, a ledger through a link and bad arguments, and write nothing but the ledger and its lock. The comparison
+  tests exclude a route for its locality, permission, capability or validation, count failed and rejected attempts
+  and reviewer time per accepted result, choose a deterministic route that meets the bar over a cheaper model,
+  exclude a route below each bar, with no accepted task even when the bar allows none, or with held-out tasks from
+  one domain, stop when none qualifies, and refuse malformed inputs.
 - Routing added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-request-routing.md`. The tests
   route each kind to its own entry point, fall back from ontology-discovery to ontology for new work, stop an
   incident while ontology-lifecycle is missing and still route a review, refuse an edit, approval, release or
