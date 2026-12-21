@@ -1,13 +1,14 @@
 # Routing an ontology request without widening authority
 
 Status: Decided  
-Date: 2026-12-21
+Date: 2026-12-21  
+Answers: [2026-12-21-ontology-request-routing-answers.md](2026-12-21-ontology-request-routing-answers.md)
 
 ## Context
 
 The ontology skills have one coordinator, ontology-engineering, and specialists that each own their methods: ontology (construction), ontology-validation (checks), ontology-change (changes to a release), and, still to build, ontology-discovery and ontology-lifecycle. A request can arrive at the coordinator or straight at a specialist. Until now nothing decided which skill takes a request, which actions it may take, or who may allow them, so a specialist started directly and the coordinator could treat the same request differently, and drafting work could drift into approving or releasing it.
 
-The owner's design interview for the ontology skills settled the rules on 19 and 20 December 2026. The 2026-12-21 project record decision's answers file holds the 19 December round.
+The owner's design interview for the ontology skills settled the rules on 19 and 20 December 2026. The answers file quotes the questions, the recommendations and the owner's words.
 
 ## Decision
 
@@ -33,7 +34,7 @@ The owner approved Round 12, which holds questions 69 and 70, as recommended (20
 
 70. Should routing depend on the task and data policy rather than a fixed model for each skill?
 
-> Yes. First exclude destinations that lack permission, locality, capability or validation. Then choose the least costly route that meets the task's quality and latency requirements. Pin the actual tool, model and policy versions. Stop if no route qualifies.
+> Yes. First exclude destinations that lack permission, locality, capability or validation. Then choose the least costly route that meets the task’s quality and latency requirements. Pin the actual tool, model and policy versions. Stop if no route qualifies.
 
 The owner approved Round 14, which holds questions 86, 87 and 90, as recommended (20 December 2026):
 
