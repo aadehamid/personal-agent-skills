@@ -65,6 +65,12 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def shown(report, out=""):
+    """What a person can read in a report (its text, or its data) and on the console. Digests are left out: a run of
+    digits can turn up in one by chance, which says nothing about the workbook."""
+    return re.sub(r"\b[0-9a-f]{64}\b", "", report if isinstance(report, str) else json.dumps(report)) + out
+
+
 def toml_value(v):
     if isinstance(v, str):
         return json.dumps(v, ensure_ascii=False)
@@ -319,7 +325,7 @@ class Intake(unittest.TestCase):
               '<row r="3"><c r="A3" t="inlineStr"><is><t>K2</t></is></c><c r="B3"><f>B2</f><v>91000</v></c></row>')
         code, out, report = p.intake()
         self.assertEqual(code, 1, out)
-        self.assertNotIn("91000", json.dumps(report) + out)
+        self.assertNotIn("91000", shown(report, out))
         self.assertNotIn("=", json.dumps([r["cells"] for r in report["records"]]))
         for rid, name in (("K1", "limit"), ("K1", "secured"), ("K2", "limit")):
             self.assertEqual(record(report, rid)["cells"][name]["type"], "withheld")
@@ -335,7 +341,7 @@ class Intake(unittest.TestCase):
         p.raw(rows)
         code, out, report = p.intake()
         for value in ("91000", "87000", "99000"):
-            self.assertNotIn(value, json.dumps(report) + out)
+            self.assertNotIn(value, shown(report, out))
         self.assertEqual(record(report, "K4")["cells"]["limit"]["type"], "withheld")
         self.assertEqual(record(report, "K5")["cells"]["limit"]["value"], 12)
 
@@ -347,7 +353,7 @@ class Intake(unittest.TestCase):
               '<c r="B2"><v>91000</v></c></row>')
         p.profile(columns=COLUMNS[:2])
         code, out, report = p.intake()
-        self.assertNotIn("91000", json.dumps(report) + out)
+        self.assertNotIn("91000", shown(report, out))
         self.assertEqual(record(report, "K1")["cells"]["limit"]["type"], "withheld")
 
     def test_a_warning_from_the_reader_never_shows_a_protected_value(self):
@@ -356,7 +362,7 @@ class Intake(unittest.TestCase):
         p.raw('<row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c><c r="E2" s="1"><v>91000919191</v></c></row>')
         code, out, report = p.intake()
         self.assertIn(code, (0, 1), out)
-        self.assertNotIn("91000919191", json.dumps(report) + out)
+        self.assertNotIn("91000919191", shown(report, out))
 
     def test_a_formula_keeps_its_text_and_saved_result_when_nothing_is_protected(self):
         p = Project(self)
@@ -445,7 +451,7 @@ class Intake(unittest.TestCase):
         p = Project(self)
         p.workbook()
         code, out, report = p.intake()
-        self.assertNotIn("limit not yet set", json.dumps(report) + out)
+        self.assertNotIn("limit not yet set", shown(report, out))
         self.assertEqual(report["unread_columns"], 1)
 
     def test_repeat_intake_gives_the_same_records_and_approves_nothing(self):
@@ -488,7 +494,7 @@ class Intake(unittest.TestCase):
         p.profile(columns=[*COLUMNS[:4], ("F", "notes", "text", None)])
         code, out, report = p.intake()
         self.assertEqual(code, 1, out)
-        self.assertNotIn("chairman", json.dumps(report) + out)
+        self.assertNotIn("chairman", shown(report, out))
         self.assertEqual(record(report, "00999")["cells"]["notes"]["type"], "withheld")
         self.assertIn(workbook.SCREEN_NOTE, report["to_review"])
 
@@ -523,7 +529,7 @@ class Intake(unittest.TestCase):
             report = p.dir / "cells.json"
             code, out = workbook.run(p.write_sources(), p.profile(), report)
         self.assertEqual(code, 1, out)
-        self.assertNotIn("91000", report.read_text() + out)
+        self.assertNotIn("91000", shown(report.read_text(), out))
         self.assertEqual([call.args[1] for call in decoded.call_args_list], ["K1"])
 
     KEY = '<c r="A2" t="inlineStr"><is><t>K1</t></is></c>'
@@ -537,7 +543,7 @@ class Intake(unittest.TestCase):
               '<mergeCells count="1"><mergeCell ref="B2:C2"/></mergeCells>')
         code, out, report = p.intake()
         self.assertEqual(code, 1, out)
-        self.assertNotIn("94678", json.dumps(report) + out)
+        self.assertNotIn("94678", shown(report, out))
         self.assertEqual(record(report, "K2")["cells"]["secured"]["type"], "withheld")
 
     def test_a_range_written_backwards_is_still_filled(self):
@@ -547,7 +553,7 @@ class Intake(unittest.TestCase):
                   f'<row r="3">{self.KEY3}<c r="C3"><v>94678</v></c></row>')
             code, out, report = p.intake()
             self.assertEqual(code, 1, out)
-            self.assertNotIn("94678", json.dumps(report) + out)
+            self.assertNotIn("94678", shown(report, out))
             self.assertEqual(record(report, "K2")["cells"]["secured"]["type"], "withheld")
 
     def test_a_shared_formula_and_a_formula_in_a_cell_without_a_reference_are_withheld(self):
@@ -649,7 +655,7 @@ class Intake(unittest.TestCase):
                                                                                         b'name="Sheet"')})
         p.profile(sheet="Sheet")
         code, out, report = p.intake()
-        self.assertNotIn("94123", json.dumps(report) + out)
+        self.assertNotIn("94123", shown(report, out))
 
     def test_a_hyperlink_is_not_read_as_a_cells_value(self):
         # openpyxl writes a link's place into an empty cell, and moves a covered cell's link to the merge's first cell.
@@ -657,7 +663,7 @@ class Intake(unittest.TestCase):
         merge = '<mergeCells count="1"><mergeCell ref="B2:E2"/></mergeCells>'
         for after in (merge + link.format("E2"), link.format("B2")):
             code, out, cell, report = self.one("", protected=("E",), after=after)
-            self.assertNotIn("Carp", json.dumps(report) + out)
+            self.assertNotIn("Carp", shown(report, out))
             self.assertEqual(cell["type"], "empty")
         code, out, cell, report = self.one('<c r="B2"><f>D2</f></c>', after=link.format("B2"))
         self.assertEqual(cell["type"], "unresolved")
@@ -667,7 +673,7 @@ class Intake(unittest.TestCase):
         for index in ("-1", "2", "x", ""):
             code, out, cell, report = self.one(f'<c r="B2" t="s"><v>{index}</v></c>', protected=("E",),
                                                strings=["fine", "salary94123"])
-            self.assertNotIn("94123", json.dumps(report) + out)
+            self.assertNotIn("94123", shown(report, out))
             self.assertEqual(cell["type"], "unresolved" if index else "empty")
         code, out, cell, report = self.one('<c r="B2" t="s"><v>1</v></c>', strings=["fine", "salary94123"])
         self.assertEqual(cell["value"], "salary94123")

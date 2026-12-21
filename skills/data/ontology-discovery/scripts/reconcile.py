@@ -180,14 +180,15 @@ def compare(states, unit, cell, restyled):
     # Every other cell is a number to a spreadsheet, a date stored as text included, so a format can scale it.
     if restyled:
         return "a conditional format in the sheet may show the cell another way", False
-    if workbook.rescales(cell["number_format"], cell["value"] if kind == "number" else 1):
+    # Midnight is zero and a date can be negative, so any section of the format may be the one that shows it.
+    if any(workbook.rescales(cell["number_format"], n) for n in ([cell["value"]] if kind == "number" else (1, 0, -1))):
         return "the cell is shown scaled (a percentage or thousands), so its unit is not certain", False
     if kind == "number":
         return None, float(value) == float(cell["value"])
     if value.endswith("Z") != cell["value"].endswith("Z"):
         return "only one of the two times has a time zone", False
     ours, stored = (getattr(datetime, kind).fromisoformat(t.removesuffix("Z")) for t in (value, cell["value"]))
-    if "serial" in cell and (getattr(ours, "microsecond", 0) % 1000 or finer(cell["serial"])):
+    if any(getattr(t, "microsecond", 0) % 1000 for t in (ours, stored)) or ("serial" in cell and finer(cell["serial"])):
         return "one of the two times is finer than a millisecond", False
     return None, ours == stored
 

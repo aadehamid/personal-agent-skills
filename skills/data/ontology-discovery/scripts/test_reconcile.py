@@ -219,12 +219,22 @@ class Reconcile(unittest.TestCase):
 
     def test_a_date_stored_as_text_is_compared_only_when_its_format_shows_it_unscaled(self):
         for code, expected in (("0%", "not compared"), ("0,", "not compared"), ("yyyy-mm-dd", "agrees"),
-                               ("dddd, mmmm d, yyyy", "agrees"), ("General", "agrees")):
+                               ("dddd, mmmm d, yyyy", "agrees"), ("General", "agrees"), ("hh:mm", "agrees"),
+                               ("hh:mm;hh:mm;0%", "not compared"), ("yyyy;0%;yyyy", "not compared")):
             style = f'formatCode="{code}"'.encode()
-            p = Project(self).raw_book('<c r="D2" s="1" t="d"><v>2026-03-01</v></c>', parts={
-                "xl/styles.xml": lambda d, style=style: d.replace(b'formatCode="yyyy-mm-dd"', style)})
-            _, out, pair, _ = self.one(p, column="D", states=datetime.date(2026, 3, 1))
-            self.assertEqual(pair["outcome"], expected, (code, out))
+            for value in (datetime.date(2026, 3, 1), datetime.time(0), datetime.time(6), datetime.date(1850, 1, 1)):
+                p = Project(self).raw_book(f'<c r="D2" s="1" t="d"><v>{value.isoformat()}</v></c>', parts={
+                    "xl/styles.xml": lambda d, style=style: d.replace(b'formatCode="yyyy-mm-dd"', style)})
+                _, out, pair, _ = self.one(p, column="D", states=value)
+                self.assertEqual(pair["outcome"], expected, (code, value, out))
+
+    def test_a_time_stored_as_text_is_compared_to_the_millisecond_too(self):
+        for stored, micro, expected in (("06:00:00.000", 4, "not compared"), ("06:00:00.000004", 4, "not compared"),
+                                        ("06:00:00.000004", 0, "not compared"), ("06:00:00.500", 500000, "agrees"),
+                                        ("06:00:00.500", 501000, "conflicts")):
+            p = Project(self).raw_book(f'<c r="D2" s="1" t="d"><v>{stored}</v></c>')
+            _, out, pair, _ = self.one(p, column="D", states=datetime.time(6, 0, 0, micro))
+            self.assertEqual(pair["outcome"], expected, (stored, micro, out))
 
     def test_a_rule_that_changes_how_numbers_are_shown_stops_the_comparison(self):
         rule = '<conditionalFormatting sqref="B2"><cfRule type="expression" dxfId="{}" priority="1">' \
@@ -353,7 +363,7 @@ class Reconcile(unittest.TestCase):
         self.assertEqual((code, pair["outcome"], pair["workbook"]["cells"]), (1, "denied", []), out)
         self.assertIsNone(pair["reading"])
         for hidden in ("91000", "salary", '"E"', "E2"):
-            self.assertNotIn(hidden, p.written)
+            self.assertNotIn(hidden, tw.shown(p.written))
             self.assertNotIn(hidden, out)
 
     def test_a_denied_column_is_denied_whether_or_not_the_record_exists_or_the_profile_lists_it(self):
@@ -368,20 +378,20 @@ class Reconcile(unittest.TestCase):
         code, out, pair, _ = self.one(p, states=5000, unit="USD")
         self.assertEqual((code, pair["outcome"]), (1, "no value"), out)
         self.assertEqual(pair["workbook"]["cells"][0]["type"], "withheld")
-        self.assertNotIn("=E2", p.written + out)
+        self.assertNotIn("=E2", tw.shown(p.written, out))
 
     def test_nothing_the_list_holds_is_shown_unless_the_workbook_shows_it(self):
         # A record or a reading may have been copied from a column that is protected now.
         p = Project(self, formulas={"B2": "=E2"})
         code, out, pair, _ = self.one(p, states=91000, unit="USD")
         self.assertEqual((pair["outcome"], pair["reading"]), ("no value", None), out)
-        self.assertNotIn("91000", p.written + out)
+        self.assertNotIn("91000", tw.shown(p.written, out))
         for column in ("B", "E"):
             p = Project(self)
             code, out, pair, _ = self.one(p, record="PAYROLL-55", column=column, states=91000, unit="USD")
             self.assertEqual(pair["outcome"], "missing" if column == "B" else "denied", out)
-            self.assertNotIn("PAYROLL-55", p.written + out)
-            self.assertNotIn("91000", p.written + out)
+            self.assertNotIn("PAYROLL-55", tw.shown(p.written, out))
+            self.assertNotIn("91000", tw.shown(p.written, out))
 
     def test_restricted_sources_are_refused(self):
         for k in (0, 1):
@@ -515,7 +525,7 @@ class Reconcile(unittest.TestCase):
         code, out, report = p.reconcile("two.json", previous="one.json")
         self.assertEqual((code, report["pairs"][0]["outcome"]), (1, "denied"), out)
         for hidden in ("91000", "salary", "E2"):
-            self.assertNotIn(hidden, p.written + out)
+            self.assertNotIn(hidden, tw.shown(p.written, out))
 
     def test_a_previous_report_of_another_kind_is_refused(self):
         p = Project(self).link()
