@@ -67,7 +67,9 @@ check_contract skills/writing/clear-writing/evals grade.shorter_reply
 echo "== ontology-engineering stale results =="
 check_contract skills/data/ontology-engineering/scripts test_resume.stale_up_to_three
 echo "== ontology-engineering routing authority =="
-check_contract skills/data/ontology-engineering/scripts test_route.one_action_never_widens
+for kind in new_work review change incident; do
+  check_contract skills/data/ontology-engineering/scripts "test_route.${kind}_never_widens"
+done
 echo "== ontology-validation exact-answer verdict =="
 check_contract skills/data/ontology-validation/scripts test_check_answer.judge_up_to_three --with rdflib
 echo "== ontology-validation answer-set pairing =="

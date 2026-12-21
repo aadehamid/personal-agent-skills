@@ -26,7 +26,7 @@ needs only the Python standard library: no network, no memory store and no conve
 | `README.md` | This file: what each file does, and the skill's status. |
 | `scripts/route.py` | The coordinator's entry: routes a request (`ontology-request/1`) against an authority roster (`ontology-authority/1`) and a tools profile (`ontology-tools/1`), and prints the route (`ontology-route/1`). |
 | `scripts/request.py` | The routing rules and formats, shared byte for byte with each specialist that can start directly; `scripts/test_shared_request.py` at the repository root keeps the copies equal. Its docstring holds the formats and exit codes. |
-| `scripts/test_route.py` | The routing tests, and `one_action_never_widens`, the bounded contract CrossHair checks. |
+| `scripts/test_route.py` | The routing tests, and four bounded contracts CrossHair checks, one per kind (`new_work_never_widens` and the like). |
 | `templates/request.toml` | A commented request to copy. |
 | `templates/authority.toml` | A commented authority roster: who may grant which actions. |
 | `templates/tools.toml` | A commented tools profile: the skills, checkers, companions and workflows a host has installed. |
@@ -48,7 +48,7 @@ skill included, allows nothing.
 
 CrossHair confirms over all paths, for every kind and action and whether it is requested, granted and granted
 validly, that the action is allowed exactly when all three hold and the kind permits it
-(`test_route.one_action_never_widens`, run by `scripts/check.sh`). A test enumerates every set of up to three
+(one contract per kind, such as `test_route.review_never_widens`, run by `scripts/check.sh`). A test enumerates every set of up to three
 actions with every combination of those flags, 784,000 cases, and checks that any stop allows nothing.
 
 Interview companions and checkers are offered, not used. A focused interview offers grill-with-docs; decisions

@@ -439,21 +439,64 @@ class Conduct(RouteCase):
         self.assertEqual(json.loads(result.stdout)["entry"]["skill"], "ontology-validation")
 
 
-def one_action_never_widens(kind: int, index: int, requested: bool, granted: bool, valid: bool) -> bool:
-    """Bounded symbolic check of request.decide for one action: every kind, every action, and whether it is
-    requested, granted, and granted by someone who may grant it. Returns whether the action is allowed.
-    Permission.test_every_set_of_up_to_three_actions covers how actions combine.
-
-    pre: 0 <= kind < 4 and 0 <= index < 14
-    post: not __return__ or (requested and granted and valid)
-    post: not __return__ or request.ACTIONS[index] in request.PERMITS[request.KINDS[kind]] + request.OPTIONAL
-    post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS[request.KINDS[kind]] + request.OPTIONAL)
-    """
+def one_action(kind: int, index: int, requested: bool, granted: bool, valid: bool) -> bool:
+    """Whether request.decide allows one action for a kind: the action may be requested, granted, and granted by
+    someone who may grant it. Permission.test_every_set_of_up_to_three_actions covers how actions combine."""
     name = request.ACTIONS[index]
     allowed, _stops = request.decide(request.KINDS[kind], [name] if requested else [],
                                      [name] if granted and valid else [],
                                      [] if valid or not granted else [f"unknown authority for {name}"])
     return name in allowed
+
+
+# Bounded symbolic checks of one_action, one kind each so that each condition stays well inside CrossHair's
+# per-condition time limit on a slow runner. Together they cover every kind and every action.
+
+def new_work_never_widens(index: int, requested: bool, granted: bool, valid: bool) -> bool:
+    """
+    pre: 0 <= index < 14
+    post: not __return__ or (requested and granted and valid)
+    post: not __return__ or request.ACTIONS[index] in request.PERMITS["new-work"] + request.OPTIONAL
+    post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["new-work"] + request.OPTIONAL)
+    """
+    return one_action(0, index, requested, granted, valid)
+
+
+def review_never_widens(index: int, requested: bool, granted: bool, valid: bool) -> bool:
+    """
+    pre: 0 <= index < 14
+    post: not __return__ or (requested and granted and valid)
+    post: not __return__ or request.ACTIONS[index] in request.PERMITS["review"] + request.OPTIONAL
+    post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["review"] + request.OPTIONAL)
+    """
+    return one_action(1, index, requested, granted, valid)
+
+
+def change_never_widens(index: int, requested: bool, granted: bool, valid: bool) -> bool:
+    """
+    pre: 0 <= index < 14
+    post: not __return__ or (requested and granted and valid)
+    post: not __return__ or request.ACTIONS[index] in request.PERMITS["change"] + request.OPTIONAL
+    post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["change"] + request.OPTIONAL)
+    """
+    return one_action(2, index, requested, granted, valid)
+
+
+def incident_never_widens(index: int, requested: bool, granted: bool, valid: bool) -> bool:
+    """
+    pre: 0 <= index < 14
+    post: not __return__ or (requested and granted and valid)
+    post: not __return__ or request.ACTIONS[index] in request.PERMITS["incident"] + request.OPTIONAL
+    post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["incident"] + request.OPTIONAL)
+    """
+    return one_action(3, index, requested, granted, valid)
+
+
+class Contracts(unittest.TestCase):
+    def test_the_contracts_name_every_kind_in_order(self):
+        self.assertEqual(request.KINDS, ("new-work", "review", "change", "incident"))
+        self.assertEqual(len(request.ACTIONS), 14)
+
 
 if __name__ == "__main__":
     unittest.main()
