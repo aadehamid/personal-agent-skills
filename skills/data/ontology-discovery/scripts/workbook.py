@@ -13,7 +13,8 @@ same identifiers. Each cell keeps its reference, type, value, number format and 
   - text, number, boolean, date, datetime, time, duration, or error (a spreadsheet error such as #N/A);
   - empty: the cell holds nothing. It is never read as zero;
   - merged: the cell is covered by a merged cell, so it is not empty and its own value is not known;
-  - unresolved: a formula with no saved result, or a number or date the reader cannot hold;
+  - unresolved: a formula with no saved result, a number or date the reader cannot hold, or a serial date before
+    1 March 1900, which spreadsheets and the calendar count differently;
   - withheld: it repeats restricted material, or it is a formula in a workbook with protected columns.
 Values are kept as stored and never converted: a cell of another type than the profile expects is listed in
 to_review. A formula's value is the result saved in the file; nothing is recalculated. Hidden rows and columns are
@@ -22,9 +23,10 @@ read like any other. Rows that share an identifier are held, not merged.
 Guaranteed: a restricted workbook is not read into a report. Nothing read from a protected column is shown: not its
 values, its header or the name the profile gives it. A formula can carry a protected value into any cell, directly,
 through other cells or across an array, so in a workbook with protected columns no formula and no formula's result is
-shown. Screened, best effort: a cell that repeats another source's restricted text or name is withheld, and the
-report asks a person with access to check. A protected value typed again in an unprotected column is shown: the
-owner who protects a column must protect every column that holds it.
+shown, and a sheet with a pivot table is refused. What a formula fills is what the file says it fills. Screened, best
+effort: a cell that repeats another source's restricted text or name is withheld, and the report asks a person with
+access to check. A protected value that a person, a macro or a query put in an unprotected column as a plain value is
+shown: the owner who protects a column must protect every column that holds it.
 
 The limits on size and rows stop a workbook too large to read; they do not make a hostile file safe to open.
 
@@ -182,37 +184,70 @@ def merged_spans(spans):
     return out
 
 
-class Sheet:
-    """One sheet's cells: formulas as written and the results saved with them."""
+def stored_cells(openpyxl, book, shared_strings, part, wanted):
+    """What the sheet's file says of each cell in the wanted columns, before openpyxl arranges the cells: (row,
+    column) -> (stored type, whether a result is saved, formula or None). Also each column's filled row spans.
+    openpyxl drops a formula that a merged cell covers or a second entry for the cell replaces, though the results the
+    formula saved elsewhere stay, so no formula is looked for in the arranged sheet."""
+    from openpyxl.worksheet._reader import FORMULA_TAG, VALUE_TAG, WorkSheetParser
+    seen, stored, spans = set(), {}, {n: [] for n in wanted}
 
-    def __init__(self, openpyxl, raw, name, wanted):
+    class Parser(WorkSheetParser):
+        def parse_cell(self, element):
+            cell = super().parse_cell(element)
+            at = cell["row"], cell["column"]
+            if at in seen:
+                raise Invalid("the sheet gives one cell twice, so which one holds is unknown")
+            seen.add(at)
+            formula = None
+            for f in element.findall(FORMULA_TAG):
+                # An array formula or a data table fills the cells of its ref: only its first cell says so, and the
+                # rest look like plain values. A shared formula is written in each cell that has it.
+                if f.get("t") in ("array", "dataTable") or (f.get("ref") and f.get("t") != "shared"):
+                    left, top, right, bottom = openpyxl.utils.cell.range_boundaries(f.get("ref"))
+                    for n in wanted:
+                        if min(left, right) <= n <= max(left, right):
+                            spans[n].append((min(top, bottom), max(top, bottom)))
+                if formula is None:
+                    value = self.parse_formula(element)
+                    formula = getattr(value, "text", value if isinstance(value, str) else "") or ""
+            if at[1] in spans:
+                stored[at] = element.get("t", "n"), element.find(VALUE_TAG) is not None, formula
+            return cell
+
+    parser = Parser(part, shared_strings, data_only=True, epoch=book.epoch, date_formats=book._date_formats,
+                    timedelta_formats=book._timedelta_formats)
+    for _ in parser.parse():
+        pass
+    return stored, {n: merged_spans(s) for n, s in spans.items()}
+
+
+class Sheet:
+    """One sheet's cells: the results saved in the file, and what the file says of each cell."""
+
+    def __init__(self, openpyxl, raw, name, wanted, protects):
+        from openpyxl.reader.excel import ExcelReader
         self.openpyxl = openpyxl
-        self.cells = self._open(raw, name, data_only=False)
+        reader = ExcelReader(io.BytesIO(raw), data_only=True, keep_links=False)
+        reader.read()
+        parts = [(sheet.name, rel.target) for sheet, rel in reader.parser.find_sheets()]
+        if len({title.casefold() for title, _ in parts}) != len(parts):
+            raise Invalid("two sheets of the workbook have the same name")
+        self.cells = next((ws for ws in reader.wb.worksheets if ws.title == name), None)
+        part = dict(parts).get(name)
+        if self.cells is None or part is None:
+            raise Invalid("the workbook has no worksheet with the name the profile gives")
+        if protects and self.cells._pivots:
+            raise Invalid("the sheet holds a pivot table, which can copy values from a protected column; ask the owner "
+                          "for a sheet without one")
         self.last_row, self.last_column = self.cells.max_row, self.cells.max_column
         if self.last_row > ROW_LIMIT:
             raise Invalid(f"the sheet reaches past {ROW_LIMIT} rows; split it, or remove the formatting below its data")
-        # An array formula or a data table fills other cells: only its first cell says so, and the rest look like
-        # plain values. openpyxl has no public list of data tables, so its own store of cells is read; the version is
-        # pinned, and without that store the file is refused.
-        spans = {n: [] for n in wanted}
-        for cell in self.cells._cells.values():
-            if cell.data_type != "f" or isinstance(cell.value, str):
-                continue
-            left, top, right, bottom = openpyxl.utils.cell.range_boundaries(cell.value.ref)
-            for n in wanted:
-                if left <= n <= right:
-                    spans[n].append((top, bottom))
-        self.filled = {n: merged_spans(s) for n, s in spans.items()}
-        # The saved results are a second reading of the file, needed only when a cell holds a formula.
-        formulas = any(cell.data_type == "f" for cell in self.cells._cells.values())
-        self.results = self._open(raw, name, data_only=True) if formulas else self.cells
-
-    def _open(self, raw, name, data_only):
-        book = self.openpyxl.load_workbook(io.BytesIO(raw), data_only=data_only, keep_links=False)
-        found = [ws for ws in book.worksheets if ws.title == name]
-        if not found:
-            raise Invalid("the workbook has no worksheet with the name the profile gives")
-        return found[0]
+        with zipfile.ZipFile(io.BytesIO(raw)) as z, z.open(part) as f:
+            self.stored, self.filled = stored_cells(openpyxl, reader.wb, reader.shared_strings, f, wanted)
+        # Excel's 1900 calendar has a 29 February that never was, so the days before 1 March 1900 have two readings.
+        epoch = reader.wb.epoch
+        self.first_day = datetime.datetime(1900, 3, 1) if epoch == openpyxl.utils.datetime.WINDOWS_EPOCH else epoch
 
     def is_filled(self, row, n):
         spans = self.filled[n]
@@ -221,38 +256,39 @@ class Sheet:
 
     def read(self, row, n):
         """The cell's kind and value, its number format, and its formula ('' for a cell another formula fills)."""
-        cell = self.cells.cell(row, n)
-        formula = None
-        if cell.data_type == "f":
-            formula = getattr(cell.value, "text", cell.value if isinstance(cell.value, str) else "") or ""
-        elif self.is_filled(row, n):
+        stored, saved, formula = self.stored.get((row, n), ("n", False, None))
+        if formula is None and self.is_filled(row, n):
             formula = ""
+        cell = self.cells.cell(row, n)
         if isinstance(cell, self.openpyxl.cell.cell.MergedCell):
             return "merged", None, None, formula
-        cell = self.results.cell(row, n)
-        kind, value = self.typed(cell)
+        kind, value = self.typed(cell, stored)
         if formula is not None and kind == "empty":
-            kind = "unresolved"
+            # A formula can give an empty text, which openpyxl reads as no value.
+            kind, value = ("text", "") if stored == "str" and saved else ("unresolved", None)
         return kind, value, cell.number_format, formula
 
-    def typed(self, cell):
-        value, fmt = cell.value, cell.number_format
+    def typed(self, cell, stored):
+        value, shown_as = cell.value, self.openpyxl.styles.numbers.is_datetime(cell.number_format)
         if value is None:
             return "empty", None
         if cell.data_type == "e":
-            # openpyxl writes an error of its own over a date it cannot convert.
-            if self.openpyxl.styles.numbers.is_date_format(fmt):
-                return "unresolved", None
-            return "error", str(value)
+            # openpyxl also writes an error of its own, over a serial number it cannot turn into a date.
+            return ("error", str(value)) if stored == "e" else ("unresolved", None)
         if isinstance(value, bool):
             return "boolean", value
         if isinstance(value, (int, float)):
             return ("number", value) if math.isfinite(value) else ("unresolved", None)
-        if isinstance(value, datetime.datetime):
-            if value.year < 1900:
+        if stored != "d":
+            # A date kept as a serial number, whose format says which part of it is meant.
+            if isinstance(value, datetime.datetime):
+                if value < self.first_day:
+                    return "unresolved", None
+                if value.time() == datetime.time() and shown_as != "datetime":
+                    value = value.date()
+            elif isinstance(value, datetime.time) and shown_as == "date":
                 return "unresolved", None
-            if value.time() == datetime.time() and self.openpyxl.styles.numbers.is_datetime(fmt) != "datetime":
-                return "date", value.date().isoformat()
+        if isinstance(value, datetime.datetime):
             return "datetime", value.isoformat()
         if isinstance(value, datetime.date):
             return "date", value.isoformat()
@@ -407,7 +443,7 @@ def run(sources_path, profile_path, report_path):
     # From here on only these columns are read, so a protected one reaches nothing below.
     allowed = [{**c, "n": index(c["column"])} for c in profile["columns"] if c["column"] not in source["protected"]]
     with reader_errors():
-        sheet = Sheet(openpyxl, raw, profile["sheet"], [c["n"] for c in allowed])
+        sheet = Sheet(openpyxl, raw, profile["sheet"], [c["n"] for c in allowed], bool(source["protected"]))
     intake = Intake(sheet, source, profile, allowed, names, runs)
     columns = [{key: c[key] for key in ("column", "name", "type", "unit") if key in c}
                | {"header": intake.cell(profile["header_row"], c)} for c in allowed]

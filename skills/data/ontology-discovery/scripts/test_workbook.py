@@ -88,14 +88,30 @@ def make_workbook(path, rows=ROWS, sheet="Limits", formats=None, formulas=None):
     return path
 
 
-def raw_workbook(path, cells, after=""):
+PIVOT = '''<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="P"
+ cacheId="1" dataCaption="Values"><location ref="B2:B3" firstHeaderRow="1" firstDataRow="1" firstDataCol="0"/>
+</pivotTableDefinition>'''
+PIVOT_CACHE = '''<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ recordCount="0"><cacheSource type="worksheet"><worksheetSource ref="E1:E3" sheet="Limits"/></cacheSource><cacheFields count="1">
+<cacheField name="Pay" numFmtId="0"><sharedItems/></cacheField></cacheFields></pivotCacheDefinition>'''
+RELS = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}</Relationships>'
+REL = ('<Relationship Id="{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{}" '
+       'Target="{}"/>')
+
+
+def raw_workbook(path, cells, after="", pivot=False, twin=False, from_1904=False):
     """A workbook whose first sheet, Limits, holds the given sheet XML: for cells openpyxl never writes itself, such
-    as a formula with a saved result or an array formula's spill. Style 1 is a date format, style 2 is 00000."""
+    as a formula with a saved result or an array formula's spill. Style 1 is a date format, style 2 is 00000.
+    pivot adds a pivot table to the sheet; twin adds a second sheet named limits; from_1904 counts days from 1904."""
     import openpyxl
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Limits"
     ws["A1"].number_format, ws["A2"].number_format = "yyyy-mm-dd", "00000"
+    if twin:
+        wb.create_sheet("other")
+    if from_1904:
+        wb.epoch = openpyxl.utils.datetime.CALENDAR_MAC_1904
     built, out = io.BytesIO(), io.BytesIO()
     wb.save(built)
     with zipfile.ZipFile(built) as src, zipfile.ZipFile(out, "w") as z:
@@ -105,7 +121,24 @@ def raw_workbook(path, cells, after=""):
                 body = re.sub(r"<sheetData>.*</sheetData>", lambda _: f"<sheetData>{cells}</sheetData>{after}",
                               data.decode(), flags=re.S)
                 data = body.encode()
+            elif info.filename == "xl/workbook.xml":
+                data = data.replace(b'name="other"', b'name="limits"')
+                if pivot:
+                    data = data.replace(b"</workbook>", b'<pivotCaches><pivotCache cacheId="1" xmlns:r="http://schemas.'
+                                        b'openxmlformats.org/officeDocument/2006/relationships" r:id="rIdP"/>'
+                                        b"</pivotCaches></workbook>")
+            elif info.filename == "xl/_rels/workbook.xml.rels" and pivot:
+                link = REL.format("rIdP", "pivotCacheDefinition", "/xl/pivotCache/pivotCacheDefinition1.xml")
+                data = data.replace(b"</Relationships>", link.encode() + b"</Relationships>")
             z.writestr(info, data)
+        if pivot:
+            z.writestr("xl/pivotCache/pivotCacheDefinition1.xml", PIVOT_CACHE)
+            z.writestr("xl/pivotTables/pivotTable1.xml", PIVOT)
+            z.writestr("xl/worksheets/_rels/sheet1.xml.rels",
+                       RELS.format(REL.format("rId1", "pivotTable", "/xl/pivotTables/pivotTable1.xml")))
+            z.writestr("xl/pivotTables/_rels/pivotTable1.xml.rels",
+                       RELS.format(REL.format("rId1", "pivotCacheDefinition",
+                                              "/xl/pivotCache/pivotCacheDefinition1.xml")))
     path.write_bytes(out.getvalue())
 
 
@@ -134,8 +167,8 @@ class Project:
         make_workbook(self.dir / name, **kwargs)
         return self.entry(sid, name, "workbook", protected_columns=list(protected) if protected else None)
 
-    def raw(self, cells, after="", protected=("E",)):
-        raw_workbook(self.dir / "limits.xlsx", cells, after)
+    def raw(self, cells, after="", protected=("E",), **kwargs):
+        raw_workbook(self.dir / "limits.xlsx", cells, after, **kwargs)
         return self.entry("W1", "limits.xlsx", "workbook", protected_columns=list(protected) if protected else None)
 
     def document(self, sid, name, data, **extra):
@@ -472,6 +505,109 @@ class Intake(unittest.TestCase):
         code, out, _ = p.intake()
         self.assertEqual(code, 2, out)
         self.assertNotIn("91000", out)
+
+    KEY = '<c r="A2" t="inlineStr"><is><t>K1</t></is></c>'
+    KEY3 = '<c r="A3" t="inlineStr"><is><t>K2</t></is></c>'
+
+    def test_an_array_formula_under_a_merged_cell_still_withholds_what_it_fills(self):
+        # openpyxl drops a formula that a merged cell covers, and keeps the result it saved in C3.
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}<c r="C2"><f t="array" ref="C2:C3">E2:E3</f><v>94123</v></c></row>'
+              f'<row r="3">{self.KEY3}<c r="C3"><v>94678</v></c></row>',
+              '<mergeCells count="1"><mergeCell ref="B2:C2"/></mergeCells>')
+        code, out, report = p.intake()
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("94678", json.dumps(report) + out)
+        self.assertEqual(record(report, "K2")["cells"]["secured"]["type"], "withheld")
+
+    def test_a_range_written_backwards_is_still_filled(self):
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}<c r="C2"><f t="array" ref="C3:C2">E2:E3</f><v>94123</v></c></row>'
+              f'<row r="3">{self.KEY3}<c r="C3"><v>94678</v></c></row>')
+        code, out, report = p.intake()
+        self.assertNotIn("94678", json.dumps(report) + out)
+
+    def test_a_shared_formula_and_a_formula_in_a_cell_without_a_reference_are_withheld(self):
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}<c r="B2"><f t="shared" ref="B2:B3" si="0">E2</f><v>94123</v></c></row>'
+              f'<row r="3">{self.KEY3}<c r="B3"><f t="shared" si="0"/><v>94124</v></c>'
+              '<c><f>E3</f><v>94125</v></c></row>')
+        code, out, report = p.intake()
+        self.assertEqual(code, 1, out)
+        self.assertNotRegex(json.dumps(report) + out, "9412[345]")
+        self.assertIn("cells B2, B3 and C3: " + workbook.FORMULA_WITHHELD, report["to_review"])
+
+    def test_a_cell_the_file_gives_twice_is_refused(self):
+        for cells in ('<c r="B2"><f>E2</f><v>94123</v></c><c r="B2"><v>94123</v></c>',
+                      '<c r="B2"><f>E2</f><v>94123</v></c><c r="b2"><v>94123</v></c>'):
+            p = Project(self)
+            p.raw(f'<row r="2">{self.KEY}{cells}</row>')
+            code, out, report = p.intake()
+            self.assertEqual(code, 2, out)
+            self.assertIn("one cell twice", out)
+            self.assertNotIn("94123", out)
+
+    def test_a_pivot_table_beside_a_protected_column_is_refused(self):
+        # A pivot table copies values out of other columns, and its cells look typed.
+        for protected, expected in ((("E",), 2), ((), 0)):
+            p = Project(self)
+            p.raw(f'<row r="2">{self.KEY}<c r="B2"><v>94123</v></c></row>', protected=protected, pivot=True)
+            p.profile(columns=COLUMNS[:2])
+            code, out, _ = p.intake()
+            self.assertEqual(code, expected, out)
+            self.assertNotIn("94123", out)
+            self.assertEqual("pivot table" in out, bool(protected))
+
+    def test_an_error_in_a_cell_with_a_date_format_is_an_error(self):
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}<c r="D2" s="1" t="e"><v>#N/A</v></c></row>', protected=())
+        code, out, report = p.intake()
+        cell = record(report, "K1")["cells"]["reviewed"]
+        self.assertEqual((cell["type"], cell["value"]), ("error", "#N/A"))
+
+    def test_a_day_the_spreadsheet_calendar_and_the_real_one_name_differently_is_unresolved(self):
+        # Excel counts 29 February 1900, a day that never was, so a serial up to 60 has two readings.
+        for serial, expected in (("0", "unresolved"), ("-1", "unresolved"), ("59", "unresolved"), ("60", "unresolved"),
+                                 ("61", "date")):
+            p = Project(self)
+            p.raw(f'<row r="2">{self.KEY}<c r="D2" s="1"><v>{serial}</v></c></row>', protected=())
+            code, out, report = p.intake()
+            cell = record(report, "K1")["cells"]["reviewed"]
+            self.assertEqual(cell["type"], expected, serial)
+        self.assertEqual(cell["value"], "1900-03-01")
+
+    def test_a_workbook_that_counts_from_1904_is_read_by_its_own_calendar(self):
+        for serial, expected in (("-1", ("unresolved", None)), ("60", ("date", "1904-03-01"))):
+            p = Project(self)
+            p.raw(f'<row r="2">{self.KEY}<c r="D2" s="1"><v>{serial}</v></c></row>', protected=(), from_1904=True)
+            code, out, report = p.intake()
+            cell = record(report, "K1")["cells"]["reviewed"]
+            self.assertEqual((cell["type"], cell["value"]), expected)
+
+    def test_a_date_and_time_stored_as_such_stays_one_at_midnight(self):
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}<c r="D2" t="d"><v>2026-01-01T00:00:00</v></c></row>'
+              f'<row r="3">{self.KEY3}<c r="D3" t="d"><v>1900-02-03</v></c></row>', protected=())
+        code, out, report = p.intake()
+        cells = [record(report, k)["cells"]["reviewed"] for k in ("K1", "K2")]
+        self.assertEqual([(c["type"], c["value"]) for c in cells],
+                         [("datetime", "2026-01-01T00:00:00"), ("date", "1900-02-03")])
+        self.assertIn("cell D2: holds datetime where the profile expects date; kept as it is", report["to_review"])
+
+    def test_a_formula_whose_saved_result_is_empty_text_has_a_result(self):
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}<c r="B2" t="str"><f>IF(A2="","x","")</f><v></v></c><c r="C2"><f>A9</f></c></row>',
+              protected=())
+        code, out, report = p.intake()
+        cells = record(report, "K1")["cells"]
+        self.assertEqual((cells["limit"]["type"], cells["limit"]["value"]), ("text", ""))
+        self.assertEqual(cells["secured"]["type"], "unresolved")
+
+    def test_two_sheets_with_one_name_are_refused(self):
+        p = Project(self)
+        p.raw(f'<row r="2">{self.KEY}</row>', protected=(), twin=True)
+        code, out, _ = p.intake()
+        self.assertEqual(code, 2, out)
 
     def test_a_time_hidden_by_a_date_format_is_kept(self):
         p = Project(self)
