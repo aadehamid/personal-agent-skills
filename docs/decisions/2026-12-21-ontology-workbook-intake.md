@@ -28,7 +28,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - **openpyxl's own messages are never shown,** because its warnings and errors can quote the file.
 - **A workbook with protected columns must be the version its record names,** in every tool. Otherwise a copy of it could be recorded without the protection, and a stale digest would hide that the two are the same.
 - **The check for other sources' restricted material is best effort,** as the owner decided for the other two tools: a cell that repeats it is withheld, and the report asks a person with access to check. A protected value that a person, a macro or a query put in an unprotected column as a plain value is shown; protecting every column that holds it is the owner's part.
-- **The other two tools do not read cells.** They stay independent of openpyxl. When the record holds a restricted workbook or protected columns, their reports ask a person with access to check that nothing repeats them.
+- **`trace_claim.py` and `extract.py` do not read cells.** They stay independent of openpyxl. When the record holds a restricted workbook or protected columns, their reports ask a person with access to check that nothing repeats them.
 - **openpyxl is optional.** Without it the tool writes a report saying the workbook was not read, with the manual route.
 - The rule for what becomes of a cell is a pure function, confirmed with CrossHair and enumerated over all 64 combinations of its facts.
 
@@ -36,4 +36,4 @@ The design below is the agent's, made under a standing delegation from the owner
 
 - CI fetches openpyxl 3.1.5 and et-xmlfile 2.0.0 for the workbook tests. The tests that need them fail rather than skip when `REQUIRE_OPENPYXL=1`.
 - `workbook.py` uses `ExcelReader`, which openpyxl does not document for this use. A new pin must check it.
-- Comparing a document's claim with a cell, and joining the two through reviewed identifiers, is separate work.
+- Comparing a document's clause with a cell, joined by identifiers a person reviewed, is settled in [putting a document's clause beside a workbook's cell](2026-12-21-ontology-reconciliation.md).

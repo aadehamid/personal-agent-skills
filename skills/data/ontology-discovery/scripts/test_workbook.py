@@ -65,6 +65,13 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def shown(report, out=""):
+    """A report (its text, or its data) and the console, without the digests in the report's own digest fields: a run
+    of digits can turn up in one by chance, which says nothing about the workbook."""
+    text = report if isinstance(report, str) else json.dumps(report)
+    return re.sub(r'"(sha256|digest)": "[0-9a-f]{64}"', r'"\1": ""', text) + out
+
+
 def toml_value(v):
     if isinstance(v, str):
         return json.dumps(v, ensure_ascii=False)
@@ -234,6 +241,12 @@ def record(report, rid):
 
 @NEEDS_OPENPYXL
 class Intake(unittest.TestCase):
+    def test_only_digest_fields_are_left_out_of_a_search_for_a_protected_value(self):
+        digest = "91000".ljust(64, "a")
+        self.assertNotIn("91000", shown({"source": {"sha256": digest}, "digest": digest}))
+        self.assertIn("91000", shown({"cells": {"notes": {"value": digest}}}))
+        self.assertIn("91000", shown({}, f"cell B2: {digest}"))
+
     def test_types_leading_zeros_units_and_cell_references_are_kept(self):
         p = Project(self)
         w = p.workbook()
@@ -319,7 +332,7 @@ class Intake(unittest.TestCase):
               '<row r="3"><c r="A3" t="inlineStr"><is><t>K2</t></is></c><c r="B3"><f>B2</f><v>91000</v></c></row>')
         code, out, report = p.intake()
         self.assertEqual(code, 1, out)
-        self.assertNotIn("91000", json.dumps(report) + out)
+        self.assertNotIn("91000", shown(report, out))
         self.assertNotIn("=", json.dumps([r["cells"] for r in report["records"]]))
         for rid, name in (("K1", "limit"), ("K1", "secured"), ("K2", "limit")):
             self.assertEqual(record(report, rid)["cells"][name]["type"], "withheld")
@@ -335,7 +348,7 @@ class Intake(unittest.TestCase):
         p.raw(rows)
         code, out, report = p.intake()
         for value in ("91000", "87000", "99000"):
-            self.assertNotIn(value, json.dumps(report) + out)
+            self.assertNotIn(value, shown(report, out))
         self.assertEqual(record(report, "K4")["cells"]["limit"]["type"], "withheld")
         self.assertEqual(record(report, "K5")["cells"]["limit"]["value"], 12)
 
@@ -347,7 +360,7 @@ class Intake(unittest.TestCase):
               '<c r="B2"><v>91000</v></c></row>')
         p.profile(columns=COLUMNS[:2])
         code, out, report = p.intake()
-        self.assertNotIn("91000", json.dumps(report) + out)
+        self.assertNotIn("91000", shown(report, out))
         self.assertEqual(record(report, "K1")["cells"]["limit"]["type"], "withheld")
 
     def test_a_warning_from_the_reader_never_shows_a_protected_value(self):
@@ -356,7 +369,7 @@ class Intake(unittest.TestCase):
         p.raw('<row r="2"><c r="A2" t="inlineStr"><is><t>K1</t></is></c><c r="E2" s="1"><v>91000919191</v></c></row>')
         code, out, report = p.intake()
         self.assertIn(code, (0, 1), out)
-        self.assertNotIn("91000919191", json.dumps(report) + out)
+        self.assertNotIn("91000919191", shown(report, out))
 
     def test_a_formula_keeps_its_text_and_saved_result_when_nothing_is_protected(self):
         p = Project(self)
@@ -445,7 +458,7 @@ class Intake(unittest.TestCase):
         p = Project(self)
         p.workbook()
         code, out, report = p.intake()
-        self.assertNotIn("limit not yet set", json.dumps(report) + out)
+        self.assertNotIn("limit not yet set", shown(report, out))
         self.assertEqual(report["unread_columns"], 1)
 
     def test_repeat_intake_gives_the_same_records_and_approves_nothing(self):
@@ -488,7 +501,7 @@ class Intake(unittest.TestCase):
         p.profile(columns=[*COLUMNS[:4], ("F", "notes", "text", None)])
         code, out, report = p.intake()
         self.assertEqual(code, 1, out)
-        self.assertNotIn("chairman", json.dumps(report) + out)
+        self.assertNotIn("chairman", shown(report, out))
         self.assertEqual(record(report, "00999")["cells"]["notes"]["type"], "withheld")
         self.assertIn(workbook.SCREEN_NOTE, report["to_review"])
 
@@ -523,7 +536,7 @@ class Intake(unittest.TestCase):
             report = p.dir / "cells.json"
             code, out = workbook.run(p.write_sources(), p.profile(), report)
         self.assertEqual(code, 1, out)
-        self.assertNotIn("91000", report.read_text() + out)
+        self.assertNotIn("91000", shown(report.read_text(), out))
         self.assertEqual([call.args[1] for call in decoded.call_args_list], ["K1"])
 
     KEY = '<c r="A2" t="inlineStr"><is><t>K1</t></is></c>'
@@ -537,7 +550,7 @@ class Intake(unittest.TestCase):
               '<mergeCells count="1"><mergeCell ref="B2:C2"/></mergeCells>')
         code, out, report = p.intake()
         self.assertEqual(code, 1, out)
-        self.assertNotIn("94678", json.dumps(report) + out)
+        self.assertNotIn("94678", shown(report, out))
         self.assertEqual(record(report, "K2")["cells"]["secured"]["type"], "withheld")
 
     def test_a_range_written_backwards_is_still_filled(self):
@@ -547,7 +560,7 @@ class Intake(unittest.TestCase):
                   f'<row r="3">{self.KEY3}<c r="C3"><v>94678</v></c></row>')
             code, out, report = p.intake()
             self.assertEqual(code, 1, out)
-            self.assertNotIn("94678", json.dumps(report) + out)
+            self.assertNotIn("94678", shown(report, out))
             self.assertEqual(record(report, "K2")["cells"]["secured"]["type"], "withheld")
 
     def test_a_shared_formula_and_a_formula_in_a_cell_without_a_reference_are_withheld(self):
@@ -649,7 +662,7 @@ class Intake(unittest.TestCase):
                                                                                         b'name="Sheet"')})
         p.profile(sheet="Sheet")
         code, out, report = p.intake()
-        self.assertNotIn("94123", json.dumps(report) + out)
+        self.assertNotIn("94123", shown(report, out))
 
     def test_a_hyperlink_is_not_read_as_a_cells_value(self):
         # openpyxl writes a link's place into an empty cell, and moves a covered cell's link to the merge's first cell.
@@ -657,7 +670,7 @@ class Intake(unittest.TestCase):
         merge = '<mergeCells count="1"><mergeCell ref="B2:E2"/></mergeCells>'
         for after in (merge + link.format("E2"), link.format("B2")):
             code, out, cell, report = self.one("", protected=("E",), after=after)
-            self.assertNotIn("Carp", json.dumps(report) + out)
+            self.assertNotIn("Carp", shown(report, out))
             self.assertEqual(cell["type"], "empty")
         code, out, cell, report = self.one('<c r="B2"><f>D2</f></c>', after=link.format("B2"))
         self.assertEqual(cell["type"], "unresolved")
@@ -667,7 +680,7 @@ class Intake(unittest.TestCase):
         for index in ("-1", "2", "x", ""):
             code, out, cell, report = self.one(f'<c r="B2" t="s"><v>{index}</v></c>', protected=("E",),
                                                strings=["fine", "salary94123"])
-            self.assertNotIn("94123", json.dumps(report) + out)
+            self.assertNotIn("94123", shown(report, out))
             self.assertEqual(cell["type"], "unresolved" if index else "empty")
         code, out, cell, report = self.one('<c r="B2" t="s"><v>1</v></c>', strings=["fine", "salary94123"])
         self.assertEqual(cell["value"], "salary94123")
@@ -817,6 +830,42 @@ class Intake(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertTrue(any(line.startswith("cell B1: a spreadsheet error") for line in report["to_review"]), out)
         self.assertTrue(any(line.startswith("cell C1: a number whose display") for line in report["to_review"]), out)
+
+    def test_a_conditional_format_leaves_this_tools_own_report_as_it_was(self):
+        # reconcile.py asks a person about it, because only a comparison relies on how the number is shown.
+        rule = '<conditionalFormatting sqref="B2"><cfRule type="expression" dxfId="0" priority="1">' \
+               '<formula>TRUE</formula></cfRule></conditionalFormatting>'
+        dxf = b'<dxfs count="1"><dxf><numFmt numFmtId="9" formatCode="0%"/></dxf></dxfs>'
+
+        def styles(d):
+            return re.sub(rb"<dxfs[^>]*/>", b"", d).replace(b"</cellStyles>", b"</cellStyles>" + dxf)
+        reports = [self.one('<c r="B2"><v>5000</v></c>', after=after, parts={"xl/styles.xml": styles})
+                   for after in ("", rule)]
+        self.assertEqual(reports[0][0], reports[1][0])
+        self.assertEqual(reports[0][3]["to_review"], reports[1][3]["to_review"])
+
+    def test_a_number_format_is_found_by_its_number_not_its_spelling(self):
+        def spell(d):
+            self.assertIn(b'<numFmt numFmtId="164"', d)
+            return d.replace(b'<numFmt numFmtId="164"', b'<numFmt numFmtId="0164"')
+
+        def twice(d):
+            return d.replace(b"</numFmts>", b'<numFmt numFmtId="164" formatCode="0%"/></numFmts>')
+        for change, kind in ((spell, "date"), (twice, "unresolved")):
+            _, out, cell, _ = self.one('<c r="D2" s="1"><v>46082</v></c>', column="D", parts={"xl/styles.xml": change})
+            self.assertEqual(cell["type"], kind, out)
+
+    def test_a_conditional_formats_number_format_is_not_taken_for_a_cells(self):
+        dxf = b'<dxfs count="1"><dxf><numFmt numFmtId="164" formatCode="0%"/></dxf></dxfs>'
+
+        def add(d):
+            self.assertIn(b'numFmtId="164"', d)
+            if b"<dxfs" in d:
+                return re.sub(rb"<dxfs[^>]*/>", dxf, d)
+            return d.replace(b"</styleSheet>", dxf + b"</styleSheet>")
+        code, out, cell, _ = self.one('<c r="D2" s="1"><v>46082</v></c>', column="D", parts={"xl/styles.xml": add})
+        self.assertEqual((cell["type"], cell["value"]), ("date", "2026-03-01"), out)
+        self.assertEqual(cell["number_format"], "yyyy-mm-dd")
 
     def test_a_format_that_only_looks_like_a_date_is_a_number(self):
         for fmt in ("General", "0.00", "[Red]0", '0 "days"', "0\\d", "0_d", "[$USD-409]#,##0", "@"):
