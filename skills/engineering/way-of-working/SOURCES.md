@@ -190,7 +190,11 @@ This skill serves every project, so the other projects these lessons came from a
 
 ## 5. pstack formal-verification skills (2026-12-20)
 
-- **Source:** `https://github.com/cursor/plugins` (`pstack 0.15.51`, commit `6e5454d3`, checked 2026-12-20): `pstack/skills/create-formal-verification-skill/SKILL.md`, `pstack/skills/maintain-formal-verification-skill/SKILL.md`, `pstack/skills/statechart/SKILL.md`, and this repository's `docs/decisions/2026-12-20-pstack-formal-verification.md`.
-- **What we took:** The optional `pstack` formal-verification workflow section in `references/guardrails.md` (with routing pointers in `SKILL.md`, `references/before-push.md`, `README.md`, and `references/tools.md`), keeping existing repository solvers/model checkers as primary tools and requiring fast checks in `scripts/check.sh`.
+- **Source:** `https://github.com/cursor/plugins` (`pstack 0.15.51`, `pstack/skills` commit `aa9d1dfe`, repo HEAD `6e5454d3`, checked 2026-12-20): `pstack/skills/create-formal-verification-skill/SKILL.md`, `pstack/skills/maintain-formal-verification-skill/SKILL.md`, `pstack/skills/statechart/SKILL.md`, and this repository's `docs/decisions/2026-12-20-pstack-formal-verification.md`. All three upstream skills set `disable-model-invocation: true` in their frontmatter.
+- **What we took:** The optional `pstack` formal-verification workflow section in `references/guardrails.md` (with routing pointers in `SKILL.md`, `references/before-push.md`, `README.md`, and `references/tools.md`), keeping existing repository solvers/model checkers as primary tools, requiring fast checks in `scripts/check.sh`, and separating in-branch verify updates from verification-only `maintain-formal-verification-skill` sync-commit passes.
 - **What we left out:** Making `pstack` mandatory on hosts without it, replacing existing solvers/model checkers, or embedding Home Repo catalog policy inside the reusable skill.
-- **How to check for updates:** Run `./scripts/update-pstack.sh --dry-run` or inspect `git -C ~/Projects/cursor-plugins log -n 1 pstack/skills/`.
+- **How to check for updates:** Query upstream `cursor/plugins` directly via GitHub API:
+  ```bash
+  gh api 'repos/cursor/plugins/commits?path=pstack/skills&per_page=1' --jq '.[0] | {sha, date: .commit.committer.date, message: (.commit.message | split("\n")[0])}'
+  gh api repos/cursor/plugins/contents/pstack/.cursor-plugin/plugin.json --jq '.content' | base64 -d
+  ```

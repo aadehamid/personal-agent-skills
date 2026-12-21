@@ -17,7 +17,7 @@ On 2026-12-20, `scripts/update-pstack.sh` updated `pstack` (`cursor/plugins`, ve
 ## Alternatives considered
 
 - **Replace existing solvers and model checkers with `pstack`.** `pstack` provides agent workflow skills, not replacement solvers; repositories keep their existing stacks (for example Quint/Apalache, `z3-solver`, Hypothesis, CrossHair, and OR-Tools).
-- **Make `pstack` mandatory on hosts where it is not installed.** `scripts/update-pstack.sh` is optional, so repositories without `pstack` keep running their direct checks in `scripts/check.sh`.
+- **Make `pstack` mandatory on hosts where it is not installed.** `scripts/update-pstack.sh` is optional, so repositories without `pstack` keep running any committed project-local verify skills, direct checks in `scripts/check.sh`, and heavier pre-push checks documented outside `scripts/check.sh`.
 
 ## Evidence
 

@@ -71,8 +71,12 @@ no-mistakes runs the fast path (`fast-path.md`): a local gate remote and a backg
 
 ## pstack (optional)
 
-Optional workflow skills from `cursor/plugins`, including `create-formal-verification-skill`, `maintain-formal-verification-skill`, and `statechart`.
+Optional workflow skills from `cursor/plugins`, including `create-formal-verification-skill`, `maintain-formal-verification-skill`, and `statechart`. All three set `disable-model-invocation: true`, so agents cannot call them via a skill tool; ask the owner to invoke the slash command or read the installed `SKILL.md` directly when permitted.
 
-- **Install or update.** Run `./scripts/update-pstack.sh` from `personal-agent-skills` (links into `~/.agents/skills`, `~/.claude/skills`, and Hermes profiles; excludes `unslop`).
-- **Verify installed.** Confirm `test -f ~/.agents/skills/create-formal-verification-skill/SKILL.md && test -f ~/.agents/skills/maintain-formal-verification-skill/SKILL.md && test -f ~/.agents/skills/statechart/SKILL.md`.
-- **When absent.** Run the repository's direct checks in `scripts/check.sh` and note that `pstack` was unavailable.
+- **Install or update.** Run `./scripts/update-pstack.sh` from `personal-agent-skills` (links into `~/.agents/skills`, `~/.claude/skills`, `~/.hermes/skills` when `~/.hermes` exists, `~/.hermes/profiles/*/skills`, and subagents into `~/.claude/agents`; excludes `unslop`). Cursor installs `pstack` from its own marketplace into `~/.cursor/plugins/cache/*/*/*/skills/`.
+- **Verify installed.** Check the active agent's skill root (for example `~/.agents/skills`, `~/.claude/skills`, `~/.hermes/skills`, or `~/.hermes/profiles/*/skills`) and, on Cursor, `~/.cursor/plugins/cache/*/*/*/skills/`:
+  ```bash
+  find -L "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.hermes/skills" "$HOME/.hermes/profiles" "$HOME/.cursor/plugins/cache" \
+    -maxdepth 6 -path "*/skills/*/SKILL.md" \( -path "*/create-formal-verification-skill/*" -o -path "*/maintain-formal-verification-skill/*" -o -path "*/statechart/*" \) 2>/dev/null
+  ```
+- **When absent.** Still run any already-committed project-local verify skills, all direct checks in `scripts/check.sh`, and any heavier pre-push checks documented outside `scripts/check.sh`, and note that `pstack` was unavailable.
