@@ -791,6 +791,18 @@ class Intake(unittest.TestCase):
                                      ("0.000", 5, False)):
             self.assertEqual(workbook.pads(fmt, value), expected, (fmt, value))
 
+    def test_zeros_in_a_number_shown_scaled_are_listed(self):
+        # A comma after the last digit code divides by 1,000, and an exponent shows only the first digits.
+        for fmt, value, expected in (("000,", 1000, True), ("000,,", 5_000_000, True), ("000,.0", 1000, True),
+                                     ("000E+0", 1234, True), ("0,", 1000, False), ('0.0,,"M"', 5_000_000, False),
+                                     ("0,000", 1000, False), ("0.00E+00", 1234, False), ("##0.0E+0", 1234, False),
+                                     ('[>=1000]#,##0,"K";0', 1000, False)):
+            self.assertEqual(workbook.pads(fmt, value), expected, (fmt, value))
+        scaled = {"xl/styles.xml": lambda d: d.replace(b'formatCode="yyyy-mm-dd"', b'formatCode="000,"')}
+        code, out, cell, report = self.one('<c r="B2" s="1"><v>1000</v></c>', parts=scaled)
+        self.assertEqual((code, cell["type"], cell["value"]), (1, "number", 1000), out)
+        self.assertTrue(any(line.startswith("cell B2: a number whose display") for line in report["to_review"]), out)
+
     def test_a_text_kept_in_the_wrong_place_is_unresolved(self):
         for cell in ('<c r="B2" t="inlineStr"><v>123</v></c>', '<c r="B2" t="str"><is><t>123</t></is></c>',
                      '<c r="B2"><v>5</v><is><t>123</t></is></c>'):

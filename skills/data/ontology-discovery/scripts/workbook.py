@@ -122,9 +122,11 @@ def pads(number_format, value):
     """Whether the format can show this number with leading zeros the stored number does not have."""
     for part in sections(number_format, value):
         whole = re.split(r"\.|e[+-]", part)[0]
-        # From its first 0 on, each digit code shows a digit.
-        if WRITTEN_ZERO in re.split("[0#?]", whole)[0] or \
-                len(re.findall("[0#?]", whole[whole.find("0"):] if "0" in whole else "")) > len(str(int(abs(value)))):
+        # From its first 0 on, each digit code shows a digit. A comma after the last code, or an exponent, shows the
+        # number scaled, so its stored digits do not say how many are shown.
+        codes = len(re.findall("[0#?]", whole[whole.find("0"):] if "0" in whole else ""))
+        scaled = re.search(r"[0#?][^0#?]*,[^0#?]*$", whole) or re.search("e[+-]", part)
+        if WRITTEN_ZERO in re.split("[0#?]", whole)[0] or codes > (1 if scaled else len(str(int(abs(value))))):
             return True
     return False
 
