@@ -1,6 +1,6 @@
 # An authorization, read by scripts/check_readiness.py with --authorization. Only the release owner or a documented
 # delegate writes one, after reading the readiness report. It authorizes the named uses of exactly the candidate
-# digests and the profile it names. It never lifts a blocked or pilot-only use, and passing checks never stand in
+# digests and the baseline it names: the profile with every contract and query it lists. It never lifts a blocked or pilot-only use, and passing checks never stand in
 # for it.
 
 authorization = 'readiness-authorization/1'
@@ -8,6 +8,7 @@ who = 'Replace with the release owner or delegate.'
 words = "Replace with the owner's recorded words, quoted exactly."
 recorded_in = 'Replace with where those words are recorded.'
 uses = ['replace-with-the-use']
-# The digests check_readiness.py printed for the profile and each candidate file the owner reviewed.
-profile_sha256 = 'replace-with-64-hex-digits'
+# The digests check_readiness.py printed for the baseline and each candidate file the owner reviewed. A change to the
+# profile, a contract or a query changes the baseline digest, and this authorization then no longer applies.
+baseline_sha256 = 'replace-with-64-hex-digits'
 candidate_sha256 = ['replace-with-64-hex-digits']

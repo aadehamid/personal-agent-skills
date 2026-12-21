@@ -68,12 +68,13 @@ results for each intended use. Each docstring holds its file formats, its rules 
 - **Readiness is per use, and a pass is never an authorization.** A use is blocked when it has no held-out case or
   a critical or held-out check did not pass for any reason, a missing or stale report included. It is pilot only
   when a noncritical check did not pass and no valid exception excuses it. With every check passed or excused it is
-  ready for authorization; only a recorded authorization naming that use, the profile digest and the candidate
-  digests makes it authorized, and none lifts a blocked use. Never write an exception or an authorization
+  ready for authorization; only a recorded authorization naming that use, the baseline digest (the profile with
+  every contract and query it lists) and the candidate digests makes it authorized, and none lifts a blocked use. Never write an exception or an authorization
   yourself.
-- **Evidence counts only for the exact bytes.** A report whose contract or query changed since it ran is stale, and
-  one produced from other candidate content does not count. After any change, run step 4 again; never edit a
-  report.
+- **Evidence counts only for the exact bytes, read the same way.** A report whose contract or query changed since it
+  ran is stale, and one produced from other candidate content, or from the same bytes under another name or in
+  another folder (another format or base IRI), does not count. A report that is not exactly what
+  `check_answer.py` writes is refused. After any change, run step 4 again; never edit a report.
 - **Write only the report.** The script refuses a report path that is a candidate, a contract or a query, or
   another name for one (a link, or a name that differs only in case). It writes the report before it prints, so a
   report it cannot write prints no verdict and exits 2. `check_readiness.py` refuses the same way for its inputs.

@@ -15,6 +15,7 @@ exactly once also fails the run, so a change to the guarded code shows here unti
 Exit 0 when every removal is caught and every proof holds on the real code, 1 otherwise.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -38,7 +39,9 @@ GUARDS = (
      '               and r.get("query_sha256") == query_sha256]\n',
      "    current = list(results)\n", PART_1),
     ("evidence from other candidate content does not count", "readiness.py",
-     " and same_digests(found, digests)]", "]", PART_1),
+     " and same_digests(found, identities)]", "]", PART_1),
+    ("the base IRI a candidate was read against is part of its identity", "readiness.py",
+     "    return sha256, rdf_format, base_iri\n", "    return sha256, rdf_format, None\n", PART_1),
     ("evidence from a run whose candidate changed does not count", "readiness.py",
      ' or c.get("sha256_before") != c.get("sha256_after")', "", PART_1),
     ("an exception holds only through its expiry date", "readiness.py",
@@ -49,8 +52,8 @@ GUARDS = (
      '    if role != "noncritical":\n        return "not-eligible"\n', "", PART_2),
     ("an authorization holds only for the content it names", "check_readiness.py",
      '    if not same_digests(auth["candidate_sha256"], digests):\n        return "changed-digest"\n', "", PART_3),
-    ("an authorization holds only for the profile it names", "check_readiness.py",
-     '    if auth["profile_sha256"] != profile_sha256:\n        return "profile-changed"\n', "", PART_3),
+    ("an authorization holds only for the baseline it names", "check_readiness.py",
+     '    if auth["baseline_sha256"] != baseline_sha256:\n        return "baseline-changed"\n', "", PART_3),
     ("an exception applies only to the use it names", "check_readiness.py",
      ' for exc in exceptions if exc["use"] == use["id"]]', " for exc in exceptions]", PART_4),
     ("every outcome but a pass blocks a required check", "readiness.py",
@@ -61,7 +64,7 @@ GUARDS = (
      'for q, outcome, excused in noncritical if outcome == "fail" and not excused]', PART_4),
     ("assess weighs each check through check_outcome", "check_readiness.py",
      '            outcome, diagnostic = check_outcome(evidence.get(c["question"], []), c["contract_sha256"],\n'
-     '                                                c["query_sha256"], digests)\n',
+     '                                                c["query_sha256"], identities)\n',
      '            found = evidence.get(c["question"], [])\n'
      '            outcome, diagnostic = (found[0]["status"], None) if found else ("missing-evidence", None)\n', PART_4),
 )
@@ -74,8 +77,9 @@ def classify(kind, returncode, output):
     """'holds', 'counterexample' with its first line, or 'unclear', from one proof run's exit code and output.
 
     CrossHair: every line must be a confirmation to hold; a counterexample needs exit 1 and every line a
-    confirmation or a postcondition shown false, so a crash or an error beside it is unclear. unittest: a pass is
-    OK; a counterexample needs exit 1, a failed assertion and no errors.
+    confirmation or a postcondition shown false, so a crash or an error beside it is unclear. unittest: a pass
+    needs its Ran line and OK last; a counterexample needs exit 1, its Ran line, a failed assertion and, as the last
+    line, FAILED with failures alone, so an error printed after the summary is unclear.
     """
     lines = output.splitlines()
     if kind == "crosshair":
@@ -86,11 +90,11 @@ def classify(kind, returncode, output):
         if returncode == 1 and refuted and len(confirmed) + len(refuted) == len(lines):
             return "counterexample", refuted[0].split(": error: ", 1)[1]
         return "unclear", output
-    if returncode == 0 and "OK" in lines[-1:]:
+    ran = any(re.fullmatch(r"Ran \d+ tests? in [\d.]+s", l) for l in lines)
+    if returncode == 0 and ran and lines[-1:] == ["OK"]:
         return "holds", output
-    failed = [l for l in lines if l.startswith("FAILED (failures=") and "errors=" not in l]
     found = [l for l in lines if l.startswith("AssertionError")]
-    if returncode == 1 and failed and found:
+    if returncode == 1 and ran and found and re.fullmatch(r"FAILED \(failures=\d+\)", lines[-1]):
         return "counterexample", found[0]
     return "unclear", output
 

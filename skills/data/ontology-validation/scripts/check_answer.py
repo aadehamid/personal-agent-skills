@@ -68,8 +68,9 @@ It parses each candidate from the bytes it hashed, hashes the file again after t
 changed while it ran.
 
 Prints one line per contract (PASS, FAIL or BLOCKED, the diagnostic and the typed terms), then one line per
-candidate with its SHA-256. --report writes the same results as JSON, with the remedy for each diagnostic; an
-answer-set result also holds every observed row and, when it fails, the mismatch.
+candidate with its SHA-256. --report writes the same results as JSON, with the remedy for each diagnostic and each
+candidate's path, format, base IRI and digests before and after the run; an answer-set result also holds every
+observed row and, when it fails, the mismatch. parse_report reads such a report back and refuses anything else.
 Exit 0 when every contract passes, 1 when any fails, 3 when none fails but any is blocked, 2 when the arguments
 are invalid, a contract, query or candidate cannot be read (a JSON-LD candidate is refused, because rdflib would
 fetch its remote @context), a query cannot run, or the report cannot be written.
@@ -454,6 +455,12 @@ def sha256(path):
         raise Invalid(f"cannot read candidate {path}: {exc}") from None
 
 
+def parse_context(path):
+    """How a candidate is read: the RDF format its name selects and the base IRI its absolute path gives, which
+    resolves its relative IRIs. The same bytes read in another context can hold other triples."""
+    return guess_format(str(path)) or "turtle", Path(path).absolute().as_uri()
+
+
 def load(paths):
     """The candidates as one dataset, whether any file held named-graph triples, and each file's SHA-256.
 
@@ -468,12 +475,12 @@ def load(paths):
         except (OSError, ValueError) as exc:
             raise Invalid(f"cannot read candidate {path}: {exc}") from None
         hashes[path] = hashlib.sha256(data).hexdigest()
-        rdf_format = guess_format(str(path)) or "turtle"
+        rdf_format, base = parse_context(path)
         if rdf_format == "json-ld":   # rdflib fetches a remote @context while parsing: content outside the hash
             raise Invalid(f"cannot read candidate {path}: JSON-LD is not accepted; convert it to Turtle or N-Triples")
         try:
-            graph.parse(data=data, format=rdf_format, publicID=Path(path).absolute().as_uri())
-            reserved = names_reserved_graph(data, rdf_format, Path(path).absolute().as_uri())
+            graph.parse(data=data, format=rdf_format, publicID=base)
+            reserved = names_reserved_graph(data, rdf_format, base)
         except Exception as exc:
             raise Invalid(f"cannot read candidate {path}: {exc}") from None
         if reserved:
@@ -699,7 +706,7 @@ def check_report_path(report, inputs):
         raise Invalid("report path is empty")
     try:
         refuse_report_path(Path(report), inputs)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:   # RuntimeError: a symbolic link loop
         raise Invalid(f"cannot use report path {report}: {exc}") from None
 
 
@@ -727,7 +734,7 @@ def refuse_repeated_candidates(files):
         for second in files[i + 1:]:
             try:
                 same = Path(first).resolve() == Path(second).resolve() or os.path.samefile(first, second)
-            except (OSError, ValueError):
+            except (OSError, ValueError, RuntimeError):
                 same = False
             if same:
                 raise Invalid(f"candidate named twice: {first} and {second}")
@@ -767,7 +774,7 @@ def main(argv):
         try:
             inputs = {Path(f).resolve() for f in args.files} | {Path(c).resolve() for c in args.contract}
             inputs |= {(Path(c).parent / fields["query"]).resolve() for c, fields, *_ in contracts}
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             raise Invalid(f"cannot resolve an input path: {exc}") from None
         if args.report is not None:
             check_report_path(args.report, inputs)
@@ -776,7 +783,8 @@ def main(argv):
         after = {f: sha256(f) for f in args.files}
     except Invalid as exc:
         return error(exc)
-    candidates = [{"path": f, "sha256_before": before[f], "sha256_after": after[f]} for f in args.files]
+    candidates = [{"path": f, "format": rdf_format, "base_iri": base, "sha256_before": before[f],
+                   "sha256_after": after[f]} for f in args.files for rdf_format, base in [parse_context(f)]]
     changed = before != after
     tools = {"check_answer": CONTRACT_VERSION, "python": platform.python_version(), "rdflib": rdflib.__version__}
     for result in results:
@@ -785,8 +793,7 @@ def main(argv):
             if result["contract"] == SET_VERSION:
                 result["mismatch"] = None   # a verdict on content that changed is no verdict
         result.update(remedy=remedy(result), candidates=candidates, tools={**tools, "check_answer": result["contract"]})
-    statuses = {r["status"] for r in results}
-    code = 1 if "fail" in statuses else 3 if "blocked" in statuses else 0
+    code = exit_code(results)
     if args.report is not None:
         try:
             write_report(args.report, inputs, json.dumps({"report": REPORT_VERSION, "exit": code, "results": results},
@@ -801,6 +808,105 @@ def main(argv):
         state = "unchanged" if c["sha256_before"] == c["sha256_after"] else f"CHANGED to {c['sha256_after']}"
         print(f"candidate {c['path']} sha256 {c['sha256_before']} {state}")
     return code
+
+
+def exit_code(results):
+    statuses = {r["status"] for r in results}
+    return 1 if "fail" in statuses else 3 if "blocked" in statuses else 0
+
+
+SHA256 = re.compile(r"[0-9a-f]{64}")
+RESULT_KEYS = ("contract_file", "contract_sha256", "query_sha256", "observed", "status", "diagnostic", "remedy",
+               "candidates", "tools")
+CANDIDATE_KEYS = ("path", "format", "base_iri", "sha256_before", "sha256_after")
+
+
+def parse_report(raw):
+    """An answer-check report from its bytes, refused (Invalid) unless it is exactly what this script writes.
+
+    The JSON must decode to one value: a key given twice in one object, which json.loads would settle silently by
+    keeping the last, or a NaN or Infinity, is refused. Then report_problem checks the shape.
+    """
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=one_value_per_key, parse_constant=no_constant)
+    except (ValueError, RecursionError) as exc:
+        raise Invalid(f"is not JSON ({exc})") from None
+    problem = report_problem(data)
+    if problem:
+        raise Invalid(problem)
+    return data
+
+
+def one_value_per_key(pairs):
+    found = {}
+    for key, value in pairs:
+        if key in found:
+            raise ValueError(f"key {key!r} appears twice in one object")
+        found[key] = value
+    return found
+
+
+def no_constant(name):
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def report_problem(data):
+    """What makes data other than a report this script writes, or None. It checks the exact keys of the report,
+    of each result for its contract version and of each candidate; the types of every field a reader of the
+    verdict relies on; and that the exit agrees with the results."""
+    if not isinstance(data, dict) or data.get("report") != REPORT_VERSION:
+        return f"is not an answer-check report ({REPORT_VERSION})"
+    if set(data) != {"report", "exit", "results"}:
+        return f"has report fields {sorted(set(data) ^ {'report', 'exit', 'results'})} this script does not write"
+    results = data["results"]
+    if not isinstance(results, list) or not results:
+        return "has no results"
+    for result in results:
+        if not isinstance(result, dict) or not isinstance(result.get("question"), str) or not result["question"]:
+            return "has a result with no question"
+        problem = result_problem(result)
+        if problem:
+            return f"the result for {result['question']} {problem}"
+    if type(data["exit"]) is not int or data["exit"] != exit_code(results):
+        return f"gives exit {data['exit']!r}, but its results give {exit_code(results)}"
+    return None
+
+
+def result_problem(result):
+    version, status, diagnostic = result.get("contract"), result.get("status"), result.get("diagnostic")
+    if version not in (CONTRACT_VERSION, SET_VERSION):
+        return f"names a contract version this script does not write ({version!r})"
+    if status not in ("pass", "fail", "blocked"):
+        return "has no status pass, fail or blocked"
+    if status == "pass" and diagnostic is not None or status != "pass" and not (
+            isinstance(diagnostic, str) and diagnostic.strip()):
+        return "pairs its status with the wrong diagnostic"
+    if not all(isinstance(result.get(k), str) and SHA256.fullmatch(result[k]) for k in ("contract_sha256", "query_sha256")):
+        return "has no contract or query digest"
+    candidates = result.get("candidates")
+    if not isinstance(candidates, list) or not candidates or not all(
+            isinstance(c, dict) and set(c) == set(CANDIDATE_KEYS) and all(isinstance(c[k], str) for k in CANDIDATE_KEYS)
+            and SHA256.fullmatch(c["sha256_before"]) and SHA256.fullmatch(c["sha256_after"]) for c in candidates):
+        return "has no candidate digests and parse contexts"
+    if version == CONTRACT_VERSION:
+        keys = {*FIELDS, *RESULT_KEYS}
+        rows_ok = result.get("observed") is None or (
+            isinstance(result["observed"], list) and all(o is None or isinstance(o, str) for o in result["observed"]))
+    else:
+        keys = {*SET_FIELDS, *RESULT_KEYS, "mismatch", *(set(result) & set(SET_OPTIONAL))}
+        rows_ok = result.get("observed") is None or (isinstance(result["observed"], list) and all(
+            isinstance(row, list) and all(o is None or isinstance(o, str) for o in row) for row in result["observed"]))
+    if set(result) != keys:
+        return f"has fields {sorted(set(result) ^ keys)} this script does not write for {version}"
+    if not rows_ok:
+        return "has observed values of the wrong shape"
+    if not (result["remedy"] is None or isinstance(result["remedy"], str)):
+        return "has a remedy that is not text"
+    tools = result["tools"]
+    if not isinstance(tools, dict) or set(tools) != {"check_answer", "python", "rdflib"} or tools["check_answer"] != version \
+            or not all(isinstance(v, str) for v in tools.values()):
+        return "has tools this script does not write"
+    return None
 
 
 def error(message):

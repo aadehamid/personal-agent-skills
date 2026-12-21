@@ -11,15 +11,19 @@ gives each use one status:
   pilot-only               every required check passes, but a noncritical check did not pass and no valid
                            exception excuses it
   ready-for-authorization  every required check passes and every noncritical check passes or is excused
-  authorized               ready for authorization, and a recorded authorization names this use, this profile
+  authorized               ready for authorization, and a recorded authorization names this use, this baseline
                            and these exact candidate digests
 Passing checks never authorize a use: only the authorization record does, and it never lifts a blocked use.
 
 It reads no candidate RDF; it needs rdflib only because it reads each contract with check_answer.py. It hashes the
-candidates, the profile, and each contract and its query, and counts a report result
-only when it was produced from those exact bytes. The outcome of a check is pass, fail or blocked from its results,
+candidates, the profile, and each contract and its query, and counts a report result only when it was produced from
+those exact bytes, with each candidate read in the same format and against the same base IRI (its name and folder
+decide both, and the same bytes elsewhere can hold other triples). A report must be exactly what check_answer.py
+writes (its parse_report): one unambiguous JSON value with every field in its place, an exit that agrees with its
+results, and the parse context of every candidate. The outcome of a check is pass, fail or blocked from its results,
 or the reason none counts: missing-evidence, stale-evidence (the contract or query changed after the run),
-changed-digest (the run read other candidate content, or a candidate changed during it) or conflicting-evidence
+changed-digest (the run read other candidate content or the same bytes in another context, or a candidate
+changed during it) or conflicting-evidence
 (results that count disagree).
 
 The profile is a TOML file, frozen before evaluation:
@@ -40,7 +44,9 @@ for a noncritical check of its use, through its expiry date, on exactly those di
 than pass counts as not passing, a missing or stale report included. IDs compare exactly, spaces included.
 
 The authorization file holds authorization = "readiness-authorization/1", who, words and recorded_in (the owner's
-recorded decision), uses (the use IDs it authorizes), profile_sha256 and candidate_sha256.
+recorded decision), uses (the use IDs it authorizes), baseline_sha256 and candidate_sha256. The baseline digest
+covers the profile's bytes and the digest of every contract and query it lists, so changing what a check asks, under
+the same file names, makes an authorization stale. check_readiness.py prints it and writes it to its report.
 
 Exit 0: every use is ready for authorization or authorized. Exit 1: a use is blocked or pilot only. Exit 2: an
 input cannot be read; the ERROR line says which.
@@ -57,9 +63,9 @@ import tomllib
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from check_answer import (REPORT_VERSION as ANSWER_REPORT, Invalid, check_report_path, read_contract,
+from check_answer import (REPORT_VERSION as ANSWER_REPORT, Invalid, check_report_path, parse_context, parse_report, read_contract,
                           refuse_repeated_candidates, write_report)
-from readiness import OUT_OF_SCOPE, STATUSES, check_outcome, exception_state, judge_use, same_digests
+from readiness import OUT_OF_SCOPE, STATUSES, check_outcome, exception_state, identity, judge_use, same_digests
 
 PROFILE_VERSION = "readiness/1"
 EXCEPTIONS_VERSION = "readiness-exceptions/1"
@@ -153,7 +159,15 @@ def read_profile(path):
                 raise Invalid(f"question {question} has two contracts: {contracts[other]['contract_file']} and "
                               f"{contracts[key_path]['contract_file']}")
         checked.append(roles)
-    return checked, contracts, hashlib.sha256(raw).hexdigest()
+    profile_sha256 = hashlib.sha256(raw).hexdigest()
+    return checked, contracts, profile_sha256, baseline_digest(profile_sha256, contracts)
+
+
+def baseline_digest(profile_sha256, contracts):
+    """One digest for the frozen baseline: the profile's bytes and each listed contract's and query's digests."""
+    checks = sorted([c["question"], c["contract_sha256"], c["query_sha256"]] for c in contracts.values())
+    canonical = json.dumps({"profile_sha256": profile_sha256, "checks": checks}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def read_check(contract_path):
@@ -179,7 +193,8 @@ def file_identity(path, what):
 
 
 def read_evidence(paths):
-    """Every result of every answer-check report, by question."""
+    """Every result of every answer-check report, by question. check_answer.parse_report refuses anything that is
+    not exactly a report that script writes."""
     by_question = {}
     for path in paths:
         try:
@@ -187,52 +202,12 @@ def read_evidence(paths):
         except (OSError, ValueError) as exc:
             raise Invalid(f"cannot read evidence {path}: {exc}") from None
         try:
-            data = json.loads(raw.decode("utf-8"), object_pairs_hook=one_value_per_key, parse_constant=no_constant)
-        except ValueError as exc:
-            raise Invalid(f"evidence {path} is not JSON ({exc})") from None
-        if not isinstance(data, dict) or data.get("report") != ANSWER_REPORT or not isinstance(data.get("results"), list):
-            raise Invalid(f"evidence {path} is not an answer-check report ({ANSWER_REPORT})")
+            data = parse_report(raw)
+        except Invalid as exc:
+            raise Invalid(f"evidence {path} {exc}") from None
         for result in data["results"]:
-            if not isinstance(result, dict) or not isinstance(result.get("question"), str):
-                raise Invalid(f"evidence {path} has a result with no question")
-            problem = malformed(result)
-            if problem:
-                raise Invalid(f"evidence {path}: the result for {result['question']} {problem}")
             by_question.setdefault(result["question"], []).append(result)
     return by_question
-
-
-def one_value_per_key(pairs):
-    """A JSON object as a dict, refusing a key given twice: json.loads would keep the last value silently, so
-    {"status": "fail", "status": "pass"} would read as a pass. check_answer.py never writes a key twice."""
-    found = {}
-    for key, value in pairs:
-        if key in found:
-            raise ValueError(f"key {key!r} appears twice in one object")
-        found[key] = value
-    return found
-
-
-def no_constant(name):
-    raise ValueError(f"{name} is not a JSON number")
-
-
-def malformed(result):
-    """What is wrong with a report result's shape, or None: check_answer.py writes none of these."""
-    status, diagnostic = result.get("status"), result.get("diagnostic")
-    if status not in ("pass", "fail", "blocked"):
-        return "has no status pass, fail or blocked"
-    if status == "pass" and diagnostic is not None or status != "pass" and not (
-            isinstance(diagnostic, str) and diagnostic.strip()):
-        return "pairs its status with the wrong diagnostic"
-    if not all(isinstance(result.get(k), str) and SHA256.fullmatch(result[k]) for k in ("contract_sha256", "query_sha256")):
-        return "has no contract or query digest"
-    candidates = result.get("candidates")
-    if not isinstance(candidates, list) or not candidates or not all(
-            isinstance(c, dict) and all(isinstance(c.get(k), str) and SHA256.fullmatch(c[k])
-                                        for k in ("sha256_before", "sha256_after")) for c in candidates):
-        return "has no candidate digests"
-    return None
 
 
 def read_exceptions(path):
@@ -259,7 +234,7 @@ def read_exceptions(path):
 
 def read_authorization(path):
     data = read_toml(path, "authorization")
-    refuse_unknown(data, ("authorization", *AUTHORIZATION_TEXT, "uses", "profile_sha256", "candidate_sha256"),
+    refuse_unknown(data, ("authorization", *AUTHORIZATION_TEXT, "uses", "baseline_sha256", "candidate_sha256"),
                    f"authorization {path}")
     if data.get("authorization") != AUTHORIZATION_VERSION:
         raise Invalid(f"authorization must be {AUTHORIZATION_VERSION!r}, got {data.get('authorization')!r}")
@@ -267,21 +242,21 @@ def read_authorization(path):
     uses = data.get("uses")
     if not isinstance(uses, list) or not uses or not all(isinstance(u, str) and u.strip() for u in uses):
         raise Invalid("authorization names no use")
-    profile_sha256 = data.get("profile_sha256")
-    if not isinstance(profile_sha256, str) or not SHA256.fullmatch(profile_sha256):
-        raise Invalid("authorization: profile_sha256 must be a SHA-256 digest in lower-case hex")
-    auth.update(uses=uses, profile_sha256=profile_sha256,
+    baseline_sha256 = data.get("baseline_sha256")
+    if not isinstance(baseline_sha256, str) or not SHA256.fullmatch(baseline_sha256):
+        raise Invalid("authorization: baseline_sha256 must be a SHA-256 digest in lower-case hex")
+    auth.update(uses=uses, baseline_sha256=baseline_sha256,
                 candidate_sha256=digest_list(data, "candidate_sha256", "authorization"))
     return auth
 
 
-def authorization_state(auth, use_id, profile_sha256, digests):
+def authorization_state(auth, use_id, baseline_sha256, digests):
     if auth is None:
         return "none"
     if use_id not in auth["uses"]:
         return "not-named"
-    if auth["profile_sha256"] != profile_sha256:
-        return "profile-changed"
+    if auth["baseline_sha256"] != baseline_sha256:
+        return "baseline-changed"
     if not same_digests(auth["candidate_sha256"], digests):
         return "changed-digest"
     return "valid"
@@ -292,18 +267,18 @@ def shown(exc):
 
 
 NOT_AUTHORIZED = {"none": "no authorization was given", "not-named": "the authorization does not name this use",
-                  "profile-changed": "the authorization names another profile (stale)",
+                  "baseline-changed": "the authorization names another baseline: the profile, a contract or a query changed (stale)",
                   "changed-digest": "the authorization names other candidate content (stale)"}
 
 
-def assess(use, contracts, evidence, exceptions, auth, profile_sha256, digests, as_of):
+def assess(use, contracts, evidence, exceptions, auth, baseline_sha256, digests, identities, as_of):
     """One use's verdict, with every check's outcome, every exception for it and the authorization's state."""
     checks = []
     for key, role in ROLES.items():
         for name in use[key]:
             c = contracts[name]
             outcome, diagnostic = check_outcome(evidence.get(c["question"], []), c["contract_sha256"],
-                                                c["query_sha256"], digests)
+                                                c["query_sha256"], identities)
             checks.append({"question": c["question"], "role": role, "contract_file": c["contract_file"],
                            "outcome": outcome, "diagnostic": diagnostic})
     roles = {c["question"]: c["role"] for c in checks}
@@ -311,7 +286,7 @@ def assess(use, contracts, evidence, exceptions, auth, profile_sha256, digests, 
                                                         exc["candidate_sha256"], digests)}
                for exc in exceptions if exc["use"] == use["id"]]
     excused = {e["question"] for e in granted if e["state"] == "valid"}
-    state = authorization_state(auth, use["id"], profile_sha256, digests)
+    state = authorization_state(auth, use["id"], baseline_sha256, digests)
     status, reasons = judge_use(
         [(c["question"], c["outcome"]) for c in checks if c["role"] != "noncritical"],
         len(use["held_out"]),
@@ -368,7 +343,7 @@ def main(argv):
         except ValueError:
             raise Invalid(f"--as-of must be a date (YYYY-MM-DD), got {args.as_of!r}") from None
         refuse_repeated_candidates(args.files)
-        uses, contracts, profile_sha256 = read_profile(args.profile)
+        uses, contracts, profile_sha256, baseline_sha256 = read_profile(args.profile)
         evidence = read_evidence(args.evidence)
         exceptions = read_exceptions(args.exceptions) if args.exceptions is not None else []
         auth = read_authorization(args.authorization) if args.authorization is not None else None
@@ -377,22 +352,27 @@ def main(argv):
         named += [c[k] for c in contracts.values() for k in ("contract_file", "query")]
         try:
             inputs = {Path(f).resolve() for f in named}
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:   # RuntimeError: a symbolic link loop
             raise Invalid(f"cannot resolve an input path: {exc}") from None
         if args.report is not None:
             check_report_path(args.report, inputs)
         digests = [digest(f, "candidate") for f in args.files]
+        contexts = [parse_context(f) for f in args.files]
     except Invalid as exc:
         return error(exc)
-    assessed = [assess(use, contracts, evidence, exceptions, auth, profile_sha256, digests, as_of) for use in uses]
+    identities = [identity(d, *context) for d, context in zip(digests, contexts)]
+    assessed = [assess(use, contracts, evidence, exceptions, auth, baseline_sha256, digests, identities, as_of)
+                for use in uses]
     use_ids = {use["id"] for use in uses}
     unmatched = [{**shown(e), "state": OUT_OF_SCOPE} for e in exceptions if e["use"] not in use_ids]
     unknown_uses = [u for u in auth["uses"] if u not in use_ids] if auth else []
     ready = STATUSES[STATUSES.index("ready-for-authorization"):]
     code = 0 if all(u["status"] in ready for u in assessed) else 1
-    candidates = [{"path": f, "sha256": d} for f, d in zip(args.files, digests)]
+    candidates = [{"path": f, "format": context[0], "base_iri": context[1], "sha256": d}
+                  for f, d, context in zip(args.files, digests, contexts)]
     if args.report is not None:
         report = {"report": REPORT_VERSION, "exit": code, "profile": args.profile, "profile_sha256": profile_sha256,
+                  "baseline_sha256": baseline_sha256,
                   "as_of": as_of.isoformat(), "candidates": candidates, "uses": assessed,
                   "unmatched_exceptions": unmatched, "authorization_unknown_uses": unknown_uses,
                   "tools": {"check_readiness": REPORT_VERSION, "python": platform.python_version()}}
@@ -409,7 +389,7 @@ def main(argv):
         print(f"exception for {e['question']} names use {e['use']}, which the profile does not list: not applied")
     for u in unknown_uses:
         print(f"authorization names use {u}, which the profile does not list: not applied")
-    print(f"profile {args.profile} sha256 {profile_sha256}")
+    print(f"profile {args.profile} sha256 {profile_sha256}, baseline sha256 {baseline_sha256}")
     for c in candidates:
         print(f"candidate {c['path']} sha256 {c['sha256']}")
     return code

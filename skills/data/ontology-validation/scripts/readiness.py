@@ -8,22 +8,29 @@ from typing import Optional
 
 STATUSES = ("blocked", "pilot-only", "ready-for-authorization", "authorized")
 OUT_OF_SCOPE = "out-of-scope"
-STALE_AUTHORIZATION = ("profile-changed", "changed-digest")
+STALE_AUTHORIZATION = ("baseline-changed", "changed-digest")
 
 
-def same_digests(a: list[str], b: list[str]) -> bool:
-    """Whether two lists name the same candidate content, as a multiset of digests in any order."""
+def same_digests(a: list, b: list) -> bool:
+    """Whether two lists name the same candidates, as a multiset in any order: of digests, or of identities."""
     return sorted(a) == sorted(b)
 
 
+def identity(sha256: str, rdf_format: str, base_iri: str) -> tuple[str, str, str]:
+    """What a candidate is to a check: its bytes, and the format and base IRI they are read with. The same bytes
+    read under another name can be another format or resolve their relative IRIs to other IRIs."""
+    return sha256, rdf_format, base_iri
+
+
 def check_outcome(results: list[dict], contract_sha256: str, query_sha256: str,
-                  digests: list[str]) -> tuple[str, Optional[str]]:
+                  identities: list[tuple[str, str, str]]) -> tuple[str, Optional[str]]:
     """The outcome of one check from every report result for its question, and the diagnostic behind it.
 
     A result counts only when it was produced from the contract and query as they are now and from exactly the
-    candidate files under assessment, unchanged during its run. The outcome names the first test that left no
-    result: missing-evidence, stale-evidence (the contract or query changed after the run), changed-digest (the run
-    read other candidate content). Results that still count must agree, or the outcome is conflicting-evidence.
+    candidates under assessment, read with the same format and base IRI, unchanged during its run. The outcome
+    names the first test that left no result: missing-evidence, stale-evidence (the contract or query changed after
+    the run), changed-digest (the run read other candidate content, or the same bytes in another context). Results
+    that still count must agree, or the outcome is conflicting-evidence.
     """
     if not results:
         return "missing-evidence", None
@@ -31,7 +38,7 @@ def check_outcome(results: list[dict], contract_sha256: str, query_sha256: str,
                and r.get("query_sha256") == query_sha256]
     if not current:
         return "stale-evidence", None
-    same = [r for r in current if (found := run_digests(r)) is not None and same_digests(found, digests)]
+    same = [r for r in current if (found := run_identities(r)) is not None and same_digests(found, identities)]
     if not same:
         return "changed-digest", None
     verdicts = {(r.get("status"), r.get("diagnostic")) for r in same}
@@ -43,17 +50,17 @@ def check_outcome(results: list[dict], contract_sha256: str, query_sha256: str,
     return status, diagnostic
 
 
-def run_digests(result: dict) -> Optional[list[str]]:
-    """The digests of the candidates a result was produced from, or None when one changed during its run."""
+def run_identities(result: dict) -> Optional[list[tuple[str, str, str]]]:
+    """The identities of the candidates a result was produced from, or None when one changed during its run."""
     candidates = result.get("candidates")
     if not isinstance(candidates, list) or not candidates:
         return None
-    digests = []
+    found = []
     for c in candidates:
         if not isinstance(c, dict) or c.get("sha256_before") != c.get("sha256_after"):
             return None
-        digests.append(c.get("sha256_before"))
-    return digests
+        found.append(identity(c.get("sha256_before"), c.get("format"), c.get("base_iri")))
+    return found
 
 
 def exception_state(role: Optional[str], expires: date, as_of: date, bound: list[str],

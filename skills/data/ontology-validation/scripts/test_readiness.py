@@ -9,6 +9,7 @@ runs check_answer.py for real evidence, then runs check_readiness.py through its
 describes two pumps: the capacity of each, and the vendor record that pump 1 matches.
 """
 import contextlib
+import hashlib
 import io
 import os
 import itertools
@@ -23,7 +24,7 @@ from pathlib import Path
 import check_answer
 import check_readiness
 import verify_guards
-from readiness import STATUSES, check_outcome, exception_state, judge_use
+from readiness import STATUSES, check_outcome, exception_state, identity, judge_use
 from test_answer_set import toml_value
 from test_check_answer import sha256 as digest
 
@@ -117,12 +118,19 @@ class ReadinessCase(unittest.TestCase):
             text += "\n[[exception]]\n" + toml_table({k: v for k, v in fields.items() if v is not None})
         return self.write("exceptions.toml", text)
 
+    def baseline(self):
+        """The baseline digest as the docstring defines it, computed here apart from the code under test."""
+        checks = sorted([fields["question"], digest(self.dir / f), digest(self.dir / Path(f).parent / fields["query"])]
+                        for f, (fields, _) in CONTRACTS.items())
+        text = json.dumps({"profile_sha256": digest(self.dir / "readiness.toml"), "checks": checks}, sort_keys=True,
+                          separators=(",", ":"))
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
     def authorization(self, **changes):
         fields = {"authorization": "readiness-authorization/1", "who": "Release owner",
                   "words": "I authorize this candidate for maintenance planning.",
                   "recorded_in": "decision record 2026-12-20", "uses": [USE],
-                  "profile_sha256": digest(self.dir / "readiness.toml"), "candidate_sha256": [digest(self.cand)],
-                  **changes}
+                  "baseline_sha256": self.baseline(), "candidate_sha256": [digest(self.cand)], **changes}
         return self.write("authorization.toml", toml_table({k: v for k, v in fields.items() if v is not None}))
 
     def readiness(self, evidence=None, candidates=None, extra=(), profile="readiness.toml", as_of=AS_OF):
@@ -157,8 +165,10 @@ class Verdicts(ReadinessCase):
         self.assertIn(f"READY-FOR-AUTHORIZATION {USE}", out)
         self.assertIn("not authorized", out)
         self.assertEqual([c["outcome"] for c in self.use(report)["checks"]], ["pass", "pass", "pass"])
-        self.assertEqual(report["candidates"], [{"path": str(self.cand), "sha256": digest(self.cand)}])
+        self.assertEqual(report["candidates"], [{"path": str(self.cand), "format": "turtle",
+                                                  "base_iri": self.cand.absolute().as_uri(), "sha256": digest(self.cand)}])
         self.assertEqual(report["profile_sha256"], digest(self.dir / "readiness.toml"))
+        self.assertEqual(report["baseline_sha256"], self.baseline())
 
     def test_a_planted_false_match_blocks_the_use_and_the_correction_clears_it(self):
         self.write("candidate.ttl", CANDIDATE + FALSE_MATCH)
@@ -218,6 +228,7 @@ class Verdicts(ReadinessCase):
         evidence = self.answer()
         tampered = json.loads(evidence.read_text())
         tampered["results"][0].update(status="fail", diagnostic="wrong-value")
+        tampered["exit"] = 1   # another run that failed, written as check_answer.py would write it
         other = self.write("evidence/other.json", json.dumps(tampered))
         self.assertStatus(self.readiness(evidence=[evidence, other]), 1, "blocked", ["CQ1 conflicting-evidence"])
         self.assertStatus(self.readiness(evidence=[evidence, evidence]), 0, "ready-for-authorization", [])
@@ -284,10 +295,21 @@ class Authorization(ReadinessCase):
         report, out = self.assertStatus(self.readiness(extra=["--authorization", stale]), 0,
                                         "ready-for-authorization", ["stale-authorization"])
         self.assertEqual(self.use(report)["authorization"]["state"], "changed-digest")
-        old_profile = self.authorization(profile_sha256="1" * 64)
-        report, _ = self.assertStatus(self.readiness(extra=["--authorization", old_profile]), 0,
+        old_baseline = self.authorization(baseline_sha256="1" * 64)
+        report, _ = self.assertStatus(self.readiness(extra=["--authorization", old_baseline]), 0,
                                       "ready-for-authorization", ["stale-authorization"])
-        self.assertEqual(self.use(report)["authorization"]["state"], "profile-changed")
+        self.assertEqual(self.use(report)["authorization"]["state"], "baseline-changed")
+
+    def test_changing_what_a_check_asks_under_the_same_file_names_makes_an_authorization_stale(self):
+        authorization = self.authorization()
+        self.assertStatus(self.readiness(extra=["--authorization", authorization]), 0, "authorized", [])
+        fields, query = CONTRACTS["contracts/cq7.toml"]
+        self.write("contracts/cq1.toml", toml_table({**fields, "question": "CQ1", "query": "queries/cq1.rq"}))
+        self.write("contracts/queries/cq1.rq", query)   # now asks about pump 2, and passes on fresh evidence
+        report, out = self.assertStatus(self.readiness(extra=["--authorization", authorization]), 0,
+                                        "ready-for-authorization", ["stale-authorization"])
+        self.assertEqual(self.check(report, "CQ1")["outcome"], "pass")
+        self.assertEqual(self.use(report)["authorization"]["state"], "baseline-changed")
 
     def test_an_authorization_cannot_lift_a_blocked_use(self):
         self.write("candidate.ttl", CANDIDATE + FALSE_MATCH)
@@ -351,6 +373,55 @@ class InvalidInputs(ReadinessCase):
         bad.write_bytes(b'{"report": "\xff"}')
         self.refused(self.readiness(evidence=[bad]), "is not JSON")
         self.refused(self.readiness(evidence=[str(self.dir / "evidence/nul\x00.json")]), "cannot read evidence")
+
+    def test_a_report_check_answer_would_not_write_is_refused(self):
+        """Every report must be exactly what check_answer.py writes: missing or extra fields, an exit that disagrees
+        with the results, or a field of the wrong shape could otherwise authorize a use."""
+        text = Path(self.answer()).read_text()
+        mutations = {
+            "this script does not write for exact-answer/1": lambda d: d["results"][0].pop("diagnostic"),
+            "gives exit '0'": lambda d: d.update(exit="0"),
+            "gives exit 1, but its results give 0": lambda d: d.update(exit=1),
+            "has observed values of the wrong shape": lambda d: d["results"][0].update(observed={"a": "b"}),
+            "names a contract version this script does not write": lambda d: d["results"][0].update(contract="x/9"),
+            "has no candidate digests and parse contexts": lambda d: d["results"][0]["candidates"][0].pop("path"),
+            "has report fields ['extra']": lambda d: d.update(extra=1),
+        }
+        for words, mutate in mutations.items():
+            with self.subTest(words=words):
+                data = json.loads(text)
+                mutate(data)
+                bad = self.write("evidence/bad.json", json.dumps(data))
+                self.refused(self.readiness(evidence=[bad], extra=["--authorization", self.authorization()]), words)
+
+    def test_the_same_bytes_read_in_another_context_reuse_no_evidence(self):
+        """check_answer.py reads a candidate in the format its name selects and against the base IRI its folder
+        gives; the same bytes under another name can hold other triples, so evidence from one never counts for the
+        other, and an authorization for those digests does not help."""
+        evidence = self.answer()
+        authorization = self.authorization()
+        for name in ("elsewhere/candidate.ttl", "candidate.nt", "candidate.jsonld"):
+            with self.subTest(name=name):
+                copy = self.write(name, CANDIDATE)
+                report, _ = self.assertStatus(self.readiness(evidence=[evidence], candidates=[copy],
+                                                             extra=["--authorization", authorization]), 1, "blocked")
+                self.assertEqual({c["outcome"] for c in self.use(report)["checks"]}, {"changed-digest"})
+                self.assertEqual(self.use(report)["authorization"]["applied"], False)
+
+    def test_a_symbolic_link_loop_or_deeply_nested_json_is_an_input_error(self):
+        loop = self.dir / "loop.ttl"
+        loop.symlink_to(loop)
+        self.refused(self.readiness(candidates=[loop]), "")
+        code, out, report = self.readiness(extra=["--report", str(loop)])
+        self.assertEqual(code, 2, out)
+        for argv in (["--contract", str(self.dir / "contracts/cq1.toml"), str(loop)],
+                     ["--contract", str(self.dir / "contracts/cq1.toml"), "--report", str(loop), str(self.cand)]):
+            with self.subTest(argv=argv):
+                code, out = run(check_answer, argv)
+                self.assertEqual(code, 2, out)
+                self.assertNotIn("Traceback", out)
+        deep = self.write("evidence/deep.json", "[" * 100000 + "]" * 100000)
+        self.refused(self.readiness(evidence=[deep]), "is not JSON")
 
     def test_evidence_with_a_key_given_twice_or_a_non_number_is_refused(self):
         """json.loads keeps the last of two values for one key, so a failed run could read as a pass."""
@@ -489,9 +560,10 @@ class ReviewFindings(ReadinessCase):
 class Templates(ReadinessCase):
     def test_each_template_is_read_once_its_placeholders_are_filled(self):
         templates = Path(__file__).parent.parent / "templates"
-        sha, profile_sha = digest(self.cand), digest(self.dir / "readiness.toml")
+        sha = digest(self.cand)
         authorization = (templates / "readiness-authorization.toml").read_text().replace("replace-with-the-use", USE)
-        authorization = authorization.replace("profile_sha256 = 'replace-with-64-hex-digits'", f"profile_sha256 = '{profile_sha}'")
+        authorization = authorization.replace("baseline_sha256 = 'replace-with-64-hex-digits'",
+                                              f"baseline_sha256 = '{self.baseline()}'")
         authorization = authorization.replace("replace-with-64-hex-digits", sha)
         report, _ = self.assertStatus(self.readiness(extra=["--authorization", self.write("auth.toml", authorization)]),
                                       0, "authorized", [])
@@ -514,7 +586,7 @@ class JudgeProperties(unittest.TestCase):
         for required in itertools.product(outcomes, repeat=2):
             for held_out in (0, 1):
                 for noncritical in itertools.product(outcomes, (False, True)):
-                    for authorization in ("valid", "changed-digest", "profile-changed", "not-named", "none"):
+                    for authorization in ("valid", "changed-digest", "baseline-changed", "not-named", "none"):
                         status, reasons = judge_use(list(zip(("A", "B"), required)), held_out,
                                                     [("C", *noncritical)], authorization)
                         self.assertIn(status, STATUSES)
@@ -537,21 +609,26 @@ class JudgeProperties(unittest.TestCase):
         self.assertEqual(exception_state("noncritical", day, day, ["b", "a"], ["a", "b"]), "valid")
 
     def test_check_outcome_takes_only_current_results_for_the_exact_candidates(self):
-        def result(status="pass", contract="c", query="q", before=("d",), after=None):
+        def result(status="pass", contract="c", query="q", before=("d",), after=None, base="file:///c.ttl"):
             after = before if after is None else after
             return {"status": status, "diagnostic": None, "contract_sha256": contract, "query_sha256": query,
-                    "candidates": [{"sha256_before": b, "sha256_after": a} for b, a in zip(before, after)]}
-        self.assertEqual(check_outcome([], "c", "q", ["d"]), ("missing-evidence", None))
-        self.assertEqual(check_outcome([result(contract="old")], "c", "q", ["d"]), ("stale-evidence", None))
-        self.assertEqual(check_outcome([result(query="old")], "c", "q", ["d"]), ("stale-evidence", None))
-        self.assertEqual(check_outcome([result(before=("e",))], "c", "q", ["d"]), ("changed-digest", None))
-        self.assertEqual(check_outcome([result(after=("e",))], "c", "q", ["d"]), ("changed-digest", None))
-        self.assertEqual(check_outcome([result(before=("d", "e"))], "c", "q", ["d"]), ("changed-digest", None))
-        self.assertEqual(check_outcome([result(contract="old", status="fail"), result()], "c", "q", ["d"]),
+                    "candidates": [{"sha256_before": b, "sha256_after": a, "format": "turtle", "base_iri": base}
+                                   for b, a in zip(before, after)]}
+        def I(d):
+            return identity(d, "turtle", "file:///c.ttl")
+        self.assertEqual(check_outcome([], "c", "q", [I("d")]), ("missing-evidence", None))
+        self.assertEqual(check_outcome([result(base="file:///elsewhere/c.ttl")], "c", "q", [I("d")]),
+                         ("changed-digest", None))   # the same bytes read against another base IRI
+        self.assertEqual(check_outcome([result(contract="old")], "c", "q", [I("d")]), ("stale-evidence", None))
+        self.assertEqual(check_outcome([result(query="old")], "c", "q", [I("d")]), ("stale-evidence", None))
+        self.assertEqual(check_outcome([result(before=("e",))], "c", "q", [I("d")]), ("changed-digest", None))
+        self.assertEqual(check_outcome([result(after=("e",))], "c", "q", [I("d")]), ("changed-digest", None))
+        self.assertEqual(check_outcome([result(before=("d", "e"))], "c", "q", [I("d")]), ("changed-digest", None))
+        self.assertEqual(check_outcome([result(contract="old", status="fail"), result()], "c", "q", [I("d")]),
                          ("pass", None))
-        self.assertEqual(check_outcome([result(), result(status="fail")], "c", "q", ["d"]),
+        self.assertEqual(check_outcome([result(), result(status="fail")], "c", "q", [I("d")]),
                          ("conflicting-evidence", None))
-        self.assertEqual(check_outcome([result(status="maybe")], "c", "q", ["d"]), ("conflicting-evidence", None))
+        self.assertEqual(check_outcome([result(status="maybe")], "c", "q", [I("d")]), ("conflicting-evidence", None))
 
 
 def judge_up_to_two(r0: bool, r1: bool, held_out: int, n0: bool, e0: bool, n1: bool, e1: bool,
@@ -579,32 +656,44 @@ LISTINGS = (["a", "b"], ["b", "a"], ["a"], ["a", "a", "b"], ["a", "c"])   # same
 DAY = date(2027, 1, 1).toordinal()
 
 
-def symbolic_results(present, current_contract, current_query, listing, changed, status):
+def where(d, elsewhere=False):
+    """The base IRI a candidate is read against; elsewhere puts the same bytes in another folder."""
+    return f"file:///{'elsewhere/' if elsewhere else ''}{d}.ttl"
+
+
+ASSESSED_IDS = [identity(d, "turtle", where(d)) for d in ASSESSED]
+
+
+def run_candidates(listing, changed, elsewhere):
+    return [{"path": f"{d}.ttl", "format": "turtle", "base_iri": where(d, elsewhere and i == 0), "sha256_before": d,
+             "sha256_after": "z" if changed and i == 0 else d} for i, d in enumerate(LISTINGS[listing])]
+
+
+def symbolic_results(present, current_contract, current_query, listing, changed, elsewhere, status):
     """Zero or one report result for a check, built from small choices (see LISTINGS)."""
     if not present:
         return []
     return [{"contract_sha256": "c" if current_contract else "c-old", "query_sha256": "q" if current_query else "q-old",
-             "candidates": [{"sha256_before": d, "sha256_after": "z" if changed and i == 0 else d}
-                            for i, d in enumerate(LISTINGS[listing])],
+             "candidates": run_candidates(listing, changed, elsewhere),
              "status": ("pass", "fail", "blocked")[status], "diagnostic": None if status == 0 else "no match"}]
 
 
-def counts_as_pass(present, current_contract, current_query, listing, changed, status):
+def counts_as_pass(present, current_contract, current_query, listing, changed, elsewhere, status):
     """The specification, written apart from the code: a pass from the current contract and query, read from exactly
-    the assessed candidate content (any order), which did not change during the run."""
-    return (present and current_contract and current_query and not changed
+    the assessed candidate content (any order), in the same folders, which did not change during the run."""
+    return (present and current_contract and current_query and not changed and not elsewhere
             and sorted(LISTINGS[listing]) == sorted(ASSESSED) and status == 0)
 
 
 def one_check_counts_only_an_exact_pass(present: bool, current_contract: bool, current_query: bool, listing: int,
-                                       changed: bool, status: int) -> bool:
+                                       changed: bool, elsewhere: bool, status: int) -> bool:
     """Part 1 of the never-false-ready proof: check_outcome gives "pass" exactly when the one result counts.
 
     pre: 0 <= listing < 5 and 0 <= status <= 2
-    post: __return__ == counts_as_pass(present, current_contract, current_query, listing, changed, status)
+    post: __return__ == counts_as_pass(present, current_contract, current_query, listing, changed, elsewhere, status)
     """
-    results = symbolic_results(present, current_contract, current_query, listing, changed, status)
-    return check_outcome(results, "c", "q", ASSESSED)[0] == "pass"
+    results = symbolic_results(present, current_contract, current_query, listing, changed, elsewhere, status)
+    return check_outcome(results, "c", "q", ASSESSED_IDS)[0] == "pass"
 
 
 def exception_valid_only_in_scope(role: int, expires: int, as_of: int, listing: int) -> bool:
@@ -625,19 +714,19 @@ def authorization_valid_only_when_exact(given: bool, names_use: bool, same_profi
     pre: 0 <= listing < 5
     post: __return__ == (given and names_use and same_profile and sorted(LISTINGS[listing]) == sorted(ASSESSED))
     """
-    auth = {"uses": [USE if names_use else "another use"], "profile_sha256": "p" if same_profile else "p-old",
+    auth = {"uses": [USE if names_use else "another use"], "baseline_sha256": "p" if same_profile else "p-old",
             "candidate_sha256": LISTINGS[listing]} if given else None
     return check_readiness.authorization_state(auth, USE, "p", ASSESSED) == "valid"
 
 
 SHAPES = ("an exact pass", "a fail", "blocked", "no result", "an older contract", "an older query",
-          "other candidate content", "a candidate changed during the run")
+          "other candidate content", "a candidate changed during the run", "the same bytes in another folder")
 
 
 def shaped_results(question, shape):
     """Zero or one result for one check, carrying that check's own current digests unless the shape says otherwise.
     Together the shapes reach every outcome check_outcome gives for one result."""
-    contract, query, listing, changed, status = f"c-{question}", f"q-{question}", 0, False, 0
+    contract, query, listing, changed, elsewhere, status = f"c-{question}", f"q-{question}", 0, False, False, 0
     if shape == 1:
         status = 1
     elif shape == 2:
@@ -652,13 +741,13 @@ def shaped_results(question, shape):
         listing = 4
     elif shape == 7:
         changed = True
-    return [{"contract_sha256": contract, "query_sha256": query,
-             "candidates": [{"sha256_before": d, "sha256_after": "z" if changed and i == 0 else d}
-                            for i, d in enumerate(LISTINGS[listing])],
+    elif shape == 8:
+        elsewhere = True
+    return [{"contract_sha256": contract, "query_sha256": query, "candidates": run_candidates(listing, changed, elsewhere),
              "status": ("pass", "fail", "blocked")[status], "diagnostic": None if status == 0 else "no match"}]
 
 
-AUTHORIZATIONS = ("none", "valid", "another use", "another profile", "other candidate content")
+AUTHORIZATIONS = ("none", "valid", "another use", "another baseline", "other candidate content")
 
 
 def never_false_ready(c_shape: int, h_shape: int, n_shape: int, x_on: int, x_use: bool, x_unexpired: bool,
@@ -667,7 +756,7 @@ def never_false_ready(c_shape: int, h_shape: int, n_shape: int, x_on: int, x_use
     and one noncritical check (N), each with its own contract and query digests. Each check's evidence takes one of
     SHAPES, which between them give every outcome of check_outcome for one result. One exception names the check
     x_on (0 C, 1 H, 2 N) for this use or another, unexpired or a day past expiry, for the exact content or a subset.
-    The authorization is one of AUTHORIZATIONS. FormalVerdict checks every one of these 61,440 cases; parts 2 and 3
+    The authorization is one of AUTHORIZATIONS. FormalVerdict checks every one of these 87,480 cases; parts 2 and 3
     cover every other expiry, date and listing of an exception and an authorization.
     """
     use = {"id": USE, "critical": ["c.toml"], "held_out": ["h.toml"], "noncritical": ["n.toml"]}
@@ -679,8 +768,8 @@ def never_false_ready(c_shape: int, h_shape: int, n_shape: int, x_on: int, x_use
                    "candidate_sha256": LISTINGS[1 if x_exact else 2]}]
     auth = None if auth_kind == 0 else {
         "who": "w", "words": "x", "recorded_in": "r", "uses": [USE if auth_kind != 2 else "another use"],
-        "profile_sha256": "p" if auth_kind != 3 else "p-old", "candidate_sha256": LISTINGS[1 if auth_kind != 4 else 2]}
-    verdict = check_readiness.assess(use, contracts, evidence, exceptions, auth, "p", ASSESSED,
+        "baseline_sha256": "p" if auth_kind != 3 else "p-old", "candidate_sha256": LISTINGS[1 if auth_kind != 4 else 2]}
+    verdict = check_readiness.assess(use, contracts, evidence, exceptions, auth, "p", ASSESSED, ASSESSED_IDS,
                                      date.fromordinal(DAY + 1))
     return STATUSES.index(verdict["status"])
 
@@ -696,10 +785,13 @@ class GuardVerifier(unittest.TestCase):
                  ("crosshair", 1, ok + "\n" + bad): "counterexample",
                  ("crosshair", 1, bad + "\n" + crash): "unclear", ("crosshair", 1, crash): "unclear",
                  ("crosshair", 0, "t.py:5: info: Not confirmed."): "unclear", ("crosshair", 0, ""): "unclear",
-                 ("unittest", 0, "Ran 1 test\n\nOK"): "holds",
-                 ("unittest", 1, "AssertionError: 1 != 2\nFAILED (failures=1)"): "counterexample",
-                 ("unittest", 1, "AssertionError: 1 != 2\nFAILED (failures=1, errors=1)"): "unclear",
-                 ("unittest", 1, "SyntaxError: invalid syntax\nFAILED (errors=1)"): "unclear"}
+                 ("unittest", 0, "Ran 1 test in 0.1s\n\nOK"): "holds", ("unittest", 0, "OK"): "unclear",
+                 ("unittest", 1, "AssertionError: 1 != 2\nRan 1 test in 0.1s\n\nFAILED (failures=1)"): "counterexample",
+                 ("unittest", 1, "AssertionError: 1 != 2\nFAILED (failures=1)"): "unclear",
+                 ("unittest", 1, "AssertionError: 1 != 2\nRan 1 test in 0.1s\n\nFAILED (failures=1, errors=1)"): "unclear",
+                 ("unittest", 1, "AssertionError: 1 != 2\nRan 1 test in 0.1s\n\nFAILED (failures=1)\n"
+                                 "Exception ignored in atexit callback\nRuntimeError: cleanup"): "unclear",
+                 ("unittest", 1, "SyntaxError: invalid syntax\nRan 0 tests in 0.0s\n\nFAILED (errors=1)"): "unclear"}
         for (kind, code, output), expected in cases.items():
             with self.subTest(kind=kind, output=output):
                 self.assertEqual(verify_guards.classify(kind, code, output)[0], expected)
@@ -734,7 +826,7 @@ class FormalVerdict(unittest.TestCase):
             self.assertEqual(status >= 2, ready, case)
             self.assertEqual(status == 3, ready and auth_kind == 1, case)
             count += 1
-        self.assertEqual(count, 61440)
+        self.assertEqual(count, 87480)
 
 
 if __name__ == "__main__":
