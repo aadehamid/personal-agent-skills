@@ -53,6 +53,18 @@ sibling folders (`../<name>`).
 Some skills' `SOURCES.md` files link other repos as the source of a rule.
 Those links are not this catalog.
 
+### Formal verification across catalog repos
+
+Per [2026-12-20-pstack-formal-verification.md](docs/decisions/2026-12-20-pstack-formal-verification.md),
+all writable catalog repositories (excluding read-only
+`downstream_oil_and_gas_ontology_release`) adopt `pstack`'s optional
+formal-verification skills (`create-formal-verification-skill`,
+`maintain-formal-verification-skill`, and `statechart` when TLA+/TLC or Lean 4
+is used) alongside their existing verification stacks. See
+`skills/engineering/way-of-working/references/guardrails.md` for the reusable
+rule. Rollout pull requests across the writable sibling repositories are
+pending unless noted in each repository's own docs.
+
 ### Overlay format
 
 Map catalog names to local checkout paths only. Remotes stay in this file.

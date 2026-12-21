@@ -1,6 +1,6 @@
 # Guardrails
 
-Read this when a project lacks a shared tool, a check script, CI or a review standards file, when you are about to write a one-off script to count or classify something, or when changing pure-Python parsing, boundary, or validation contracts.
+Read this when a project lacks a shared tool, a check script, CI or a review standards file, when you are about to write a one-off script to count or classify something, when changing pure-Python parsing, boundary, or validation contracts, or when creating or maintaining formal verification for high-risk invariants.
 
 ## A project with nothing yet
 
@@ -67,10 +67,20 @@ On Windows PowerShell or `cmd.exe`, set `PYTHONDONTWRITEBYTECODE=1` separately b
 
 Keep each checked module side-effect-free and bounded with a per-condition timeout. Pair CrossHair with example-based tests, property-based tests, and dedicated formal tools (such as Z3 or Quint); symbolic execution finds edge-case counterexamples such as `NaN`, `inf`, oversized integers, or whitespace bypasses rather than proving whole-system correctness. Skip CrossHair on non-Python code, I/O-heavy paths, and external solvers, and state the skip when it matters. Wire recurring CrossHair checks into `scripts/check.sh` once a repository has them.
 
+## Formal verification skills (pstack, optional)
+
+Where a bug is costly and ordinary tests rarely reach the failing case (concurrency, retries, state machines, parsers, conservation, or boundary invariants), use `pstack`'s optional formal-verification skills alongside the repository's existing assurance stack (for example Z3, Quint/Apalache, Hypothesis, CrossHair, or OR-Tools). All three upstream skills set `disable-model-invocation: true`, so an agent cannot invoke them through a skill tool; ask the owner to run the slash command or read the installed `SKILL.md` directly when permitted. See `references/tools.md` ("pstack (optional)") to check whether they are installed; if `pstack` is absent on a host, still run any already-committed project-local verify skills, all direct checks in `scripts/check.sh`, and any heavier pre-push checks documented outside `scripts/check.sh`, and note that `pstack` was unavailable.
+
+- **`create-formal-verification-skill`:** Generate a project-local verify skill tied to exact files, runnable commands, and a sync commit (always pin an already-landed default-branch commit; see `references/changing.md` on pinning PR SHAs under squash or rebase merges). Prove each check fails on a deliberate break before relying on it, and restore the break before committing.
+- **`maintain-formal-verification-skill`:** Run in a separate verification-only change after external merges, edits that skipped the project-local verify skill, or after an in-branch refactor PR lands: diff from the sync commit against landed default-branch commits, distinguish verification drift from real bugs, and advance the sync commit only after confirming alignment. For an in-branch refactor before pushing, run and update the project-local verify skill itself, restore any deliberate break before committing, and leave its sync commit at the last landed default-branch commit.
+- **`statechart`:** Visualize TLA+/TLC counterexamples or Lean 4 proofs when a repository uses those tools.
+
+Wire fast generated verification commands into `scripts/check.sh` so CI and the pre-push hook run them rather than keeping a parallel gate only inside a skill; document heavier checks separately and gate them before push. Pick the lowest-cost tool that answers the question and avoid duplicating an existing tool (for example, keep Quint/Apalache rather than adding TLA+/TLC for the same finite-bound model).
+
 ## Mechanical rules in code, judgement in a review file
 
 Classify each rule. A rule a script can check (a figure, a status match, a required section, a file pattern) goes in the check script. A rule that needs judgement (a claim matches its record, a change landed, the right population was counted) goes in a short review standards file the reviewer reads, each rule with the incident that taught it. The review file references the instruction file's requirements; it does not restate them.
 
 ## Done when
 
-The project has the shared tool with tests, the check script running in CI and the hook, a review standards file holding only judgement rules, and recurring CrossHair checks wired in where pure-Python contracts apply.
+The project has the shared tool with tests, the check script running in CI and the hook, a review standards file holding only judgement rules, recurring CrossHair checks wired in where pure-Python contracts apply, and — where high-risk invariants warrant them and `pstack` is installed — project-local formal-verification skills created and maintained via `pstack` with fast checks wired into `scripts/check.sh`.
