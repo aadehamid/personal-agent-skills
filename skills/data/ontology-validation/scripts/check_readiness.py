@@ -183,9 +183,11 @@ def read_evidence(paths):
     by_question = {}
     for path in paths:
         try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
-        except OSError as exc:
+            raw = Path(path).read_bytes()
+        except (OSError, ValueError) as exc:
             raise Invalid(f"cannot read evidence {path}: {exc}") from None
+        try:
+            data = json.loads(raw.decode("utf-8"))
         except ValueError:
             raise Invalid(f"evidence {path} is not JSON") from None
         if not isinstance(data, dict) or data.get("report") != ANSWER_REPORT or not isinstance(data.get("results"), list):

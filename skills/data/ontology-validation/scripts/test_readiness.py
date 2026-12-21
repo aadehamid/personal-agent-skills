@@ -346,6 +346,10 @@ class InvalidInputs(ReadinessCase):
         for words, text in {"is not JSON": "not json", "is not an answer-check report": '{"report": "other/1"}'}.items():
             with self.subTest(words=words):
                 self.refused(self.readiness(evidence=[self.write("evidence/bad.json", text)]), words)
+        bad = self.dir / "evidence/bad-utf8.json"
+        bad.write_bytes(b'{"report": "\xff"}')
+        self.refused(self.readiness(evidence=[bad]), "is not JSON")
+        self.refused(self.readiness(evidence=[str(self.dir / "evidence/nul\x00.json")]), "cannot read evidence")
 
     def test_the_report_never_overwrites_an_input_and_a_candidate_is_named_once(self):
         evidence = self.answer()
@@ -494,7 +498,7 @@ class Templates(ReadinessCase):
 
 class JudgeProperties(unittest.TestCase):
     def test_judge_use_over_every_small_case(self):
-        outcomes = ("pass", "fail", "blocked", "missing-evidence")
+        outcomes = ("pass", "fail", "blocked", "missing-evidence", "stale-evidence", "changed-digest", "conflicting-evidence")
         for required in itertools.product(outcomes, repeat=2):
             for held_out in (0, 1):
                 for noncritical in itertools.product(outcomes, (False, True)):
@@ -614,28 +618,56 @@ def authorization_valid_only_when_exact(given: bool, names_use: bool, same_profi
     return check_readiness.authorization_state(auth, USE, "p", ASSESSED) == "valid"
 
 
-def never_false_ready(c_pass: bool, h_pass: bool, n_pass: bool, x_on: int, x_use: bool, x_unexpired: bool,
-                      x_exact: bool, a_given: bool, a_use: bool, a_profile: bool, a_exact: bool) -> int:
-    """Part 4, through check_readiness.assess itself: how the parts combine into one use's verdict.
+SHAPES = ("an exact pass", "a fail", "blocked", "no result", "an older contract", "an older query",
+          "other candidate content", "a candidate changed during the run")
 
-    One use with one critical check (c), one held-out check (h) and one noncritical check (n). Each has one result:
-    a counting pass or a current failure, the two classes part 1 separates. One exception names the check x_on (0
-    critical, 1 held-out, 2 noncritical) for this use or another, unexpired or a day past expiry, for the exact
-    content or a subset of it (part 2 covers every other date and listing). One authorization may be given, for
-    this use or another, this profile or another, the exact content or a subset (part 3 covers the rest).
-    FormalVerdict checks every one of these 3,072 cases; CrossHair could not exhaust them in 300 s per condition.
+
+def shaped_results(question, shape):
+    """Zero or one result for one check, carrying that check's own current digests unless the shape says otherwise.
+    Together the shapes reach every outcome check_outcome gives for one result."""
+    contract, query, listing, changed, status = f"c-{question}", f"q-{question}", 0, False, 0
+    if shape == 1:
+        status = 1
+    elif shape == 2:
+        status = 2
+    elif shape == 3:
+        return []
+    elif shape == 4:
+        contract = "c-old"
+    elif shape == 5:
+        query = "q-old"
+    elif shape == 6:
+        listing = 4
+    elif shape == 7:
+        changed = True
+    return [{"contract_sha256": contract, "query_sha256": query,
+             "candidates": [{"sha256_before": d, "sha256_after": "z" if changed and i == 0 else d}
+                            for i, d in enumerate(LISTINGS[listing])],
+             "status": ("pass", "fail", "blocked")[status], "diagnostic": None if status == 0 else "no match"}]
+
+
+AUTHORIZATIONS = ("none", "valid", "another use", "another profile", "other candidate content")
+
+
+def never_false_ready(c_shape: int, h_shape: int, n_shape: int, x_on: int, x_use: bool, x_unexpired: bool,
+                      x_exact: bool, auth_kind: int) -> int:
+    """Part 4, through check_readiness.assess itself: one use with one critical check (C), one held-out check (H)
+    and one noncritical check (N), each with its own contract and query digests. Each check's evidence takes one of
+    SHAPES, which between them give every outcome of check_outcome for one result. One exception names the check
+    x_on (0 C, 1 H, 2 N) for this use or another, unexpired or a day past expiry, for the exact content or a subset.
+    The authorization is one of AUTHORIZATIONS. FormalVerdict checks every one of these 61,440 cases; parts 2 and 3
+    cover every other expiry, date and listing of an exception and an authorization.
     """
     use = {"id": USE, "critical": ["c.toml"], "held_out": ["h.toml"], "noncritical": ["n.toml"]}
-    contracts = {f"{k}.toml": {"question": k.upper(), "contract_file": f"{k}.toml", "contract_sha256": "c",
-                               "query_sha256": "q"} for k in "chn"}
-    evidence = {k.upper(): symbolic_results(True, True, True, 0, False, 0 if passed else 1)
-                for k, passed in zip("chn", (c_pass, h_pass, n_pass))}
+    contracts = {f"{k}.toml": {"question": k.upper(), "contract_file": f"{k}.toml", "contract_sha256": f"c-{k.upper()}",
+                               "query_sha256": f"q-{k.upper()}"} for k in "chn"}
+    evidence = {q: shaped_results(q, shape) for q, shape in zip("CHN", (c_shape, h_shape, n_shape))}
     exceptions = [{"question": "CHN"[x_on], "use": USE if x_use else "another use", "owner": "o",
                    "expires": date.fromordinal(DAY + (1 if x_unexpired else 0)),
                    "candidate_sha256": LISTINGS[1 if x_exact else 2]}]
-    auth = {"who": "w", "words": "x", "recorded_in": "r", "uses": [USE if a_use else "another use"],
-            "profile_sha256": "p" if a_profile else "p-old",
-            "candidate_sha256": LISTINGS[1 if a_exact else 2]} if a_given else None
+    auth = None if auth_kind == 0 else {
+        "who": "w", "words": "x", "recorded_in": "r", "uses": [USE if auth_kind != 2 else "another use"],
+        "profile_sha256": "p" if auth_kind != 3 else "p-old", "candidate_sha256": LISTINGS[1 if auth_kind != 4 else 2]}
     verdict = check_readiness.assess(use, contracts, evidence, exceptions, auth, "p", ASSESSED,
                                      date.fromordinal(DAY + 1))
     return STATUSES.index(verdict["status"])
@@ -643,20 +675,22 @@ def never_false_ready(c_pass: bool, h_pass: bool, n_pass: bool, x_on: int, x_use
 
 class FormalVerdict(unittest.TestCase):
     def test_every_bounded_case_is_ready_only_by_the_rule(self):
-        """A use is ready only when every required check passes and the noncritical check passes or is excused by
-        an exception for this use, unexpired and for the exact content; authorized only when, in addition, an
-        authorization names this use, this profile and the exact content. A passing check never authorizes."""
+        """A use is ready only when its critical and held-out checks each have an exact pass and its noncritical
+        check has one or is excused by an exception for this use, unexpired and for the exact content; authorized
+        only when, in addition, the authorization is valid. A passing check never authorizes."""
         flags = (False, True)
-        cases = itertools.product(flags, flags, flags, range(3), flags, flags, flags, flags, flags, flags, flags)
+        shapes = range(len(SHAPES))
+        cases = itertools.product(shapes, shapes, shapes, range(3), flags, flags, flags, range(len(AUTHORIZATIONS)))
         count = 0
         for case in cases:
-            c_pass, h_pass, n_pass, x_on, x_use, x_unexpired, x_exact, a_given, a_use, a_profile, a_exact = case
-            ready = c_pass and h_pass and (n_pass or (x_on == 2 and x_use and x_unexpired and x_exact))
+            c_shape, h_shape, n_shape, x_on, x_use, x_unexpired, x_exact, auth_kind = case
+            excused = x_on == 2 and x_use and x_unexpired and x_exact
+            ready = c_shape == 0 and h_shape == 0 and (n_shape == 0 or excused)
             status = never_false_ready(*case)
             self.assertEqual(status >= 2, ready, case)
-            self.assertEqual(status == 3, ready and a_given and a_use and a_profile and a_exact, case)
+            self.assertEqual(status == 3, ready and auth_kind == 1, case)
             count += 1
-        self.assertEqual(count, 3072)
+        self.assertEqual(count, 61440)
 
 
 if __name__ == "__main__":

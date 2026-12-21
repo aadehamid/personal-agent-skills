@@ -5,13 +5,16 @@ Run from this folder with CrossHair and rdflib installed, as scripts/check.sh do
     uv run --no-project --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py
 
 Each guard below is a check in readiness.py or check_readiness.py that keeps a use from reading as ready on evidence
-that should not count. For each one, the script copies the skills folder to a temporary folder, deletes the guard
-from the copy, and runs the proof that covers it. The proof must fail with a counterexample. Then it runs every
-proof on the code as it is, which must confirm. The working tree is never changed. A guard whose text is not found
+that should not count. For each one, the script copies this skill and the ontology skill beside it (which
+check_answer.py needs) to a temporary folder, replaces the guard in the copy, and runs the proof that covers it.
+The proof must fail with a counterexample: a postcondition CrossHair shows false, or a failed assertion. A timeout,
+a crash or a syntax error in the copy is UNCLEAR and fails the run. Then it runs every proof on the code as it is,
+which must confirm. The working tree is never changed. A guard whose text is not found
 exactly once also fails the run, so a change to the guarded code shows here until this list is updated with it.
 
 Exit 0 when every removal is caught and every proof holds on the real code, 1 otherwise.
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -19,8 +22,9 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SKILLS = HERE.parents[2]   # scripts -> ontology-validation -> data -> skills
-RELATIVE = HERE.relative_to(SKILLS)
+SKILL = HERE.parent   # the proofs import check_answer.py, which needs the ontology skill beside this one
+COPIED = (SKILL, SKILL.parent / "ontology")
+LEFT_OUT = shutil.ignore_patterns("__pycache__", ".venv", "upstream")
 
 PART_1 = ("crosshair", "test_readiness.one_check_counts_only_an_exact_pass")
 PART_2 = ("crosshair", "test_readiness.exception_valid_only_in_scope")
@@ -49,31 +53,50 @@ GUARDS = (
      '    if auth["profile_sha256"] != profile_sha256:\n        return "profile-changed"\n', "", PART_3),
     ("an exception applies only to the use it names", "check_readiness.py",
      ' for exc in exceptions if exc["use"] == use["id"]]', " for exc in exceptions]", PART_4),
+    ("every outcome but a pass blocks a required check", "readiness.py",
+     '    reasons += [f"{q} {outcome}" for q, outcome in required if outcome != "pass"]\n',
+     '    reasons += [f"{q} {outcome}" for q, outcome in required if outcome == "fail"]\n', PART_4),
+    ("every outcome but a pass needs an exception on a noncritical check", "readiness.py",
+     'for q, outcome, excused in noncritical if outcome != "pass" and not excused]',
+     'for q, outcome, excused in noncritical if outcome == "fail" and not excused]', PART_4),
+    ("assess weighs each check through check_outcome", "check_readiness.py",
+     '            outcome, diagnostic = check_outcome(evidence.get(c["question"], []), c["contract_sha256"],\n'
+     '                                                c["query_sha256"], digests)\n',
+     '            found = evidence.get(c["question"], [])\n'
+     '            outcome, diagnostic = (found[0]["status"], None) if found else ("missing-evidence", None)\n', PART_4),
 )
 
 
 def run(proof, folder):
+    """Run one proof in folder: 'holds', 'counterexample' with its first line, or 'unclear' with the output.
+
+    Only a postcondition that CrossHair shows false, or a unittest assertion that fails, is a counterexample. A
+    timeout, a crash or a syntax error in the copy proves nothing, so it is 'unclear' and fails the run.
+    """
     kind, target = proof
     if kind == "crosshair":
         argv = [sys.executable, "-m", "crosshair", "check", "--per_condition_timeout=10", "--report_all", target]
     else:
         argv = [sys.executable, "-m", "unittest", "-q", target]
-    done = subprocess.run(argv, cwd=folder, capture_output=True, text=True,
-                          env={"PYTHONDONTWRITEBYTECODE": "1", "PATH": "/usr/bin:/bin"})
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    done = subprocess.run(argv, cwd=folder, capture_output=True, text=True, env=env)
     output = (done.stdout + done.stderr).strip()
+    lines = output.splitlines()
     if kind == "crosshair":
-        lines = output.splitlines()
-        holds = done.returncode == 0 and lines and all(l.endswith("info: Confirmed over all paths.") for l in lines)
+        if done.returncode == 0 and lines and all(l.endswith("info: Confirmed over all paths.") for l in lines):
+            return "holds", output
+        found = [l for l in lines if ": error: false when calling " in l]
+        if done.returncode == 1 and found:
+            return "counterexample", found[0].split(": error: ", 1)[1]
     else:
-        holds = done.returncode == 0
-    return holds, output
-
-
-def first_counterexample(output):
-    for line in output.splitlines():
-        if "error:" in line or line.startswith("AssertionError"):
-            return line.split("error:", 1)[-1].strip()
-    return output.splitlines()[-1] if output else "(no output)"
+        if done.returncode == 0 and "OK" in lines[-1:]:
+            return "holds", output
+        failed = [l for l in lines if l.startswith("FAILED (failures=") and "errors=" not in l]
+        found = [l for l in lines if l.startswith("AssertionError")]
+        if done.returncode == 1 and failed and found:
+            return "counterexample", found[0]
+    return "unclear", output
 
 
 def main():
@@ -85,20 +108,24 @@ def main():
             failures += 1
             continue
         with tempfile.TemporaryDirectory() as scratch:
-            copy = Path(scratch) / "skills"
-            shutil.copytree(SKILLS, copy, ignore=shutil.ignore_patterns("__pycache__", ".venv"))
-            (copy / RELATIVE / name).write_text(source.replace(guard, replacement))
-            holds, output = run(proof, copy / RELATIVE)
-        if holds:
-            print(f"MISSED {rule}: {proof[1]} still holds with the guard removed")
-            failures += 1
+            for folder in COPIED:
+                shutil.copytree(folder, Path(scratch) / folder.name, symlinks=True, ignore=LEFT_OUT)
+            copy = Path(scratch) / SKILL.name / HERE.name
+            (copy / name).write_text(source.replace(guard, replacement))
+            verdict, detail = run(proof, copy)
+        if verdict == "counterexample":
+            print(f"CAUGHT {rule}: {proof[1]} fails without it: {detail}")
         else:
-            print(f"CAUGHT {rule}: {proof[1]} fails without it: {first_counterexample(output)}")
+            print(f"{'MISSED' if verdict == 'holds' else 'UNCLEAR'} {rule}: {proof[1]} gave no counterexample "
+                  f"with the guard removed")
+            if verdict == "unclear":
+                print(detail)
+            failures += 1
     for proof in PROOFS:
-        holds, output = run(proof, HERE)
-        print(f"{'HOLDS' if holds else 'BROKEN'} {proof[1]} on the code as it is")
-        if not holds:
-            print(output)
+        verdict, detail = run(proof, HERE)
+        print(f"{'HOLDS' if verdict == 'holds' else 'BROKEN'} {proof[1]} on the code as it is")
+        if verdict != "holds":
+            print(detail)
             failures += 1
     return 1 if failures else 0
 
