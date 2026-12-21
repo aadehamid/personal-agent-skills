@@ -6,6 +6,7 @@ import hashlib
 import itertools
 import json
 import os
+import resource
 import shutil
 import subprocess
 import sys
@@ -1137,6 +1138,55 @@ class AuthorScreen(unittest.TestCase):
         code, out, packet = p.run()
         self.assertEqual(code, 2, out)
         self.assertIn("the claim's inference repeats restricted text", out)
+
+    def test_a_byte_copy_of_a_restricted_compiled_copy_is_refused(self):
+        p = Project(self)
+        p.source("S9", "private.md", "Private\nThe vault opens on Fridays.\n", access="restricted")
+        p.source("S10", "private.txt", "Private, scanned\nThe vault opens on Fridays.\n", kind="compiled",
+                 compiled_from="S9", method="converter")
+        shutil.copyfile(p.dir / "private.txt", p.dir / "policy.md")
+        p.source("S1", "policy.md", (p.dir / "private.txt").read_text(encoding="utf-8"))
+        p.claim([basis(lines=(2, 2), quote="The vault opens on Fridays.")])
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIn("holds the same bytes as source", out)
+        self.assertNotIn("vault", out)
+
+    def test_two_hard_links_to_one_file_are_one_file_whatever_their_digests(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        os.link(p.dir / "policy.md", p.dir / "alias.md")
+        p.source("S9", "alias.md", POLICY, access="restricted")
+        p.sources[-1]["sha256"] = "0" * 64   # a stale digest
+        p.claim([basis()])
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIn("records the same file as source", out)
+
+    def test_a_partial_report_that_cannot_be_removed_is_named_as_left(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()])
+        wrapper = ("import os, runpy, sys\n"
+                   "def denied(*a, **k):\n    raise PermissionError('unlink denied by the test')\n"
+                   "os.unlink = denied\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n")
+        r = subprocess.run([sys.executable, "-c", wrapper, str(HERE / "trace_claim.py"), "--sources",
+                            str(p.write_sources()), "--claim", str(p.dir / "claim.toml"), "--report",
+                            str(p.dir / "packet.json")], capture_output=True, text=True,
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128)))
+        out = r.stdout + r.stderr
+        self.assertEqual(r.returncode, 2, out)
+        self.assertIn("could not be removed", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_a_restricted_name_of_punctuation_is_caught_joined_to_a_word(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S9", "private.md", "Private\n", access="restricted", title="!!!")
+        p.claim([basis()], inference="Approval comes first!!!")
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIn("the claim's inference repeats a restricted source's title", out)
 
     def test_equivalent_spellings_of_restricted_names_are_caught(self):
         cases = {"a path with ./": ({"path": "evidence/internal-memo.md"}, "./evidence/internal-memo.md",

@@ -1,0 +1,26 @@
+# Approved patterns for local extraction (contract ontology-patterns/1). Copy it beside the sources record, replace
+# the examples with the project's own terms and cues, and have the person who approves them sign below. Run
+#   uv run --no-project --with spacy==3.8.21 python scripts/extract.py --sources sources.toml \
+#       --patterns patterns.toml --source S1 --report candidates.json --draft-claim claim.toml
+# A phrase matches as words, ignoring case; an accent written as a separate mark matches the same phrase.
+# A phrase holds a letter or digit and at most 1000 characters.
+# Labels: a term pattern marks the words it matches; a claim pattern marks the sentence it occurs in; an exception
+# pattern marks from its match to the end of the sentence. Every match is a candidate for review, never a fact.
+patterns = 'ontology-patterns/1'
+language = 'en'
+approved_by = 'the credit policy steward'
+
+[[pattern]]
+id = 'term-secured-loan'
+label = 'term'
+phrase = 'secured loan'
+
+[[pattern]]
+id = 'claim-needs'
+label = 'claim'
+phrase = 'needs'
+
+[[pattern]]
+id = 'exception-unless'
+label = 'exception'
+phrase = 'unless'
