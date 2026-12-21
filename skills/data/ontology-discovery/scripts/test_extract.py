@@ -651,6 +651,22 @@ class WithoutSpacy(unittest.TestCase):
         self.assertIn("records the same file as source", out)
         self.assertNotIn("OK item", out)
 
+    def test_cells_this_tool_cannot_read_ask_a_person_with_access_to_check(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("W1", "limits.xlsx", b"PK\xff\xfe a workbook", kind="workbook", protected_columns=["E"])
+        p.patterns()
+        code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+        self.assertEqual(code, 3, out)
+        self.assertIn(extract.tc.WORKBOOK_NOTE, report["to_review"])
+
+    def test_a_workbook_is_not_a_document_to_extract_from(self):
+        p = Project(self)
+        p.source("W1", "limits.xlsx", "PK a workbook", kind="workbook")
+        p.patterns()
+        code, out, _ = p.extract("W1", env={"BLOCK_SPACY": "1"})
+        self.assertEqual(code, 2, out)
+
     def test_replay_refuses_a_field_given_twice(self):
         p = Project(self)
         p.source("S1", "memo.md", "Memo\nloan loan\n")

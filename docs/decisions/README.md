@@ -29,5 +29,6 @@ skipped question as agreement is recorded here.
 | 2026-12-21 | [Holding ontology work within spending limits](2026-12-21-ontology-spend-limits.md) | Decided |
 | 2026-12-21 | [Tracing a proposed ontology claim to its evidence](2026-12-21-ontology-claim-trace.md) | Decided |
 | 2026-12-21 | [Finding ontology candidates locally with spaCy rules](2026-12-21-ontology-local-extraction.md) | Decided |
+| 2026-12-21 | [Reading a workbook as typed ontology evidence](2026-12-21-ontology-workbook-intake.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.

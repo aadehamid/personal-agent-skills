@@ -47,7 +47,6 @@ written and lists what to settle (to_review); 2 invalid input or an existing out
 3 spaCy or its language data is missing: a report saying extraction was skipped is written, with the manual route.
 Replay: 0 every item replays, 1 some do not, 2 invalid input.
 """
-import argparse
 import bisect
 import hashlib
 import json
@@ -416,7 +415,7 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     doc = Text(source)
     # Only sources with restricted material are read to protect it, chosen by the tracer's own rule, so a compiled
     # copy of restricted material is read too.
-    docs = {sid: tc.Document(s) for sid, s in sources.items() if tc.withheld_whole(s, sources) or s["ranges"]}
+    docs = tc.restricted_docs(sources, sources)
     names, runs = tc.restricted_material(sources, docs)
     # A restricted name, read as its words, is withheld before spaCy like a run of restricted words, so a line that
     # names a restricted source, or a name wrapped across two lines, never reaches it.
@@ -443,6 +442,8 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     # The screen of other sources' restricted material is best effort, so a person with access checks the candidates.
     if names or any(sid != source["id"] for sid in docs):
         to_review.append(SCREEN_NOTE)
+    if tc.unread_workbooks(sources):
+        to_review.append(tc.WORKBOOK_NOTE)
     try:
         version, nlp = pipeline(patterns)
     except Skipped as exc:
@@ -509,10 +510,7 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
 
 def finish(report, names, runs, report_path, draft, code):
     summary = console(report)
-    for value in [*tc.strings(report), summary] + ([draft[1]] if draft else []):
-        hit = tc.repeated(value, names, runs)
-        if hit:
-            raise Invalid(f"the report would repeat {hit}; nothing was written")
+    tc.refuse_repeats("report", [*tc.strings(report), summary] + ([draft[1]] if draft else []), names, runs)
     write_report(report, report_path)
     if draft:
         try:
@@ -621,13 +619,8 @@ def now_restricted(entry, starts, ranges):
     return "its lines are restricted now" if tc.overlaps((first, last), ranges) else None
 
 
-class Arguments(argparse.ArgumentParser):
-    """The command line parser, whose error never repeats an argument."""
-
-    def error(self, message):
-        print("ERROR the command line is not valid: give --sources with --patterns, --source and --report, or with "
-              "--replay; see --help", file=sys.stderr)
-        sys.exit(2)
+class Arguments(tc.Arguments):
+    needs = "--sources with --patterns, --source and --report, or with --replay"
 
 
 def main(argv=None):

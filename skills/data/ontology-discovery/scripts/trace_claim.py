@@ -65,6 +65,7 @@ restricted material that cannot be checked, or a claim that repeats restricted m
 system refuses to remove a file the run created, the error says that it was left).
 """
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -80,11 +81,12 @@ PACKET_VERSION = "ontology-trace/1"
 INPUT_LIMIT = 1 << 20          # a sources record or a claim
 SOURCE_LIMIT = 16 << 20        # a cited document
 WINDOW = 6                     # words in a row that count as repeating restricted text
-KINDS = ("original", "compiled", "interview")
+KINDS = ("original", "compiled", "interview", "workbook")
 DISPOSITIONS = ("open", "disputed", "accepted-for-review", "rejected")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+COLUMN = re.compile(r"[A-Z]{1,2}|[A-W][A-Z]{2}|X[A-E][A-Z]|XF[A-D]")   # A to XFD, the last a sheet can have
 ONE_LINE_BREAKERS = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 OPEN_OK = "([{\"'‘“«—–"        # a quotation may start after one of these, or after a space
 CLOSE_OK = ".,;:!?)]}\"'’”»—–"  # and end before one of these, or before a space
@@ -129,9 +131,12 @@ def windows(passage):
 
 
 def repeats(text, runs):
-    """Whether the text holds any of the runs of words, as whole words."""
+    """Whether the text holds any of the runs of words, as whole words. The runs come from windows, so none is longer
+    than WINDOW; a large record holds too many to measure on each call."""
+    if not runs:
+        return False
     ws = words(text)
-    for k in {len(run) for run in runs}:
+    for k in range(1, min(WINDOW, len(ws)) + 1):
         for i in range(len(ws) - k + 1):
             if tuple(ws[i:i + k]) in runs:
                 return True
@@ -272,8 +277,10 @@ def read_sources(path):
         if not isinstance(s, dict) or s.get("kind") not in KINDS:
             raise Invalid(f"{where}: kind must be one of {', '.join(KINDS)}")
         extra = {"original": (), "compiled": ("compiled_from", "method"),
-                 "interview": ("speaker", "attribution", "date", "scope")}[s["kind"]]
-        fields(s, where, ("id", "path", "sha256", "version", "title", "kind") + extra, ("access", "restricted_lines"))
+                 "interview": ("speaker", "attribution", "date", "scope"), "workbook": ()}[s["kind"]]
+        # A workbook has columns, not lines: its owner protects whole columns instead.
+        optional = ("access", "protected_columns") if s["kind"] == "workbook" else ("access", "restricted_lines")
+        fields(s, where, ("id", "path", "sha256", "version", "title", "kind") + extra, optional)
         sid = ident(s["id"], f"{where} id")
         if sid in sources:
             raise Invalid(f"{where}: its id is given to an earlier source too")
@@ -289,9 +296,14 @@ def read_sources(path):
         ranges = s.get("restricted_lines", [])
         if not isinstance(ranges, list):
             raise Invalid(f"{where} restricted_lines must be a list of [first, last] ranges")
+        protected = s.get("protected_columns", [])
+        if not isinstance(protected, list) or not all(isinstance(c, str) and COLUMN.fullmatch(c) for c in protected) \
+                or len(set(protected)) != len(protected):
+            raise Invalid(f"{where} protected_columns must be a list of different column letters, such as ['E']")
         sources[sid] = {**s, "position": i, "real": inside(base, s["path"], f"{where} path"),
                         "restricted": s.get("access") != "permitted",
-                        "ranges": [line_range(r, f"{where} restricted_lines") for r in ranges]}
+                        "ranges": [line_range(r, f"{where} restricted_lines") for r in ranges],
+                        "protected": sorted(protected, key=lambda c: (len(c), c))}
     for sid, s in sources.items():
         if s["kind"] == "compiled":
             origin = sources.get(s["compiled_from"]) if isinstance(s["compiled_from"], str) else None
@@ -326,9 +338,17 @@ def file_identity(real):
     return st.st_dev, st.st_ino
 
 
+def is_current(source):
+    """Whether the source's file can be read and is the version recorded."""
+    try:
+        return hashlib.sha256(read_regular(source["real"], SOURCE_LIMIT)).hexdigest() == source["sha256"]
+    except (OSError, ValueError):
+        return False
+
+
 def in_force(source, sources):
-    """The restrictions in force on a source: withheld whole, or the lines withheld."""
-    return withheld_whole(source, sources), source["ranges"]
+    """The restrictions in force on a source: withheld whole, the lines withheld, or the columns protected."""
+    return withheld_whole(source, sources), source["ranges"], source["protected"]
 
 
 def read_passages(tables, where, sources, note=False):
@@ -338,6 +358,8 @@ def read_passages(tables, where, sources, note=False):
         fields(b, w, ("source", "lines", "quote") + (("note",) if note else ()))
         if not isinstance(b["source"], str) or b["source"] not in sources:
             raise Invalid(f"{w}: its source is not in the sources record")
+        if sources[b["source"]]["kind"] == "workbook":
+            raise Invalid(f"{w}: its source is a workbook, which has cells, not lines; read it with workbook.py")
         quote = text(b["quote"], f"{w} quote")
         if sum(ch.isalnum() for ch in quote) < 3:
             raise Invalid(f"{w}: the quote must hold at least three letters or digits to be checked")
@@ -530,6 +552,10 @@ def restricted_material(sources, docs):
         if s["kind"] == "interview" and s["attribution"] == "withheld":
             names.append(("a withheld speaker's name", s["speaker"]))
         hidden = withheld_whole(s, sources)
+        if s["protected"] and not hidden and not is_current(s):
+            # A copy of this workbook could be recorded without the protection, and only a true digest shows that.
+            raise Invalid(f"source {s['position']}: its protected columns cannot be checked: the file cannot be read "
+                          "or is not the version recorded; nothing was written")
         if not (hidden or s["ranges"]):
             continue
         doc = docs[s["id"]]
@@ -540,7 +566,9 @@ def restricted_material(sources, docs):
         if hidden:
             names += [(f"a restricted source's {key}", s[key]) for key in ("id", "title", "path", "version", "sha256")]
             names.append(("a restricted source's path", os.path.normpath(s["path"])))
-            runs |= windows(doc.loose_text())
+            # A workbook's bytes are compressed, so they hold no words to compare; unread_workbooks says so.
+            if s["kind"] != "workbook":
+                runs |= windows(doc.loose_text())
         ranges = sorted(s["ranges"])
         for a, b in ranges:
             runs |= windows(doc.loose_text(a, b))
@@ -548,6 +576,15 @@ def restricted_material(sources, docs):
         # blank lines, counts.
         runs |= windows(" ".join(doc.loose_text(a, b) for a, b in ranges))
     return names, runs
+
+
+def unread_workbooks(sources):
+    """Whether the record holds a restricted workbook or protected columns, whose cells only workbook.py reads."""
+    return any(s["kind"] == "workbook" and (s["restricted"] or s["protected"]) for s in sources.values())
+
+
+WORKBOOK_NOTE = ("the sources record holds a restricted workbook or protected columns, whose cells this tool does not "
+                 "read; a person with access must check that nothing here repeats them")
 
 
 def discard(path, what):
@@ -568,6 +605,11 @@ def withheld_whole(source, sources):
     return origin is not None and (origin["restricted"] or bool(origin["ranges"]))
 
 
+def restricted_docs(sources, record):
+    """The text of each of these sources that holds restricted material, by the whole record's restrictions."""
+    return {sid: Document(s) for sid, s in sources.items() if withheld_whole(s, record) or s["ranges"]}
+
+
 def repeated(value, names, runs):
     """What the value repeats of the restricted material, or None."""
     text = folded(value)
@@ -577,6 +619,17 @@ def repeated(value, names, runs):
     return "restricted text" if repeats(value, runs) else None
 
 
+def refuse_repeats(what, values, names, runs):
+    """Refuse to write a packet or report when any of its strings repeats restricted material."""
+    if not (names or runs):
+        return
+    for value in dict.fromkeys(values):
+        hit = repeated(value, names, runs)
+        if hit:
+            raise Invalid(f"the {what} would repeat {hit}; nothing was written")
+
+
+@functools.lru_cache(maxsize=1024)
 def bounded(name):
     """The name, folded, where it stands as a whole word: no letter, digit, '_' or '-' just before an end of the name
     that is a letter or digit, or just after one. A restricted id S1 is found in "see S1." but not in a permitted id
@@ -628,6 +681,8 @@ def build(claim, sources, docs, runs):
     for key in ("glossary", "decision"):
         if claim[key] is not None and not link_resolves(claim[key], claim["folder"], unreadable_links(sources)):
             to_review.append(f"the {key} link {claim[key]} does not resolve")
+    if unread_workbooks(sources):
+        to_review.append(WORKBOOK_NOTE)
     every = basis + exception_basis + contrary
     return {
         "packet": PACKET_VERSION,
@@ -753,10 +808,7 @@ def run(sources_path, claim_path, report_path):
             raise Invalid(f"the claim's {where} repeats {hit}; rewrite it without the restricted material")
     packet = build(claim, sources, docs, runs)
     summary = console(packet)
-    for value in [*strings(packet), summary]:
-        hit = repeated(value, names, runs)
-        if hit:
-            raise Invalid(f"the packet would repeat {hit}; nothing was written")
+    refuse_repeats("packet", [*strings(packet), summary], names, runs)
     data = (json.dumps(packet, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     try:
         fd = os.open(report_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -776,9 +828,10 @@ def run(sources_path, claim_path, report_path):
 class Arguments(argparse.ArgumentParser):
     """The command line parser, whose error never repeats an argument."""
 
+    needs = "--sources, --claim and --report, each with one path"
+
     def error(self, message):
-        print("ERROR the command line is not valid: give --sources, --claim and --report, each with one path; "
-              "see --help", file=sys.stderr)
+        print(f"ERROR the command line is not valid: give {self.needs}; see --help", file=sys.stderr)
         sys.exit(2)
 
 
