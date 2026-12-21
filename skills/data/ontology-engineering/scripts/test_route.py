@@ -348,6 +348,7 @@ class InvalidInput(RouteCase):
             "absolute path": lambda r: r["target"][0].update(path="/etc/passwd"),
             "two-line purpose": lambda r: r.update(purpose="one\ntwo"),
             "a C1 control in the purpose": lambda r: r.update(purpose="one\x9btwo"),
+            "a file pinned twice": lambda r: r["target"].append({"path": "release/loans.ttl", "sha256": "b" * 64}),
             "a line separator in a scope entry": lambda r: r.update(scope=["one\u2028two"]),
             "empty id": lambda r: r.update(id=""),
             "no grants": lambda r: r.update(grant=[]),
@@ -394,6 +395,13 @@ class InvalidInput(RouteCase):
         code, out = run([req, "--authority", roster, "--tools", tools])
         self.assertEqual(code, 2, out)
         self.assertIn("ERROR", out)
+
+    def test_an_integer_too_long_to_read_is_refused(self):
+        req, roster, tools = self.write()
+        Path(req).write_text(Path(req).read_text().replace('id = "REQ-1"', "id = " + "9" * 5000))
+        code, out = run([req, "--authority", roster, "--tools", tools])
+        self.assertEqual(code, 2, out)
+        self.assertIn("ERROR cannot read the request", out)
 
     def test_a_missing_file_is_refused(self):
         req, roster, tools = self.write()

@@ -131,8 +131,8 @@ def read_toml(path, what):
         raise Invalid(f"the {what} {path} is over {INPUT_LIMIT} bytes")
     try:
         return raw, tomllib.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError) as exc:
-        raise Invalid(f"cannot read the {what} {path}: {exc}") from None
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:   # ValueError: a TOMLDecodeError or a huge integer
+        raise Invalid(f"cannot read the {what} {path}: {str(exc):.200}") from None
 
 
 def fields(table, where, required, optional=()):
@@ -209,7 +209,10 @@ def read_request(data):
         fields(t, where, ("path", "sha256"))
         if not isinstance(t["sha256"], str) or not SHA256.fullmatch(t["sha256"]):
             raise Invalid(f"{where}: sha256 must be 64 lowercase hexadecimal digits")
-        req["targets"].append({"path": plain_path(t["path"], f"{where}'s path"), "sha256": t["sha256"]})
+        path = plain_path(t["path"], f"{where}'s path")
+        if any(known["path"] == path for known in req["targets"]):
+            raise Invalid(f"{where}: {path} is already a target; pin each file once")
+        req["targets"].append({"path": path, "sha256": t["sha256"]})
     req["grants"], seen = [], set()
     for i, g in enumerate(rows(data["grant"], "the request's grant")):
         where = f"grant {i + 1}"

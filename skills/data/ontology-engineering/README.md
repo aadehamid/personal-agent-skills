@@ -85,7 +85,7 @@ of 5,000 checks does not reach Python's recursion limit.
   deployment on a review whatever is granted, stop on missing and unknown authority, keep approval from a
   drafting grant, need a grant for an install or network fetch, offer each companion and checker without adding
   an action, block a claim whose checker is missing or whose route lacks test authority, give a specialist and
-  the coordinator the same answer, refuse 21 kinds of malformed request and 6 of malformed roster or profile,
+  the coordinator the same answer, refuse 22 kinds of malformed request, an integer too long to read and 6 of malformed roster or profile,
   open no network connection and write no file. ontology-validation's `test_check_request.py` runs a real
   read-only review through the specialist's entry and checks that nothing but the report is written.
 - The tests resume a copy of the project in another folder, with the original deleted, from a process whose
