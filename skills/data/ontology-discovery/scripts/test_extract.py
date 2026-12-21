@@ -287,8 +287,7 @@ class Extraction(unittest.TestCase):
                 p.source("S1", "memo.md", memo)
                 p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted",
                          title="Audit minutes")
-                p.patterns(PATTERNS + [("term-audit", "term", "audit minutes"),
-                                       ("claim-approval", "claim", "approval")])
+                p.patterns(PATTERNS + [("claim-approval", "claim", "approval")])
                 spy = p.dir / "spy.txt"
                 code, out, report = p.extract(env={"SPY": str(spy)})
                 self.assertEqual(code, 1, out)
@@ -296,6 +295,18 @@ class Extraction(unittest.TestCase):
                 written = (p.dir / "candidates.json").read_text(encoding="utf-8") + out
                 self.assertNotIn("audit", written.casefold())
                 self.assertEqual([i["text"] for i in items(report, "claim")], ["A secured loan needs two approvals."])
+
+    def test_a_line_holding_a_restricted_name_without_words_never_reaches_spacy(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nA loan needs approval. !!!\nA secured loan needs two approvals.\n")
+        p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted", title="!!!")
+        p.patterns()
+        spy = p.dir / "spy.txt"
+        code, out, report = p.extract(env={"SPY": str(spy)})
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("!!!", spy.read_text(encoding="utf-8"))
+        self.assertIn("1 line was withheld before processing: it repeats restricted material; a person with access "
+                      "must check it", report["to_review"])
 
     def test_a_report_that_would_repeat_restricted_material_is_refused(self):
         # The chosen document's own title is the title of a restricted source, so the report would repeat it.
@@ -516,6 +527,40 @@ class WithoutSpacy(unittest.TestCase):
         code, out = p.replay()
         self.assertEqual(code, 1, out)
         self.assertIn("FAILED item 1: the characters at its offsets are not its text", out)
+
+    def test_a_pattern_that_repeats_restricted_material_is_refused_before_spacy(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nA loan needs approval.\n")
+        p.source("S9", "vault.md", "Vault\n" + SECRET + "\n", access="restricted", title="Secret vault")
+        p.patterns([("claim-needs", "claim", "needs"), (MARKER, "term", "Secret vault")])
+        # With spaCy blocked, a check made after the pipeline would skip with exit 3: exit 2 shows it comes first.
+        code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("pattern 2 repeats restricted material", out)
+        self.assertNotIn("secret", out.casefold())
+        self.assertNotIn(MARKER, out)
+        self.assertFalse((p.dir / "candidates.json").exists())
+
+    def test_replay_reads_only_an_original_that_is_text(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nloan\n")
+        p.source("S2", "memo.txt", "Other\n", kind="compiled", compiled_from="S1", method="converter")
+        p.source("S3", "bad.md", b"\xffloan\n")
+        p.write_sources()
+        compiled = {"candidates": extract.CANDIDATES_VERSION,
+                    "source": {"id": "S2", "sha256": sha((p.dir / "memo.txt").read_bytes())},
+                    "items": [{"n": 1, "text": "Other", "chars": [0, 5], "bytes": [0, 5]}]}
+        p.file("candidates.json", json.dumps(compiled))
+        code, out = p.replay()
+        self.assertEqual(code, 2, out)
+        self.assertIn("the report's source is not an original document", out)
+        not_text = {"candidates": extract.CANDIDATES_VERSION,
+                    "source": {"id": "S3", "sha256": sha((p.dir / "bad.md").read_bytes())},
+                    "items": [{"n": 1, "text": "loan", "chars": [1, 5], "bytes": [1, 5]}]}
+        p.file("candidates.json", json.dumps(not_text))
+        code, out = p.replay()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAILED the file is not text", out)
 
     def test_replay_needs_no_spacy(self):
         p = policy_project(self)

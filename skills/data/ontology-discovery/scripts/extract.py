@@ -13,11 +13,12 @@ templates/patterns.toml) gives a language, who approved the patterns, and [[patt
 
 What reaches spaCy: only the chosen source's permitted lines. Its restricted_lines, and any line whose words repeat
 restricted material from any source in the record (six words in a row, or all of a shorter restricted passage, or a
-restricted source's name), are withheld before processing and reported only as counts. The text is matched in its
-NFC form, built one character and its combining marks at a time so that every match maps back to the original text.
-Where that cannot give the NFC form of a whole block (decomposed Hangul, for one), the block is matched as written,
-and the report lists it for review. Blocks of text are processed apart: a blank line ends a block, and a heading
-line (starting with #) is a block of its own.
+restricted source's name, with or without letters or digits), are withheld before processing and reported only as
+counts. A pattern that repeats restricted material is refused before spaCy builds the pipeline, since spaCy reads
+every pattern. The text is matched in its NFC form, built one character and its combining marks at a time so that
+every match maps back to the original text. Where that cannot give the NFC form of a whole block (decomposed
+Hangul, for one), the block is matched as written, and the report lists it for review. Blocks of text are processed
+apart: a blank line ends a block, and a heading line (starting with #) is a block of its own.
 
 spaCy runs as spacy.blank(language) with a sentencizer and a span ruler, and nothing else: no trained component,
 model download or network. Each match is kept, including nested and competing ones:
@@ -192,12 +193,15 @@ class Text:
 
 # Choosing what spaCy may read.
 
-def repeating_lines(doc, first, last, runs):
-    """The lines first..last whose words take part in a run of restricted words."""
+def repeating_lines(doc, first, last, runs, names=()):
+    """The lines first..last whose words take part in a run of restricted words, or that hold a restricted name as
+    the tracer finds one (so a name with no letters or digits counts too)."""
     found, words, numbers = set(), [], []
-    if not runs:
+    if not runs and not names:
         return found
     for n in range(first, last + 1):
+        if names and tc.repeated(doc.line(n), names, ()):
+            found.add(n)
         line_words = tc.words(doc.line(n))
         words += line_words
         numbers += [n] * len(line_words)
@@ -208,12 +212,12 @@ def repeating_lines(doc, first, last, runs):
     return found
 
 
-def blocks(doc, source, runs):
+def blocks(doc, source, runs, names=()):
     """The blocks of lines spaCy may read, as (first, last), and the lines withheld for repeating restricted words.
     A blank line ends a block, a heading line is a block of its own, and a withheld line ends a block."""
     out, withheld = [], set()
     for first, last in permitted_runs(len(doc.starts), source["ranges"]):
-        repeating = repeating_lines(doc, first, last, runs)
+        repeating = repeating_lines(doc, first, last, runs, names)
         withheld |= repeating
         start = None
         for n in range(first, last + 2):
@@ -399,7 +403,13 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     # A restricted name, read as its words, is withheld before spaCy like a run of restricted words, so a line that
     # names a restricted source, or a name wrapped across two lines, never reaches it.
     name_runs = {tuple(tc.words(name)) for _, name in names} - {()}
-    parts, withheld_lines = blocks(doc, source, runs | name_runs)
+    parts, withheld_lines = blocks(doc, source, runs | name_runs, names)
+    # spaCy reads every pattern when it builds the pipeline, so a pattern that repeats restricted material is refused
+    # before it is built.
+    for k, pattern in enumerate(patterns["patterns"], 1):
+        if tc.repeated(pattern["phrase"], names, runs) or tc.repeated(pattern["id"], names, runs):
+            raise Invalid(f"pattern {k} repeats restricted material; ask the steward to remove it; nothing was read "
+                          "or written")
     skipped = []
     if source["ranges"]:
         skipped.append(plural(len(source["ranges"]), "restricted passage was", "restricted passages were")
@@ -514,13 +524,21 @@ def replay(report_path, sources_path):
         raise Invalid("the report must name a source in the sources record and list its items")
     if source["restricted"]:
         raise Invalid("the report's source is restricted: nothing was read")
+    if source["kind"] != "original":
+        raise Invalid("the report's source is not an original document: offsets in a compiled copy or a transcript "
+                      "record are not the original's")
     try:
         raw = tc.read_regular(source["real"], tc.SOURCE_LIMIT)
     except (OSError, ValueError) as exc:
         return 1, [f"FAILED the file cannot be read ({type(exc).__name__})"]
     if hashlib.sha256(raw).hexdigest() != named.get("sha256"):
         return 1, ["FAILED the file is not the version the report names (sha256): every offset is unchecked"]
-    text = raw.decode("utf-8", errors="replace")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = None
+    if text is None or tc.REPLACEMENT in text:
+        return 1, ["FAILED the file is not text (it holds bytes that are not UTF-8), so its offsets cannot be checked"]
     out, failed = [], 0
     for k, entry in enumerate(items, 1):
         # An item is named by its place in the list, never by a value the report holds.
