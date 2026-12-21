@@ -25,6 +25,24 @@ The design below is the agent's, made under a standing delegation from the owner
 - spaCy is optional. Without it, or without the language's data, the tool writes a report saying extraction was skipped and gives the manual route; tracing needs no spaCy.
 - The rule for which lines spaCy may read is a pure function, confirmed with CrossHair over a bounded domain. Claims about language understanding are not formally checked; the tests cover them by example.
 
+## What the tool guarantees (amended 21 December 2026)
+
+Three review rounds found eleven defects. Seven were ordinary bugs, each fixed for good. Four came from one check: withholding, before spaCy reads it, any line that repeats another restricted source's text or name. That check matches text against a list, as the tracer's screen of the author's own words does, so each round found another form that slipped past. On 21 December 2026 at 11:56 US Central the agent put the choice to the owner in the working session:
+
+> The decision. I recommend the same split as the tracer:
+> - Guaranteed, by construction: spaCy never reads a restricted source, a compiled copy of one, or the chosen document's restricted lines. The report, errors and replay never carry restricted material.
+> - Best effort: catching another restricted source's wording or name inside a permitted document. The report already counts every line it withholds, so a person with access checks the candidates before they're shared.
+>
+> The other option is a hard rule: refuse to extract at all when the sources record holds any other restricted source. That guarantee is complete, but it means people must keep a separate sources record for extraction.
+>
+> Should extraction get the same split as the tracer (my recommendation), or the hard rule that refuses extraction when any other restricted source is in the record?
+
+The owner answered at 11:57:
+
+> yes please
+
+So extraction takes the split. Guaranteed: spaCy never reads a restricted source, a compiled copy of restricted material, or the chosen document's restricted lines, and the report, console, errors and replay never carry restricted material the tool reads; tests close each path. Best effort: other sources' restricted text or names inside the chosen document. Lines that repeat them are withheld before spaCy, and patterns that repeat them are refused, but the check cannot catch a paraphrase. When the record holds restricted material from other sources, the report says a person with access must check the candidates before they are shared. That report line is the agent's design, made under the owner's standing delegation for this work; the owner can reverse it.
+
 ## Consequences
 
 - CI fetches spaCy 3.8.21 for the extraction tests. The other tests run without it, and the tests that need it fail rather than skip when `REQUIRE_SPACY=1`.

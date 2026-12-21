@@ -11,14 +11,18 @@ whose file is the version recorded and is UTF-8 text throughout. PATTERNS (ontol
 templates/patterns.toml) gives a language, who approved the patterns, and [[pattern]] tables, each an id, a label
 (term, claim or exception) and a phrase, matched as words, ignoring case.
 
-What reaches spaCy: only the chosen source's permitted lines. Its restricted_lines, and any line whose words repeat
-restricted material from any source in the record (six words in a row, or all of a shorter restricted passage, or a
-restricted source's name, with or without letters or digits), are withheld before processing and reported only as
-counts. A pattern that repeats restricted material is refused before spaCy builds the pipeline, since spaCy reads
-every pattern. The text is matched in its NFC form, built one character and its combining marks at a time so that
-every match maps back to the original text. Where that cannot give the NFC form of a whole block (decomposed
-Hangul, for one), the block is matched as written, and the report lists it for review. Blocks of text are processed
-apart: a blank line ends a block, and a heading line (starting with #) is a block of its own.
+Guaranteed: spaCy never reads a restricted source, a compiled copy of restricted material, or the chosen source's
+restricted_lines, and the report, the console, errors and replay never carry restricted material the tool reads.
+Screened, best effort: other sources' restricted material inside the chosen document. Any line whose words repeat
+restricted text from another source (six words in a row, or all of a shorter restricted passage) or hold a
+restricted source's name, with or without letters or digits, is withheld before processing and reported only as a
+count, and a pattern that repeats restricted material is refused before spaCy builds the pipeline, since spaCy
+reads every pattern. The screen matches text, so it cannot catch a paraphrase: when the record holds restricted
+material from other sources, the report says that a person with access must check the candidates before they are
+shared. The text is matched in its NFC form, built one character and its combining marks at a time so that every
+match maps back to the original text. Where that cannot give the NFC form of a whole block (decomposed Hangul, for
+one), the block is matched as written, and the report lists it for review. Blocks of text are processed apart: a
+blank line ends a block, and a heading line (starting with #) is a block of its own.
 
 spaCy runs as spacy.blank(language) with a sentencizer and a span ruler, and nothing else: no trained component,
 model download or network. Each match is kept, including nested and competing ones:
@@ -57,6 +61,8 @@ from trace_claim import Invalid
 
 PATTERNS_VERSION = "ontology-patterns/1"
 CANDIDATES_VERSION = "ontology-candidates/1"
+SCREEN_NOTE = ("the sources record holds restricted material from other sources; the check for it in this document "
+               "is best effort, so a person with access must check the candidates before they are shared")
 PHRASE_LIMIT = 1000     # characters in one pattern phrase; spaCy reads each phrase as a text of its own
 LABELS = ("term", "claim", "exception")
 PIPELINE = ("sentencizer", "span_ruler")
@@ -425,6 +431,9 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
         to_review.append(plural(len(withheld_lines), "line was withheld before processing: it repeats",
                                 "lines were withheld before processing: they repeat")
                          + " restricted material; a person with access must check it")
+    # The screen of other sources' restricted material is best effort, so a person with access checks the candidates.
+    if any(sid != source["id"] for sid in docs):
+        to_review.append(SCREEN_NOTE)
     try:
         version, nlp = pipeline(patterns)
     except Skipped as exc:

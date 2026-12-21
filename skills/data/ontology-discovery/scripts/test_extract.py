@@ -321,6 +321,20 @@ class Extraction(unittest.TestCase):
         self.assertNotIn("Traceback", out)
         self.assertFalse((p.dir / "candidates.json").exists())
 
+    def test_other_restricted_material_asks_a_person_with_access_to_check(self):
+        note = extract.SCREEN_NOTE
+        p = policy_project(self)
+        code, out, report = p.extract()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(note, report["to_review"])
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nA secured loan needs two approvals.\n")
+        p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted", title="Board minutes")
+        p.patterns()
+        code, out, report = p.extract()
+        self.assertEqual(code, 1, out)
+        self.assertIn(note, report["to_review"])
+
     def test_a_report_that_would_repeat_restricted_material_is_refused(self):
         # The chosen document's own title is the title of a restricted source, so the report would repeat it.
         p = Project(self)
