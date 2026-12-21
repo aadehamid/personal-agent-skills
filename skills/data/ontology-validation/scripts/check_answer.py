@@ -807,6 +807,9 @@ def main(argv):
                 result["mismatch"] = None   # a verdict on content that changed is no verdict
         result.update(remedy=remedy(result), candidates=candidates, tools={**tools, "check_answer": result["contract"]})
     code = exit_code(results)
+    if not valid_unicode(results):
+        return error("a term, value or path holds text that is not valid Unicode (a lone surrogate, such as one a "
+                     "\\uDCFF escape decodes to); no report could be read back or printed")
     if args.report is not None:
         try:
             write_report(args.report, inputs, json.dumps({"report": REPORT_VERSION, "exit": code, "results": results},
@@ -852,14 +855,22 @@ def parse_report(raw):
         data = json.loads(text, object_pairs_hook=one_value_per_key, parse_constant=no_constant)
     except (ValueError, RecursionError) as exc:
         raise Invalid(f"is not JSON ({exc})") from None
-    try:   # a \\ud800 escape decodes to a lone surrogate: text no path, URI or file can hold
-        json.dumps(data, ensure_ascii=False).encode("utf-8")
-    except UnicodeEncodeError:
-        raise Invalid("is not a report: it holds text that is not valid Unicode") from None
+    if not valid_unicode(data):
+        raise Invalid("is not a report: it holds text that is not valid Unicode")
     problem = report_problem(data)
     if problem:
         raise Invalid(problem)
     return data
+
+
+def valid_unicode(value):
+    """Whether every string in a JSON-ready value is valid Unicode. A \\ud800 escape decodes to a lone surrogate,
+    text no path, URI or UTF-8 file can hold; main refuses to write it and parse_report refuses to read it."""
+    try:
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 MAX_DEPTH = 64   # a report this script writes nests about six levels deep

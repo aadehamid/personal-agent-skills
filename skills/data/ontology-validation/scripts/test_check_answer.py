@@ -662,6 +662,16 @@ def judge_up_to_three(lexical: int, kind: int, a: int, a_kind: int, a_unbound: b
 
 
 class ReadBack(Case):
+    def test_a_term_that_is_not_valid_unicode_is_an_input_error(self):
+        """A \\uDCFF escape decodes to a lone surrogate. The check refuses it rather than write a report the
+        readiness check would refuse, whether it sits in the expected term or in a candidate's value."""
+        for expected, value in (('"\\uDCFF"', '"\\uDCFF"'), (TEN, '"\\uDCFF"')):
+            with self.subTest(expected=expected, value=value):
+                data = self.candidate(f"<urn:example:item> <urn:example:amount> {value} .\n")
+                code, out, result = self.check(data, contract=self.contract(expected=expected))
+                self.assertEqual((code, result), (2, None), out)
+                self.assertIn("not valid Unicode", out)
+
     def test_a_report_for_the_empty_question_reads_back(self):
         """A contract may name the empty question; its report must still read back cleanly."""
         data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
