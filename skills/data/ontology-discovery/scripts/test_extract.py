@@ -297,16 +297,29 @@ class Extraction(unittest.TestCase):
                 self.assertEqual([i["text"] for i in items(report, "claim")], ["A secured loan needs two approvals."])
 
     def test_a_line_holding_a_restricted_name_without_words_never_reaches_spacy(self):
-        p = Project(self)
-        p.source("S1", "memo.md", "Memo\nA loan needs approval. !!!\nA secured loan needs two approvals.\n")
-        p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted", title="!!!")
-        p.patterns()
-        spy = p.dir / "spy.txt"
-        code, out, report = p.extract(env={"SPY": str(spy)})
-        self.assertEqual(code, 1, out)
-        self.assertNotIn("!!!", spy.read_text(encoding="utf-8"))
-        self.assertIn("1 line was withheld before processing: it repeats restricted material; a person with access "
-                      "must check it", report["to_review"])
+        # Apart from the words around it, and joined to them.
+        for line in ("A loan needs approval. !!!", "A loan needs approval!!!"):
+            with self.subTest(line=line):
+                p = Project(self)
+                p.source("S1", "memo.md", f"Memo\n{line}\nA secured loan needs two approvals.\n")
+                p.source("S9", "minutes.md", "Minutes\n" + SECRET + "\n", access="restricted", title="!!!")
+                p.patterns()
+                spy = p.dir / "spy.txt"
+                code, out, report = p.extract(env={"SPY": str(spy)})
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("!!!", spy.read_text(encoding="utf-8"))
+                self.assertNotIn("!!!", (p.dir / "candidates.json").read_text(encoding="utf-8") + out)
+                self.assertIn("1 line was withheld before processing: it repeats restricted material; a person with "
+                              "access must check it", report["to_review"])
+
+    def test_a_pattern_too_long_for_spacy_is_an_input_error(self):
+        p = policy_project(self)
+        p.patterns(PATTERNS + [("term-long", "term", "a" * 1_000_001)])
+        code, out, report = p.extract()
+        self.assertEqual(code, 2, out)
+        self.assertIn("pattern 6: the phrase is longer than", out)
+        self.assertNotIn("Traceback", out)
+        self.assertFalse((p.dir / "candidates.json").exists())
 
     def test_a_report_that_would_repeat_restricted_material_is_refused(self):
         # The chosen document's own title is the title of a restricted source, so the report would repeat it.
@@ -540,6 +553,15 @@ class WithoutSpacy(unittest.TestCase):
         self.assertNotIn("secret", out.casefold())
         self.assertNotIn(MARKER, out)
         self.assertFalse((p.dir / "candidates.json").exists())
+
+    def test_a_pattern_joining_a_restricted_name_to_a_word_is_refused(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\nA loan needs approval.\n")
+        p.source("S9", "vault.md", "Vault\n" + SECRET + "\n", access="restricted", title="!!!")
+        p.patterns([("claim-needs", "claim", "needs"), ("term-approval", "term", "approval!!!")])
+        code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("pattern 2 repeats restricted material", out)
 
     def test_replay_reads_only_an_original_that_is_text(self):
         p = Project(self)

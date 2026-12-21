@@ -1138,6 +1138,15 @@ class AuthorScreen(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("the claim's inference repeats restricted text", out)
 
+    def test_a_restricted_name_of_punctuation_is_caught_joined_to_a_word(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S9", "private.md", "Private\n", access="restricted", title="!!!")
+        p.claim([basis()], inference="Approval comes first!!!")
+        code, out, packet = p.run()
+        self.assertEqual(code, 2, out)
+        self.assertIn("the claim's inference repeats a restricted source's title", out)
+
     def test_equivalent_spellings_of_restricted_names_are_caught(self):
         cases = {"a path with ./": ({"path": "evidence/internal-memo.md"}, "./evidence/internal-memo.md",
                                     "See evidence/internal-memo.md for the background."),

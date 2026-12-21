@@ -552,9 +552,13 @@ def repeated(value, names, runs):
 
 
 def bounded(name):
-    """The name, folded, where it stands as a whole word: no letter, digit, '_' or '-' just before or after.
-    A restricted id S1 is found in "see S1." but not in a permitted id S10."""
-    return re.compile(r"(?<![\w-])" + re.escape(folded(name)) + r"(?![\w-])")
+    """The name, folded, where it stands as a whole word: no letter, digit, '_' or '-' just before an end of the name
+    that is a letter or digit, or just after one. A restricted id S1 is found in "see S1." but not in a permitted id
+    S10, and a name of punctuation alone, such as "!!!", is found wherever it appears, even in "approval!!!"."""
+    f = folded(name)
+    before = r"(?<![\w-])" if re.match(r"\w", f) else ""
+    after = r"(?![\w-])" if re.search(r"\w\Z", f) else ""
+    return re.compile(before + re.escape(f) + after)
 
 
 def strings(value):

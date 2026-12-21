@@ -57,6 +57,7 @@ from trace_claim import Invalid
 
 PATTERNS_VERSION = "ontology-patterns/1"
 CANDIDATES_VERSION = "ontology-candidates/1"
+PHRASE_LIMIT = 1000     # characters in one pattern phrase; spaCy reads each phrase as a text of its own
 LABELS = ("term", "claim", "exception")
 PIPELINE = ("sentencizer", "span_ruler")
 LANGUAGE = re.compile(r"[a-z]{2,3}")
@@ -137,6 +138,8 @@ def read_patterns(path):
         phrase = tc.text(p["phrase"], f"{where} phrase")
         if not any(ch.isalnum() for ch in phrase):
             raise Invalid(f"{where}: the phrase must hold a letter or digit")
+        if len(phrase) > PHRASE_LIMIT:
+            raise Invalid(f"{where}: the phrase is longer than {PHRASE_LIMIT} characters")
         patterns.append({"id": pid, "label": p["label"], "phrase": unicodedata.normalize("NFC", tc.spaced(phrase))})
     raw = tc.read_regular(path, tc.INPUT_LIMIT)
     return {"language": data["language"], "approved_by": approved_by, "patterns": patterns,
