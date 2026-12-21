@@ -29,7 +29,8 @@ Each cited passage gets one status, decided in this order:
               evidence was withheld: no id, title, path, version, digest, locator or text.
   unresolved  the file cannot be read, is not the version recorded (sha256), the lines run past its end, or a
               cited line holds bytes that are not UTF-8 or a replacement character (unreadable material). For a
-              compiled copy, its original must also be readable in full and the version recorded. Unresolved
+              compiled copy, the copy and its original must both be readable in full, and the original must be
+              the version recorded. Unresolved
               material is listed, never dropped.
   rejected    a compiled copy whose words differ from its original's in any way: a changed, dropped or added
               word (spacing and line breaks aside). Cite the original instead.
@@ -41,8 +42,8 @@ The claim's statement and inference are always reported as proposed wording, nev
 Before writing, every string of the packet and of the console summary is checked against each restricted
 source's id, title, path, version and digest and each withheld speaker's name, each as a whole word, and against
 the restricted text, of which an unreadable line still counts what can be read. An error in the sources record
-names the source by its position, never by its id, and an error message that would repeat a restricted source's
-identifying details is replaced by a general one. A claim whose
+names the source by its position, never by its id, and an error message that would repeat restricted material
+is replaced by a general one. A claim whose
 own words repeat any of them is refused, and nothing is written.
 
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
@@ -354,7 +355,8 @@ def trace(passage, sources, docs, runs):
     first, last = passage["lines"]
     doc = docs[source["id"]]
     original = docs[origin["id"]] if origin else None
-    readable = doc.readable() and (origin is None or original.all_readable())
+    # A compiled copy is compared with its original word for word, so both must be readable in full.
+    readable = doc.readable() and (origin is None or (doc.all_readable() and original.all_readable()))
     current = readable and doc.current and (origin is None or original.current)
     in_range = readable and last <= len(doc.lines)
     lines = doc.lines[first - 1:last] if in_range else []
@@ -393,6 +395,8 @@ def trace(passage, sources, docs, runs):
 def unresolved_reason(doc, origin, original, current, in_range):
     if not doc.readable():
         return doc.error
+    if origin is not None and not doc.all_readable():
+        return "the copy holds unreadable material (bytes that are not text), so it cannot be checked against its original"
     if origin is not None and not original.all_readable():
         return f"its original {origin['id']} cannot be read in full, so the copy cannot be checked against it"
     if not current:
@@ -434,28 +438,42 @@ def bounded(name):
 
 
 def guarded(message, sources_path):
-    """The error message, or a general one if it would repeat an identifying name of a restricted source.
+    """The error message, or a general one if it would repeat restricted material.
 
     An error can come before the sources record is valid, so the record is read here as plainly as it parses:
-    every entry not marked access = "permitted" gives its id, title, path, version and sha256, and an interview
-    not attributed by name gives its speaker."""
+    every entry not marked access = "permitted" gives its id, title, path, version and sha256 and the text of its
+    file, a permitted entry gives the text of its restricted_lines, and an interview not attributed by name gives
+    its speaker. Files are read only inside the record's folder."""
     try:
         record = tomllib.loads(read_regular(sources_path, INPUT_LIMIT).decode("utf-8"))
     except (OSError, ValueError, UnicodeDecodeError, RecursionError):
         return message
+    base = os.path.realpath(os.path.dirname(os.path.abspath(sources_path)))
     entries = record.get("source") if isinstance(record, dict) else None
-    names = []
+    names, runs = [], set()
     for s in entries if isinstance(entries, list) else []:
         if not isinstance(s, dict):
             continue
-        if s.get("access") != "permitted":
+        restricted = s.get("access") != "permitted"
+        if restricted:
             names += [s.get(key) for key in ("id", "title", "path", "version", "sha256")]
         if s.get("kind") == "interview" and s.get("attribution") != "named":
             names.append(s.get("speaker"))
+        ranges = s.get("restricted_lines")
+        ranges = [r for r in ranges if isinstance(r, list) and len(r) == 2 and all(type(n) is int for n in r)] \
+            if isinstance(ranges, list) else []
+        if restricted or ranges:
+            try:
+                doc = Document({"real": inside(base, s.get("path"), "a path"), "sha256": ""})
+            except Invalid:
+                continue
+            runs |= windows(doc.loose_text()) if restricted else set()
+            for a, b in ranges:
+                runs |= windows(doc.loose_text(a, b))
     folded = message.casefold()
-    if any(isinstance(n, str) and n.strip() and bounded(n).search(folded) for n in names):
-        return ("the input is not valid, and the reason would repeat a restricted source's identifying details, "
-                "so it is not shown; check the sources record, the claim and the report path")
+    if any(isinstance(n, str) and n.strip() and bounded(n).search(folded) for n in names) or repeats(message, runs):
+        return ("the input is not valid, and the reason would repeat restricted material, so it is not shown; "
+                "check the sources record, the claim and the report path")
     return message
 
 

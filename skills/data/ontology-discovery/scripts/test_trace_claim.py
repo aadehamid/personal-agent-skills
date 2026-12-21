@@ -306,6 +306,19 @@ class Unresolved(unittest.TestCase):
 class Compiled(unittest.TestCase):
     """A compiled copy counts only when it loses nothing of its original."""
 
+    def test_a_copy_with_unreadable_material_outside_the_cited_lines_is_unresolved(self):
+        for extra in (b"\xff\n", "\ufffd\n".encode()):
+            with self.subTest(extra=extra):
+                p = Project(self)
+                p.source("S1", "original.txt", POLICY)
+                p.source("S2", "copy.txt", POLICY.encode() + extra, kind="compiled", compiled_from="S1",
+                         method="conversion")
+                p.claim([basis(source="S2")])
+                code, out, packet = p.run()
+                self.assertEqual((code, packet["basis"][0]["status"]), (1, "unresolved"), out)
+                self.assertIn("the copy holds unreadable material", packet["basis"][0]["reason"])
+                self.assertNotIn("original_wording", packet["basis"][0])
+
     def test_a_lossless_copy_is_traced_back_to_its_original(self):
         p = Project(self)
         p.source("S1", "policy.md", POLICY)
@@ -485,13 +498,30 @@ class Restricted(unittest.TestCase):
                 code, out, packet = p.run(report="SECRET-ID" if "report" in label else "packet.json")
                 self.assertEqual(code, 2, out)
                 self.assertNotIn("secret-id", out.casefold())
-                self.assertIn("would repeat a restricted source's identifying details", out)
+                self.assertIn("would repeat restricted material, so it is not shown", out)
         p = Project(self)
         p.source("S1", "policy.md", POLICY)
         p.claim([basis()])
         p.file("packet.json", "keep me")
         code, out, packet = p.run()
         self.assertIn("already exists", out)
+
+    def test_no_error_message_repeats_restricted_text(self):
+        words = "Confidential banana rocket engine test results today"
+        for restricted in ("source", "lines"):
+            with self.subTest(restricted=restricted):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                if restricted == "source":
+                    p.source("S9", "private.txt", words + "\n", access="restricted")
+                else:
+                    p.source("S2", "notes.txt", "Notes\n" + words + "\n", restricted_lines=[[2, 2]])
+                p.claim([basis()])
+                p.file(words, "keep me")
+                code, out, packet = p.run(report=words)
+                self.assertEqual(code, 2, out)
+                self.assertNotIn("banana", out)
+                self.assertIn("would repeat restricted material, so it is not shown", out)
 
     def test_a_restricted_line_with_an_unreadable_byte_still_protects_its_words(self):
         for bad in (REPLACEMENT_CHAR, b"\xff"):

@@ -7,7 +7,7 @@ The skill has one tool so far, `scripts/trace_claim.py`. It reads two small TOML
 | Status | When |
 |---|---|
 | withheld | the source or the lines are restricted, or a source's access was never recorded |
-| unresolved | the file is missing or changed, the lines run past its end, or they hold bytes that are not text |
+| unresolved | the file is missing or changed, the lines run past its end, or they hold bytes that are not text; a compiled copy and its original must be readable in full |
 | rejected | the passage comes from a compiled copy whose words differ from its original's |
 | verified | the quoted words are at the cited lines |
 | mismatch | they are not; the packet shows what is there |
@@ -47,5 +47,5 @@ The leak rule works on words, which CrossHair does not settle. A test therefore 
 - **Open items:**
   - Text files only. A PDF, a scan or a workbook needs an extracted text copy, recorded as a compiled copy. Its words must then match an original the tool can read in full, so today such a copy is unresolved unless the original is text too.
   - A compiled copy must match its original word for word. A converter that changes markup (Markdown to plain text, for example) fails that comparison.
-  - The leak check catches six words in a row of restricted text, or all of a shorter restricted passage, and restricted ids, titles, paths, versions, digests and withheld speakers' names, each as a whole word: a restricted id S1 is found in "see S1." but not in a permitted id S10. A very short title or version, such as "2", can make an unrelated packet refuse when the same word appears in it, so give restricted sources distinctive titles and versions. It does not catch a paraphrase.
+  - The leak check catches six words in a row of restricted text, or all of a shorter restricted passage, and restricted ids, titles, paths, versions, digests and withheld speakers' names, each as a whole word: a restricted id S1 is found in "see S1." but not in a permitted id S10. A very short title or version, such as "2", can make an unrelated packet refuse when the same word appears in it, so give restricted sources distinctive titles and versions. An id or title that is a word of the tool's own messages, such as ERROR, cannot be kept out of them. It does not catch a paraphrase.
   - One claim per run. Reconciling several sources and claims, and structured data, come later.
