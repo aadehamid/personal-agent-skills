@@ -1,11 +1,13 @@
 ---
 name: ontology-engineering
 description: >-
-  Coordinate ontology work: route a request to one entry point without widening anyone's authority, and resume
-  a project from its portable record without the conversation that produced it. Use when a request arrives for
-  new work, a read-only review, a change to a released ontology or an incident, and you must decide which skill
-  takes it, what it may do and what stops it; when asked whether drafting, approving, releasing, installing or a
-  network fetch is allowed; when choosing an interview companion or a formal checker; when picking up ontology
+  Coordinate ontology work: route a request to one entry point without widening anyone's authority, hold billable
+  work within the cost owner's limits, and resume a project from its portable record without the conversation
+  that produced it. Use when a request arrives for new work, a read-only review, a change to a released ontology
+  or an incident, and you must decide which skill takes it, what it may do and what stops it; when asked whether
+  drafting, approving, releasing, installing or a network fetch is allowed; when choosing an interview companion
+  or a formal checker; before a paid call, a retry after a timeout, or parallel workers sharing an allowance;
+  when choosing between a deterministic tool and a model for a task; when picking up ontology
   work after an interruption or on another machine; or when checking a memory summary against the records. Not
   for checking answers or readiness (ontology-validation), building or releasing an ontology (ontology), or
   loading stores (rdf-store).
@@ -14,7 +16,7 @@ description: >-
 # Ontology engineering
 
 You coordinate. You route each request to the skill that serves it, with exactly the actions its grants allow,
-and you keep the project resumable. Specialists own their methods and checks; you decide only where work goes
+hold billable work within the limits the cost owner set, and keep the project resumable. Specialists own their methods and checks; you decide only where work goes
 and what it may do. Approval stays with the people the authority roster names.
 
 ## Route a request
@@ -38,6 +40,27 @@ and what it may do. Approval stays with the people the authority roster names.
    not installed, say so and keep a manual record from `templates/interview-record.md`. A blocked verification
    claim stays blocked: a fallback test is not a formal pass.
    Done when the specialist has the route, and every offer is accepted, declined or recorded as unavailable.
+
+## Spend within limits
+
+Billable work runs only against a **ledger** the cost owner created first (`scripts/budget.py`, contract
+`ontology-budget/1`). Its docstring holds the operations, the rules and the exit codes.
+
+1. **Choose the route from held-out results.** Fill `templates/routes.toml` with the task (its capability, the
+   localities its data may go to, the actions route.py allowed, the bar) and each candidate route, and
+   `templates/metering.toml` with every attempt each route made at held-out tasks from two unrelated domains,
+   from simulated meters or runs the cost owner authorized. Run
+   `uv run --no-project python scripts/compare_routes.py routes.toml --metering metering.toml`
+   Done when it names the selected route, or every route is EXCLUDED with its reason and you have stopped.
+2. **Have the cost owner set the limits.** The cost owner runs `budget.py LEDGER init` with the limit, the
+   allowed localities, the elapsed time, the delegation limit and the attempts per step. Without a ledger, no
+   billable call starts.
+   Done when `budget.py LEDGER status` shows the owner's limits.
+3. **Reserve before each billable call, settle after it.** `reserve` the call's hard ceiling under a key of your
+   own; on exit 1, do not make the call. After it, `settle` the metered cost with the meter record. If the
+   outcome is lost (a timeout, a crash, no reply), run `timeout` and settle from the meter once it shows the
+   cost; release only a call that never started.
+   Done when every reservation is settled or released, and status shows no UNKNOWN line.
 
 ## Resume a project
 
@@ -85,6 +108,15 @@ holds the record format, the report format and the exit codes.
   `request.py` and gives a request it serves the same route; any other request goes back to `route.py`.
 - **Offers add nothing.** An interview companion, a checker or a pstack workflow is offered by name with its
   reason, invoked only on an explicit yes, and never installed for the caller.
+
+## Rules for spending
+
+- **Reserve first, under the lock.** Every billable call has a reservation the ledger granted before it
+  started; two workers racing for the last of the allowance cannot both get one.
+- **An unknown cost is never retried blind.** A timed-out call stays held, and its step takes no other attempt
+  until the meter settles it.
+- **Deterministic first.** A deterministic route that meets the bar is chosen over any model; otherwise the
+  lowest cost per accepted result, counting failed attempts and reviewer time. No qualifying route means stop.
 
 ## Rules for resuming
 

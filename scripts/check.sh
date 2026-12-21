@@ -70,6 +70,10 @@ echo "== ontology-engineering routing authority =="
 for kind in new_work review change incident; do
   check_contract skills/data/ontology-engineering/scripts "test_route.${kind}_never_widens"
 done
+echo "== ontology-engineering spending arithmetic =="
+for rule in reservation settlement; do
+  check_contract skills/data/ontology-engineering/scripts "test_budget.${rule}_arithmetic"
+done
 echo "== ontology-validation exact-answer verdict =="
 check_contract skills/data/ontology-validation/scripts test_check_answer.judge_up_to_three --with rdflib
 echo "== ontology-validation answer-set pairing =="
@@ -140,7 +144,7 @@ echo "== ontology skill scripts =="
 
 echo
 echo "== ontology-engineering skill scripts =="
-(cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_resume test_route)
+(cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_resume test_route test_budget test_compare_routes)
 echo "== ontology-validation skill scripts =="
 (cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python3 -m unittest -q test_check_answer test_answer_set test_readiness test_check_request)
 
