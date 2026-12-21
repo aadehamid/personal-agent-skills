@@ -409,12 +409,14 @@ class InvalidInputs(ReadinessCase):
             ("not valid values of their datatype", "CQ1", dict(observed=[f'"forty"^^{INTEGER}'])),
             ("could not have written", "CQ1", dict(observed=['"40" ^^<x>'])),
             ("records expected", "CQ1", dict(expected=f'"41"^^{INTEGER}')),
-            ("records variable ['wrong']", "CQ1", dict(variable=["wrong"])),
-            ("records basis None", "CQ1", dict(basis=None)),
+            ("records variable 'wrong'", "CQ1", dict(variable="wrong")),
+            ("has a variable of the wrong shape", "CQ1", dict(variable=["wrong"])),
+            ("has a basis of the wrong shape", "CQ1", dict(basis=None)),
+            ("has a mismatch of the wrong shape", "HO1", dict(mismatch=[1])),
             ("records a remedy this script does not give", "CQ1", dict(remedy="not a real remedy")),
             ("records tolerance", "HO1", dict(tolerance={"match": "1"})),
             ("records order", "HO1", dict(order="as-listed")),
-            ("records graphs '(absent)', but the contract gives nothing", "HO1", dict(graphs="(absent)")),
+            ("records graphs ['(absent)'], but the contract gives nothing", "HO1", dict(graphs=["(absent)"])),
             ("records a candidate format its path does not select", "CQ1",
              dict(candidates=[{"path": "x.jsonld", "format": "turtle", "base_iri": "file:///x.ttl",
                                "sha256_before": "0" * 64, "sha256_after": "0" * 64}])),
@@ -430,6 +432,31 @@ class InvalidInputs(ReadinessCase):
                 edited = self.write("evidence/edited.json", json.dumps(data))
                 self.refused(self.readiness(evidence=[edited], extra=["--authorization", self.authorization()]),
                              words)
+
+    def test_a_report_with_text_that_is_not_valid_unicode_is_refused(self):
+        text = Path(self.answer()).read_text()
+        for where in ("a candidate path", "a basis", "a key"):
+            with self.subTest(where=where):
+                data = json.loads(text)
+                result = data["results"][0]
+                if where == "a candidate path":
+                    for r in data["results"]:
+                        r["candidates"][0]["path"] = "__LONE__.ttl"
+                elif where == "a basis":
+                    result["basis"] = "__LONE__"
+                else:
+                    result["__LONE__"] = 1
+                body = json.dumps(data).replace("__LONE__", "\\ud800")
+                outcome = self.readiness(evidence=[self.write("evidence/lone.json", body)])
+                self.refused(outcome, "holds text that is not valid Unicode")
+                self.assertNotIn("Traceback", outcome[1])
+
+    def test_nesting_is_counted_outside_strings(self):
+        from check_answer import nesting_depth
+        self.assertEqual(nesting_depth('{"a": [1, {"b": "[[[{{{"}]}'), 3)
+        self.assertEqual(nesting_depth('["\\"[[[", [[]]]'), 3)
+        self.assertEqual(nesting_depth("[" * 100), 65)   # it stops counting once past the limit
+        self.assertEqual(nesting_depth(Path(self.answer()).read_text()) <= 8, True)
 
     def test_a_report_whose_results_name_different_candidates_is_refused(self):
         """One run of check_answer.py reads one list of candidates and writes it on every result."""
@@ -524,10 +551,24 @@ class InvalidInputs(ReadinessCase):
                 code, out = run(check_answer, argv)
                 self.assertEqual(code, 2, out)
                 self.assertNotIn("Traceback", out)
-        deep = self.write("evidence/deep.json", "[" * 100000 + "]" * 100000)
-        outcome = self.readiness(evidence=[deep])
-        self.refused(outcome, "evidence")   # Python 3.12 stops at its recursion limit; 3.14 parses it, then the
-        self.assertNotIn("Traceback", outcome[1])   # shape check refuses it. Either way an input error, no crash.
+        # Python 3.12 stops deep nesting at its recursion limit, while 3.14 parses it and fails later when it
+        # prints the value; the nesting limit refuses it first on every version, wherever the value sits.
+        text = Path(self.answer()).read_text()
+        deep_value = "[" * 100000 + "null" + "]" * 100000
+        for where in ("top", "exit", "contract", "basis", "a stale basis"):
+            with self.subTest(where=where):
+                if where == "top":
+                    body = deep_value
+                else:
+                    data = json.loads(text)
+                    target = data if where == "exit" else data["results"][0]
+                    target[where.split()[-1]] = "__DEEP__"
+                    if where == "a stale basis":
+                        data["results"][0]["contract_sha256"] = "0" * 64
+                    body = json.dumps(data).replace('"__DEEP__"', deep_value)
+                outcome = self.readiness(evidence=[self.write("evidence/deep.json", body)])
+                self.refused(outcome, "nests deeper than 64 levels")
+                self.assertNotIn("Traceback", outcome[1])
 
     def test_evidence_with_a_key_given_twice_or_a_non_number_is_refused(self):
         """json.loads keeps the last of two values for one key, so a failed run could read as a pass."""
