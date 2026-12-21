@@ -35,20 +35,25 @@ Each cited passage gets one status, decided in this order:
   rejected    a compiled copy whose words differ from its original's in any way: a changed, dropped or added
               word (spacing and line breaks aside). Cite the original instead.
   verified    the quote, with spacing normalized, appears in the cited lines starting and ending on word
-              boundaries. Only a verified quote is shown as original wording.
+              boundaries; an apostrophe between letters (can't) and a point or comma between digits (5.5) are
+              inside a word. Only a verified quote is shown as original wording.
   mismatch    otherwise; the packet shows the text that is at the cited lines.
-The claim's statement and inference are always reported as proposed wording, never as a quotation.
+The claim's statement and inference are always reported as proposed wording, never as a quotation. A line ends
+at LF, CRLF or a lone CR. The packet lists only the sources of the passages it shows.
 
 Before writing, every string of the packet and of the console summary is checked against each restricted
 source's id, title, path, version and digest and each withheld speaker's name, each as a whole word, and against
-the restricted text, of which an unreadable line still counts what can be read. An error in the sources record
-names the source by its position, never by its id, and an error message that would repeat restricted material
-is replaced by a general one. A claim whose
-own words repeat any of them is refused, and nothing is written.
+the restricted text, of which an unreadable line still counts what can be read; adjacent restricted ranges
+count as one passage. A claim whose own words repeat any of them is refused, and nothing is written. Restricted
+material that cannot be checked as recorded (a restricted file, or a file with restricted_lines, that cannot be
+read in full, is not the version recorded, or ends before its restricted_lines) is refused too.
+
+An error names the field, and the source, basis or pattern by its position; it never repeats a value, a name or a
+path from the inputs or the command line, so it cannot repeat restricted material.
 
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
-1 the packet is written and lists what the reviewer must settle (to_review); 2 invalid input, an existing report
-or a claim that repeats restricted material: nothing is written.
+1 the packet is written and lists what the reviewer must settle (to_review); 2 invalid input, an existing report,
+restricted material that cannot be checked, or a claim that repeats restricted material: nothing is written.
 """
 import argparse
 import hashlib
@@ -128,8 +133,9 @@ def spaced(text):
 
 def found_in(quote, passage):
     """Whether the quote, spacing normalized, appears in the passage starting and ending on word boundaries."""
-    before = r"(?:(?<=^)|(?<=\s)|(?<=[" + re.escape(OPEN_OK) + r"]))"
-    after = r"(?=$|\s|[" + re.escape(CLOSE_OK) + r"])"
+    # An apostrophe between letters (can't) and a point or comma between digits (5.5) are inside a word.
+    before = r"(?:(?<=^)|(?<=\s)|(?<=[" + re.escape(OPEN_OK) + r"]))(?<!\w['’])(?<!\d[.,])"
+    after = r"(?=$|\s|[" + re.escape(CLOSE_OK) + r"])(?!['’]\w)(?![.,]\d)"
     return re.search(before + re.escape(spaced(quote)) + after, spaced(passage)) is not None
 
 
@@ -148,10 +154,23 @@ def read_regular(path, limit):
 
 
 def read_toml(path, what):
+    """The TOML file's data. An error gives only the kind of fault and its place, never the file's words: a TOML
+    message can quote a key, and a file system message the path."""
     try:
-        return tomllib.loads(read_regular(path, INPUT_LIMIT).decode("utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError, RecursionError) as exc:
-        raise Invalid(f"cannot read the {what} {path}: {str(exc):.200}") from None
+        raw = read_regular(path, INPUT_LIMIT)
+    except OSError:
+        raise Invalid(f"cannot read the {what}: the file is missing or cannot be opened") from None
+    except ValueError:
+        raise Invalid(f"cannot read the {what}: it is not a regular file of at most {INPUT_LIMIT} bytes") from None
+    try:
+        return tomllib.loads(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise Invalid(f"cannot read the {what}: it is not UTF-8 text") from None
+    except RecursionError:
+        raise Invalid(f"cannot read the {what}: it is nested too deeply") from None
+    except tomllib.TOMLDecodeError as exc:
+        at = re.search(r"\(at (line \d+, column \d+|end of document)\)$", str(exc))
+        raise Invalid(f"cannot read the {what}: it is not valid TOML{f' (at {at.group(1)})' if at else ''}") from None
 
 
 def fields(table, where, required, optional=()):
@@ -159,7 +178,8 @@ def fields(table, where, required, optional=()):
         raise Invalid(f"{where} must be a table")
     unknown = sorted(set(table) - set(required) - set(optional))
     if unknown:
-        raise Invalid(f"{where}: unknown field {unknown[0]}")
+        raise Invalid(f"{where} has a field this tool does not know; its fields are "
+                      f"{', '.join(sorted(set(required) | set(optional)))}")
     missing = [k for k in required if k not in table]
     if missing:
         raise Invalid(f"{where}: missing field {missing[0]}")
@@ -197,7 +217,7 @@ def inside(base, relative, where):
         raise Invalid(f"{where} must be a relative path")
     real = os.path.realpath(os.path.join(base, relative))
     if os.path.commonpath([real, base]) != base:
-        raise Invalid(f"{where} leaves the folder {base}")
+        raise Invalid(f"{where} leaves its folder")
     return real
 
 
@@ -247,7 +267,7 @@ def read_passages(tables, where, sources, note=False):
         w = f"{where} {i}"
         fields(b, w, ("source", "lines", "quote") + (("note",) if note else ()))
         if not isinstance(b["source"], str) or b["source"] not in sources:
-            raise Invalid(f"{w}: source {str(b['source'])[:80]!r} is not in the sources record")
+            raise Invalid(f"{w}: its source is not in the sources record")
         quote = text(b["quote"], f"{w} quote")
         if sum(ch.isalnum() for ch in quote) < 3:
             raise Invalid(f"{w}: the quote must hold at least three letters or digits to be checked")
@@ -295,6 +315,17 @@ def cited(claim):
 
 # Opening documents.
 
+def split_lines(data):
+    """The lines of a file's bytes or text: a line ends at LF, CRLF or a lone CR, and a final line end adds no
+    line."""
+    if not data:
+        return []
+    nl = "\n" if isinstance(data, str) else b"\n"
+    cr = "\r" if isinstance(data, str) else b"\r"
+    lines = data.replace(cr + nl, nl).replace(cr, nl).split(nl)
+    return lines[:-1] if not lines[-1] else lines
+
+
 class Document:
     """A source file's lines as read: each line's text, or None where its bytes are not readable text."""
 
@@ -309,14 +340,13 @@ class Document:
             return
         self.digest = hashlib.sha256(raw).hexdigest()
         self.current = self.digest == source["sha256"]
-        body = raw[:-1] if raw.endswith(b"\n") else raw
-        for line in (body.split(b"\n") if raw else []):
+        for line in split_lines(raw):
             try:
-                decoded = line.removesuffix(b"\r").decode("utf-8")
+                decoded = line.decode("utf-8")
             except UnicodeDecodeError:
                 decoded = None
             self.lines.append(None if decoded is None or REPLACEMENT in decoded else decoded)
-            self.loose.append(line.removesuffix(b"\r").decode("utf-8", errors="replace").replace(REPLACEMENT, " "))
+            self.loose.append(line.decode("utf-8", errors="replace").replace(REPLACEMENT, " "))
 
     def readable(self):
         return self.error is None
@@ -408,16 +438,45 @@ def unresolved_reason(doc, origin, original, current, in_range):
 
 # The restricted material nothing in the packet may repeat.
 
+def merged(ranges):
+    """Line ranges with overlapping and adjacent ones joined, so a run of restricted words across them counts."""
+    out = []
+    for a, b in sorted(ranges):
+        if out and a <= out[-1][1] + 1:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def unchecked(doc, ranges):
+    """Why a file's restricted material cannot be checked as recorded, or None."""
+    if not doc.readable():
+        return "the file cannot be read in full"
+    if not doc.current:
+        return "the file is not the version recorded (its sha256 differs)"
+    if any(b > len(doc.loose) for _, b in ranges):
+        return "its restricted_lines run past the end of the file"
+    return None
+
+
 def restricted_material(sources, docs):
-    """Names (label, string) and runs of words that no string in the packet may repeat."""
+    """Names (label, string) and runs of words that no string in the packet may repeat. Restricted material that
+    cannot be checked as recorded is refused: the check never passes on what it could not read."""
     names, runs = [], set()
     for s in sources.values():
         if s["kind"] == "interview" and s["attribution"] == "withheld":
             names.append(("a withheld speaker's name", s["speaker"]))
+        if not (s["restricted"] or s["ranges"]):
+            continue
+        why = unchecked(docs[s["id"]], s["ranges"])
+        if why:
+            raise Invalid(f"source {s['position']}: its restricted material cannot be checked: {why}; nothing was "
+                          "written")
         if s["restricted"]:
             names += [(f"a restricted source's {key}", s[key]) for key in ("id", "title", "path", "version", "sha256")]
             runs |= windows(docs[s["id"]].loose_text())
-        for a, b in s["ranges"]:
+        for a, b in merged(s["ranges"]):
             runs |= windows(docs[s["id"]].loose_text(a, b))
     return names, runs
 
@@ -435,46 +494,6 @@ def bounded(name):
     """The name, casefolded, where it stands as a whole word: no letter, digit, '_' or '-' just before or after.
     A restricted id S1 is found in "see S1." but not in a permitted id S10."""
     return re.compile(r"(?<![\w-])" + re.escape(name.casefold()) + r"(?![\w-])")
-
-
-def guarded(message, sources_path):
-    """The error message, or a general one if it would repeat restricted material.
-
-    An error can come before the sources record is valid, so the record is read here as plainly as it parses:
-    every entry not marked access = "permitted" gives its id, title, path, version and sha256 and the text of its
-    file, a permitted entry gives the text of its restricted_lines, and an interview not attributed by name gives
-    its speaker. Files are read only inside the record's folder."""
-    try:
-        record = tomllib.loads(read_regular(sources_path, INPUT_LIMIT).decode("utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
-        return message
-    base = os.path.realpath(os.path.dirname(os.path.abspath(sources_path)))
-    entries = record.get("source") if isinstance(record, dict) else None
-    names, runs = [], set()
-    for s in entries if isinstance(entries, list) else []:
-        if not isinstance(s, dict):
-            continue
-        restricted = s.get("access") != "permitted"
-        if restricted:
-            names += [s.get(key) for key in ("id", "title", "path", "version", "sha256")]
-        if s.get("kind") == "interview" and s.get("attribution") != "named":
-            names.append(s.get("speaker"))
-        ranges = s.get("restricted_lines")
-        ranges = [r for r in ranges if isinstance(r, list) and len(r) == 2 and all(type(n) is int for n in r)] \
-            if isinstance(ranges, list) else []
-        if restricted or ranges:
-            try:
-                doc = Document({"real": inside(base, s.get("path"), "a path"), "sha256": ""})
-            except Invalid:
-                continue
-            runs |= windows(doc.loose_text()) if restricted else set()
-            for a, b in ranges:
-                runs |= windows(doc.loose_text(a, b))
-    folded = message.casefold()
-    if any(isinstance(n, str) and n.strip() and bounded(n).search(folded) for n in names) or repeats(message, runs):
-        return ("the input is not valid, and the reason would repeat restricted material, so it is not shown; "
-                "check the sources record, the claim and the report path")
-    return message
 
 
 def strings(value):
@@ -528,9 +547,10 @@ def build(claim, sources, docs, runs):
         "unresolved": [dict(item) for item in every if item["status"] == "unresolved"],
         "withheld": sum(item["status"] == "withheld" for item in every),
         "to_review": to_review,
+        # Only the sources of passages the packet shows: a withheld passage leaves no trace of its source.
         "sources": [{"id": sid, "kind": sources[sid]["kind"], "version": sources[sid]["version"],
                      "title": sources[sid]["title"], "sha256": docs[sid].digest}
-                    for sid in sorted({b["source"] for b in cited(claim)}) if not sources[sid]["restricted"]],
+                    for sid in sorted({item["locator"]["source"] for item in every if item["status"] != "withheld"})],
     }
 
 
@@ -546,8 +566,25 @@ def link_resolves(link, folder):
         body = raw.decode("utf-8")
     except (Invalid, OSError, ValueError):   # UnicodeDecodeError is a ValueError
         return False
-    return not anchor or any(slug(m.group(1)) == anchor
-                             for m in re.finditer(r"^#{1,6}\s+(.+?)\s*#*\s*$", body, re.M))
+    return not anchor or anchor in headings(body)
+
+
+def headings(markdown):
+    """The anchors of a Markdown file's headings, leaving out lines inside fenced code blocks."""
+    out, fence = set(), None
+    for line in split_lines(markdown):
+        mark = re.match(r" {0,3}(`{3,}|~{3,})", line)
+        if fence is None and mark:
+            fence = mark.group(1)
+        elif fence is not None:
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) \
+                    and not line.strip()[len(mark.group(1)):].strip():
+                fence = None
+        else:
+            heading = re.match(r"#{1,6}\s+(.+?)\s*#*\s*$", line)
+            if heading:
+                out.add(slug(heading.group(1)))
+    return out
 
 
 def console(packet):
@@ -608,16 +645,25 @@ def run(sources_path, claim_path, report_path):
     try:
         fd = os.open(report_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
-        raise Invalid(f"the report {report_path} already exists; nothing is replaced") from None
-    except OSError as exc:
-        raise Invalid(f"cannot create the report {report_path}: {exc}") from None
+        raise Invalid("the report path already exists; nothing is replaced") from None
+    except OSError:
+        raise Invalid("cannot create the report: its folder is missing or cannot be written") from None
     with os.fdopen(fd, "wb") as f:
         f.write(data)
     return (1 if packet["to_review"] else 0), summary
 
 
+class Arguments(argparse.ArgumentParser):
+    """The command line parser, whose error never repeats an argument."""
+
+    def error(self, message):
+        print("ERROR the command line is not valid: give --sources, --claim and --report, each with one path; "
+              "see --help", file=sys.stderr)
+        sys.exit(2)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = Arguments(description=__doc__.splitlines()[0])
     parser.add_argument("--sources", required=True)
     parser.add_argument("--claim", required=True)
     parser.add_argument("--report", required=True)
@@ -627,7 +673,7 @@ def main(argv=None):
     try:
         code, summary = run(args.sources, args.claim, args.report)
     except Invalid as exc:
-        print(f"ERROR {visible(guarded(str(exc), args.sources))}", file=sys.stderr)
+        print(f"ERROR {visible(str(exc))}", file=sys.stderr)
         return 2
     sys.stdout.write(summary)
     return code

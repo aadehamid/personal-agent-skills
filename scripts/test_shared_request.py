@@ -84,6 +84,11 @@ REQUESTS = {
     "new work asking to approve": ("new-work", new_work(extra="actions = ['read', 'extract', 'draft', 'approve']"),
                                    1),
     "invalid new work": ("new-work", new_work(sha="not-a-digest"), 2),
+    # Neither specialist serves these: each stops and points to the coordinator.
+    "a change": ("change", BASE.format(kind="change", extra="", sha="a" * 64, giver="steward", second="test",
+                                       more=""), 1),
+    "an incident": ("incident", BASE.format(kind="incident", extra="", sha="a" * 64, giver="steward",
+                                            second="test", more=""), 1),
 }
 
 

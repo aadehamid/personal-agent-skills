@@ -63,6 +63,8 @@ docstring holds the file formats, the status rules and the exit codes.
 - **Restricted means absent.** A withheld passage appears as a count. Its id, title, path, version, locator and
   text stay out of the packet and out of anything you write about it. If the tool refuses a claim for repeating
   restricted material, rewrite the claim; never move the material into another field or into your reply.
+  If it refuses because restricted material cannot be checked, record the file's current version or correct
+  its `restricted_lines` with the owner; never lift the restriction to get past the refusal.
 - **An interview is evidence, never approval.** A claim that rests only on interviews needs an authoritative
   source before anyone accepts it. Keep the speaker's words, your interpretation and contrary evidence apart, and
   leave a disagreement open for its owner.

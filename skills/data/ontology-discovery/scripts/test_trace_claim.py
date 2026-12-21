@@ -498,7 +498,6 @@ class Restricted(unittest.TestCase):
                 code, out, packet = p.run(report="SECRET-ID" if "report" in label else "packet.json")
                 self.assertEqual(code, 2, out)
                 self.assertNotIn("secret-id", out.casefold())
-                self.assertIn("would repeat restricted material, so it is not shown", out)
         p = Project(self)
         p.source("S1", "policy.md", POLICY)
         p.claim([basis()])
@@ -521,7 +520,6 @@ class Restricted(unittest.TestCase):
                 code, out, packet = p.run(report=words)
                 self.assertEqual(code, 2, out)
                 self.assertNotIn("banana", out)
-                self.assertIn("would repeat restricted material, so it is not shown", out)
 
     def test_a_restricted_line_with_an_unreadable_byte_still_protects_its_words(self):
         for bad in (REPLACEMENT_CHAR, b"\xff"):
@@ -757,7 +755,7 @@ class Inputs(unittest.TestCase):
         p = Project(self)
         p.source("S1", "policy.md", POLICY, colour="red")
         p.claim([basis()])
-        self.refused(p, "unknown field colour")
+        self.refused(p, "source 1 has a field this tool does not know; its fields are access, id, kind, path")
         p = Project(self)
         p.source("S1", "policy.md", POLICY)
         p.sources[0].pop("sha256")
@@ -768,7 +766,7 @@ class Inputs(unittest.TestCase):
         p = Project(self)
         p.source("S1", "policy.md", POLICY)
         p.claim([basis(source="S7")])
-        self.refused(p, "S7")
+        self.refused(p, "basis 1: its source is not in the sources record")
 
     def test_bad_locators(self):
         for lines in ([0, 1], [3, 2], [1], ["1", "2"], [True, 2]):
@@ -810,6 +808,182 @@ class Inputs(unittest.TestCase):
         p.sources[0]["path"] = "../policy.md"
         p.claim([basis()])
         self.refused(p, "path")
+
+
+MARKER = "Zanzibar-Quill"
+
+
+class EvidenceEdges(unittest.TestCase):
+    """Quotations, line numbers, sources and links where a careless input could pass for evidence."""
+
+    def test_a_quote_cannot_start_or_end_inside_a_contraction_or_a_number(self):
+        text = "Operators can't restart rotating equipment.\nThe pressure must remain below 5.5 bar.\n"
+        cases = {"Operators can": (1, "mismatch"), "t restart rotating equipment": (1, "mismatch"),
+                 "The pressure must remain below 5": (2, "mismatch"), "5 bar": (2, "mismatch"),
+                 "Operators can't restart rotating equipment": (1, "verified"),
+                 "below 5.5 bar": (2, "verified"), "remain below 5.5": (2, "verified")}
+        for quote, (line, expected) in cases.items():
+            with self.subTest(quote=quote):
+                p = Project(self)
+                p.source("S1", "policy.txt", text)
+                p.claim([basis(lines=(line, line), quote=quote)], statement="Proposed interpretation.")
+                code, out, packet = p.run()
+                self.assertEqual(packet["basis"][0]["status"], expected, out)
+
+    def test_a_lone_carriage_return_ends_a_line(self):
+        for ending in (b"\r", b"\r\n", b"\n"):
+            with self.subTest(ending=ending):
+                p = Project(self)
+                p.source("S1", "policy.txt", ending.join([b"Shut the supply valve.",
+                                                          b"The secret process starts before midnight.", b""]),
+                         restricted_lines=[[2, 2]])
+                p.claim([basis(lines=(1, 1), quote="The secret process starts before midnight.")],
+                        statement="A maintenance proposal.")
+                code, out, packet = p.run()
+                self.assertEqual((code, packet["basis"][0]["status"]), (1, "mismatch"), out)
+                self.assertNotIn("secret", out)
+                p = Project(self)
+                p.source("S1", "policy.txt", ending.join([b"Shut the supply valve.", b"Open the bypass line.", b""]))
+                p.claim([basis(lines=(2, 2), quote="Open the bypass line.")], statement="A maintenance proposal.")
+                code, out, packet = p.run()
+                self.assertEqual(packet["basis"][0]["status"], "verified", out)
+
+    def test_a_copy_whose_only_passage_is_withheld_is_not_listed(self):
+        p = Project(self)
+        p.source("SEALED", "minutes.txt", "The hidden project will start in October.\n", access="restricted")
+        p.source("COPY-17", "copy.txt", "The  hidden project will start in October.\n", kind="compiled",
+                 compiled_from="SEALED", method="text reflow", title="Working copy of the launch plan")
+        p.claim([basis(source="COPY-17", lines=(1, 1), quote="The hidden project will start in October.")],
+                statement="Proposal under review.")
+        code, out, packet = p.run()
+        self.assertEqual((code, packet["basis"][0]["status"]), (1, "withheld"), out)
+        self.assertEqual(packet["sources"], [])
+        self.assertNotIn("COPY-17", json.dumps(packet) + out)
+
+    def test_a_heading_inside_a_code_block_is_not_an_anchor(self):
+        for fence in ("```", "~~~"):
+            with self.subTest(fence=fence):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                p.file("GLOSSARY.md", f"# Glossary\n\nAn example entry:\n\n{fence}markdown\n## Loan approval\n{fence}\n")
+                p.claim([basis()], glossary="GLOSSARY.md#loan-approval")
+                code, out, packet = p.run()
+                self.assertEqual(code, 1, out)
+                self.assertIn("the glossary link GLOSSARY.md#loan-approval does not resolve", packet["to_review"])
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.file("GLOSSARY.md", "# Glossary\n\n```\ncode\n```\n\n## Loan approval\n")
+        p.claim([basis()], glossary="GLOSSARY.md#loan-approval")
+        code, out, packet = p.run()
+        self.assertEqual(code, 0, out)
+
+
+class RestrictedFailsClosed(unittest.TestCase):
+    """When restricted material cannot be checked as recorded, nothing is written."""
+
+    def refused(self, p, **run):
+        code, out, packet = p.run(**run)
+        self.assertEqual(code, 2, out)
+        self.assertIsNone(packet)
+        return out
+
+    def test_a_run_of_words_across_adjacent_restricted_ranges_is_refused(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "notes.txt", "General note.\nThe attendees decided contractors may access after midnight only\n"
+                                     "when duty manager grants a token for the gate\n", restricted_lines=[[2, 2], [3, 3]])
+        p.claim([basis()], inference="Access after midnight only when duty manager grants an exemption.")
+        out = self.refused(p)
+        self.assertIn("the claim's inference repeats restricted text", out)
+
+    def test_restricted_material_that_is_not_the_recorded_version_is_refused(self):
+        secret = "The pilot unit failed three safety inspections last month."
+        changed = "the file is not the version recorded (its sha256 differs)"
+        cases = {"a changed restricted file": ({"access": "restricted"}, secret + "\n",
+                                               "Several engineers reviewed the checklist.\n", changed),
+                 "a shifted restricted line": ({"restricted_lines": [[2, 2]]}, "Circulated last week.\n" + secret + "\n",
+                                               "Draft.\nCirculated last week.\n" + secret + "\n", changed),
+                 "a missing restricted file": ({"access": "restricted"}, secret + "\n", None,
+                                               "the file cannot be read in full")}
+        for label, (extra, recorded, now, why) in cases.items():
+            with self.subTest(label):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                p.source("S9", "private.txt", recorded, **extra)
+                p.claim([basis()], inference=secret)
+                sources = p.write_sources()
+                if now is None:
+                    (p.dir / "private.txt").unlink()
+                else:
+                    (p.dir / "private.txt").write_text(now)
+                out = self.refused(p, sources=sources)
+                self.assertIn(f"source 2: its restricted material cannot be checked: {why}", out)
+                self.assertNotIn("pilot", out)
+
+    def test_a_restricted_file_over_the_size_limit_is_refused(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S9", "large.txt", b"The laboratory relocation is planned for next spring.\n" + b"x" * (16 << 20),
+                 access="restricted")
+        p.claim([basis()], inference="The laboratory relocation is planned for next spring.")
+        out = self.refused(p)
+        self.assertIn("source 2: its restricted material cannot be checked: the file cannot be read in full", out)
+
+    def test_restricted_lines_past_the_end_of_the_file_are_refused(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY, restricted_lines=[[20, 21]])
+        p.claim([basis()])
+        out = self.refused(p)
+        self.assertIn("source 1: its restricted material cannot be checked: its restricted_lines run past the end "
+                      "of the file", out)
+
+
+class ErrorsNeverEcho(unittest.TestCase):
+    """An error names the field and the position, never a value, path or name the person supplied."""
+
+    def test_no_error_repeats_a_value_from_the_inputs(self):
+        def unknown_field(p):
+            p.sources[0][MARKER] = "x"
+        def unknown_source(p):
+            p.claim([basis(source=MARKER)])
+        def path_outside(p):
+            p.sources[0]["path"] = f"../{MARKER}.txt"
+        def existing_report(p):
+            p.file(f"{MARKER}.json", "keep me")
+            return {"report": f"{MARKER}.json"}
+        def missing_sources(p):
+            return {"sources": p.dir / f"{MARKER} sources.toml"}
+        def malformed_sources(p):
+            return {"sources": p.file(f"{MARKER} sources.toml", p.write_sources().read_text() + "\nextra = [\n")}
+        def repeated_table(p):
+            return {"sources": p.file("sources2.toml", f'sources = "ontology-sources/1"\n[{MARKER}]\n[{MARKER}]\n')}
+        def repeated_inline_key(p):
+            return {"sources": p.file("sources2.toml", f'sources = "ontology-sources/1"\nt = {{{MARKER} = 1, {MARKER} = 2}}\n')}
+        def missing_claim(p):
+            return {"claim": p.dir / MARKER / "claim.toml"}
+        for mistake in (unknown_field, unknown_source, path_outside, existing_report, missing_sources,
+                        malformed_sources, repeated_table, repeated_inline_key, missing_claim):
+            with self.subTest(mistake.__name__):
+                p = Project(self)
+                p.source("S1", "policy.md", POLICY)
+                p.claim([basis()])
+                run = mistake(p) or {}
+                code, out, packet = p.run(**run)
+                self.assertEqual(code, 2, out)
+                self.assertTrue(out.startswith("ERROR "), out)
+                self.assertNotIn(MARKER.casefold(), out.casefold())
+
+    def test_the_command_line_errors_never_repeat_an_argument(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.claim([basis()])
+        r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(p.write_sources()),
+                            "--claim", str(p.dir / "claim.toml"), "--report", "Review", f"{MARKER}.json"],
+                           capture_output=True, text=True, cwd=p.dir)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertNotIn(MARKER, r.stdout + r.stderr)
+        self.assertIn("ERROR the command line is not valid", r.stderr)
+        self.assertFalse((p.dir / "Review").exists())
 
 
 class Templates(unittest.TestCase):
