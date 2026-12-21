@@ -366,6 +366,34 @@ class InvalidInput(LedgerCase):
             self.assertLessEqual(len(self.ledger.read_bytes()), 12000)
             self.assertEqual(set(budget.load(self.ledger)["entries"][0]), set(budget.ENTRY_FIELDS))
 
+    def test_a_compact_ledger_written_elsewhere_stays_readable_after_a_settlement(self):
+        self.init(limit=1, max_attempts=1)
+        ledger = self.data()
+        filler = {"step": "s", "worker": "w", "locality": "local", "amount": 1, "state": "released", "cost": None,
+                  "meter": None}
+        ledger["entries"] = [{**filler, "key": f"k{i}"} for i in range(400)]
+        ledger["entries"].append({**filler, "key": "open", "state": "reserved"})
+        text = json.dumps(ledger, separators=(",", ":"))
+        edge = len(text.encode()) + 1 + budget.SETTLE_ROOM  # the room rule, with the newline encode adds
+        with mock.patch.object(budget, "INPUT_LIMIT", edge):
+            self.ledger.write_text(text)
+            budget.load(self.ledger)
+            meter = "\U0001d11e" * 256
+            outcome = budget.transact(str(self.ledger), {"op": "settle", "key": "open", "cost": 1, "meter": meter})
+            self.assertEqual(outcome["status"], "done", outcome)
+            self.assertEqual(budget.load(self.ledger)["entries"][-1]["state"], "settled")
+            self.assertLessEqual(len(self.ledger.read_bytes()), edge)
+
+    def test_a_ledger_without_room_to_settle_its_open_reservations_is_refused(self):
+        self.init(limit=10)
+        self.reserve("k1", 1)
+        size = len(self.ledger.read_bytes())
+        with mock.patch.object(budget, "INPUT_LIMIT", size + budget.SETTLE_ROOM - 1):
+            with self.assertRaisesRegex(budget.Invalid, "too little room"):
+                budget.load(self.ledger)
+        with mock.patch.object(budget, "INPUT_LIMIT", size + budget.SETTLE_ROOM):
+            budget.load(self.ledger)
+
     def test_a_folder_that_cannot_be_read_still_takes_a_reservation_and_reports_it(self):
         self.init()
         folder = self.ledger.parent

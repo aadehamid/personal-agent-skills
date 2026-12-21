@@ -174,8 +174,7 @@ def reserve(after, current, op, now):
                                         f"limit {after['limit']}")
     new = {"key": op["key"], **terms, "state": "reserved", "cost": None, "meter": None}
     entries.append(new)
-    open_count = sum(e["state"] in OPEN for e in entries)
-    if len(encode(after)) + SETTLE_ROOM * open_count > INPUT_LIMIT:
+    if not has_room(after):
         entries.pop()
         return after, result("refused", "the ledger is too large for another reservation: settle the open ones "
                                         "and ask the cost owner to start a new ledger")
@@ -260,6 +259,8 @@ def check(ledger):
             raise Invalid(f"step {step} has more attempts than max_attempts")
     if len({e["worker"] for e in entries if e["state"] in OPEN}) > ledger["max_workers"]:
         raise Invalid("more workers hold reservations than max_workers allows")
+    if not has_room(ledger):
+        raise Invalid(f"the ledger leaves too little room under {INPUT_LIMIT} bytes to settle its open reservations")
     return ledger
 
 
@@ -306,7 +307,16 @@ def load(path):
 
 
 def encode(ledger):
-    return (json.dumps(ledger, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    return (json.dumps(ledger, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def has_room(ledger):
+    """Whether every open reservation can still be settled without the ledger passing INPUT_LIMIT.
+
+    Each operation keeps this true: a settlement adds at most SETTLE_ROOM bytes and closes one open entry,
+    timeout and release add nothing, and reserve refuses a reservation that would break it."""
+    open_count = sum(e["state"] in OPEN for e in ledger["entries"])
+    return len(encode(ledger)) + SETTLE_ROOM * open_count <= INPUT_LIMIT
 
 
 def write_all(fd, data):

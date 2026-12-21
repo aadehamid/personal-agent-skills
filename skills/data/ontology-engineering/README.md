@@ -126,13 +126,14 @@ of 5,000 checks does not reach Python's recursion limit.
   the delegation limit, read a restarted worker's open reservation, leave no ledger when a crash interrupts its
   creation, refuse 17 kinds of malformed ledger (an entry in a locality the ledger does not allow, an attempt
   after an unknown one, a field given twice, an unpaired surrogate and an integer above 10^15 among them), refuse
-  a reservation that would leave too little room to settle every open one within 4 MiB, take a reservation in a
-  folder that cannot be read, a ledger over 4 MiB, a ledger through a link and bad arguments, and write nothing
-  but the ledger and its lock. The comparison tests exclude a route for its locality, permission, capability or
-  validation, count failed and rejected attempts and reviewer time per accepted result, choose a deterministic
-  route that meets the bar over a cheaper model, exclude a route below each bar, exact answers included, with no
-  accepted task even when the bar allows none, or with held-out tasks from one domain, stop when none qualifies,
-  and refuse malformed inputs, one task in two domains among them.
+  a reservation, or a ledger, that leaves too little room to settle every open reservation within 4 MiB, keep a
+  compact ledger written elsewhere readable after a settlement, take a reservation in a folder that cannot be
+  read, a ledger over 4 MiB, a ledger through a link and bad arguments, and write nothing but the ledger and its
+  lock. The comparison tests exclude a route for its locality, permission, capability or validation, count failed
+  and rejected attempts and reviewer time per accepted result, choose a deterministic route that meets the bar
+  over a cheaper model, exclude a route below each bar, exact answers included, with no accepted task even when
+  the bar allows none, or with held-out tasks from one domain, stop when none qualifies, and refuse malformed
+  inputs, one task in two domains among them.
 - Routing added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-request-routing.md`. The tests
   route each kind to its own entry point, fall back from ontology-discovery to ontology for new work, stop an
   incident while ontology-lifecycle is missing and still route a review, refuse an edit, approval, release or
