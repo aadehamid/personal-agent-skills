@@ -32,6 +32,17 @@ TOGETHER = unittest.skipUnless(
     "spaCy and openpyxl are not both installed (set REQUIRE_SPACY=1 to fail instead)")
 
 
+def written(value):
+    """A reading as the list gives it: its text and its type."""
+    if isinstance(value, bool):
+        return {"states": "true" if value else "false", "type": "boolean"}
+    if isinstance(value, (int, float)):
+        return {"states": repr(value), "type": "number"}
+    if isinstance(value, str):
+        return {"states": value, "type": "text"}
+    return {"states": value.isoformat().replace("+00:00", "Z"), "type": type(value).__name__}
+
+
 class Project(tw.Project):
     """A workbook, a memo, the candidates found in the memo and a reviewed list of identifiers."""
 
@@ -56,14 +67,6 @@ class Project(tw.Project):
         self.sources.append(memo)
         return self
 
-    def run_with(self, listing):
-        """Run in this process with the identifier list given as text."""
-        try:
-            return reconcile.run(self.dir / "sources.toml", self.dir / "candidates.json", self.dir / "profile.toml",
-                                 self.file("identifiers.toml", listing), self.dir / "reconciled.json")
-        except reconcile.Invalid as exc:
-            return 2, str(exc)
-
     def candidates(self, *texts, name="candidates.json"):
         """The report extract.py writes, made with its own functions so that no spaCy is needed."""
         source = extract.tc.read_sources(self.write_sources())["S1"]
@@ -80,7 +83,9 @@ class Project(tw.Project):
     def link(self, text=FIRST, record="00123", column="B", **extra):
         memo = (self.dir / "memo.md").read_bytes().decode("utf-8")
         a = memo.index(text)
-        self.links.append({"id": f"L{len(self.links) + 1}", "chars": [a, a + len(text)], "text": text, "record": record,
+        if not isinstance(extra.get("states", ""), str) or ("states" in extra and "type" not in extra):
+            extra.update(written(extra["states"]))
+        self.links.append({"id": len(self.links) + 1, "chars": [a, a + len(text)], "text": text, "record": record,
                            "column": column, **extra})
         return self
 
@@ -98,12 +103,9 @@ class Project(tw.Project):
                 "workbook_sha256": by_id["W1"]["sha256"],
                 "protected_columns": by_id["W1"].get("protected_columns", []),
                 "profile_sha256": workbook.read_profile(self.dir / "profile.toml")["sha256"], **changed}
-
-        def value(v):
-            return v.isoformat() if isinstance(v, (datetime.date, datetime.time)) else tw.toml_value(v)
-        body = "".join(f"{k} = {value(v)}\n" for k, v in head.items())
+        body = "".join(f"{k} = {tw.toml_value(v)}\n" for k, v in head.items())
         for link in self.links:
-            body += "\n[[link]]\n" + "".join(f"{k} = {value(v)}\n" for k, v in link.items())
+            body += "\n[[link]]\n" + "".join(f"{k} = {tw.toml_value(v)}\n" for k, v in link.items())
         return self.file("identifiers.toml", body)
 
     def reconcile(self, report="reconciled.json", env=None, previous=None, **changed):
@@ -149,7 +151,7 @@ class Reconcile(unittest.TestCase):
         self.assertEqual((pair["workbook"]["source"]["version"], pair["workbook"]["sheet"]), ("W1 issue 7", "Limits"))
         self.assertEqual(pair["reading"], {"type": "number", "value": 4000, "unit": "USD",
                                            "reviewed_by": "credit steward"})
-        self.assertTrue(any(line.startswith("pair L1 conflicts (cell B2)") for line in report["to_review"]), out)
+        self.assertTrue(any(line.startswith("link 1 conflicts (cell B2)") for line in report["to_review"]), out)
         self.assertIn("Nothing here is approved", out)
 
     def test_an_agreement_is_still_only_proposed(self):
@@ -198,9 +200,21 @@ class Reconcile(unittest.TestCase):
         for serial, states, expected in (("46082.25000000463", datetime.datetime(2026, 3, 1, 6), "not compared"),
                                          ("46082.25", datetime.datetime(2026, 3, 1, 6), "agrees"),
                                          ("46082.2500115741", datetime.datetime(2026, 3, 1, 6, 0, 1), "agrees"),
-                                         ("46082.25001157407", datetime.datetime(2026, 3, 1, 6, 0, 2), "conflicts")):
+                                         ("46082.25001157407", datetime.datetime(2026, 3, 1, 6, 0, 2), "conflicts"),
+                                         ("46082.250011574071", datetime.datetime(2026, 3, 1, 6, 0, 1), "agrees"),
+                                         ("46082.25000000005", datetime.datetime(2026, 3, 1, 6), "not compared"),
+                                         ("46082.25", datetime.datetime(2026, 3, 1, 6, 0, 0, 4), "not compared")):
             p = Project(self).raw_book(f'<c r="D2" s="1"><v>{serial}</v></c>')
             _, out, pair, _ = self.one(p, column="D", states=states)
+            self.assertEqual(pair["outcome"], expected, (serial, out))
+
+    def test_a_time_of_day_is_held_to_the_digits_it_is_stored_with(self):
+        # 06:00:00.000004 as openpyxl stores it: a time without a date keeps far more digits after the point.
+        time = {"xl/styles.xml": lambda d: d.replace(b'formatCode="yyyy-mm-dd"', b'formatCode="hh:mm:ss"')}
+        for serial, expected in (("0.2500000000462963", "not compared"), ("0.25", "agrees"),
+                                 ("0.250011574074074", "conflicts")):
+            p = Project(self).raw_book(f'<c r="D2" s="1"><v>{serial}</v></c>', parts=time)
+            _, out, pair, _ = self.one(p, column="D", states=datetime.time(6))
             self.assertEqual(pair["outcome"], expected, (serial, out))
 
     def test_a_rule_that_changes_how_numbers_are_shown_stops_the_comparison(self):
@@ -211,11 +225,15 @@ class Reconcile(unittest.TestCase):
             b'formatCode="0%"/></dxf></dxfs>', d) if b"<dxfs" in d else d.replace(
             b"</styleSheet>", b'<dxfs count="2"><dxf><font><b/></font></dxf><dxf><numFmt numFmtId="9" '
             b'formatCode="0%"/></dxf></dxfs></styleSheet>')}
-        for dxf, expected in ((1, "not compared"), (0, "agrees")):
-            p = Project(self).raw_book('<c r="B2"><v>5000</v></c>', rule.format(dxf), parts=styles)
-            _, out, pair, report = self.one(p, states=5000, unit="USD")
-            self.assertEqual(pair["outcome"], expected, (dxf, out))
-            self.assertEqual(any("changes how some numbers are shown" in x for x in report["to_review"]), dxf == 1)
+        both = '<c r="B2"><v>5000</v></c><c r="D2" s="1"><v>46082</v></c>'
+        for dxf, expected in ((1, "not compared"), ("01", "not compared"), (7, "not compared"), ("x", "not compared"),
+                              (0, "agrees"), ("00", "agrees")):
+            for link in ({"states": 5000, "unit": "USD"}, {"column": "D", "states": datetime.date(2026, 3, 1)}):
+                p = Project(self).raw_book(both, rule.format(dxf), parts=styles)
+                _, out, pair, report = self.one(p, **link)
+                self.assertEqual(pair["outcome"], expected, (dxf, link, out))
+                self.assertEqual(any("changes how some numbers are shown" in x for x in report["to_review"]),
+                                 expected == "not compared")
 
     def test_a_rule_kept_in_the_sheets_extensions_stops_the_comparison_too(self):
         # Newer kinds of rule hold their format in the sheet itself.
@@ -226,19 +244,22 @@ class Reconcile(unittest.TestCase):
             _, out, pair, _ = self.one(p, states=5000, unit="USD")
             self.assertEqual(pair["outcome"], expected, (dxf, out))
 
-    def test_a_number_the_list_cannot_keep_exactly_is_refused(self):
-        for literal in ("1e-400", "1e400", "0.10000000000000000001"):
-            p = Project(self).link(states=0.5, unit="USD")
-            p.candidates()
-            path = p.identifiers()
-            code, out = p.run_with(path.read_text().replace("states = 0.5", f"states = {literal}"))
-            self.assertEqual(code, 2, (literal, out))
-        for literal, expected in (("5e3", "agrees"), ("5_000.0", "agrees"), ("5000.5", "conflicts")):
-            p = Project(self).link(states=0.5, unit="USD")
-            p.candidates()
-            path = p.identifiers()
-            code, out = p.run_with(path.read_text().replace("states = 0.5", f"states = {literal}"))
-            self.assertIn(expected, out, literal)
+    def test_a_reading_a_spreadsheet_could_not_hold_as_written_is_refused(self):
+        for states, kind in (("1e-400", "number"), ("1e400", "number"), ("0.10000000000000000001", "number"),
+                             ("9007199254740993", "number"), ("1e9999999999999999999999", "number"),
+                             ("0e9999999999999999999999", "number"), ("nan", "number"), ("5,000", "number"),
+                             ("1" * 400, "number"), ("2026-03-01T06:00:00.0000001", "datetime"),
+                             ("2026-03-01T06:00:00+01:00", "datetime")):
+            code, out, _ = Project(self).link(states=states, type=kind, unit="USD").reconcile()
+            self.assertEqual(code, 2, (states, out))
+
+    def test_one_number_written_two_ways_is_one_number(self):
+        for stored, states in (("5000", "5e3"), ("5000", "5000.0"), ("1.23456789012345E+18", "1234567890123450000"),
+                               ("1234567890123450000", "1.23456789012345e18"), ("1.1000000000000001", "1.1"),
+                               ("0", "-0")):
+            p = Project(self).raw_book(f'<c r="B2"><v>{stored}</v></c>')
+            _, out, pair, _ = self.one(p, states=states, type="number", unit="USD")
+            self.assertEqual(pair["outcome"], "agrees", (stored, states, out))
 
     def test_text_the_workbook_can_hold_can_be_joined_and_compared(self):
         lines = '<c r="A3" t="inlineStr"><is><t>two\nlines</t></is></c>'
@@ -249,10 +270,6 @@ class Reconcile(unittest.TestCase):
             unit = {"unit": "USD"} if column == "B" else {}
             _, out, pair, _ = self.one(p, record=record, column=column, states=states, **unit)
             self.assertEqual(pair["outcome"], expected, (record, column, out))
-
-    def test_a_number_of_any_size_is_compared(self):
-        _, out, pair, _ = self.one(states=10 ** 400, unit="USD")
-        self.assertEqual(pair["outcome"], "conflicts", out)
 
     def test_a_time_with_a_zone_is_not_compared_with_one_without(self):
         zoned = '<c r="D2" t="d"><v>2026-03-01T06:00:00Z</v></c>'
@@ -277,12 +294,28 @@ class Reconcile(unittest.TestCase):
         self.assertEqual([(c["cell"], c["value"]) for c in pair["workbook"]["cells"]], [("B2", 5000), ("B5", 7000)])
         self.assertTrue(any("B2 and B5" in line for line in report["to_review"]), report["to_review"])
 
+    def test_one_row_is_not_the_only_one_while_another_rows_identifier_is_unknown(self):
+        first = '<c r="B2"><v>5000</v></c></row><row r="3">{}<c r="B3"><v>7000</v></c>'
+        formula = '<c r="A3" t="str"><f>"00"&amp;"123"</f><v>00123</v></c>'
+        for key, after, expected in ((formula, "", "held"), ('<c r="A3" t="str"><f>X1</f></c>', "", "held"),
+                                     ("", '<mergeCells><mergeCell ref="A2:A3"/></mergeCells>', "held"),
+                                     ("", "", "agrees")):
+            p = Project(self).raw_book(first.format(key), after)
+            _, out, pair, _ = self.one(p, states=5000, unit="USD")
+            self.assertEqual(pair["outcome"], expected, (key, after, out))
+
+    def test_missing_claims_only_what_the_report_can_show(self):
+        formula = '<c r="B2"><v>5000</v></c></row><row r="3"><c r="A3" t="str"><f>"9"</f><v>9</v></c>'
+        _, out, pair, _ = self.one(Project(self).raw_book(formula), record="9")
+        self.assertEqual(pair["outcome"], "missing", out)
+        self.assertIn("no record the report can show has this identifier", out)
+
     def test_a_link_must_cite_a_candidate_the_extraction_report_holds(self):
         p = Project(self)
         p.candidates(FIRST)
         code, out, _ = p.link(text=SECOND, record="00456").reconcile()
         self.assertEqual(code, 2, out)
-        self.assertIn("link 1", out)
+        self.assertIn("link table 1", out)
         self.assertNotIn("nine thousand", out)
 
     def test_a_link_whose_words_are_not_the_clauses_is_refused(self):
@@ -290,13 +323,13 @@ class Reconcile(unittest.TestCase):
         p.links[0]["text"] = FIRST.replace("five", "nine")
         code, out, _ = p.reconcile()
         self.assertEqual(code, 2, out)
-        self.assertIn("link 1", out)
+        self.assertIn("link table 1", out)
 
     def test_one_link_given_twice_is_refused(self):
-        for second in ({"states": 2}, {"column": "C", "id": "L1"}):
+        for second in ({"states": 2}, {"column": "C", "id": 1}):
             code, out, _ = Project(self).link(states=1).link(**second).reconcile()
             self.assertEqual(code, 2, out)
-            self.assertIn("link 2", out)
+            self.assertIn("link table 2", out)
 
     # Protected and restricted material.
 
@@ -383,6 +416,12 @@ class Reconcile(unittest.TestCase):
             code, out, _ = p.reconcile()
             self.assertEqual(code, 2, out)
 
+    def test_the_protected_columns_reviewed_are_exactly_the_ones_protected(self):
+        for listed, code in ((["D", "D"], 2), (["E"], 2), (["D", "E", "F"], 2), ([4, 5], 2), ("DE", 2),
+                             (["E", "D"], 1)):
+            got, out, _ = Project(self, protected=("D", "E")).link().reconcile(protected_columns=listed)
+            self.assertEqual(got, code, (listed, out))
+
     def test_an_extraction_report_changed_since_the_review_is_refused(self):
         # Even one whose every item still replays: only the reviewed report says what the extraction found.
         p = Project(self).link(text=SECOND, record="00456")
@@ -430,7 +469,7 @@ class Reconcile(unittest.TestCase):
         pair = report["pairs"][0]
         self.assertEqual((code, pair["outcome"], pair["since_previous"]), (1, "conflicts", "changed"), out)
         self.assertEqual(report["previous"], {"sha256": tw.sha(first.encode())})
-        self.assertTrue(any("pair L1 changed" in line for line in report["to_review"]))
+        self.assertTrue(any("link 1 changed" in line for line in report["to_review"]))
         self.assertEqual((p.dir / "one.json").read_text(), first)
 
     def test_a_pair_is_known_by_its_links_name_whatever_changed(self):
@@ -438,11 +477,11 @@ class Reconcile(unittest.TestCase):
         p.link(states=5000, unit="USD").link(text=SECOND, states=5000, unit="USD").link(column="D")
         p.reconcile("one.json")
         # The second reading changes, the third link goes, and a fourth joins the same clause to another column.
-        p.links[1]["states"] = 9000
-        p.links[2] = {**p.links[2], "id": "L4", "column": "E"}
+        p.links[1]["states"] = "9000"
+        p.links[2] = {**p.links[2], "id": 4, "column": "E"}
         _, out, report = p.reconcile("two.json", previous="one.json")
         self.assertEqual([(e["link"], e["since_previous"]) for e in report["pairs"]],
-                         [("L1", "unchanged"), ("L2", "changed"), ("L4", "new")], out)
+                         [(1, "unchanged"), (2, "changed"), (4, "new")], out)
         self.assertTrue(any("pair 3 of the previous report is not in this one" in line for line in report["to_review"]))
 
     def test_a_column_protected_since_is_a_changed_pair(self):
@@ -470,22 +509,36 @@ class Reconcile(unittest.TestCase):
         whole = p.written
         for body in ("[]", "{", '{"reconciliation": "ontology-reconciliation/1"}', '{"pairs": []}',
                      '{"reconciliation": "ontology-reconciliation/1", "pairs": [{"document": 5}]}',
-                     whole.replace('"value": 5000', '"value": 5001'), whole.replace('"proposed"', '"approved"'),
+                     whole.replace('"value": 5000', '"value": 5001'), whole.replace("5000", "5000.0"),
+                     whole.replace("\n", "\r\n"), whole + " ", whole.replace('"proposed"', '"approved"'),
                      whole.replace("reconciliation/1", "reconciliation/2")):
             self.assertNotEqual(body, whole)
             p.file("old.json", body)
             code, out, _ = p.reconcile("new.json", previous="old.json")
             self.assertEqual(code, 2, (body, out))
 
-    def test_a_previous_report_of_another_version_is_refused_even_when_whole(self):
+    def test_a_whole_previous_report_of_another_version_is_refused(self):
         p = Project(self).link()
         p.reconcile("one.json")
         data = json.loads(p.written)
         del data["digest"]
         data["reconciliation"] = "ontology-reconciliation/2"
-        p.file("old.json", json.dumps({**data, "digest": reconcile.digest(data)}))
+        (p.dir / "old.json").write_bytes(reconcile.sealed(data))
         code, out, _ = p.reconcile("two.json", previous="old.json")
         self.assertEqual(code, 2, out)
+
+    def test_a_run_without_openpyxl_checks_and_keeps_the_place_of_the_previous_report(self):
+        p = Project(self).link()
+        p.reconcile("one.json")
+        first, blocked = p.written, {"BLOCK_OPENPYXL": "1"}
+        code, out, report = p.reconcile("two.json", previous="one.json", env=blocked)
+        self.assertEqual((code, report["previous"]), (3, {"sha256": tw.sha(first.encode())}), out)
+        code, out, _ = p.reconcile("three.json", previous="two.json")
+        self.assertEqual(code, 2, out)
+        self.assertIn("compared nothing", out)
+        for name in ("missing.json", "memo.md"):
+            code, out, _ = p.reconcile("four.json", previous=name, env=blocked)
+            self.assertEqual(code, 2, out)
 
     # Inputs and outputs.
 
@@ -505,9 +558,11 @@ class Reconcile(unittest.TestCase):
         self.assertEqual((code, (p.dir / "reconciled.json").read_text()), (2, "mine"), out)
 
     def test_an_identifier_list_that_is_not_clear_is_refused(self):
-        for link in ({"unit": "USD"}, {"states": float("nan")}, {"states": [1]}, {"column": "b"},
-                     {"column": "F"}, {"record": ""}, {"chars": [5, 2]}, {"chars": [0, True]}, {"outcome": "agrees"},
-                     {"id": "a b"}):
+        for link in ({"unit": "USD"}, {"type": "number"}, {"states": "5000", "type": "duration"},
+                     {"states": "yes", "type": "boolean"}, {"states": "2026-02-30", "type": "date"},
+                     {"states": "2026-03-01T06:00:00", "type": "date"}, {"states": "5000", "type": "time"}, {"id": 0},
+                     {"id": True}, {"id": "PayrollCode"}, {"column": "b"},
+                     {"column": "F"}, {"record": ""}, {"chars": [5, 2]}, {"chars": [0, True]}, {"outcome": "agrees"}):
             code, out, _ = Project(self).link(**{k: v for k, v in link.items() if k != "chars"}) \
                 .with_chars(link.get("chars")).reconcile()
             self.assertEqual(code, 2, (link, out))
@@ -572,29 +627,29 @@ class FromBothTools(unittest.TestCase):
 
 # The outcome of a pair, over every combination of its facts.
 
-def outcome_rule(denied: bool, rows: int, has_value: bool, comparable: bool, equal: bool) -> str:
+def outcome_rule(denied: bool, rows: int, sure: bool, has_value: bool, comparable: bool, equal: bool) -> str:
     """Each combination of facts has exactly one outcome.
 
     pre: rows >= 0
     post: (__return__ == "denied") == denied
     post: (__return__ == "missing") == (not denied and rows == 0)
-    post: (__return__ == "held") == (not denied and rows > 1)
-    post: (__return__ == "no value") == (not denied and rows == 1 and not has_value)
-    post: (__return__ == "not compared") == (not denied and rows == 1 and has_value and not comparable)
-    post: (__return__ == "agrees") == (not denied and rows == 1 and has_value and comparable and equal)
-    post: (__return__ == "conflicts") == (not denied and rows == 1 and has_value and comparable and not equal)
+    post: (__return__ == "held") == (not denied and (rows > 1 or (rows == 1 and not sure)))
+    post: denied or rows != 1 or not sure or (__return__ == "no value") == (not has_value)
+    post: denied or rows != 1 or not sure or (__return__ == "not compared") == (has_value and not comparable)
+    post: denied or rows != 1 or not sure or (__return__ == "agrees") == (has_value and comparable and equal)
+    post: denied or rows != 1 or not sure or (__return__ == "conflicts") == (has_value and comparable and not equal)
     """
-    return reconcile.outcome(denied, rows, has_value, comparable, equal)
+    return reconcile.outcome(denied, rows, sure, has_value, comparable, equal)
 
 
 class Outcome(unittest.TestCase):
     def test_every_combination_has_the_outcome_expected(self):
         yes_no = (False, True)
-        for denied, rows, value, comparable, equal in itertools.product(yes_no, (0, 1, 2), yes_no, yes_no, yes_no):
-            expected = ("denied" if denied else ("missing", None, "held")[rows] or (
-                "no value" if not value else
-                "not compared" if not comparable else "agrees" if equal else "conflicts"))
-            self.assertEqual(outcome_rule(denied, rows, value, comparable, equal), expected)
+        for denied, rows, sure, value, comparable, equal in itertools.product(yes_no, (0, 1, 2), *[yes_no] * 4):
+            expected = ("denied" if denied else "missing" if rows == 0 else "held" if rows > 1 or not sure else
+                        "no value" if not value else
+                        "not compared" if not comparable else "agrees" if equal else "conflicts")
+            self.assertEqual(outcome_rule(denied, rows, sure, value, comparable, equal), expected)
 
 
 if __name__ == "__main__":

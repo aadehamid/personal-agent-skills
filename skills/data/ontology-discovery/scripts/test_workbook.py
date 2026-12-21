@@ -818,6 +818,17 @@ class Intake(unittest.TestCase):
         self.assertTrue(any(line.startswith("cell B1: a spreadsheet error") for line in report["to_review"]), out)
         self.assertTrue(any(line.startswith("cell C1: a number whose display") for line in report["to_review"]), out)
 
+    def test_a_number_format_is_found_by_its_number_not_its_spelling(self):
+        def spell(d):
+            self.assertIn(b'<numFmt numFmtId="164"', d)
+            return d.replace(b'<numFmt numFmtId="164"', b'<numFmt numFmtId="0164"')
+
+        def twice(d):
+            return d.replace(b"</numFmts>", b'<numFmt numFmtId="164" formatCode="0%"/></numFmts>')
+        for change, kind in ((spell, "date"), (twice, "unresolved")):
+            _, out, cell, _ = self.one('<c r="D2" s="1"><v>46082</v></c>', column="D", parts={"xl/styles.xml": change})
+            self.assertEqual(cell["type"], kind, out)
+
     def test_a_conditional_formats_number_format_is_not_taken_for_a_cells(self):
         dxf = b'<dxfs count="1"><dxf><numFmt numFmtId="164" formatCode="0%"/></dxf></dxfs>'
 

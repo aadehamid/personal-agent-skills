@@ -374,6 +374,13 @@ def children(element, allowed):
     return found
 
 
+def whole(text):
+    """A number the workbook uses to point at something, however it is spelled: 0164 is 164."""
+    if not re.fullmatch("[0-9]{1,9}", text or ""):
+        raise Invalid("the workbook holds a format number this tool cannot read")
+    return int(text)
+
+
 class Package:
     """The workbook's parts. openpyxl finds them; the strings and formats are read as the file has them, because
     openpyxl changes some strings and accepts an index that points nowhere."""
@@ -405,17 +412,27 @@ class Package:
 
     def read_formats(self):
         """The number format of each cell style, or None for one the file does not define. A conditional format (dxf)
-        can give a number format of its own under the same id, so it is kept apart: restyling holds their places."""
+        can give a number format of its own under the same id, so it is kept apart: restyles says which of them do."""
         own, styles = {}, []
-        self.restyling = set()
+        self.restyles = []
         for e in self.items("/styles", "numFmts", "cellXfs", "dxfs"):
             if e.tag == MAIN + "numFmts":
-                own.update((f.get("numFmtId"), f.get("formatCode")) for f in e)
+                for f in e:
+                    n, code = whole(f.get("numFmtId")), f.get("formatCode")
+                    own[n] = code if own.get(n, code) == code else None   # one id, two formats: neither is known
             elif e.tag == MAIN + "cellXfs":
-                styles += [xf.get("numFmtId", "0") for xf in e]
+                styles += [whole(xf.get("numFmtId", "0")) for xf in e]
             else:
-                self.restyling |= {str(n) for n, dxf in enumerate(e) if dxf.find(MAIN + "numFmt") is not None}
-        return [own[n] if n in own else self.builtin.get(int(n)) for n in styles]
+                self.restyles += [dxf.find(MAIN + "numFmt") is not None for dxf in e]
+        return [own[n] if n in own else self.builtin.get(n) for n in styles]
+
+    def can_restyle(self, rule):
+        """Whether a conditional format may change how a number is shown. One whose format cannot be found may."""
+        dxf = rule.get("dxfId")
+        if dxf is None:
+            return False
+        known = re.fullmatch("[0-9]{1,9}", dxf) and int(dxf) < len(self.restyles)
+        return self.restyles[int(dxf)] if known else True
 
     def sheet_part(self, name):
         if len({title.casefold() for title, _ in self.sheets}) != len(self.sheets):
@@ -448,7 +465,7 @@ class Sheet:
                     row = self.read_row(element, row)
                     element.clear()
                 elif element.tag.endswith("}numFmt") or \
-                        (element.tag == MAIN + "cfRule" and element.get("dxfId") in self.package.restyling):
+                        (element.tag == MAIN + "cfRule" and self.package.can_restyle(element)):
                     self.restyled = True
                 elif element.tag == MAIN + "mergeCell":
                     left, top, right, bottom = self.box(element.get("ref"))
@@ -582,6 +599,7 @@ class Intake:
         self.repeats = functools.lru_cache(maxsize=4096)(lambda text: tc.repeated(text, names, runs))
         self.found = {}          # cells to settle: (order, reason) -> their references
         self.unidentified = []   # rows without an identifier
+        self.all_known = True    # whether each of those is known to have none, and not one that cannot be shown
         self.shared = []         # lists of rows that share one
 
     def note(self, order, reason, ref):
@@ -622,13 +640,17 @@ class Intake:
             if c["type"] in TYPES and not fits(c["type"], c["value"], column["type"]):
                 self.note(5, f"holds {c['type']} where the profile expects {column['type']}; kept as it is", c["cell"])
 
+    def unidentify(self, row, key):
+        self.unidentified.append(row)
+        self.all_known = self.all_known and key["type"] == "empty"
+
     def records(self):
         rows, by_id = [], {}
         for row in range(self.profile["header_row"] + 1, self.sheet.last_row + 1):
             cells = {c["name"]: self.cell(row, c) for c in self.columns}
             if all(c["type"] in ("empty", "merged") for c in cells.values()):
                 if any(c["type"] == "merged" for c in cells.values()):
-                    self.unidentified.append(row)
+                    self.unidentify(row, cells[self.key["name"]])
                 continue
             self.settle_types(cells)
             key = cells[self.key["name"]]
@@ -637,7 +659,7 @@ class Intake:
             elif fits(key["type"], key["value"], "integer"):
                 rid = str(int(key["value"]))
             else:
-                self.unidentified.append(row)
+                self.unidentify(row, key)
                 continue
             rows.append({"id": rid, "row": row, "status": "proposed", "cells": cells})
             by_id.setdefault(rid, []).append(rows[-1])
@@ -680,7 +702,8 @@ def run(sources_path, profile_path, report_path):
     permitted_workbook(sources, profile)
     if os.path.lexists(report_path):
         raise Invalid("the report path already exists; nothing is replaced")
-    return finish(*take_in(sources, profile), report_path)
+    report, names, runs, code, _ = take_in(sources, profile)
+    return finish(report, names, runs, code, report_path)
 
 
 def permitted_workbook(sources, profile):
@@ -695,7 +718,9 @@ def permitted_workbook(sources, profile):
 
 
 def take_in(sources, profile):
-    """What one sheet says: the report, what no string in it may repeat (names, runs), and the exit code."""
+    """What one sheet says: the report, what no string in it may repeat (names, runs), the exit code, and what
+    comparing its cells must also know: whether a rule can change how numbers are shown (restyled), and whether every
+    row's identifier is known (all_known)."""
     source = permitted_workbook(sources, profile)
     raw = read_bytes(source)
     others = {sid: s for sid, s in sources.items() if sid != source["id"]}
@@ -721,7 +746,7 @@ def take_in(sources, profile):
     except ImportError:
         skipped = f"openpyxl is not installed, so the workbook was not read: {MANUAL}"
         report.update({"intake": "skipped", "skipped": skipped, "records": [], "to_review": [skipped] + notes})
-        return report, names, runs, 3
+        return report, names, runs, 3, {}
     index = openpyxl.utils.cell.column_index_from_string
     # From here on only these columns are read, so a protected one reaches nothing below.
     allowed = [{**c, "n": index(c["column"])} for c in profile["columns"] if c["column"] not in source["protected"]]
@@ -741,7 +766,8 @@ def take_in(sources, profile):
     report.update({"intake": "done", "tool": {"openpyxl": openpyxl.__version__}, "columns": columns,
                    "denied_columns": len(source["protected"]), "unread_columns": unread, "records": records,
                    "to_review": to_review + notes})
-    return report, names, runs, 1 if report["to_review"] else 0
+    return report, names, runs, 1 if report["to_review"] else 0, {"restyled": sheet.restyled,
+                                                                  "all_known": intake.all_known}
 
 
 def finish(report, names, runs, code, report_path):

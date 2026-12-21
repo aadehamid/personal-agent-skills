@@ -12,17 +12,19 @@ workbook_sha256 = '0000000000000000000000000000000000000000000000000000000000000
 profile_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
 protected_columns = []
 
-# One table per pair. id: a name you choose for the link, kept when the list is reviewed again, so that a later run
-# knows the pair; put no value from the workbook in it. chars and text: copied from the candidate in the extraction
+# One table per pair. id: a whole number you give the link and keep when the list is reviewed again, so that a later
+# run knows the pair. Never give a number to another pair. chars and text: copied from the candidate in the extraction
 # report. record: the row's identifier, exactly as the workbook report gives it, leading zeros included. column: the
 # column's letter.
 [[link]]
-id = 'first-account-limit'
+id = 1
 chars = [17, 70]
 text = 'The limit for account 00123 is five thousand dollars.'
 record = '00123'
 column = 'B'
-# Optional: what the clause states, in the reviewer's reading, as a number, text, true or false, a date or a time, with
-# its unit when the profile gives the column one. Without it the pair is shown, and nothing is compared.
-states = 5000
+# Optional: what the clause states, in the reviewer's reading. type is text, number, boolean, date, datetime or time.
+# states is always in quotes: '5000', 'true', '2026-03-01', '2026-03-01T06:00:00' or '06:00:00'. Give the unit when
+# the profile gives the column one. Without a reading the pair is shown, and nothing is compared.
+states = '5000'
+type = 'number'
 unit = 'USD'
