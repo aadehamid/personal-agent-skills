@@ -6,7 +6,7 @@
 The record (contract ontology-project/1, templates/project.toml) links to the project's authoritative files
 by relative path and sha256, and records its decisions, approvals, checks and next action. resume.py hashes
 every file again, then reports the approved baseline, the next action and whether it is ready, the open
-decisions, the unresolved approvals, every result a changed or missing file or a rerun check has made stale,
+decisions, the unresolved approvals, every result a changed or missing file or a changed check run has made stale,
 and every accepted decision whose evidence has changed. It prints each check's run digest, which a check that
 runs after it records in its after table. It changes no file it reads and uses no network, clock or memory
 store, so the same record and files give the same report on any host.
@@ -21,11 +21,16 @@ record checked, list it as an evidence artifact and name it in the decision's ev
 Exit 0: every file matches the record and every recorded result is current (the next action may still
         wait on a check that failed, a pending approval or an open decision).
 Exit 1: a file's digest differs from the record's or the file is missing; a check is stale (an input no
-        longer has the digest it ran on, or a check it ran after has run again since); an approval is
+        longer has the digest it ran on, or a check it ran after has another run digest now); an approval is
         stale (its file no longer has the approved digest); or an accepted decision's evidence no longer
         has the digest it was made on. The report names each.
 Exit 2: the record, the memory summary, an argument or an output path is not valid, or an output could not
-        be written; no output is written.
+        be written; no output is written. If an output cannot be put back after a failed write, the error
+        names it and the file that keeps its earlier content.
+
+Each name in an artifact path, and in any link it follows inside the project folder, must match the name
+on disk byte for byte; otherwise the file reads as missing, on every host. The console report is UTF-8
+whatever the console's encoding, so its bytes too are the same on any host.
 """
 import argparse
 import contextlib
@@ -47,7 +52,8 @@ from project_state import (CHECK_RESULTS, NEXT_STATUSES, ROLES, SUMMARY_FIELDS, 
 RECORD_VERSION = "ontology-project/1"
 REPORT_VERSION = "ontology-project-resume/1"
 SHA256 = re.compile(r"[0-9a-f]{64}")
-IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")   # a TOML bare key, so it needs no quotes in a table
+OWN_OUTPUT_LIMIT = 1 << 20   # resume.py's own reports and summaries are far smaller
 MAX_DEPTH = 16   # a summary nests two levels deep
 
 
@@ -89,7 +95,7 @@ def text(table, key, where, required=True):
 
 def ident(value, where):
     if not isinstance(value, str) or not IDENT.fullmatch(value):
-        raise Invalid(f"{where}: id must be letters, digits, '.', '_' or '-', starting with a letter or digit")
+        raise Invalid(f"{where}: id must be letters, digits, '_' or '-', starting with a letter or digit")
     return value
 
 
@@ -148,6 +154,8 @@ def safe_path(value, where):
         raise Invalid(f"{where}: path must be a relative path inside the project folder, got {shown(value)}")
     if str(path) != value:
         raise Invalid(f"{where}: write the path as {shown(str(path))}, a relative path in its plain form")
+    if any(len(part.encode("utf-8")) > 255 for part in path.parts):
+        raise Invalid(f"{where}: a name in the path is longer than 255 bytes, which common filesystems refuse")
     return value
 
 
@@ -332,16 +340,45 @@ def name_keys(path):
     return {unicodedata.normalize("NFD", unicodedata.normalize("NFD", f).casefold()) for f in forms}
 
 
+def spelled_exactly(base, parts):
+    """Whether each name in parts, below the folder base, matches a name in its folder byte for byte. A
+    folder that ignores case or Unicode form would open Policy.md for policy.md; a folder that does not would
+    find nothing. Reading such a name as missing everywhere keeps the report the same on any host."""
+    folder = base
+    for name in parts:
+        try:
+            if name not in os.listdir(folder):
+                return False
+        except FileNotFoundError:
+            return False
+        folder = os.path.join(folder, name)
+    return True
+
+
+def own_output(f):
+    """Whether the open file is a report or summary resume.py wrote: JSON naming one of its contracts."""
+    if os.fstat(f.fileno()).st_size > OWN_OUTPUT_LIMIT:
+        return False
+    f.seek(0)
+    try:
+        data = json.loads(f.read().decode("utf-8"))
+    except (UnicodeError, ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and (data.get("summary") == SUMMARY_VERSION
+                                       or data.get("report") == REPORT_VERSION)
+
+
 def inside(root, path):
-    """Whether path, fully resolved, lies in the folder root. Folders are compared by (device, inode), so a
-    folder named in another case on a folder that ignores case still counts as root."""
+    """The folder in path's ancestry that is root, and path's names below it; None when path, fully resolved,
+    is not in root. Folders are compared by (device, inode), so a folder named in another case on a folder
+    that ignores case still counts as root."""
     for parent in path.parents:
         try:
             if identity(os.stat(parent)) == root:
-                return True
+                return parent, path.relative_to(parent).parts
         except OSError:
             continue
-    return False
+    return None
 
 
 def hash_files(folder, artifacts):
@@ -366,9 +403,13 @@ def hash_files(folder, artifacts):
             if named.setdefault(key, a["id"]) != a["id"]:
                 raise Invalid(f"{where}: {a['path']} may be the same file as artifact {named[key]} (a link, or "
                               "a name that differs only in case or Unicode form); a file holds one role")
-        if not inside(root, resolve(path, where)):
+        placed = inside(root, resolve(path, where))
+        if placed is None:
             raise Invalid(f"{where}: {a['path']} leads outside the project folder")
         try:
+            if not (spelled_exactly(folder, PurePosixPath(a["path"]).parts) and spelled_exactly(*placed)):
+                current[a["id"]] = None
+                continue
             f, found = open_regular(path)
         except (FileNotFoundError, NotADirectoryError):
             current[a["id"]] = None
@@ -380,6 +421,9 @@ def hash_files(folder, artifacts):
         with f:
             try:
                 current[a["id"]] = hashlib.file_digest(f, "sha256").hexdigest()
+                if own_output(f):
+                    raise Invalid(f"{where}: {a['path']} is a report or memory summary resume.py wrote; "
+                                  "memory and reports cannot stand as evidence, definitions or instances")
             except OSError as exc:
                 raise Invalid(f"{where}: cannot read {a['path']}: {exc}") from None
         if found in owner:
@@ -477,8 +521,9 @@ def output_target(target, files, names):
 def write_outputs(outputs):
     """Write each (path, value) as JSON, all or none. Each output goes to a temporary file in its folder
     first. They are then renamed into place one by one, with a hard link keeping any file each replaces; if a
-    rename fails, the outputs already in place are put back as they were."""
-    temps, done = [], []
+    rename fails, the outputs already in place are put back as they were. If putting one back fails too, its
+    earlier content stays in the kept file, and the error names both."""
+    temps, done, stuck = [], [], []
     try:
         for path, value in outputs:
             fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".resume-", suffix=".json")
@@ -493,18 +538,29 @@ def write_outputs(outputs):
             os.replace(temp, path)
             done.append((path, kept))
     except OSError as exc:
+        failed = path
         for path, kept in reversed(done):
-            with contextlib.suppress(OSError):
+            try:
                 if kept:
                     os.replace(kept, path)
                 else:
                     os.unlink(path)
-        raise Invalid(f"cannot write {path}: {exc}; no output was written") from None
+            except OSError:
+                stuck.append((path, kept))
+        if stuck:
+            outcome = "could not undo every output: " + "; ".join(
+                f"{path} holds new output" + (f", and its earlier content is kept in {kept}" if kept else "")
+                for path, kept in stuck)
+        else:
+            outcome = "no output was written"
+        raise Invalid(f"cannot write {failed}: {exc}; {outcome}") from None
     finally:
+        keep = {kept for _, kept in stuck}
         for temp in temps:
             for leftover in (temp, temp + ".old"):
-                with contextlib.suppress(OSError):
-                    os.unlink(leftover)
+                if leftover not in keep:
+                    with contextlib.suppress(OSError):
+                        os.unlink(leftover)
 
 
 def lines(record_sha256, found, memory):
@@ -547,8 +603,8 @@ def main(argv=None):
     parser.add_argument("--summary", help="write a summary a memory store may keep")
     parser.add_argument("--memory", help="a summary from a memory store, to check against the records")
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):   # a console that cannot show a character shows its escape instead
-        sys.stdout.reconfigure(errors="backslashreplace")
+    if hasattr(sys.stdout, "reconfigure"):   # the console report is UTF-8 on every host, whatever the locale
+        sys.stdout.reconfigure(encoding="utf-8", errors="strict")
     try:
         if args.memory == "":
             raise Invalid("--memory must name a file")

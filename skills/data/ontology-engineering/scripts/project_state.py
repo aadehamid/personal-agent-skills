@@ -18,8 +18,9 @@ def canonical_sha256(value):
 
 def run_digest(check):
     """What identifies one run of a check: its id, the input digests it ran on, its result and the runs it ran
-    after. A check that runs after this one records this digest, so rerunning this check, or anything this
-    check ran after, makes that check stale until it is rerun too."""
+    after. A check that runs after this one records this digest. If this check is run again with other inputs,
+    another result or after other runs, its digest changes and that check is stale until it is run again too.
+    A rerun that changes none of these keeps the digest, since nothing the later check relied on changed."""
     return canonical_sha256({"check": check["id"], "inputs": check["inputs"], "result": check["result"],
                              "after": check["after"]})
 
@@ -39,7 +40,7 @@ def topological(after):
 
 def stale_checks(direct, after):
     """Every stale check and why. A check is stale when it is directly stale (direct[check] lists the reasons:
-    an input that changed or went missing since it ran, or a check it ran after that has run again since) or
+    an input that changed or went missing since it ran, or a check it ran after that has another run now) or
     when it runs after a stale check. after maps each check to the checks it runs after."""
     stale = {}
     for check in topological(after):

@@ -4,7 +4,10 @@
 #
 # Every artifact path is relative to this file's folder, uses '/' separators and is written plainly (no '.',
 # '..' or trailing '/'); resume.py hashes it. Every sha256 is the lowercase hex digest of the file's bytes
-# (shasum -a 256 FILE, or sha256sum FILE). Ids are unique across the whole record. Text is one line.
+# (shasum -a 256 FILE, or sha256sum FILE). Each name in a path must match the name on disk exactly, in case
+# and Unicode form: a name that matches only on a folder that ignores case reads as missing, as it would on
+# a folder that does not. Ids are letters, digits, '_' and '-', so they need no quotes in a table, and are
+# unique across the whole record. Text is one line.
 # recorded_in and report are locators for people: resume.py never opens them. To have a decision record
 # checked, list it as an evidence artifact and name it in the decision's evidence.
 
@@ -71,8 +74,10 @@ recorded_in = "approvals/a1.md"
 
 # A check lists the digest of each input it ran on, and each check whose result it relies on (after) with the
 # run of that check it relied on: copy the run digest from the resume report's line for that check. A check is
-# stale when an input's file no longer has the digest it ran on, when a check it ran after has run again
-# since (its run digest changed), or when a check it runs after is stale. For example:
+# stale when an input's file no longer has the digest it ran on, when a check it ran after now has another run
+# digest (it was run again with other inputs, another result or after other runs), or when a check it runs
+# after is stale. A rerun with the same inputs, result and runs keeps its run digest, since nothing a later
+# check relied on changed. For example:
 #   after = { C0 = "<the run digest of C0, from the resume report>" }
 [[check]]
 id = "C1"

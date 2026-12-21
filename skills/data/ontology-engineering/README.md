@@ -25,7 +25,8 @@ work is not built yet.
 A check records the digest of each input it ran on and, for each check it runs after, the run digest of the run
 it relied on. A run digest identifies one run of a check: its id, input digests, result and the runs it ran
 after. A check is directly stale when an input's file now has another digest or is missing, or when a check it
-ran after has another run digest now, because it ran again. It is stale when it is directly stale or runs after
+ran after has another run digest now: it was run again with other inputs, another result or after other runs.
+A rerun that changes none of these keeps its run digest, since nothing a later check relied on changed. It is stale when it is directly stale or runs after
 a stale check. A granted approval is stale when its file no longer has the approved digest. An accepted decision
 records the digest of each piece of evidence it was made on; when one no longer matches, the decision is flagged
 for review and blocks a next action that needs it, and is never reopened. A failed or blocked check, a pending
@@ -50,14 +51,17 @@ of 5,000 checks does not reach Python's recursion limit.
   changed and whose artifact entry was then updated, a failed check, a pending approval and an open decision; a
   stale memory summary, one that claims a blocked action is ready, one from a record changed only in a comment, a
   current one, and 14 kinds of malformed one; memory named as a check input, decision evidence or approval
-  subject, and the memory summary listed as evidence; approvals of evidence or instances; one file under two
-  roles, also through a link or a hard link, and two missing files that may be one; 54 kinds of malformed record;
+  subject, and a memory summary or report listed as evidence, with or without `--memory`; approvals of evidence or instances; one file under two
+  roles, also through a link or a hard link, and two missing files that may be one; names that match only in
+  another case or Unicode form, which read as missing; an identical rerun and a rerun with a new result;
+  56 kinds of malformed record;
   text that is not a record, and values too large or too deep to print; a link loop, a name too long and an
   unreadable folder; a named pipe as the record or the memory summary; a path that leads out of the project folder
   through a link; empty arguments; output paths that name an input (directly, through a hard link, a case variant,
   a missing folder or a missing input) or each other (also in another Unicode form), which leave no output
-  behind; a write that fails part way, which leaves every output as it was; the same console report whichever
-  name reaches the record, a console that cannot show a character, and no bytecode written.
+  behind; a write that fails part way, which leaves every output as it was, and a rollback that fails too, which
+  keeps the earlier content and names where; the same console report whichever name reaches the record and
+  whatever the console's encoding; and no bytecode written.
 - Open, each with what it needs:
   - A rehearsal on a second physical host: the tests change folder, environment and home; a run in a Linux
     container is recorded in the pull request that added this skill.

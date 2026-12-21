@@ -306,14 +306,17 @@ class Resume(ProjectCase):
         self.assertEqual(outputs[0], outputs[1])
         self.assertNotIn(str(self.root), outputs[1])
 
-    def test_a_console_that_cannot_show_a_character_still_gets_the_whole_report(self):
+    def test_the_console_report_is_the_same_bytes_whatever_the_console_encoding(self):
         self.record["next"]["action"] = "Évaluer 漢字"
         self.save()
-        run_ = subprocess.run([sys.executable, str(HERE / "resume.py"), str(self.dir / "project.toml")],
-                              env={**os.environ, "PYTHONIOENCODING": "ascii"}, capture_output=True, text=True)
-        self.assertEqual(run_.returncode, 0, run_.stderr)
-        self.assertNotIn("Traceback", run_.stderr)
-        self.assertIn("NEXT ready", run_.stdout)
+        outputs = []
+        for encoding in ("utf-8", "ascii", "latin-1"):
+            run_ = subprocess.run([sys.executable, str(HERE / "resume.py"), str(self.dir / "project.toml")],
+                                  env={**os.environ, "PYTHONIOENCODING": encoding}, capture_output=True)
+            self.assertEqual(run_.returncode, 0, run_.stderr)
+            outputs.append(run_.stdout)
+        self.assertEqual(len(set(outputs)), 1)
+        self.assertIn("NEXT ready: Évaluer 漢字", outputs[0].decode("utf-8"))
 
     def test_resume_writes_no_bytecode_beside_its_scripts(self):
         copy = self.root / "scripts"
@@ -476,7 +479,20 @@ class Roles(ProjectCase):
         self.save(record)
         for given in (memory, self.root / "memory-link.json"):
             with self.subTest(given.name):
-                self.refused(self.resume("--memory", str(given)), "memory cannot stand")
+                self.refused(self.resume("--memory", str(given)), "cannot stand as evidence")
+        with self.subTest("without --memory"):
+            self.refused(self.resume(), "cannot stand as evidence")
+        with self.subTest("a report"):
+            report = self.root / "old-report.json"
+            self.assertEqual(run([str(self.dir / "project.toml"), "--report", str(report)])[0], 2)  # memfile
+            record = self.base_record()
+            self.save(record)
+            self.assertEqual(run([str(self.dir / "project.toml"), "--report", str(report)])[0], 0)
+            shutil.copy(report, self.dir / "old-report.json")
+            record["artifact"].append({"id": "oldreport", "role": "evidence", "path": "old-report.json",
+                                       "sha256": sha(report.read_bytes())})
+            self.save(record)
+            self.refused(self.resume(), "cannot stand as evidence")
 
 
 class InvalidRecords(ProjectCase):
@@ -533,6 +549,8 @@ class InvalidRecords(ProjectCase):
             ("a control character in text", "one line", lambda r: r["decision"][1].update(waiting_on="a\x1bb")),
             ("a line separator in text", "one line", lambda r: r.update(name="a\u2028b")),
             ("a line break in a path", "relative", artifact(0, path="sources/a\nb.md")),
+            ("a name too long", "255 bytes", artifact(0, path="sources/" + "a" * 300)),
+            ("an id with a dot", "id", artifact(0, id="policy.v2")),
             ("needs an artifact", "needs", lambda r: r["next"].update(needs=["policy"])),
             ("needs names nothing", "unknown", lambda r: r["next"].update(needs=["Z9"])),
             ("needs twice", "twice", lambda r: r["next"].update(needs=["C1", "C1"])),
@@ -580,7 +598,7 @@ class InvalidRecords(ProjectCase):
         (private / "x.md").write_bytes(b"x\n")
         private.chmod(0)
         self.addCleanup(private.chmod, 0o755)
-        cases = [("a link to itself", "sources/loop.md"), ("a name too long", "sources/" + "a" * 300)]
+        cases = [("a link to itself", "sources/loop.md")]
         if os.geteuid() != 0:   # root reads a folder whatever its mode
             cases.append(("a file in a folder that cannot be read", "private/x.md"))
         for name, path in cases:
@@ -685,6 +703,27 @@ class InvalidRecords(ProjectCase):
         self.assertEqual(summary_path.read_text(), "old summary\n")
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["project", "summary.json"])
 
+    def test_a_rollback_that_fails_keeps_the_earlier_content_and_says_where(self):
+        report, summary_path = self.root / "report.json", self.root / "summary.json"
+        report.write_text("old report\n")
+        summary_path.write_text("old summary\n")
+        real_replace, calls = os.replace, []
+
+        def only_the_first_rename(source, target):
+            calls.append(target)
+            if len(calls) >= 2:
+                raise PermissionError(1, "Operation not permitted", str(target))
+            return real_replace(source, target)
+
+        with mock.patch.object(resume.os, "replace", only_the_first_rename):
+            code, out = run([str(self.dir / "project.toml"), "--report", str(report), "--summary",
+                             str(summary_path)])
+        self.assertEqual(code, 2, out)
+        self.assertIn("could not undo every output", out)
+        kept = out.split("earlier content is kept in ")[1].split()[0].rstrip(";,")
+        self.assertEqual(Path(kept).read_text(), "old report\n")
+        self.assertEqual(summary_path.read_text(), "old summary\n")
+
 
 class Provenance(ProjectCase):
     def test_rerunning_an_upstream_check_leaves_the_checks_after_it_stale_until_they_run_again(self):
@@ -721,6 +760,30 @@ class Provenance(ProjectCase):
         self.save()
         code, out, report = self.resume()
         self.assertEqual((code, report["next"]["status"]), (0, "ready"), out)
+
+    def test_an_identical_rerun_keeps_the_checks_after_it_current_and_a_new_result_does_not(self):
+        self.ran_in_order(self.record["check"])   # C1 ran again: same inputs, same result, same run
+        self.save()
+        self.assertEqual(self.resume()[0], 0)
+        self.record["check"][0]["result"] = "fail"   # C1 ran again and failed
+        self.save()
+        code, out, report = self.resume()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.item(report, "checks", "C2")["state"], "stale")
+
+    def test_a_name_that_matches_only_in_another_case_or_unicode_form_reads_as_missing(self):
+        self.write("sources/caf\u00e9.md", b"x\n")
+        (self.dir / "sources" / "alias.md").symlink_to("Policy.md")
+        cases = [("another case", "sources/Policy.md", "policy.md"), ("a link in another case", "sources/alias.md",
+                 "policy.md"), ("another Unicode form", "sources/cafe\u0301.md", "caf\u00e9.md")]
+        for name, path, real in cases:
+            with self.subTest(name):
+                record = self.base_record()
+                record["artifact"][0].update(path=path, sha256=sha((self.dir / "sources" / real).read_bytes()))
+                self.save(record)
+                code, out, report = self.resume()
+                self.assertEqual(code, 1, out)
+                self.assertEqual(self.item(report, "artifacts", "policy")["state"], "missing")
 
     def test_a_link_whose_target_is_missing_reads_as_missing(self):
         (self.dir / "sources" / "alias.md").symlink_to("absent/../policy.md")

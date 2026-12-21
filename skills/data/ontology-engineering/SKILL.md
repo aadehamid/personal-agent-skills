@@ -33,8 +33,9 @@ holds the record format, the report format and the exit codes.
    who must answer it, each unresolved approval, and each stale result with its reason.
 3. **Redo what is stale before relying on it.** Exit 1 means a file's digest differs from the record's or the
    file is missing, a check or approval is stale, or an accepted decision's evidence has changed. A check is
-   stale when an input's file no longer has the digest the check ran on, or when a check it ran after has run
-   again since; every check that runs after a stale check is stale too. An approval is stale when its file no
+   stale when an input's file no longer has the digest the check ran on, or when a check it ran after has
+   another run digest now (it was run again with other inputs, another result or after other runs); every check
+   that runs after a stale check is stale too. An approval is stale when its file no
    longer has the approved digest. An accepted decision whose evidence no longer has the digest it was made on is
    flagged for its decider to review, and blocks a next action that needs it; it is never reopened for them.
    Done when every stale check is rerun in order and recorded with its new input digests and the new runs it
@@ -56,8 +57,10 @@ holds the record format, the report format and the exit codes.
   people; `resume.py` never opens them. To have a decision record checked, list it as an evidence artifact and
   name it in the decision's evidence.
 - **Memory is never evidence.** A memory artifact is a locator. It cannot be a check input, an approval subject or
-  a decision's evidence, and the file passed with `--memory` cannot also be an artifact. A well-formed memory
-  summary changes no result and no exit code; a malformed one is refused with exit 2.
+  a decision's evidence. `resume.py` refuses an artifact that is the file passed with `--memory`, or any report
+  or summary it wrote; it cannot tell where other files came from, so list a file from a memory store only as a
+  memory pointer. A well-formed memory summary changes no result and no exit code; a malformed one is refused
+  with exit 2.
 - **Approvals bind exact definitions.** An approval names one definitions file, the digest approved and one
   intended use. Changing the file makes it stale; the baseline digest still names what was approved, and the
   report says the baseline is no longer intact.
@@ -65,4 +68,7 @@ holds the record format, the report format and the exit codes.
   record keeps only a pointer to it.
 - **Change nothing while resuming.** `resume.py` writes only the report and summary paths you give it. It writes
   them only after the record, the files and the paths have all been checked, writes both or neither, and refuses
-  a path that is, or may be, one of its inputs under another name. It writes no bytecode.
+  a path that is, or may be, one of its inputs under another name. If a failed write cannot be undone, the error
+  names the file that keeps the earlier content. It writes no bytecode.
+- **Spell paths as they are on disk.** A name that matches only in another case or Unicode form reads as missing
+  on every host, so a record behaves the same on a folder that ignores case and one that does not.
