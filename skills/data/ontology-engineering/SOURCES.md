@@ -21,13 +21,13 @@ How to check for updates: compare each skill's `SKILL.md` at the repository's he
 
 ## 3. Formal checkers and pstack workflows
 
-The skill routes each property to a checker and names the pstack workflows that apply. It runs none of them; a missing one blocks its claim.
+The skill routes each property to a checker and offers the pstack workflows that apply. It runs none of them. A missing checker blocks its claim; a missing workflow is still offered, marked not installed.
 
 | Source | Version | Where used | What was taken |
 |---|---|---|---|
 | CrossHair, https://crosshair.readthedocs.io/ | 0.0.118 with z3-solver 5.5.0.0 | `scripts/request.py`, `VERIFIER`; `scripts/test_route.py` and `scripts/test_resume.py` contracts, run by `scripts/check.sh` | The checker for a pure function and a bounded theorem. The repository's own pin, from `docs/decisions/2026-12-18-crosshair-symbolic-checks.md`. |
 | TLC, the TLA+ model checker, https://github.com/tlaplus/tlaplus | not pinned; a route pins the version the tools profile lists | `scripts/request.py`, `VERIFIER` | The checker for a race between agents or processes. |
 | Lean 4, https://lean-lang.org/ | not pinned; a route pins the version the tools profile lists | `scripts/request.py`, `VERIFIER` | The checker for a general theorem, used only when the property warrants it. |
-| pstack (`cursor/plugins`): create-formal-verification-skill, maintain-formal-verification-skill, statechart | 0.15.51, commit `6e5454d3`, from `docs/decisions/2026-12-20-pstack-formal-verification.md` | `scripts/request.py`, `WORKFLOWS` | The workflow names and which checker each serves. The workflows are invoked by the owner only. |
+| pstack (`cursor/plugins`): create-formal-verification-skill, maintain-formal-verification-skill, statechart | 0.15.51, commit `6e5454d3`, from `docs/decisions/2026-12-20-pstack-formal-verification.md` | `scripts/request.py`, `WORKFLOWS` | The workflow names and which checker each serves. A workflow is offered, and runs only after the caller says yes. |
 
 How to check for updates: read the pstack decision record for a later version, and the CrossHair decision record for a new pin. TLC and Lean are not run by this repository, so nothing here needs their newer versions.
