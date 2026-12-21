@@ -558,6 +558,9 @@ class InvalidRecords(ProjectCase):
             ("a line separator in text", "one line", lambda r: r.update(name="a\u2028b")),
             ("a line break in a path", "relative", artifact(0, path="sources/a\nb.md")),
             ("a name too long", "255 bytes", artifact(0, path="sources/" + "a" * 300)),
+            ("the same path twice", "already artifact",
+             lambda r: r["artifact"].append({"id": "again", "role": "definitions", "path": "sources/policy.md",
+                                             "sha256": "0" * 64})),
             ("an id with a dot", "id", artifact(0, id="policy.v2")),
             ("needs an artifact", "needs", lambda r: r["next"].update(needs=["policy"])),
             ("needs names nothing", "unknown", lambda r: r["next"].update(needs=["Z9"])),
@@ -760,15 +763,16 @@ class InvalidRecords(ProjectCase):
     def test_a_write_that_fails_part_way_leaves_every_output_as_it_was(self):
         report, summary_path = self.root / "report.json", self.root / "summary.json"
         summary_path.write_text("old summary\n")
-        real_replace, calls = os.replace, []
+        real_link, installs = os.link, []
 
-        def failing_second_rename(source, target, **dir_fds):
-            calls.append(target)
-            if len(calls) == 2:
-                raise PermissionError(1, "Operation not permitted", str(target))
-            return real_replace(source, target, **dir_fds)
+        def failing_second_install(source, target, **kwargs):
+            if str(source).startswith(".resume-") and not str(source).endswith(".old"):
+                installs.append(target)
+                if len(installs) == 2:
+                    raise PermissionError(1, "Operation not permitted", str(target))
+            return real_link(source, target, **kwargs)
 
-        with mock.patch.object(resume.os, "replace", failing_second_rename):
+        with mock.patch.object(resume.os, "link", failing_second_install):
             code, out = run([str(self.dir / "project.toml"), "--report", str(report), "--summary",
                              str(summary_path)])
         self.assertEqual(code, 2, out)
@@ -781,26 +785,75 @@ class InvalidRecords(ProjectCase):
         report, summary_path = self.root / "report.json", self.root / "summary.json"
         report.write_text("old report\n")
         summary_path.write_text("old summary\n")
-        real_replace, calls = os.replace, []
+        real_link, calls = os.link, []
 
-        def only_the_first_rename(source, target, **dir_fds):
+        def only_the_first_link(source, target, **kwargs):
             calls.append(target)
             if len(calls) >= 2:
                 raise PermissionError(1, "Operation not permitted", str(target))
-            return real_replace(source, target, **dir_fds)
+            return real_link(source, target, **kwargs)
 
-        with mock.patch.object(resume.os, "replace", only_the_first_rename):
+        with mock.patch.object(resume.os, "link", only_the_first_link):
             code, out = run([str(self.dir / "project.toml"), "--report", str(report), "--summary",
                              str(summary_path)])
         self.assertEqual(code, 2, out)
         self.assertIn("could not undo every output", out)
-        kept = out.split("earlier content is kept in ")[1].split()[0].rstrip(";,")
-        self.assertEqual(Path(kept).read_text(), "old report\n")
-        self.assertEqual(summary_path.read_text(), "old summary\n")
+        kept = {Path(part.split()[0].rstrip(";,")).read_text()
+                for part in out.split("is kept in ")[1:]}
+        self.assertEqual(kept, {"old report\n", "old summary\n"})   # nothing lost: each named where it is
 
+    def test_an_input_moved_onto_an_output_name_is_never_overwritten(self):
+        policy = self.dir / "sources" / "policy.md"
+        content = policy.read_bytes()
+        dest = self.root / "report.json"
+        real_link = os.link
+
+        def move_input_first(source, target, **kwargs):
+            if target == dest.name and policy.exists():
+                policy.rename(dest)   # another process moves an input onto the name just before the install
+            return real_link(source, target, **kwargs)
+
+        with mock.patch.object(resume.os, "link", move_input_first):
+            code, out = run([str(self.dir / "project.toml"), "--report", str(dest)])
+        self.assertEqual(code, 2, out)
+        self.assertEqual(dest.read_bytes(), content)
+
+    def test_an_input_moved_onto_an_existing_output_is_put_back(self):
+        policy = self.dir / "sources" / "policy.md"
+        content = policy.read_bytes()
+        dest = self.root / "report.json"
+        dest.write_text("old report\n")
+        real_rename = os.rename
+
+        def move_input_first(source, target, **kwargs):
+            if source == dest.name and policy.exists():
+                policy.rename(dest)   # the input replaces the old output just before it is moved aside
+            return real_rename(source, target, **kwargs)
+
+        with mock.patch.object(resume.os, "rename", move_input_first):
+            code, out = run([str(self.dir / "project.toml"), "--report", str(dest)])
+        self.assertEqual(code, 2, out)
+        self.assertIn("is an input", out)
+        self.assertEqual(dest.read_bytes(), content)
 
 class Races(ProjectCase):
     """Something else changes the project while resume.py walks it. Nothing swapped in is followed."""
+
+    def test_a_project_folder_replaced_after_the_record_is_read_is_not_followed(self):
+        outside = self.root / "outside"
+        shutil.copytree(self.dir, outside)
+        (outside / "sources" / "policy.md").write_bytes(b"another project\n")
+        real = resume.hash_files
+
+        def swap_folder(root_fd, artifacts):
+            self.dir.rename(self.root / "old")
+            self.dir.symlink_to(outside)
+            return real(root_fd, artifacts)
+
+        with mock.patch.object(resume, "hash_files", swap_folder):
+            code, out = run([str(self.dir / "project.toml")])
+        self.assertEqual(code, 0, out)   # the record and its files came from the one folder opened first
+        self.assertIn("ARTIFACT policy evidence sources/policy.md unchanged", out)
 
     def test_a_file_replaced_by_a_link_before_it_is_opened_is_refused(self):
         outside = self.root / "outside.md"

@@ -70,7 +70,8 @@ holds the record format, the report format and the exit codes.
   record keeps only a pointer to it.
 - **Change nothing while resuming.** `resume.py` writes only the report and summary paths you give it. It writes
   them only after the record, the files and the paths have all been checked, writes both or neither, and refuses
-  a path that is, or may be, one of its inputs under another name. If a failed write cannot be undone, the error
+  a path that is one of its inputs, under that name or another. An input moved onto an output's name while it
+  runs is put back, never overwritten. If a failed write cannot be undone, the error
   names the file that keeps the earlier content. It writes no bytecode.
 - **Spell paths as they are on disk.** A name that matches only in another case or Unicode form reads as missing
   on every host, so a record behaves the same on a folder that ignores case and one that does not.

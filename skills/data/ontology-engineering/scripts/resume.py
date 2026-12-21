@@ -31,8 +31,10 @@ Exit 2: the record, the memory summary, an argument or an output path is not val
 resume.py walks each artifact path one name at a time, through open folder handles, asking the operating
 system at each step. Each name must match the name on disk byte for byte; otherwise the file reads as
 missing, on every host. A link anywhere on an artifact path is refused: list the file by its own path.
-Outputs are written through the folder handle opened when they were checked, so a folder changed during
-the run cannot redirect them. The project and output folders should not change during a run; if they do,
+The record's folder is opened first, and the record and every artifact are read through it. Outputs are
+written through the folder handle opened when they were checked, so a folder changed during the run cannot
+redirect them. Whatever is at an output's name is moved aside and checked before the output is installed
+with a hard link, which never replaces a file: an input moved onto the name is put back, never overwritten. The project and output folders should not change during a run; if they do,
 nothing outside them is followed and no input is overwritten, but the report may describe either state.
 The console report is UTF-8 whatever the console's encoding, so its bytes too are the same on any host.
 resume.py needs a POSIX host (Linux or macOS): it relies on dir_fd file operations.
@@ -165,9 +167,10 @@ def safe_path(value, where):
     return value
 
 
-def read_record(path):
-    """The record's bytes, checked contents and (device, inode)."""
-    raw, record_file = read_input(path, "record")
+def read_record(path, folder_fd=None):
+    """The record's bytes, checked contents and (device, inode). With folder_fd, path is the record's name in
+    that open folder, so the record and its artifacts are read from one folder."""
+    raw, record_file = read_input(path, "record", folder_fd)
     try:
         data = tomllib.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, ValueError) as exc:
@@ -200,6 +203,9 @@ def read_record(path):
         if "locator" in a:
             raise Invalid(f"{where}: only a memory artifact has a locator")
         rel = safe_path(a.get("path"), where)   # hash_files refuses a second artifact that is the same file
+        same = next((b["id"] for b in artifacts if b.get("path") == rel), None)
+        if same:
+            raise Invalid(f"{where}: {rel} is already artifact {same}; a file holds one role")
         artifacts.append({"id": a["id"], "role": a["role"], "path": rel, "sha256": digest(a, "sha256", where)})
     role = {a["id"]: a["role"] for a in artifacts}
 
@@ -297,11 +303,11 @@ def identity(info):
     return info.st_dev, info.st_ino
 
 
-def open_regular(path):
-    """The open binary file at path and its (device, inode), or (None, None) when path is not a regular file.
-    The file is opened without blocking, so a named pipe is refused rather than waited on. Raises OSError as
-    os.open does."""
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+def open_regular(path, dir_fd=None):
+    """The open binary file at path (relative to the folder dir_fd, if given) and its (device, inode), or
+    (None, None) when path is not a regular file. The file is opened without blocking, so a named pipe is
+    refused rather than waited on. Raises OSError as os.open does."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0), dir_fd=dir_fd)
     try:
         info = os.fstat(fd)
     except OSError:
@@ -313,10 +319,10 @@ def open_regular(path):
     return os.fdopen(fd, "rb"), identity(info)
 
 
-def read_input(path, where):
+def read_input(path, where, dir_fd=None):
     """The bytes of an input file and its (device, inode); anything but a readable regular file is an error."""
     try:
-        f, found = open_regular(path)
+        f, found = open_regular(path, dir_fd)
         if f is None:
             raise Invalid(f"{where} {path} is not a regular file")
         with f:
@@ -398,41 +404,34 @@ def walk(root_fd, rel, where):
         os.close(fd)
 
 
-def hash_files(folder, artifacts):
+def hash_files(root_fd, artifacts):
     """Each file artifact's sha256 now, or None when it is missing; the (device, inode) of each file found,
     mapped to its artifact id; and the place (folder identity, name) of each artifact, found or missing.
-    Two artifacts that are one file (a hard link), a report or summary resume.py wrote listed as an artifact,
-    or a file that cannot be read, is an input error."""
-    try:
-        root_fd = os.open(folder, DIR_FLAGS)
-    except OSError as exc:
-        raise Invalid(f"cannot read the record's folder: {exc}") from None
+    root_fd is the record's folder, open. Two artifacts that are one file (a hard link), a report or summary
+    resume.py wrote listed as an artifact, or a file that cannot be read, is an input error."""
     current, owner, places = {}, {}, {}
-    try:
-        for a in artifacts:
-            if a["role"] == "memory":
-                continue
-            where = f"artifact {a['id']}"
-            f, file_id, place = walk(root_fd, a["path"], where)
-            if place is not None:
-                places[place] = a["id"]
-            if f is None:
-                current[a["id"]] = None
-                continue
-            with f:
-                try:
-                    current[a["id"]] = hashlib.file_digest(f, "sha256").hexdigest()
-                    if own_output(f):
-                        raise Invalid(f"{where}: {a['path']} is a report or memory summary resume.py wrote; "
-                                      "memory and reports cannot stand as evidence, definitions or instances")
-                except OSError as exc:
-                    raise Invalid(f"{where}: cannot read {a['path']}: {exc}") from None
-            if file_id in owner:
-                raise Invalid(f"{where}: {a['path']} is the same file as artifact {owner[file_id]}; "
-                              "a file holds one role")
-            owner[file_id] = a["id"]
-    finally:
-        os.close(root_fd)
+    for a in artifacts:
+        if a["role"] == "memory":
+            continue
+        where = f"artifact {a['id']}"
+        f, file_id, place = walk(root_fd, a["path"], where)
+        if place is not None:
+            places[place] = a["id"]
+        if f is None:
+            current[a["id"]] = None
+            continue
+        with f:
+            try:
+                current[a["id"]] = hashlib.file_digest(f, "sha256").hexdigest()
+                if own_output(f):
+                    raise Invalid(f"{where}: {a['path']} is a report or memory summary resume.py wrote; "
+                                  "memory and reports cannot stand as evidence, definitions or instances")
+            except OSError as exc:
+                raise Invalid(f"{where}: cannot read {a['path']}: {exc}") from None
+        if file_id in owner:
+            raise Invalid(f"{where}: {a['path']} is the same file as artifact {owner[file_id]}; "
+                          "a file holds one role")
+        owner[file_id] = a["id"]
     return current, owner, places
 
 
@@ -547,15 +546,47 @@ class Output:
             os.close(self.fd)
 
 
+def as_json(value):
+    """value as JSON with sorted keys, except that its contract key comes first, so own_output() can recognize
+    the file from its start."""
+    marker = next(k for k in ("report", "summary") if k in value)
+    rest = json.dumps({k: v for k, v in value.items() if k != marker}, indent=2, sort_keys=True)
+    return "{\n  " + json.dumps(marker) + ": " + json.dumps(value[marker]) + ",\n" + rest[2:]
+
+
+def kind_at(out, name):
+    """The (device, inode) of the regular file at name in out's folder, None if nothing is there, or False if
+    what is there is not a regular file."""
+    try:
+        info = os.stat(name, dir_fd=out.fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    return identity(info) if stat.S_ISREG(info.st_mode) else False
+
+
+def put_back(out, kept):
+    """Return the file kept aside to out's name, without replacing anything that has appeared there since.
+    True when it is back."""
+    try:
+        os.link(kept, out.name, src_dir_fd=out.fd, dst_dir_fd=out.fd, follow_symlinks=False)
+        os.unlink(kept, dir_fd=out.fd)
+        return True
+    except OSError:
+        return False
+
+
 def write_outputs(outputs, files):
-    """Write each (Output, value) as JSON, all or none. Each value goes to a new temporary file in its folder
-    first. They are then renamed into place one by one, with a hard link keeping any file each replaces. Just
-    before each rename the name is looked up again: if it is now an input, or an output already written (a
-    folder that treats both names as one file), the write stops. If a rename fails or stops, the outputs
-    already in place are put back as they were; if putting one back fails too, its earlier content stays in
-    the kept file, and the error names both."""
-    temps, done, stuck, written = [], [], [], set()
-    failed = None
+    """Write each (Output, value) as JSON, all or none, never replacing an input.
+
+    Each value goes to a new temporary file in its folder first. Then, output by output: whatever is at the
+    name is moved aside to a kept file, and what was moved is checked; if it is an input, an output already
+    written or not a regular file, it is put back and the write stops. The output is then installed with a
+    hard link, which fails rather than replace anything that has appeared at the name meanwhile. So an input
+    moved onto the name at any moment is either put back or never touched. If the write stops or fails, the
+    outputs already installed are removed and their earlier contents put back; if that fails too, the error
+    names the kept file that holds the earlier content."""
+    temps, done, stuck, written = [], [], [], {}
+    current = None   # (out, kept) of the output being installed, while its earlier content is aside
     try:
         for out, value in outputs:
             temp = f".resume-{secrets.token_hex(8)}.json"
@@ -565,37 +596,34 @@ def write_outputs(outputs, files):
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 stream.write(as_json(value) + "\n")
         for out, temp in temps:
-            failed = out
-            now = out.lookup()
-            if now is False or now in files or now in written:
-                raise Invalid(f"{out.shown} is now an input, another output or not a regular file; "
-                              "no output was written")
             kept = None
-            if now is not None:
+            if kind_at(out, out.name) is not None:
                 kept = temp + ".old"
-                os.link(out.name, kept, src_dir_fd=out.fd, dst_dir_fd=out.fd, follow_symlinks=False)
-            os.replace(temp, out.name, src_dir_fd=out.fd, dst_dir_fd=out.fd)
+                os.rename(out.name, kept, src_dir_fd=out.fd, dst_dir_fd=out.fd)
+                current = (out, kept)
+                moved = kind_at(out, kept)
+                if moved is False or moved in files or moved in written.values():
+                    raise Invalid(f"{out.shown} is an input, another output or not a regular file; "
+                                  "no output was written")
+            os.link(temp, out.name, src_dir_fd=out.fd, dst_dir_fd=out.fd, follow_symlinks=False)
+            current = None
             done.append((out, kept))
-            written.add(out.lookup())
+            written[id(out)] = kind_at(out, out.name)
     except (OSError, Invalid) as exc:
+        if current is not None and not put_back(*current):
+            stuck.append(current)
         for out, kept in reversed(done):
-            try:
-                if kept:
-                    os.replace(kept, out.name, src_dir_fd=out.fd, dst_dir_fd=out.fd)
-                else:
+            if kind_at(out, out.name) == written.get(id(out)):   # remove only the output this run installed
+                with contextlib.suppress(OSError):
                     os.unlink(out.name, dir_fd=out.fd)
-            except OSError:
+            if kept and not put_back(out, kept):
                 stuck.append((out, kept))
-        if stuck:
-            outcome = "could not undo every output: " + "; ".join(
-                f"{out.shown} holds new output" + (
-                    f", and its earlier content is kept in {os.path.join(os.path.dirname(out.shown), kept)}"
-                    if kept else "") for out, kept in stuck)
-        else:
-            outcome = "no output was written"
+        outcome = "no output was written" if not stuck else "could not undo every output: " + "; ".join(
+            f"the earlier content of {out.shown} is kept in {os.path.join(os.path.dirname(out.shown), kept)}"
+            for out, kept in stuck)
         if isinstance(exc, Invalid):
             raise Invalid(f"{exc}".replace("no output was written", outcome)) from None
-        raise Invalid(f"cannot write {failed.shown if failed else 'an output'}: {exc}; {outcome}") from None
+        raise Invalid(f"cannot write {out.shown}: {exc}; {outcome}") from None
     finally:
         keep = {(id(out), kept) for out, kept in stuck}
         for out, temp in temps:
@@ -605,14 +633,6 @@ def write_outputs(outputs, files):
                         os.unlink(leftover, dir_fd=out.fd)
         for out, _ in outputs:
             out.close()
-
-
-def as_json(value):
-    """value as JSON with sorted keys, except that its contract key comes first, so own_output() can recognize
-    the file from its start."""
-    marker = next(k for k in ("report", "summary") if k in value)
-    rest = json.dumps({k: v for k, v in value.items() if k != marker}, indent=2, sort_keys=True)
-    return "{\n  " + json.dumps(marker) + ": " + json.dumps(value[marker]) + ",\n" + rest[2:]
 
 
 def lines(record_sha256, found, memory):
@@ -660,12 +680,20 @@ def main(argv=None):
     try:
         if args.memory == "":
             raise Invalid("--memory must name a file")
-        raw, record, record_file = read_record(args.record)
-        current, files, places = hash_files(os.path.dirname(args.record) or ".", record["artifacts"])
+        try:   # the record's folder, opened first: the record and every artifact are read through it
+            root_fd = os.open(os.path.dirname(args.record) or ".", DIR_FLAGS)
+        except OSError as exc:
+            raise Invalid(f"cannot read the record's folder: {exc}") from None
+        try:
+            raw, record, record_file = read_record(os.path.basename(args.record), root_fd)
+            current, files, places = hash_files(root_fd, record["artifacts"])
+            root = identity(os.fstat(root_fd))
+        finally:
+            os.close(root_fd)
         if record_file in files:
             raise Invalid(f"artifact {files[record_file]} is the record itself")
         files[record_file] = "the record"
-        places[place_of(args.record, "the record")] = "the record"
+        places[(root, os.path.basename(args.record))] = "the record"
         memory = None
         if args.memory is not None:
             memory, memory_file = read_memory(args.memory)

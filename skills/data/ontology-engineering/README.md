@@ -54,14 +54,16 @@ of 5,000 checks does not reach Python's recursion limit.
   subject, and a memory summary or report listed as evidence, with or without `--memory`, over 1 MiB
   or re-serialized; approvals of evidence or instances; one file under two roles, also through a hard link;
   names that match only in another case or Unicode form, which read as missing, including a misspelled name
-  that is a link; an identical rerun and a rerun with a new result; 56 kinds of malformed record; text that is
+  that is a link; an identical rerun and a rerun with a new result; 57 kinds of malformed record; text that is
   not a record, and values too large or too deep to print; a name too long, an unreadable folder and a folder
   that cannot be searched; a named pipe as the record or the memory summary; links on artifact paths (absolute,
   climbing out, inside the project, missing, to themselves, to a folder), all refused; a file or folder replaced
-  by a link during the walk; empty arguments; output paths that name an input (directly, through a hard link, a
+  by a link during the walk, and the project folder replaced after the record is read; the same path listed
+  twice; empty arguments; output paths that name an input (directly, through a hard link, a
   case variant, a missing folder or a missing input) or each other, and pairs of names a folder may treat as one
   file, which never overwrite each other; output paths read as the operating system reads them (a trailing `/`,
-  `..` after a link); an output folder changed after the check; a write that fails part way, which leaves every
+  `..` after a link); an output folder changed after the check; an input moved onto an output's name, before
+  or after the output's earlier content is moved aside, which is never overwritten; a write that fails part way, which leaves every
   output as it was, and a rollback that fails too, which keeps the earlier content and names where; the same
   console report whichever name reaches the record and whatever the console's encoding; and no bytecode written.
 - Cross-host: the reviewed branch's lookups were compared on macOS and two Linux containers over 300 random
