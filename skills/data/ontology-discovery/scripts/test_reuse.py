@@ -63,6 +63,7 @@ class Project(tt.Project):
                     date="2026-12-20", scope="lending")
         self.file("decisions/exposure.md", "# Two meanings of exposure\n")
         self.file("research/climate.md", "# Research\n\nThe climate vocabulary counts people.\n")
+        self.file("searches/exposure.txt", "What each search for exposure returned.\n")
         self.holders = [{"who": "steward", "may_grant": ["read", "approve"]},
                         {"who": "lead", "may_grant": ["read", "draft"]}]
         self.q = {
@@ -71,7 +72,7 @@ class Project(tt.Project):
                      "purpose": "Report what each borrower owes.",
                      "definition": [passage("G1", 2, OWED)]},
             "search": [{"where": w, "name": f"{w} list", "date": "2026-12-19", "query": "exposure",
-                        "found": [1] if w == "industry" else []} for w in PLACES],
+                        "record": "searches/exposure.txt", "found": [1] if w == "industry" else []} for w in PLACES],
             "alternative": [self.risk()],
         }
 
@@ -106,6 +107,11 @@ class Project(tt.Project):
                                             "record": "research/climate.md#research"}], **changes}
         return self
 
+    def not_run(self, i):
+        for key in ("found", "record"):
+            self.q["search"][i].pop(key)
+        self.q["search"][i]["not_run"] = "offline"
+
     def write_question(self):
         return self.file("reuse.toml", toml(self.q))
 
@@ -131,7 +137,7 @@ class Project(tt.Project):
         gap = outcome == "gap"
         self.q.pop("ruling", None)
         said = said or f"R1: {outcome} {'' if gap else str(changes.get('alternative', 1)) + ' '}{self.code()}"
-        self.q["ruling"] = {"by": "steward", "date": "2026-12-20", "outcome": outcome,
+        self.q["ruling"] = {"outcome": outcome,
                             **({} if gap else {"alternative": 1}),
                             "rationale": "The definitions and scopes agree." if not gap else "Nothing else fits.",
                             "words": self.transcript(said), **changes}
@@ -243,6 +249,28 @@ class Unread(Base):
         a = Project.risk(definition=[passage("V1", 2, OWED), passage("V1", 3, "words that are not there")])
         self.state(Project(self).alternatives(a).conflict().rule("map"), "blocked", "alternative 1")
 
+    def test_every_ruling_needs_the_terms_own_definition(self):
+        for outcome in ("map", "reject", "gap"):
+            p = Project(self).alternatives(Project.risk(label="Amount owed")).rule(outcome)
+            (p.dir / "glossary.md").unlink()
+            self.state(p, "blocked", "the term's own definition")
+
+    def test_a_search_without_its_record_is_not_a_search(self):
+        p = Project(self).alternatives(Project.climate()).conflict()
+        p.file("searches/registry.txt", "No results for exposure.\n")
+        p.q["search"][3]["record"] = "searches/registry.txt"
+        p.rule("gap")
+        self.assertEqual(p.check("whole.json")[2]["decision"]["state"], "recorded")
+        p.file("searches/registry.txt", "One result for exposure.\n")
+        self.state(p, "blocked", "changed")
+        (p.dir / "searches/registry.txt").unlink()
+        report = p.check("gone.json")[2]
+        self.assertEqual((report["decision"]["state"], report["searches"][3]["result"]), ("blocked", "no record"))
+        for words in ("search 4 (registry): its record does not resolve", "no search of a registry"):
+            self.assertTrue(any(words in w for w in report["decision"]["why"]), words)
+        del p.q["ruling"]
+        self.assertEqual(p.check("asked.json")[2]["decision"]["state"], "blocked")
+
     def test_the_local_definition_must_be_read_too(self):
         p = Project(self)
         p.q["term"]["definition"] = [passage("G1", 2, "words that the glossary does not hold")]
@@ -252,8 +280,7 @@ class Unread(Base):
 
     def test_a_search_that_was_not_run_is_not_an_empty_search(self):
         p = Project(self).alternatives(Project.climate()).conflict()
-        p.q["search"][3].pop("found")
-        p.q["search"][3]["not_run"] = "offline"
+        p.not_run(3)
         report = self.state(p, "blocked", "registry")
         self.assertEqual([s["result"] for s in report["searches"]], ["no hits"] * 3 + ["not run", "found"])
         self.assertTrue(any("no search of a registry" in w for w in report["decision"]["why"]))
@@ -314,8 +341,7 @@ class Ruling(Base):
     def test_a_map_tells_the_reviewer_where_nobody_looked(self):
         p = Project(self).alternatives(Project.risk(), Project.climate(**{"from": "registry"})).conflict()
         del p.q["search"][4]
-        p.q["search"][1].pop("found")
-        p.q["search"][1]["not_run"] = "the owner is away"
+        p.not_run(1)
         code, out, report = p.rule("map").check()
         self.assertEqual((code, report["decision"]["state"]), (1, "recorded"), out)
         for words in ("no search of a publisher", "search 2 (owner) was not run", "2: a registry's listing"):
@@ -326,8 +352,11 @@ class Ruling(Base):
         self.assertIsNone(report["decision"]["outcome"])
 
     def test_only_a_holder_who_may_approve_can_rule(self):
-        for who in ("lead", "somebody"):
-            self.state(Project(self).rule("map", by=who), "blocked", "authority roster")
+        for who in ("lead", "A. Expert"):
+            p = Project(self)
+            p.sources[3]["speaker"] = who
+            report = self.state(p.rule("map"), "blocked", "authority roster")
+            self.assertEqual(report["decision"]["by"], who)
 
     def test_the_rulings_words_must_be_in_their_source(self):
         p = Project(self).rule("map", words=[passage("I1", 1, "Import every term they have")])
@@ -347,12 +376,30 @@ class Ruling(Base):
                 s.update(sha256=tt.sha(text.encode()), version="edition 4")
         self.state(p, "blocked", "changed")
 
-    def test_the_words_must_be_spoken_by_the_person_who_ruled(self):
-        for changes in ({"speaker": "lead"}, {"speaker": "A. Expert"},
-                        {"speaker": "A. Expert", "attribution": "withheld"}):
+    def test_who_ruled_and_when_come_from_the_transcript(self):
+        d = Project(self).rule("map").check()[2]["decision"]
+        self.assertEqual((d["by"], d["date"]), ("steward", "2026-12-20"))
+
+    def test_two_rulings_in_one_transcript_settle_nothing(self):
+        for other, state in (("R1 reject 1", "blocked"), ("R1: gap", "blocked"), ("R1 map 1", "recorded"),
+                             ("R2 reject 1", "recorded")):
+            p = Project(self).rule("map")
+            text = (p.dir / "ruling.txt").read_text() + f"Steward: {other} {p.code()}, on reflection.\n"
+            p.file("ruling.txt", text)
+            p.sources[3]["sha256"] = tt.sha(text.encode())
+            report = p.check()[2]
+            self.assertEqual(report["decision"]["state"], state, (other, report["decision"]["why"]))
+            self.assertEqual(any("more than one ruling" in w for w in report["decision"]["why"]), state == "blocked")
+
+    def test_a_ruling_needs_a_named_speaker(self):
+        for speaker in ("A. Expert", "withheld"):
             p = Project(self)
-            p.sources[3].update(changes)
-            self.state(p.rule("map"), "blocked", "speaker")
+            p.holders += [{"who": "withheld", "may_grant": ["approve"]}]
+            p.sources[3].update(speaker=speaker, attribution="withheld")
+            if speaker == "withheld":
+                self.assertEqual(p.rule("map").check()[0], 2)   # the report's own word is that speaker's name
+            else:
+                self.assertIsNone(self.state(p.rule("map"), "blocked", "speaker")["decision"]["by"])
         p = Project(self)
         said = f"R1: map 1 {p.code()}"
         p.source("M1", "memo.txt", said + "\n")   # a document does not say who gave the ruling
@@ -498,8 +545,11 @@ class Restricted(Base):
     def test_a_withheld_licence_does_not_allow_reuse(self):
         p = self.hidden()
         p.q["alternative"][0]["licence_basis"] = [passage("P1", 4, "waives the second approval")]
+        p.q["alternative"][0]["licence"] = "Chairman waiver"
         report = self.state(p.rule("map"), "blocked", "licence")
+        self.assertEqual(report["alternatives"][0]["licence"], {"status": "withheld", "reason": "restricted evidence"})
         self.assertNotIn("P1", json.dumps(report))
+        self.assertNotIn("Chairman", json.dumps(report))
 
 
 class Input(unittest.TestCase):
@@ -525,7 +575,8 @@ class Input(unittest.TestCase):
                 lambda q: q["search"][0].update(where="web"), lambda q: q["search"][0].update(date="2026-02-30"),
                 lambda q: q["search"][0].update(not_run="offline"), lambda q: q["search"][0].pop("found"),
                 lambda q: q["search"][0].update(found=[7]), lambda q: q["search"][2].update(found=[]),
-                lambda q: q["search"][2].update(found=[1, 1]), lambda q: q.update(alternative=[alt(q), alt(q)])):
+                lambda q: q["search"][2].update(found=[1, 1]), lambda q: q["search"][0].pop("record"),
+                lambda q: q["search"][0].update(record=" "), lambda q: q.update(alternative=[alt(q), alt(q)])):
             self.refused(edit(change))
 
     def test_research_that_is_done_links_its_record(self):
@@ -533,7 +584,7 @@ class Input(unittest.TestCase):
 
     def test_a_ruling_that_is_not_complete_is_refused(self):
         for changes in ({"outcome": "approve"}, {"alternative": 9}, {"outcome": "gap", "alternative": 1}, {"words": []},
-                        {"on": "abc"}, {"alternative": True}, {"date": "yesterday"}, {"rationale": " "}):
+                        {"by": "steward"}, {"alternative": True}, {"rationale": " "}):
             p = Project(self).rule("map")
             p.q["ruling"].update(changes)
             self.refused(p)
@@ -611,7 +662,7 @@ class Rules(unittest.TestCase):
             self.assertEqual(reuse.standing(c, read, kind, scope), expected, (c, read, kind, scope))
 
     def test_a_ruling_stands_only_when_no_need_is_missing(self):
-        common = {"authority", "words", "unchanged", "conflict", "research"}
+        common = {"term", "authority", "words", "one ruling", "unchanged", "conflict", "research"}
         needs = {"map": {"published", "read", "fits", "licence"}, "import": {"published", "read", "fits", "licence"},
                  "reject": {"published", "read"}, "gap": {"searched", "settled", "nothing fits"}}
         every = common.union(*needs.values())

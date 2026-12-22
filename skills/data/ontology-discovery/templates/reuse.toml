@@ -18,13 +18,14 @@ lines = [2, 2]
 quote = 'the amount a borrower owes the bank today'
 
 # One per place searched: local (this project and its releases), owner (candidates from the term's owner), industry
-# (the sector's own sources), registry, publisher (artifacts read at their publisher). found = [] means no hits. When a
-# search could not run, replace found with not_run = 'the reason'.
+# (the sector's own sources), registry, publisher (artifacts read at their publisher). found = [] means no hits. record
+# links a local file of what the search returned. When a search could not run, replace both with not_run = 'the reason'.
 [[search]]
 where = 'industry'
 name = 'Risk Board vocabulary'
 date = '2026-12-19'
 query = 'exposure'
+record = 'searches/risk-board-exposure.txt'
 found = [1]
 
 [[alternative]]
@@ -63,8 +64,6 @@ state = 'open'              # open or done; a done one links its record, in a fi
 
 # Add the ruling only after an authorized expert gave it, in the one-line form the report shows.
 # [ruling]
-# by = 'steward'            # a holder in the authority roster who may grant approve
-# date = '2026-12-20'
 # outcome = 'map'           # map, import, reject or gap; a gap names no alternative
 # alternative = 1
 # rationale = 'The board covers our scope and more.'
@@ -72,4 +71,4 @@ state = 'open'              # open or done; a done one links its record, in a fi
 # source = 'I1'
 # lines = [1, 1]
 # quote = 'R1 map 1 3f2a9c1b'   # the id, the outcome, the number and the report's code, as the expert gave them; the
-#                               # source is an interview whose named speaker is the person in by
+#                               # source is an interview whose named speaker may grant approve in the authority roster

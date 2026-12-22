@@ -11,8 +11,8 @@ REUSE (ontology-reuse/1, templates/reuse.toml) holds one question about one term
   id, question, and [term]: label, kind (concept, class, property or individual), scope, purpose and one or more
   [[term.definition]] passages.
   [[search]]       one per place searched: where (local, owner, industry, registry or publisher), name, date, query,
-                   and either found, the numbers of the alternatives it found (empty for no hits), or not_run, why
-                   it could not run.
+                   and either found, the numbers of the alternatives it found (empty for no hits), with record, a link
+                   to a local file of what it returned, or not_run, why it could not run.
   [[alternative]]  one per existing term, each listed by a search: id (a whole number, 1 to 9999, kept from one run
                    to the next), label, kind, from (the place its definition was copied from, as for where),
                    publisher, scope, scope_is (its scope beside the term's: same, narrower, wider, overlaps, different
@@ -25,12 +25,12 @@ REUSE (ontology-reuse/1, templates/reuse.toml) holds one question about one term
                    relative to the question file, with an optional #heading) and optional [[conflict.research]]
                    tables: question, state (open or done) and record, a link that a done one must have. Keep each
                    research record in a file of its own: a ruling is tied to its contents.
-  [ruling]         the expert's answer, absent until there is one: by (a holder in the authority roster), date,
-                   outcome (map, import, reject or gap), alternative (its number; none for a gap), rationale and
-                   [[ruling.words]] passages. They come from an interview source whose named speaker is by, and one
-                   of them gives the ruling in its fixed form: the question's id, the outcome, the alternative's
-                   number and the code of the report the expert ruled on, such as "R1 map 1 3f2a9c1b" or
-                   "R1 gap 3f2a9c1b". A written ruling is recorded the same way, its author as the speaker.
+  [ruling]         the expert's answer, absent until there is one: outcome (map, import, reject or gap), alternative
+                   (its number; none for a gap), rationale and [[ruling.words]] passages. They come from one
+                   interview source, whose named speaker and date are who ruled and when, and one of them gives the
+                   ruling in its fixed form: the question's id, the outcome, the alternative's number and the code of
+                   the report the expert ruled on, such as "R1 map 1 3f2a9c1b" or "R1 gap 3f2a9c1b". A written ruling
+                   is recorded the same way, its author as the speaker.
 
 A proposed correspondence has one standing:
   unverified  a definition on either side was not read, or the scopes were not compared.
@@ -43,9 +43,10 @@ a lead: it is never ground for a ruling until its publisher's own copy is read. 
 not a publisher's or an industry source's copy.
 
 The decision has one state:
-  recorded  a ruling stands. Always needed: its giver may grant approve in the authority roster; its words are in
-            their source, spoken by that person, and give this ruling; nothing it was given on has changed since (the
-            question, the versions of the sources it cites, and the research records); a conflict record exists when
+  recorded  a ruling stands. Always needed: the term's own definition was read; the person who ruled may grant
+            approve in the authority roster; their words are in the transcript and give this ruling; the transcript
+            gives no other ruling on the same report; nothing it was given on has changed since (the question, the
+            versions of the sources it cites, and the search and research records); a conflict record exists when
             an alternative shares the term's label and is not a standing exact match; and the conflict's research is
             done. Also:
               map     the alternative is no registry lead, was read, stands as exact, close, broader, narrower or
@@ -53,7 +54,7 @@ The decision has one state:
                       local or owner, needs no licence)
               import  the same, with a standing exact match and a licence that allows import
               reject  the alternative is no registry lead and was read
-              gap     each of the five places was searched, no search is left to run, every alternative was read at
+              gap     each of the five places was searched and has its record, every alternative was read at
                       its publisher and stands, and none is exact
   blocked   something is missing, listed in why: evidence nobody could read, a search not run, open research, or a
             ruling that lacks one of the needs above. This is not a negative search.
@@ -63,7 +64,8 @@ The tool finds the ruling's fixed form in the quoted words; it does not read the
 that nothing there takes it back, and that the comparison of scopes and meanings is right.
 
 An alternative that rests on restricted evidence appears as its number and nothing else. Its search shows that some
-hits were withheld, by count. The restricted-material rules, the screen and its limits are trace_claim.py's.
+hits were withheld, by count. A licence that rests on it is withheld with its text. The restricted-material rules, the
+screen and its limits are trace_claim.py's.
 
 Exit codes: 0 the decision is recorded and nothing is left to settle; 1 the report is written and lists what is left;
 2 invalid input, an existing report, or restricted material repeated or unable to be checked: nothing is written.
@@ -91,7 +93,7 @@ MATCHES = CORRESPONDENCES[:5]
 CONTRADICTS = {"exact": ("narrower", "wider", "overlaps", "different"), "broader": ("narrower",),
                "narrower": ("wider",)}
 CODE = re.compile(r"[0-9a-f]{8}")        # the start of the question's sha256, which an expert can repeat
-ALWAYS = ("authority", "words", "unchanged", "conflict", "research")
+ALWAYS = ("term", "authority", "words", "one ruling", "unchanged", "conflict", "research")
 NEEDS = {"map": ("published", "read", "fits", "licence"), "import": ("published", "read", "fits", "licence"),
          "reject": ("published", "read"), "gap": ("searched", "settled", "nothing fits")}
 
@@ -121,6 +123,18 @@ def missing(outcome, facts):
 def ruling_form(question, outcome, chosen):
     """The words a ruling must hold before the report's code: "R1 map 1", or "R1 gap"."""
     return " ".join([question, outcome] + ([] if chosen is None else [str(chosen)]))
+
+
+def rulings(text, question):
+    """Every ruling on the question that a text gives in the fixed form, as (outcome, number or None, code)."""
+    said, start, out = tc.words(text), tc.words(question), set()
+    for i in range(len(said)):
+        rest = said[i + len(start):] if said[i:i + len(start)] == start else []
+        if rest[:1] == ["gap"] and len(rest) > 1 and CODE.fullmatch(rest[1]):
+            out.add(("gap", None, rest[1]))
+        elif len(rest) > 2 and rest[0] in NEEDS and rest[1].isdecimal() and CODE.fullmatch(rest[2]):
+            out.add((rest[0], int(rest[1]), rest[2]))
+    return out
 
 
 def codes(quote, form):
@@ -207,15 +221,18 @@ def read_alternative(table, where, sources):
 
 
 def read_search(table, where, known):
-    tc.fields(table, where, ("where", "name", "date", "query"), ("found", "not_run"))
+    tc.fields(table, where, ("where", "name", "date", "query"), ("found", "not_run", "record"))
     if ("found" in table) == ("not_run" in table):
         raise Invalid(f"{where} must give either found, a list of alternatives' numbers, or not_run, the reason")
+    if ("found" in table) != ("record" in table):
+        raise Invalid(f"{where} must link the record of what it returned when it ran, and only then")
     found = [number(n, f"{where} found") for n in each(table.get("found", []), f"{where} found")]
     if not set(distinct(found, f"{where} found")) <= known:
         raise Invalid(f"{where} found a number that no alternative has")
     return {"where": choice(table["where"], PLACES, f"{where} where"), "name": tc.text(table["name"], f"{where} name"),
             "date": date(table["date"], f"{where} date"), "query": tc.text(table["query"], f"{where} query"),
-            "found": found, "not_run": tc.text(table["not_run"], f"{where} not_run") if "not_run" in table else None}
+            "found": found, "record": tc.text(table["record"], f"{where} record") if "record" in table else None,
+            "not_run": tc.text(table["not_run"], f"{where} not_run") if "not_run" in table else None}
 
 
 def read_conflict(table):
@@ -235,15 +252,14 @@ def read_conflict(table):
 
 def read_ruling(table, known, sources):
     where = "the ruling"
-    tc.fields(table, where, ("by", "date", "outcome", "rationale", "words"), ("alternative",))
+    tc.fields(table, where, ("outcome", "rationale", "words"), ("alternative",))
     outcome = choice(table["outcome"], tuple(NEEDS), f"{where}'s outcome")
     if (outcome == "gap") == ("alternative" in table):
         raise Invalid(f"{where} must name one alternative to map, import or reject, and none for a gap")
     chosen = number(table["alternative"], f"{where}'s alternative") if "alternative" in table else None
     if chosen is not None and chosen not in known:
         raise Invalid(f"{where} names a number that no alternative has")
-    return {"by": tc.ident(table["by"], f"{where}'s by"), "date": date(table["date"], f"{where}'s date"),
-            "outcome": outcome, "alternative": chosen, "rationale": tc.text(table["rationale"], f"{where}'s rationale"),
+    return {"outcome": outcome, "alternative": chosen, "rationale": tc.text(table["rationale"], f"{where}'s rationale"),
             "words": passages(table, "words", where, sources)}
 
 
@@ -272,13 +288,15 @@ def read_question(path, sources):
          "conflict": read_conflict(data["conflict"]) if "conflict" in data else None,
          "ruling": read_ruling(data["ruling"], known, sources) if "ruling" in data else None,
          "folder": os.path.realpath(os.path.dirname(os.path.abspath(path)))}
-    # What an expert rules on: every word of the question, the version of each source it cites, and what the research
-    # found. The decision's own record is left out, because the ruling is written up there.
+    # What an expert rules on: every word of the question, the version of each source it cites, and what the searches
+    # and the research found. The decision's own record is left out, because the ruling is written up there.
     asked = {k: v for k, v in data.items() if k != "ruling"}
     cited = {p["source"] for p in q["term"]["definition"]}
     cited |= {p["source"] for a in alternatives for p in a["definition"] + a["licence_basis"]}
-    records = [r["record"] for r in (q["conflict"] or {"research": []})["research"]]
+    records = [r["record"] for r in searches + (q["conflict"] or {"research": []})["research"]]
     blocked = tc.unreadable_links(sources)
+    for s in searches:
+        s["kept"] = s["not_run"] is None and tc.link_resolves(s["record"], q["folder"], blocked)
     asked = [asked, [[sid, sources[sid]["sha256"], sources[sid]["version"]] for sid in sorted(cited)],
              [contents(link, q["folder"], blocked) for link in records]]
     q["sha256"] = hashlib.sha256(json.dumps(asked, sort_keys=True, ensure_ascii=True, default=str).encode()).hexdigest()
@@ -314,12 +332,15 @@ def compare(a, term, term_read, trace):
     same = label_words(a["label"]) == label_words(term["label"])
     own = a["from"] in OWN
     licensed = ("map", "import") if own else tuple(a["allows"]) if a["licence"] and verified(basis) else ()
+    licence = {"text": a["licence"], "allows": a["allows"], "basis": basis}
+    if withheld(basis):
+        licence = {"status": "withheld", "reason": "restricted evidence"}
     entry = {"id": a["id"], "status": "read" if read else "unverified",
              **{k: a[k] for k in ("label", "kind", "from", "publisher", "scope", "scope_is")},
              "lead_only": a["from"] == "registry", "same_label": same,
              "correspondence": {"proposed": a["correspondence"], "standing": result},
              "difference": a["difference"], "consequences": a["consequences"],
-             "licence": {"text": a["licence"], "allows": a["allows"], "basis": basis},
+             "licence": licence,
              "definition": definition, "unread": a["unread"]}
     if spoken:
         entry["unread"] = "an interview is not the publisher's copy"
@@ -329,9 +350,11 @@ def compare(a, term, term_read, trace):
 
 def survey(q, seen):
     """What the searches and alternatives leave missing before anyone can call the term a gap."""
-    ran = {s["where"] for s in q["searches"] if s["not_run"] is None}
+    ran = {s["where"] for s in q["searches"] if s["kept"]}
     unsearched = [f"no search of a {p} source has been run" for p in PLACES if p not in ran]
     unsearched += [f"search {i} ({s['where']}) was not run" for i, s in enumerate(q["searches"], 1) if s["not_run"]]
+    unsearched += [f"search {i} ({s['where']}): its record does not resolve" for i, s in enumerate(q["searches"], 1)
+                   if not (s["not_run"] or s["kept"])]
     unread = [f"alternative {n}: its definition has not been read" for n, f in seen.items() if not f["read"]]
     leads = [f"alternative {n}: a registry's listing is a lead; read its publisher's own copy"
              for n, f in seen.items() if f["lead"]]
@@ -340,7 +363,27 @@ def survey(q, seen):
     return unsearched, unread, leads, unsettled
 
 
-def judge(q, seen, term_read, words, roster, blocked):
+def attributed(ruling, words, sources):
+    """Who ruled and when, from the one interview the words come from, or None when it does not name its speaker."""
+    cited = {p["source"] for p in ruling["words"]}
+    source = sources[min(cited)]
+    if len(cited) > 1 or not verified(words) or source["kind"] != "interview" or source["attribution"] != "named":
+        return None, None
+    return source["speaker"], source["date"]
+
+
+def spoken(ruling, sources, docs, question):
+    """Every ruling on the question that the permitted lines of the words' sources give."""
+    out = set()
+    for source in (sources[sid] for sid in {p["source"] for p in ruling["words"]}):
+        if not tc.withheld_whole(source, sources):
+            doc = docs[source["id"]]
+            for first, last in extract.permitted_runs(len(doc.lines), source["ranges"]):
+                out |= rulings(doc.text(first, last), question)
+    return out
+
+
+def judge(q, seen, term_read, words, by, said, roster, blocked):
     """The state of the decision and why, from the ruling's needs."""
     unsearched, unread, leads, unsettled = survey(q, seen)
     why, facts = {}, set()
@@ -351,6 +394,7 @@ def judge(q, seen, term_read, words, roster, blocked):
         else:
             why[name] = list(reasons)
 
+    need("term", term_read, "the term's own definition has not been read")
     conflict, open_links = q["conflict"], []
     if conflict:
         links = [("the conflict's decision", conflict["decision"])]
@@ -363,23 +407,25 @@ def judge(q, seen, term_read, words, roster, blocked):
         f"alternative {n} has the term's label and is not a standing exact match: record the conflict" for n in same]))
     waiting = [i for i, r in enumerate(conflict["research"], 1) if r["state"] == "open"] if conflict else []
     need("research", not waiting, *[f"conflict research {i} is open" for i in waiting])
-    unread = ([] if term_read else ["the term's own definition has not been read"]) + unread + leads
+    unread += leads
     ruling = q["ruling"]
     if ruling is None:
         reasons = [r for rs in why.values() for r in rs] + unsearched + unread
         return ("blocked", reasons) if reasons else ("open", ["an authorized expert has not ruled"])
     outcome, n = ruling["outcome"], ruling["alternative"]
-    need("authority", "approve" in roster.get(ruling["by"], ()),
+    need("authority", by is None or "approve" in roster.get(by, ()),
          "the authority roster does not let the person who ruled approve")
     form = ruling_form(q["id"], outcome, n)
-    spoken = all(w.get("interview", {}).get("speaker") == ruling["by"] for w in words)
+    code = q["sha256"][:8]
     given = set().union(*[codes(p["quote"], form) for p in ruling["words"]])
-    need("words", verified(words) and spoken and bool(given),
+    need("words", verified(words) and by is not None and bool(given),
          *([] if verified(words) else ["the ruling's words are not verified in their source"]),
-         *([] if spoken or not verified(words) else [
-             "the ruling's words are not from an interview whose named speaker is the person who ruled"]),
-         *([] if given else [f"the ruling's words do not give this ruling, as in \"{form} {q['sha256'][:8]}\""]))
-    need("unchanged", not given or q["sha256"][:8] in given,
+         *([] if by is not None or not verified(words) else [
+             "the ruling's words are not from one interview that names its speaker"]),
+         *([] if given else [f"the ruling's words do not give this ruling, as in \"{form} {code}\""]))
+    need("one ruling", len({r for r in said if r[2] == code}) < 2,
+         "the transcript gives more than one ruling on this report; ask the expert which one stands")
+    need("unchanged", not given or code in given,
          "the question, an alternative or a cited source has changed since the ruling")
     if n is None:
         need("searched", not unsearched, *unsearched)
@@ -419,7 +465,7 @@ def notes(q, seen, entries, term_items, state):
             out.append(f"{n}: the proposed {a['correspondence']} correspondence is {e['correspondence']['standing']}")
         if e["scope_is"] == "same" and tc.words(a["scope"]) != tc.words(q["term"]["scope"]):
             out.append(f"{n}: the scopes are written differently; check that they are the same")
-        if a["from"] in OWN and not (a["licence"] and verified(e["licence"]["basis"])):
+        if a["from"] in OWN and not (a["licence"] and verified(e["licence"].get("basis"))):
             out.append(f"{n}: no licence was read; check that the wording is the project's own")
         elif e["correspondence"]["standing"] == "stands" and a["correspondence"] in MATCHES \
                 and not seen[a["id"]]["licence"]:
@@ -449,21 +495,24 @@ def examine(sources_path, question_path, authority_path):
     seen = {a["id"]: facts for a, (_, facts) in zip(q["alternatives"], pairs)}
     hidden = {e["id"] for e in entries if e["status"] == "withheld"}
     words = trace(q["ruling"]["words"]) if q["ruling"] else []
-    state, why = judge(q, seen, term_read, words, roster, tc.unreadable_links(sources))
     ruling = q["ruling"] or {}
+    by, when = attributed(ruling, words, sources) if ruling else (None, None)
+    said = spoken(ruling, sources, docs, q["id"]) if ruling else set()
+    state, why = judge(q, seen, term_read, words, by, said, roster, tc.unreadable_links(sources))
     report = {
         "reuse": REPORT_VERSION,
         "question": {"id": q["id"], "text": q["question"], "sha256": q["sha256"],
                      "code": q["sha256"][:8]},
         "term": {**{k: q["term"][k] for k in ("label", "kind", "scope", "purpose")}, "definition": term_items},
-        "searches": [{**{k: s[k] for k in ("where", "name", "date", "query", "not_run")},
-                      "result": "not run" if s["not_run"] else "found" if s["found"] else "no hits",
+        "searches": [{**{k: s[k] for k in ("where", "name", "date", "query", "record", "not_run")},
+                      "result": "not run" if s["not_run"] else "no record" if not s["kept"] else
+                      "found" if s["found"] else "no hits",
                       "found": [n for n in s["found"] if n not in hidden],
                       "withheld": sum(n in hidden for n in s["found"])} for s in q["searches"]],
         "alternatives": entries,
         "conflict": q["conflict"],
         "decision": {"state": state, "why": why,
-                     **{k: ruling.get(k) for k in ("outcome", "alternative", "by", "date", "rationale")},
+                     **{k: ruling.get(k) for k in ("outcome", "alternative", "rationale")}, "by": by, "date": when,
                      "words": words},
         "to_review": [f"the decision is {state}: {w}" for w in why]
         + notes(q, seen, entries, term_items, state),
@@ -484,7 +533,8 @@ def console(report):
         else:
             c = e["correspondence"]
             lines.append(f"alternative {e['id']}: {e['label']} ({e['publisher']}): {c['proposed']}, {c['standing']}")
-    ruled = f" ({d['outcome']}{'' if d['alternative'] is None else ' ' + str(d['alternative'])}, by {d['by']})"
+    chosen = "" if d["alternative"] is None else f" {d['alternative']}"
+    ruled = f" ({d['outcome']}{chosen}, by {d['by'] or 'nobody named'})"
     lines.append(f"decision: {d['state'].upper()}{ruled if d['outcome'] else ''}")
     lines += [f"to review: {line}" for line in report["to_review"]]
     lines.append("Nothing here is approved or minted: a recorded ruling goes to the ontology skill's change steps.")

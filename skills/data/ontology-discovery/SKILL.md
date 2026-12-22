@@ -63,7 +63,7 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
 5. **Before proposing a new term, compare it with what exists.** Copy `templates/reuse.toml`. Search five kinds of
    place: this project and its releases, the owner's candidates, the sector's own sources, registries, and publishers'
    artifacts. The ontology skill's `references/external-ontologies.md` says where to look and how to read a licence.
-   Record a search you could not run as `not_run`. Save each definition and licence you read as a source, compare
+   Save what each search returned and link it; record one you could not run as `not_run`. Save each definition and licence you read as a source, compare
    scope and meaning, and run
    `uv run --no-project python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json`
    When definitions disagree, record the conflict: offer `wayfinder` for the open decision and `grill-with-docs` to put
@@ -72,7 +72,9 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
    Give the expert the report. Ask them to rule in the one-line form it shows, such as "R1 map 1 3f2a9c1b": the
    question's id, the outcome, the alternative's number and the report's code. Record their words as an `interview` source that names them as the authority roster does,
    add `[ruling]`, and run again with `--authority authority.toml` and a new report path.
-   Done when the decision is `recorded`, or you have reported that it is `open` or `blocked`, with every reason.
+   A rejection settles one alternative, not the question: keep that report and ask again about the rest.
+   Done when a map, an import or a gap is `recorded`, or you have reported that the question is still open or blocked,
+   with every reason.
 6. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
    relies on, give the lines and copy the words exactly. Put what you conclude beyond those words in `inference`.
    Record the exception the source states, if it states one, with its own passages, and each passage that
