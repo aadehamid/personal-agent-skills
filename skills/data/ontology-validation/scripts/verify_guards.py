@@ -2,7 +2,7 @@
 
 Run from this folder with CrossHair and rdflib installed, as scripts/check.sh does:
 
-    uv run --no-project --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py
+    uv run --no-project --python '>=3.11' --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py
 
 Each guard below is a check in readiness.py or check_readiness.py that keeps a use from reading as ready on evidence
 that should not count. For each one, the script copies this skill and the ontology skill beside it (which
@@ -91,11 +91,18 @@ TIME_LIMIT = contract_report.TIME_LIMIT
 def classify_unittest(returncode, output):
     """Accept a clean summary or a failed assertion alone. A crash after the summary invalidates it."""
     lines = output.splitlines()
-    ran = any(re.fullmatch(r"Ran \d+ tests? in [\d.]+s", l) for l in lines)
-    if returncode == 0 and ran and lines[-1:] == ["OK"]:
+    # Each named proof runs one test. Ignore neither an empty suite nor a
+    # second summary after a failure.
+    summaries = [line for line in lines if line.startswith("Ran ")]
+    if len(summaries) != 1 or not re.fullmatch(r"Ran 1 test in [0-9]+(?:\.[0-9]+)?s", summaries[0]):
+        return "unclear", output
+    if lines[-3:-1] != [summaries[0], ""]:
+        return "unclear", output
+    found = [line for line in lines if line.startswith("AssertionError")]
+    if returncode == 0 and lines[-1] == "OK" and not found:
         return "holds", output
-    found = [l for l in lines if l.startswith("AssertionError")]
-    if returncode == 1 and ran and found and re.fullmatch(r"FAILED \(failures=\d+\)", lines[-1]):
+    # A single proof can fail in several subtests. Account for each assertion.
+    if returncode == 1 and found and lines[-1] == f"FAILED (failures={len(found)})":
         return "counterexample", found[0]
     return "unclear", output
 
@@ -107,22 +114,24 @@ def run(proof, folder):
     run past TIME_LIMIT, a crash or a syntax error in the copy proves nothing, so it is 'unclear' and fails the run.
     """
     kind, target = proof
-    if kind == "crosshair":
-        folder = Path(folder)
-        inventory = contract_report.targets(folder, folder / "readiness-contracts.toml")
-        reviewed = {item.name: item for item in inventory}
-        if reviewed.keys() != {name for tool, name in PROOFS if tool == "crosshair"} or target not in reviewed:
-            return "unclear", "readiness proofs differ from the reviewed inventory"
-        argv = [sys.executable, *contract_report.CHECK_ARGS, target]
-    else:
-        argv = [sys.executable, "-m", "unittest", "-q", target]
     try:
+        if kind == "crosshair":
+            folder = Path(folder).resolve()
+            inventory = list(contract_report.targets(folder, folder / "readiness-contracts.toml"))
+            expected = [(folder / "test_readiness.py", name) for tool, name in PROOFS if tool == "crosshair"]
+            if sorted((item.source, item.name) for item in inventory) != sorted(expected):
+                return "unclear", "readiness proofs differ from the reviewed inventory"
+            reviewed, = [item for item in inventory if item.name == target]
+            argv = [sys.executable, *contract_report.CHECK_ARGS, target]
+            result = contract_report.run_command(argv, folder, TIME_LIMIT)
+            return contract_report.classify(reviewed, *result)
+        argv = [sys.executable, "-m", "unittest", "-q", target]
         code, stdout, stderr = contract_report.run_command(argv, folder, TIME_LIMIT)
+        return classify_unittest(code, (stdout + stderr).strip())
     except subprocess.TimeoutExpired:
         return "unclear", f"{target} ran past {TIME_LIMIT} seconds"
-    if kind == "crosshair":
-        return contract_report.classify(reviewed[target], code, stdout, stderr)
-    return classify_unittest(code, (stdout + stderr).strip())
+    except (OSError, SyntaxError, ValueError) as error:
+        return "unclear", f"{target}: {error}"
 
 
 def main():
@@ -149,7 +158,8 @@ def main():
             failures += 1
     for proof in PROOFS:
         verdict, detail = run(proof, HERE)
-        print(f"{'HOLDS' if verdict == 'holds' else 'BROKEN'} {proof[1]} on the code as it is")
+        label = {"holds": "HOLDS", "counterexample": "BROKEN", "unclear": "UNCLEAR"}[verdict]
+        print(f"{label} {proof[1]} on the code as it is")
         if verdict != "holds":
             print(detail)
             failures += 1

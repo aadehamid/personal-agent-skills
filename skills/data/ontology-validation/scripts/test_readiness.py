@@ -2,7 +2,7 @@
 and an authorization.
 
 Run from this folder:
-  uv run --no-project --with rdflib python -m unittest test_readiness
+  uv run --no-project --python '>=3.11' --with rdflib python -m unittest test_readiness
 
 Each case writes a tiny synthetic candidate, three answer contracts and a readiness profile to a temporary folder,
 runs check_answer.py for real evidence, then runs check_readiness.py through its public entry point. The candidate
@@ -931,6 +931,38 @@ def never_false_ready(c_shape: int, h_shape: int, n_shape: int, x_on: int, x_use
 class GuardVerifier(unittest.TestCase):
     """verify_guards.py counts only a real counterexample as caught."""
 
+    def test_an_unreadable_or_ambiguous_proof_never_runs(self):
+        here = Path(__file__).resolve().parent
+        proof = verify_guards.PART_1
+        fake = patch.object(contract_report, "run_command", return_value=(0, "", ""))
+        with tempfile.TemporaryDirectory() as tmp, fake as command:
+            folder = Path(tmp)
+            manifest = folder / "readiness-contracts.toml"
+            text = (here / manifest.name).read_text()
+            source = folder / "test_readiness.py"
+            (folder / "other").mkdir()
+            shutil.copy(here / source.name, folder / "other")
+            other = text.replace("'test_readiness.py'", "'other/test_readiness.py'")
+            for changes in (None, "[", text, text + other, other, text.replace("pre: ", "pre: False and ")):
+                if changes is not None:
+                    manifest.write_text(changes)
+                shutil.copy(here / source.name, source)
+                if changes == text:
+                    source.write_text("def broken(")
+                with self.subTest(inventory=str(changes)[:30]):
+                    self.assertEqual(verify_guards.run(proof, folder)[0], "unclear")
+                    command.assert_not_called()
+                command.reset_mock()
+
+    def test_a_failed_launch_or_unreadable_output_does_not_stop_the_remaining_checks(self):
+        folder = Path(__file__).resolve().parent
+        for proof in (verify_guards.PART_1, verify_guards.PART_4):
+            for error in (OSError("launch"), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad byte")):
+                with self.subTest(proof=proof, error=error), patch.object(contract_report, "run_command", side_effect=error):
+                    state, detail = verify_guards.run(proof, folder)
+                    self.assertEqual(state, "unclear")
+                    self.assertIn(str(error), detail)
+
     def test_a_report_must_belong_to_the_whole_target(self):
         source = Path(__file__).resolve()
         rows = source.read_text(encoding="utf-8").splitlines()
@@ -938,7 +970,12 @@ class GuardVerifier(unittest.TestCase):
         first, second = [f"{source}:{i+1}: info: Confirmed over all paths.\n"
                          for i in range(start, start + 18) if rows[i].strip().startswith("post:")]
         target = ("crosshair", "test_readiness.judge_up_to_two")
-        failure = first.replace("info: Confirmed over all paths.", "error: false when calling judge_up_to_two(0)")
+        call = "false when calling judge_up_to_two(True, False, 0, False, False, True, True, 0) (which returns 0)"
+        failure = first.replace("info: Confirmed over all paths.", "error: " + call)
+        another = second.replace("info: Confirmed over all paths.", "error: " + call.replace("True", "False"))
+        fake = patch.object(contract_report, "run_command", return_value=(1, failure + another, ""))
+        with self.subTest("first refutation"), fake:
+            self.assertEqual(verify_guards.run(target, source.parent), ("counterexample", call))
         for code, out, err, expected in [
             (0, first + second, "", "holds"),
             (0, first, "", "unclear"),
@@ -948,7 +985,11 @@ class GuardVerifier(unittest.TestCase):
             (0, first + second[:-1], "", "unclear"),
             (1, failure + second, "", "counterexample"),
             (1, failure, "", "unclear"),
-            (1, failure.replace("(0)", "(0) crash()") + second, "", "unclear"),
+            (1, failure.replace("True, ", "", 1) + second, "", "unclear"),
+            (1, failure.replace("True, ", "1, ", 1) + second, "", "unclear"),
+            (1, failure.replace(" (which returns 0)", "") + second, "", "unclear"),
+            (1, failure.replace("returns 0", "returns False") + second, "", "unclear"),
+            (1, failure.replace(") (which", ") crash() (which") + second, "", "unclear"),
             (1, failure.replace("judge_up_to_two", "other") + second, "", "unclear"),
             (1, failure + second, "crash\n", "unclear"),
             (1, first + second, "", "unclear"),
@@ -967,6 +1008,8 @@ class GuardVerifier(unittest.TestCase):
                  ("crosshair", 1, bad + "\n" + crash): "unclear", ("crosshair", 1, crash): "unclear",
                  ("crosshair", 0, "t.py:5: info: Not confirmed."): "unclear", ("crosshair", 0, ""): "unclear",
                  ("unittest", 0, "Ran 1 test in 0.1s\n\nOK"): "holds", ("unittest", 0, "OK"): "unclear",
+                 ("unittest", 0, "Ran 0 tests in 0.0s\n\nOK"): "unclear",
+                 ("unittest", 0, "Ran 1 test in 0.1s\n\nFAILED (failures=1)\nOK"): "unclear",
                  ("unittest", 1, "AssertionError: 1 != 2\nRan 1 test in 0.1s\n\nFAILED (failures=1)"): "counterexample",
                  ("unittest", 1, "AssertionError: 1 != 2\nFAILED (failures=1)"): "unclear",
                  ("unittest", 1, "AssertionError: 1 != 2\nRan 1 test in 0.1s\n\nFAILED (failures=1, errors=1)"): "unclear",
@@ -977,11 +1020,21 @@ class GuardVerifier(unittest.TestCase):
             with self.subTest(kind=kind, output=output):
                 if kind == "crosshair":
                     locations = {ok: (5,), bad: (6,), ok + "\n" + bad: (5, 6), bad + "\n" + crash: (6, 7), crash: (7,)}
-                    target = contract_report.Target(Path("t.py"), "f", locations.get(output, (5,)))
+                    target = contract_report.Target(Path("t.py"), "f", locations.get(output, (5,)),
+                                                    ("int",), "bool")
                     state, _ = contract_report.classify(target, code, output + "\n" if output else "", "")
                 else:
                     state, _ = verify_guards.classify_unittest(code, output)
                 self.assertEqual(state, expected)
+
+    def test_one_proof_can_refute_several_subtests(self):
+        first = "AssertionError: different contract"
+        output = first + "\nAssertionError: stale\nRan 1 test in 0.1s\n\nFAILED (failures=2)"
+        self.assertEqual(verify_guards.classify_unittest(1, output), ("counterexample", first))
+        for count in (0, 1, 3):
+            with self.subTest(count=count):
+                incomplete = output.replace("failures=2", f"failures={count}")
+                self.assertEqual(verify_guards.classify_unittest(1, incomplete)[0], "unclear")
 
     def test_a_proof_that_runs_past_the_time_limit_is_unclear(self):
         with tempfile.TemporaryDirectory() as folder:

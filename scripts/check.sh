@@ -50,9 +50,9 @@ echo "== knowledge-ingest CLI =="
 (cd skills/research/knowledge-ingest/cli && uv run pytest -q -p no:cacheprovider)
 
 echo "== CrossHair contracts =="
-python3 scripts/check_contracts.py
+uv run --no-project --python '>=3.11' python scripts/check_contracts.py
 echo "== ontology-validation readiness proof and its guards =="
-(cd skills/data/ontology-validation/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project \
+(cd skills/data/ontology-validation/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project --python '>=3.11' \
   --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py)
 echo
 echo "== project-discovery validate =="
@@ -94,7 +94,7 @@ suites=(
 # No config file and no PYTEST_ADDOPTS: either could leave tests out without failing.
 # These suites and their subprocesses exchange UTF-8 documents and terminal output.
 run_pytest() {
-  PYTHONUTF8=1 PYTEST_ADDOPTS= uv run --no-project --with pytest==9.2.0 --with pytest-xdist==3.8.0 \
+  PYTHONUTF8=1 PYTEST_ADDOPTS= uv run --no-project --python '>=3.11' --with pytest==9.2.0 --with pytest-xdist==3.8.0 \
     --with markdown-it-py==4.4.0 --with pyyaml==6.0.5 python -m pytest \
     -c /dev/null --rootdir . -q -p no:cacheprovider "$@"
 }
@@ -131,7 +131,7 @@ echo "== ontology-discovery skill scripts =="
 # Reconciliation uses both.
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_OPENPYXL=1 REQUIRE_SPACY=1 uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 --with spacy==3.8.21 python -m unittest -q test_reconcile)
 echo "== ontology-validation skill scripts =="
-(cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python3 -m unittest -q test_check_answer test_answer_set test_readiness test_check_request)
+(cd skills/data/ontology-validation/scripts && uv run --no-project --python '>=3.11' --with rdflib python -m unittest -q test_check_answer test_answer_set test_readiness test_check_request)
 
 echo
 echo "== ontology-to-lpg skill scripts =="

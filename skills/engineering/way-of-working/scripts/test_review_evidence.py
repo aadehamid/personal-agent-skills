@@ -61,7 +61,9 @@ class Evidence(unittest.TestCase):
         return full
 
     def attach(self, *paths):
-        return subprocess.run(["bash", HELPER, self.parent, *paths], cwd=self.root, capture_output=True, text=True)
+        env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
+        return subprocess.run(["bash", HELPER, self.parent, *paths], cwd=self.root, env=env,
+                              capture_output=True, text=True)
 
     def refused(self, *paths):
         r = self.attach(*paths)

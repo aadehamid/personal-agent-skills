@@ -15,19 +15,21 @@ INVENTORIES = (
     (VALIDATION, VALIDATION / "readiness-contracts.toml"),
 )
 DEPENDENCIES = {
-    "test_check_answer": ("rdflib",),
-    "test_answer_set": ("rdflib",),
-    "test_readiness": ("rdflib",),
-    "test_release_gate": ("rdflib", "pyyaml", "pyshacl"),
-    "test_yaml_inputs": ("rdflib", "pyyaml", "pyshacl"),
-    "test_deliver": ("pyoxigraph", "rdflib"),
+    "skills/data/ontology-validation/scripts/test_check_answer.py": ("rdflib",),
+    "skills/data/ontology-validation/scripts/test_answer_set.py": ("rdflib",),
+    "skills/data/ontology-validation/scripts/test_readiness.py": ("rdflib",),
+    "skills/data/ontology/scripts/test_release_gate.py": ("rdflib", "pyyaml", "pyshacl"),
+    "skills/data/ontology/scripts/test_yaml_inputs.py": ("rdflib", "pyyaml", "pyshacl"),
+    "skills/data/rdf-store/scripts/test_deliver.py": ("pyoxigraph", "rdflib"),
 }
 
 
 def check(target):
-    args = ["uv", "run", "--quiet", "--no-project", "--with", "crosshair-tool==0.0.118",
+    args = ["uv", "run", "--quiet", "--no-project", "--python", sys.executable,
+            "--with", "crosshair-tool==0.0.118",
             "--with", "z3-solver==5.5.0.0"]
-    for package in DEPENDENCIES.get(target.source.stem, ()):
+    relative = target.source.relative_to(ROOT).as_posix()
+    for package in DEPENDENCIES.get(relative, ()):
         args.extend(["--with", package])
     args.extend(["python", *CHECK_ARGS, target.name])
     code, stdout, stderr = run_command(args, target.source.parent)

@@ -24,6 +24,8 @@ class Target:
     source: Path
     function: str
     posts: tuple[int, ...]
+    arguments: tuple[str, ...]
+    returns: str
 
     @property
     def name(self):
@@ -43,13 +45,13 @@ def run_command(args, folder, timeout=TIME_LIMIT):
 
 def _clause(text):
     kind, _, expression = text.partition(":")
-    if kind not in ("pre", "post") or "\n" in expression:
+    if kind not in ("pre", "post") or text.splitlines() != [text]:
         raise ValueError(f"unsupported contract: {text!r}")
     # Compare the parsed expression, including operators and literal values.
     return kind, ast.dump(ast.parse(expression.strip(), mode="eval"))
 
 
-def _locations(source, tree, name, expected):
+def _target(path, source, tree, name, expected):
     definitions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name]
     if len(definitions) != 1 or not isinstance(expected, list) or not expected or not all(
         isinstance(item, str) for item in expected
@@ -64,8 +66,8 @@ def _locations(source, tree, name, expected):
         raise ValueError(f"signature changed for {name}")
 
     doc = ast.get_docstring(node, clean=False)
-    if not doc:
-        raise ValueError(f"no contract for {name}")
+    if not doc or (doc + ".").splitlines() != (doc + ".").split("\n"):
+        raise ValueError(f"missing contract or ambiguous line breaks for {name}")
     literal = node.body[0].value
     spelling = ast.get_source_segment(source, literal)
     # A join, escape or computed docstring could shift a clause to another line.
@@ -85,7 +87,13 @@ def _locations(source, tree, name, expected):
             posts.append(line)
     if not posts or found != [_clause(c) for c in clauses] or len(set(found)) != len(found):
         raise ValueError(f"missing, changed or repeated conditions for {name}")
-    return tuple(posts)
+    if node.args.vararg or node.args.kwarg or node.args.kwonlyargs:
+        raise ValueError(f"expected positional arguments for {name}")
+    params = node.args.posonlyargs + node.args.args
+    if not node.returns or any(not arg.annotation for arg in params):
+        raise ValueError(f"expected type annotations for {name}")
+    arguments = tuple(ast.unparse(arg.annotation) for arg in params)
+    return Target(path, name, tuple(posts), arguments, ast.unparse(node.returns))
 
 
 def targets(root, manifest):
@@ -104,7 +112,7 @@ def targets(root, manifest):
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(path))
         for name, expected in functions.items():
-            yield Target(path, name, _locations(source, tree, name, expected))
+            yield _target(path, source, tree, name, expected)
 
 
 def verdict(exit_code: int, diagnostic: bool, complete: bool, refuted: bool) -> str:
@@ -128,17 +136,22 @@ def covers(expected: tuple[int, ...], seen: list[int]) -> bool:
     return bool(expected) and len(unique) == len(expected) == len(seen) and unique == set(seen)
 
 
+def _refuted(target, result):
+    # Only the readiness mutants need a refutation. Accept the pinned CLI's
+    # complete message for their typed positional arguments and result.
+    values = {"bool": r"(?:True|False)", "int": r"(?:0|-?[1-9][0-9]*)"}
+    if target.returns not in values or any(arg not in values for arg in target.arguments):
+        return False
+    args = ", ".join(values[arg] for arg in target.arguments)
+    pattern = (rf"error: false when calling {re.escape(target.function)}\({args}\) "
+               rf"\(which returns {values[target.returns]}\)\n")
+    return re.fullmatch(pattern, result) is not None
+
+
 def classify(target, exit_code, stdout, stderr):
     """Accept exactly one result for each expected location from this invocation."""
     prefix = f"{target.source}:"
     seen = []
-    # Only the readiness mutants need a refutation. Their arguments and
-    # return values are booleans and integers. Reject other message shapes.
-    value = r"(?:True|False|-?[0-9]+)"
-    refutation = (
-        rf"error: false when calling {re.escape(target.function)}"
-        rf"\({value}(?:, {value})*\)(?: \(which returns {value}\))?\n"
-    )
     failure = None
     for message in stdout.splitlines(keepends=True):
         location, sep, result = message.removeprefix(prefix).partition(": ")
@@ -148,9 +161,10 @@ def classify(target, exit_code, stdout, stderr):
         seen.append(int(location))
         if result == "info: Confirmed over all paths.\n":
             continue
-        if not re.fullmatch(refutation, result):
+        if not _refuted(target, result):
             return "unclear", message
-        failure = result.removeprefix("error: ").strip()
+        if failure is None:
+            failure = result.removeprefix("error: ").strip()
     complete = covers(target.posts, seen)
     state = verdict(exit_code, bool(stderr), complete, failure is not None)
     if state == "counterexample":

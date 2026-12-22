@@ -80,15 +80,17 @@ Category names are short and lowercase: `writing`, `coding`, `data`, `engineerin
 
 ## Check CrossHair coverage
 
-Run `python3 scripts/check_contracts.py` from the repository root with Python
-3.11 or later and uv. The hook and CI run it through `scripts/check.sh`.
+From the repository root, run
+`uv run --no-project --python '>=3.11' python scripts/check_contracts.py`.
+The hook and CI run it through `scripts/check.sh`.
 Each function needs its own reviewed entry in [the inventory](scripts/crosshair.toml).
 The [readiness inventory](skills/data/ontology-validation/scripts/readiness-contracts.toml)
 travels with the skill. Its paths start in that skill's scripts folder.
 
 Record the signature followed by every `pre:` and `post:` in source order.
-Use a plain module function and a triple-quoted docstring with one
-expression per line. The checker compares Python syntax and finds the
+Use a module function with typed positional arguments, a return annotation
+and a plain triple-quoted docstring. Put one expression on each physical
+line. The checker rejects unusual line separators, even in comments. The checker compares Python syntax and finds the
 current lines. You can move the function or change spacing. Include a
 deliberate change to a contract and its inventory in the same review.
 Check any change to the meaning of a helper, a type or a constant separately.

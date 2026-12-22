@@ -57,7 +57,7 @@ class Coverage(unittest.TestCase):
         self.assertTrue(holds(reversed(rows)))
 
     def test_failed_launch_or_expired_process_cannot_pass(self):
-        target = Target(Path("test_sample.py"), "f", (5,))
+        target = Target(check_contracts.ROOT / "test_sample.py", "f", (5,), ("int",), "int")
         for error in (FileNotFoundError("uv"), subprocess.TimeoutExpired("uv", 600)):
             with patch.object(subprocess, "run", side_effect=error), self.assertRaises(type(error)):
                 check_contracts.check(target)
@@ -87,7 +87,7 @@ f = ['(n: int) -> int', 'pre: n > 0', 'post: __return__ > 0']
         return list(targets(self.root, self.manifest))
 
     def test_unreviewed_or_ambiguous_declarations_stop_before_execution(self):
-        expected = [Target(self.path, "f", (3,))]
+        expected = [Target(self.path, "f", (3,), ("int",), "int")]
         self.assertEqual(self.read(), expected)
         for change in (
             "", self.source * 2, "@decorator\n" + self.source,
@@ -105,6 +105,19 @@ f = ['(n: int) -> int', 'pre: n > 0', 'post: __return__ > 0']
         self.path.write_text(self.source)
         self.assertEqual(self.read(), expected)
 
+    def test_no_extra_lines_even_in_a_comment(self):
+        for mark in "\v\f\x1c\x1d\x1e\x85\u2028\u2029":
+            hidden = f" # comment{mark}pre: False"
+            for end in ("n > 0", "__return__ > 0"):
+                with self.subTest(mark=mark, clause=end, file="source"), self.assertRaises(ValueError):
+                    self.path.write_text(self.source.replace(end, end + hidden))
+                    self.read()
+                self.path.write_text(self.source)
+                with self.subTest(mark=mark, clause=end, file="inventory"), self.assertRaises(ValueError):
+                    self.manifest.write_text(self.table.replace(end, end + hidden))
+                    self.read()
+                self.manifest.write_text(self.table)
+
     def test_invalid_inventories(self):
         (self.root / "link.py").symlink_to(self.path)
         for table in ("", "['t.py']", self.table * 2, self.table.replace("t.py", "link.py"),
@@ -114,4 +127,4 @@ f = ['(n: int) -> int', 'pre: n > 0', 'post: __return__ > 0']
                 self.manifest.write_text(table)
                 self.read()
         self.manifest.write_text(self.table)
-        self.assertEqual(self.read(), [Target(self.path, "f", (3,))])
+        self.assertEqual(self.read(), [Target(self.path, "f", (3,), ("int",), "int")])

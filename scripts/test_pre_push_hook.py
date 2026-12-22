@@ -99,6 +99,9 @@ stale_up_to_three = ['(n: int) -> bool', 'post: __return__']
         stub.write_text("""#!/bin/sh
 case "$*" in
   "run pytest "*) echo START >> "$TRACE"; exit 0 ;;
+  "run --no-project --python >=3.11 python scripts/check_contracts.py")
+    echo DRIVER >> "$TRACE"
+    exec "$REAL_UV" "$@" ;;
   *" crosshair check "*" --report_all grade.shorter_reply")
     echo FIRST >> "$TRACE"
     printf '%s' "$REPORT"
@@ -118,11 +121,13 @@ esac
     def check_gate(self, report, calls, code=0, warning=""):
         self.trace.write_text("")
         env = hook_env()
-        env.update(PATH=str(self.root) + os.pathsep + env["PATH"], REPORT=report,
+        # Use uv only to select the interpreter. Every verifier call hits the stub.
+        env.update(REAL_UV=shutil.which("uv"), UV_PYTHON_DOWNLOADS="never", UV_OFFLINE="1",
+                   PATH=str(self.root) + os.pathsep + env["PATH"], REPORT=report,
                    WARNING=warning, CODE=str(code), TRACE=str(self.trace))
         p = subprocess.run(["bash", "scripts/check.sh"], cwd=self.root, env=env,
                            capture_output=True, encoding="utf-8")
-        self.assertEqual(self.trace.read_text().split(), ["START", *calls], p)
+        self.assertEqual(self.trace.read_text().split(), ["START", "DRIVER", *calls], p)
         self.assertEqual(p.returncode, 1, p)
         self.assertNotIn("Unexpected uv call", p.stderr)
 

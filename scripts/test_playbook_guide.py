@@ -103,7 +103,7 @@ PUBLIC_SOURCE_REPOSITORIES = (
     "DataTreehouse/maplib", "dbpedia/archivo", "dgarijo/Widoco", "ernestojimenezruiz/logmap-matcher",
     "jbarrasa/goingmeta", "kvistgaard/horoi", "linked-statistics/xkos", "mattpocock/skills", "monarch-initiative/ontogpt",
     "neo4j/mcp", "neo4j/neo4j", "neo4j-contrib/mcp-neo4j", "neo4j-contrib/neo4j-skills", "neo4j-labs/neosemantics",
-    "oeg-upm/fair_ontologies", "oeg-upm/OOPS", "ontodev/robot", "RDFLib/rdflib", "SteveHedden/open-knowledge-graphs",
+    "oeg-upm/fair_ontologies", "oeg-upm/OOPS", "ontodev/robot", "pschanely/CrossHair", "RDFLib/rdflib", "SteveHedden/open-knowledge-graphs",
     "tlaplus/tlaplus",
     # Cited as GitHub Pages sites, <owner>.github.io/<repo>.
     "mapping-commons/sssom", "rd-alliance/metadata-directory", "semiceu/DCAT-AP", "w3c/rdf-canon",
