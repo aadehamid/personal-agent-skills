@@ -17,6 +17,6 @@ Standards: PROV-O (W3C Recommendation, 30 April 2013, https://www.w3.org/TR/prov
 7. **Take planned inputs and outputs only from a source field whose meaning the owner has confirmed.** A field with an unclear name gets a question to the owner before any term is named after it (`foundations.md`, source policies). *Why:* a guessed field meaning becomes a wrong property on every process.
 8. **Carry each planned input and output as a governed literal, one value per item** (`plannedInput`, `plannedOutput`), until a use case needs to trace one flow as a node of its own. *Why:* flow nodes multiply identity questions that no competency question asks yet.
 9. **Draft no inputs or outputs for processes the source leaves empty.** List them with a query as the source author's backlog. *Why:* a drafted flow is a fact with no source.
-10. **Use PROV-O's second job, trust, for assertions about the ontology itself:** which source asserted a mapping, when, and under what authority. *Why:* a reviewer can then audit a mapping without reading the build history.
+10. **Use PROV-O's second job, trust, for assertions about the ontology itself:** which source asserted a mapping, when, and under what authority. *Why:* a reviewer can then audit a mapping without reading the build history. To show what a claim rests on, and what was known on an earlier day, use the ledger in `conclusions.md`.
 
 Step 9 tests these shapes like any other (`shacl.md`); they check a consumer's data, so the release-package test (`shacl.md`, rule 9) does not run them over the ontology's own packages.
