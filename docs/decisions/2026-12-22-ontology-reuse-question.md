@@ -1,13 +1,18 @@
 # Checking for an existing term before making a new one
 
 Status: Decided  
-Date: 2026-12-22
+Date: 2026-12-22  
+Answers: [2026-12-22-ontology-reuse-question-answers.md](2026-12-22-ontology-reuse-question-answers.md)
 
 ## Context
 
 Before a team adds a term, someone must check whether one already exists. Two mistakes are common. A term with the same label but another scope is taken for the same thing. A source nobody could open is reported as "nothing found".
 
-The owner decided earlier that discovery compares definitions, scope, licensing and version, and recommends reuse, mapping or a new term with reasons:
+On 19 December the owner answered the question whether discovery should check existing vocabularies before proposing new terms:
+
+> Yest to all of your recommendations with comments below.
+
+The recommendation the owner approved was the agent's:
 
 > Yes. Compare definitions, scope, licensing and version. Recommend reuse, mapping or a new term with reasons. A label match is not enough.
 
