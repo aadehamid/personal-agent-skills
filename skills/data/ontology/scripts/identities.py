@@ -35,7 +35,7 @@ without support, the merge is listed for review.
 A merge is held, not applied, when nothing decided it (a score or an equal name decides nothing), when the result would
 hold two values of a key in apart_by, or when its rule does not settle it: the rule links an example that is not the
 same, gets no example of each sort right or was approved after the event, its keys do not all agree at one time, another
-thing fits too, one of its examples keeps two of the joined records apart, a consumer is affected, or the pair waits
+thing fits too, an approved example keeps two of the joined records apart, a consumer is affected, or the pair waits
 for a person. An event that breaks the ledger is refused: an
 identifier used before, a retired one used as if it were live, two kinds, a rule for terms, a merge of two things that
 are recorded as apart.
@@ -338,10 +338,16 @@ class State:
 
     def now(self, thing):
         """The live identifiers that this one leads to: itself, the thing it went into, or the parts it was split in."""
-        t = self.things[thing]
-        if t["into"]:
-            return self.now(t["into"])
-        return list(dict.fromkeys(x for part in t["parts"] for x in self.now(part))) or [thing]
+        out, seen, todo = [], set(), [thing]
+        while todo:
+            x = todo.pop()
+            if x not in seen:
+                seen.add(x)
+                t = self.things[x]
+                onward = [t["into"]] if t["into"] else t["parts"]
+                out += [] if onward else [x]
+                todo += reversed(onward)
+        return out
 
     def members(self, live):
         """The live thing and everything merged into it."""
@@ -432,7 +438,7 @@ class State:
                 if h in self.home and self.book["records"][h]["kind"] == rule["kind"]
                 and agreeing(self, rule, [h], records)}
         return {x for x in {self.live_of(h) for h in near} - {live}
-                if not self.pair((x, live), self.apart) and not kept_apart(rule, records, self.records(x))
+                if not self.pair((x, live), self.apart) and not kept_apart(self, records + self.records(x))
                 and not differing(self, records + self.records(x), rule["kind"])}
 
     def why_not(self, n, e):
@@ -443,8 +449,8 @@ class State:
         if rule and rule["kind"] != self.things[e["into"]]["kind"]:
             raise Invalid(f"event {n} uses a rule for another kind")
         problem = rule and ("the rule was approved after this event" if rule["date"] > e["date"] else
-                            untested(self, rule) or kept_apart(rule, a, b) and
-                            "the rule's own example keeps two of these records apart")
+                            untested(self, rule) or kept_apart(self, a + b) and
+                            "an approved example keeps two of these records apart")
         agree = bool(rule) and agreeing(self, rule, a, b)
         both = {e["thing"], e["into"]}
         others = set().union(*(self.fitting(rule, x) for x in both)) - both if rule else ()
@@ -490,10 +496,11 @@ def agreeing(state, rule, a, b):
     return any(match(r, s) for r in a for s in b)
 
 
-def kept_apart(rule, a, b):
-    """Whether an example of the rule says that a record of one side and one of the other are not the same."""
-    return any(not x["same"] and (x["records"][0] in a and x["records"][1] in b or
-                                  x["records"][1] in a and x["records"][0] in b) for x in rule["examples"])
+def kept_apart(state, records):
+    """Whether an approved example says that two of these records are not the same."""
+    held = set(records)
+    return any(not x["same"] and held.issuperset(x["records"]) for rule in state.book["rules"].values()
+               for x in rule["examples"])
 
 
 def tries(state, rule):
@@ -638,7 +645,9 @@ def history(state, name):
     if name in state.things:
         todo = [name, *state.now(name)]
     elif name in state.book["records"]:
-        todo = [t for t, v in state.things.items() if name in v["records"]]
+        given = [state.book["events"][n - 1] for n in named.get(name, [])]   # also to a part of an undone split
+        todo = [x["thing"] for e in given for x in [e, *(e["into"] if e["do"] == "split" else [])]
+                if name == x.get("record") and "thing" in x or name in x.get("records", [])]
         todo += [state.live_of(name)] if todo else []
     else:
         todo = [name]
@@ -743,16 +752,24 @@ def unsupported(book, state, outcomes):
 
 
 def after_undo(book, outcomes):
-    """What was recorded on a thing while a merge that is now undone held: it may belong to the other one."""
+    """What was recorded while a merge that is now undone held, on any thing that held the merged one then: it may
+    belong to the merged one."""
     out = []
     for n, (e, o) in enumerate(zip(book["events"], outcomes), 1):
-        if e["do"] == "merge" and o["outcome"] == "undone" and "reasons" not in o:
-            meanwhile = [m for m in range(n + 1, o["undone_by"]) if e["into"] in touches(book["events"][m - 1])
-                         and outcomes[m - 1]["outcome"] == "applied"]
-            if meanwhile:
-                out.append(f"event {o['undone_by']} undid the merge of {e['thing']} into {e['into']}; check whether "
-                           f"what was recorded in between belongs to {e['thing']}: events "
-                           + ", ".join(map(str, meanwhile)))
+        if e["do"] != "merge" or o["outcome"] != "undone" or "reasons" in o:
+            continue
+        holders, meanwhile = {e["into"]}, []
+        for m in range(n + 1, o["undone_by"]):
+            f, outcome = book["events"][m - 1], outcomes[m - 1]
+            if "reasons" not in outcome and holders & set(touches(f)):
+                meanwhile += [m] if outcome["outcome"] == "applied" else []
+                if f["do"] == "merge" and f["thing"] in holders:
+                    holders.add(f["into"])
+                elif f["do"] == "split" and f["thing"] in holders:
+                    holders |= {p["thing"] for p in f["into"]}
+        if meanwhile:
+            out.append(f"event {o['undone_by']} undid the merge of {e['thing']} into {e['into']}; check whether what "
+                       f"was recorded in between belongs to {e['thing']}: events {', '.join(map(str, meanwhile))}")
     return out
 
 

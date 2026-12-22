@@ -285,9 +285,16 @@ class Rules(Base):
                 self.book.merge(**basis).data["event"].append(later)
                 self.book.merge("p2", "p1")
                 things, report = self.things(1)
-                self.assertIn("the rule's own example keeps two of these records apart",
+                self.assertIn("an approved example keeps two of these records apart",
                               report["events"][-1]["reasons"])
                 self.assertEqual((things["p2"]["now"], things["p3"]["now"]), (["p2"], ["p1"]))
+
+    def test_a_rule_adds_nothing_to_a_thing_that_its_example_would_not_make(self):
+        self.book.data["record"][1]["key"].pop()
+        self.book.merge("p2", "p1", decision="D3").merge()
+        things, report = self.things(1)
+        self.assertIn("an approved example keeps two of these records apart", report["events"][-1]["reasons"])
+        self.assertEqual((things["p2"]["now"], things["p3"]["now"]), (["p1"], ["p3"]))
 
     def test_all_keys_of_a_rule_must_agree_on_one_day(self):
         def spans(number, site):
@@ -431,6 +438,13 @@ class Undo(Base):
         self.assertTrue(any("check whether what was recorded in between belongs to p3: events 7" in line
                             for line in report["to_review"]), report["to_review"])
 
+    def test_what_was_recorded_on_a_later_holder_is_listed_too(self):
+        self.book.data["record"][1]["key"].pop()
+        self.book.merge(decision="D3").merge("p1", "p2", decision="D4")
+        self.book.event("role", thing="p2", role="manager", context="x", **{"from": "2026-01-01"})
+        self.book.event("undo", event=5)
+        self.assertIn("belongs to p3: events 6, 7", " ".join(self.things(1)[1]["to_review"]))
+
     def test_an_undo_names_an_earlier_event_that_still_counts(self):
         for target, words in ((6, "an earlier event"), (0, "an earlier event"), (True, "the number of an event")):
             with self.subTest(target=target):
@@ -486,6 +500,14 @@ class History(Base):
         out = self.book.tool("--show", "p3")[1]
         for step in ("p3 goes into p1", "p2 goes into p1", "record hr-2 has other keys", "p1 is given to"):
             self.assertIn(step, out)
+
+    def test_the_history_of_a_record_covers_a_part_of_an_undone_split(self):
+        self.book.merge().event("split", thing="p1", impact=[], decision="D6", into=[
+            {"thing": "p5", "label": "a", "records": ["hr-1"]}, {"thing": "p6", "label": "b", "records": ["crm-1"]}])
+        self.book.event("rename", thing="p5", label="Ana S.").event("undo", event=7).event("undo", event=6)
+        out = self.book.tool("--show", "hr-1")[1]
+        self.assertIn('p5 is now called "Ana S."', out)
+        self.assertIn("event 7 is undone", out)
 
     def test_an_undone_or_held_event_stays_in_the_history(self):
         self.book.merge().event("undo", event=5).merge("p2", "p1", score=0.9)
@@ -661,6 +683,21 @@ class PreviousReport(Base):
         self.book.event("undo", event=len(self.book.data["event"]))
         _, _, report = self.book.report("second.json", previous="first.json")
         self.assertEqual({t["id"]: len(t["records"]) for t in report["things"] if t["state"] == "live"}["m0"], n)
+
+    def test_long_chains_and_repeated_splits_are_followed(self):
+        n = 1200
+        self.book.data["event"] = []
+        for k in range(n):
+            self.book.event("name", thing=f"c{k}", kind="concept", label=f"C{k}")
+        for k in range(n - 1):
+            self.book.merge(f"c{k}", f"c{k + 1}", decision="D")
+        top = f"c{n - 1}"
+        for k in range(40):   # split in two and joined again, each time
+            self.book.event("split", thing=top, impact=[], decision="D", into=[
+                {"thing": f"l{k}", "label": "l"}, {"thing": f"r{k}", "label": "r"}])
+            self.book.merge(f"l{k}", f"r{k}", decision="D")
+            top = f"r{k}"
+        self.assertEqual(self.book.tool("--show", "c0")[1].splitlines()[0], f"c0: now {top}")
 
     def test_a_date_does_not_go_back(self):
         self.book.event("rename", thing="c1", label="x")
