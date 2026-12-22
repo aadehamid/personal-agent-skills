@@ -64,6 +64,7 @@ import unicodedata
 import warnings
 
 import extract
+import request
 import reuse
 import trace_claim as tc
 from extract import Skipped
@@ -94,12 +95,16 @@ NOTE = ("Each item is a candidate for review: a match does not show that the doc
 
 
 def tool_sha256():
-    """The digest of the scripts that decide what enters a matcher and how it is compared."""
+    """The digest of this script and of every script it loads: they decide who may approve a matcher, what enters it
+    and how it is compared."""
     digest = hashlib.sha256()
-    for module in (sys.modules[__name__], extract, reuse, tc):
+    for module in (sys.modules[__name__], extract, request, reuse, tc):
         with open(module.__file__, "rb") as f:
             digest.update(hashlib.sha256(f.read()).digest())
     return digest.hexdigest()
+
+
+TOOL_SHA256 = tool_sha256()     # as loaded: an update while this runs does not change the rules it runs with
 
 
 def admitted(deprecated, accepted, needs_acceptance, excluded):
@@ -414,7 +419,7 @@ def compiled(profile):
         raise Invalid("no approved label is left to match; nothing was written")
     unique = {tuple(e[k] for k in ENTRY) for e in entries}
     matcher = {"matcher": MATCHER_VERSION, "version": profile["version"], "language": profile["language"],
-               "approved_by": profile["approved_by"], "rdflib": read[0]["rdflib"], "tool_sha256": tool_sha256(),
+               "approved_by": profile["approved_by"], "rdflib": read[0]["rdflib"], "tool_sha256": TOOL_SHA256,
                "profile_sha256": profile["sha256"],
                "vocabularies": vocabularies(profile),
                "left_out": left_out, "entries": [dict(zip(ENTRY, e)) for e in sorted(unique)]}
@@ -473,7 +478,7 @@ def read_matcher(path, profile):
         raise Invalid("the matcher is not one that build wrote, or it has been edited; build the matcher again")
     if not encodable:
         raise Invalid("the matcher holds text that is not valid Unicode; build the matcher again")
-    if m.get("tool_sha256") != tool_sha256():
+    if m.get("tool_sha256") != TOOL_SHA256:
         raise Invalid("the matcher was built by another version of this tool; build the matcher again")
     if m.get("profile_sha256") != profile["sha256"]:
         raise Invalid(f"the matcher was built from another version of the profile; {REBUILD}")

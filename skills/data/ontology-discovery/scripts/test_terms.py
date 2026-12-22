@@ -693,17 +693,33 @@ class Match(unittest.TestCase):
             self.assertIn("another version of this tool", out)
 
     def test_each_script_counts_toward_the_tools_version(self):
+        def version(folder):
+            code = ("import sys, terms; print(terms.TOOL_SHA256, *sorted(m.__file__ for m in list(sys.modules.values()) "
+                    "if str(getattr(m, '__file__', None)).startswith(sys.argv[1])))")
+            out = subprocess.run([sys.executable, "-c", code, str(folder)], cwd=folder, capture_output=True, text=True,
+                                 check=True).stdout.split()
+            return out[0], [Path(f).name for f in out[1:]]
         with tempfile.TemporaryDirectory() as d:
-            found = set()
-            for changed in (None, "terms.py", "extract.py", "reuse.py", "trace_claim.py"):
-                copy = Path(d) / str(changed)
-                shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns("__pycache__"))
-                if changed:
-                    with open(copy / changed, "a", encoding="utf-8") as f:
-                        f.write("# changed\n")
-                found.add(subprocess.run([sys.executable, "-c", "import terms; print(terms.tool_sha256())"], cwd=copy,
-                                         capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(len(found), 5)
+            copy = Path(d).resolve() / "scripts"
+            shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns("__pycache__"))
+            first, loaded = version(copy)
+            self.assertLessEqual({"terms.py", "extract.py", "request.py", "reuse.py", "trace_claim.py"}, set(loaded))
+            for name in loaded:
+                text = (copy / name).read_text(encoding="utf-8")
+                (copy / name).write_text(text + "# changed\n", encoding="utf-8")
+                self.assertNotEqual(version(copy)[0], first, name)
+                (copy / name).write_text(text, encoding="utf-8")
+            self.assertEqual(version(copy)[0], first)
+
+    def test_an_update_while_the_tool_runs_keeps_the_version_it_loaded(self):
+        with tempfile.TemporaryDirectory() as d:
+            copy = Path(d).resolve() / "scripts"
+            shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns("__pycache__"))
+            code = ("import sys, terms; before = terms.TOOL_SHA256; open('extract.py', 'a').write('# changed\\n'); "
+                    "print(before == terms.TOOL_SHA256, before == terms.tool_sha256())")
+            out = subprocess.run([sys.executable, "-c", code], cwd=copy, capture_output=True, text=True,
+                                 check=True).stdout
+        self.assertEqual(out.split(), ["True", "False"])
 
     def test_a_changed_profile_needs_a_new_matcher(self):
         p = Project(self)
