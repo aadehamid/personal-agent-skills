@@ -35,7 +35,7 @@ A proposed correspondence has one standing:
   stands      otherwise. It is still a proposal.
 A shared label is reported and counts for nothing. A search counts when its result can be read. An alternative is a
 lead when no search outside a registry that counts found it, or when its definition is quoted from what a registry
-returned. It is the project's own when only local and owner searches found it.
+returned, which is no proof of a licence either. It is the project's own when only local and owner searches found it.
 
 The report offers every possible ruling as a line, such as "R1 map 1 <digest>" or "R1 gap <digest>", with what each one
 still lacks. The digest covers the question, everything the report shows and the content of every source it cites, so
@@ -50,8 +50,9 @@ conflict record when an alternative shares the term's label and is not a standin
           and stands, and none is exact
 
 The decision has one state:
-  recorded  the ruling's first line is one that is offered and lacks nothing; the whole file can be shown and read, and
-            says why; its speaker may grant approve in the authority roster; and it is not dated before a search.
+  recorded  the ruling's first line is one that is offered and lacks nothing; the whole file can be shown and read,
+            says why and holds no other ruling's digest; its speaker may grant approve in the authority roster; and it
+            is not dated before a search.
   blocked   there is a ruling and it lacks one of these, or no ruling could be recorded yet. This is not a negative
             search.
   open      no ruling, and at least one could be recorded now.
@@ -94,6 +95,7 @@ LEAD = "only a registry's listing was found, which is a lead; find and read its 
 ALWAYS = ("term", "conflict", "research")
 NEEDS = {"map": ("published", "read", "fits", "licence"), "import": ("published", "read", "fits", "licence"),
          "reject": ("published", "read"), "gap": ("searched", "settled", "nothing fits")}
+DIGEST = re.compile(r"[0-9a-fA-F]{64}")
 WITHHELD = {"status": "withheld", "reason": "restricted evidence"}
 
 
@@ -298,7 +300,8 @@ def compare(a, q, term_read, trace, counted):
     read = verified(definition) and not spoken
     result = standing(a["correspondence"], read and term_read, a["kind"] == term["kind"], a["scope_is"])
     same = label_words(a["label"]) == label_words(term["label"])
-    licensed = a["licence"] is not None and verified(basis) and not interviewed(basis)
+    licensed = (a["licence"] is not None and verified(basis) and not interviewed(basis)
+                and not any(p["source"] in listings for p in a["licence_basis"]))
     licence = WITHHELD if withheld(basis) else {"text": a["licence"], "allows": a["allows"], "basis": basis}
     entry = {"id": a["id"], "status": "read" if read else "unverified",
              **{k: a[k] for k in ("label", "kind", "publisher", "scope", "scope_is")},
@@ -387,7 +390,7 @@ def options(q, counted, seen, term_read, broken, waiting):
     return [one(outcome, n) for n in seen for outcome in ("map", "import", "reject")] + [one("gap", None)]
 
 
-def judge(source, sources, docs, offers, digest, roster, last_search):
+def judge(source, sources, docs, offers, roster, last_search):
     """The decision a ruling's source gives: every value None, and why, unless the whole of it can be shown."""
     d = {"state": "blocked", "why": [], "outcome": None, "alternative": None, "by": None, "date": None,
          "rationale": None}
@@ -409,8 +412,9 @@ def judge(source, sources, docs, offers, digest, roster, last_search):
         d["why"] += offer["missing"]
     if not any(ch.isalnum() for ch in rest):
         d["why"].append("the ruling gives no rationale after its first line")
-    if digest in rest:
-        d["why"].append("the ruling gives more than one answer to this report; ask the expert which one stands")
+    if DIGEST.search(rest):   # of this report or of an earlier one
+        d["why"].append("the ruling's reasons hold a ruling's digest too, so it may give more than one answer; ask "
+                        "the expert which one stands")
     if "approve" not in roster.get(s["speaker"], ()):
         d["why"].append("the authority roster does not let the person who ruled approve")
     try:
@@ -443,8 +447,8 @@ def notes(q, counted, seen, entries, term_items, decision):
         if e["own"] and not e["licence_read"]:
             out.append(f"{n}: no licence was read; check that the wording is the project's own")
         elif e["correspondence"]["standing"] == "stands" and a["correspondence"] in MATCHES \
-                and not seen[a["id"]]["licence"]:
-            out.append(f"{n}: no licence was read that allows mapping or import")
+                and "map" not in seen[a["id"]]["licence"]:
+            out.append(f"{n}: no licence was read that allows mapping")
     if decision["state"] == "recorded" and decision["outcome"] == "reject":
         out.append("one alternative is rejected; the question itself still needs a ruling")
     return out
@@ -501,7 +505,7 @@ def examine(sources_path, question_path, authority_path):
     digest = evidence(q, sources, docs, body)
     offers = [{"line": ruling_line(q["id"], o["outcome"], o["alternative"], digest), **o} for o in offers]
     if q["ruling"]:
-        decision = judge(q["ruling"], sources, docs, offers, digest, roster, max(s["date"] for s in q["searches"]))
+        decision = judge(q["ruling"], sources, docs, offers, roster, max(s["date"] for s in q["searches"]))
     else:
         ready = any(not o["missing"] for o in offers)
         why = ["an authorized expert has not ruled"] if ready else list(dict.fromkeys(

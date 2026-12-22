@@ -333,6 +333,13 @@ class Registry(Base):
         p.q["alternative"][0]["definition"] = [passage("F-registry", 3, OWED)]
         self.state(p.rule("map"), "blocked", "registry")
 
+    def test_a_registry_listing_is_no_licence(self):
+        p = Project(self).alternatives(Project.risk(), by={1: ("registry", "publisher")})
+        text = f"Search of the registry list\n1 terms found for exposure\nExposure: {OWED}. {LICENCE}\n"
+        p.rewrite("F-registry", text)
+        p.q["alternative"][0]["licence_basis"] = [passage("F-registry", 3, LICENCE)]
+        self.state(p.rule("map"), "blocked", "licence")
+
     def test_a_search_that_did_not_run_finds_no_publisher(self):
         p = Project(self).alternatives(Project.risk(), by={1: ("registry", "publisher")})
         p.rewrite("F-publisher", "HTTP 503\n")
@@ -422,6 +429,13 @@ class Ruling(Base):
         p = Project(self)
         text = f"{p.line('map', 1)}\nI compared them.\nOn reflection: {p.line('reject', 1)}\n"
         self.state(p.rule(text=text), "blocked", "more than one")
+        (p.dir / "report.json").unlink()
+        old = p.line("reject", 1)
+        p.q["term"]["purpose"] = "Report what each borrower owes today."
+        for line in (old, old.upper(), old.replace("R1 ", "R1: ")):     # an answer to an earlier report
+            text = f"{p.line('map', 1)}\nI compared them.\n{line}\n"
+            self.state(p.rule(text=text), "blocked", "more than one")
+            (p.dir / "report.json").unlink()
 
     def test_a_ruling_must_be_shown_and_read_in_full_and_name_its_speaker(self):
         def hidden(p, s):
@@ -567,6 +581,13 @@ class Licence(Base):
             a.pop(key)
             report = self.state(Project(self).alternatives(a), "open")
             self.assertTrue(any("alternative 1: no licence was read" in line for line in report["to_review"]))
+
+    def test_another_match_that_may_not_be_mapped_stays_on_the_list(self):
+        for allows, listed in (([], True), (["import"], True), (["map"], False)):
+            other = Project.climate(label="Hazard", correspondence="related", allows=allows)
+            report = Project(self).alternatives(Project.risk(), other).rule("map").check()[2]
+            self.assertEqual(report["decision"]["state"], "recorded")
+            self.assertEqual(any("alternative 2: no licence was read" in x for x in report["to_review"]), listed)
 
     def test_our_own_term_needs_no_licence_but_the_reviewer_is_told(self):
         a = Project.risk()
