@@ -12,10 +12,13 @@ negation = ['not', 'no', 'never', 'none', 'neither', 'nor', 'without', 'cannot']
 condition = ['if', 'when', 'where', 'provided that', 'as long as', 'only', 'subject to', 'until', 'before', 'after']
 exception = ['unless', 'except', 'except for', 'other than', 'with the exception of', 'does not apply', 'is exempt',
              'are exempt', 'notwithstanding']
+# Words that join two parts of a sentence. After one, only a person can say whether a condition still goes on.
+joining = ['and', 'or', 'but', 'then', 'while', 'whereas']
 # Times that name no day.
 vague_date = ['today', 'immediately', 'next month', 'next year', 'end of the year', 'in due course']
-# The parts of an amount. A number without a unit is listed for review.
-number_words = ['one', 'two', 'three', 'four', 'five', 'six', 'ten', 'hundred', 'thousand', 'million', 'billion']
+# The parts of an amount. A number without a unit is listed for review. A number word that is not here is not seen.
+number_words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'twelve', 'fifteen',
+                'twenty', 'thirty', 'fifty', 'hundred', 'thousand', 'million', 'billion']
 units = ['dollars', 'dollar', 'USD', 'EUR', 'percent', 'approval', 'approvals', 'days', 'day', 'months', 'years']
 # January to December, each with its short forms.
 months = [['January', 'Jan'], ['February', 'Feb'], ['March', 'Mar'], ['April', 'Apr'], ['May'], ['June', 'Jun'],
