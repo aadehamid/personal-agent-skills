@@ -21,7 +21,7 @@ The gate file (templates/release-gate.toml is an example) is a TOML file; its pa
   identities      the ledger of identities.py, or no_identities = "why no records are matched"
   mappings        optional; the SSSOM files that belong to the candidate
   examples        optional; example graphs that the questions also read (references/new-module.md, rule 9). They hold
-                  records and declare no term
+                  records, and neither declare nor describe a term
   [[decision]]    one table per decision; add new ones at the end and keep the old ones:
     authority       "technical", "domain" or "release"
     decided         "approve" or "refuse"
@@ -35,21 +35,23 @@ loads, the uses, the author, the readiness report, the identity ledger, the mapp
 any of them gives another digest, and every earlier decision is then stale. Only new decisions on the new digest count.
 
 Blocked means: a construction check fails, the package differs from a fresh build of its answers, a dependency was
-altered, a match of records waits for a person, a use has a required question that did not pass, the questions read a
-file that is neither in a package nor a named example, or somebody refused. An exception that has expired excuses
-nothing: check looks at today or at --as-of, and issue at today or at the release's date, whichever is later.
+altered or is itself a candidate, a match of records waits for a person, a use has a required question that did not
+pass, the questions read a file that is neither in a package nor a named example, or somebody refused. An exception
+that has expired excuses nothing: check looks at today or at --as-of, and issue at today or at the release's date,
+whichever is later.
 The findings of check_taxonomy.py and check_cardinality.py are listed for the technical reviewer, because a recorded
 decision may accept one. check_code_lists.py needs example data that no package holds, so run it by itself.
 
 The tool cannot tell whether a name or a quotation is true, or whether that person holds the authority. It does not
 run the questions again: it reads the readiness report, so produce that report yourself.
 
-A report is never written inside the releases folder, because its packages do not change.
+A report is never written inside the releases folder or a package it links to, because a package does not change.
 
 Exit 0: the candidate may be issued, or was issued, or the package that was read is intact. Exit 1: it is blocked or
 waits for a decision, or the package is not intact. Exit 2: an input is wrong or cannot be read.
 """
 import argparse
+from collections import Counter
 from datetime import date, datetime, timezone
 import hashlib
 import json
@@ -59,8 +61,8 @@ import sys
 import tomllib
 import unicodedata
 
-from rdflib import Graph, URIRef
-from rdflib.namespace import OWL, RDF, RDFS, SKOS
+from rdflib import Graph
+from rdflib.namespace import OWL, RDF, RDFS, SH, SKOS
 
 import build_package
 from build_package import Refusal
@@ -75,8 +77,16 @@ GATE, REPORT, READINESS = "release-gate/1", "release-gate-report/1", "readiness-
 AUTHORITIES = ("technical", "domain", "release")
 MAY, WAITS, BLOCKED = "may be issued", "waits for a decision", "blocked"
 SHA256 = re.compile(r"[0-9a-f]{64}")
-TERMS = (OWL.Class, RDFS.Class, RDFS.Datatype, RDF.Property, OWL.ObjectProperty, OWL.DatatypeProperty,
-         OWL.AnnotationProperty, SKOS.Concept, SKOS.ConceptScheme)
+# A subject with a type from these vocabularies is a term, except for the types that a record may have. So is one with a
+# statement that only a term has.
+VOCABULARIES = tuple(str(v) for v in (RDF, RDFS, OWL, SKOS, SH))
+RECORDS = {OWL.NamedIndividual, OWL.Thing, OWL.Ontology, RDFS.Resource, RDF.List, RDF.Seq, RDF.Bag, RDF.Alt,
+           RDF.Statement}
+LINKS = {OWL.sameAs, OWL.differentFrom, OWL.versionInfo, OWL.versionIRI}
+TERM_ONLY = {RDFS.subClassOf, RDFS.subPropertyOf, RDFS.domain, RDFS.range, SKOS.inScheme, SKOS.topConceptOf,
+             SKOS.hasTopConcept, SKOS.semanticRelation, SKOS.broader, SKOS.narrower, SKOS.related,
+             SKOS.broaderTransitive, SKOS.narrowerTransitive, SKOS.mappingRelation, SKOS.exactMatch, SKOS.closeMatch,
+             SKOS.broadMatch, SKOS.narrowMatch, SKOS.relatedMatch}
 NOWHERE = "https://relative.invalid/"
 
 
@@ -228,20 +238,23 @@ def plain(name):
 
 
 def dependencies(releases, manifest, inputs):
-    """{module: {version, manifest, graph}} of every package the candidate loads, and what is wrong with them."""
-    lock, wrong = {}, []
+    """{module: {version, manifest, graph}} of every package the candidate loads, what is wrong with them, and the
+    terms they declare."""
+    lock, wrong, declared = {}, [], set()
     try:
         selected = check_packages.closure(releases, manifest.get("depends_on") or {})
     except (OSError, ValueError, TypeError, AttributeError):
-        return lock, ["a package that the candidate depends on is missing, or its manifest cannot be read"]
+        return lock, ["a package that the candidate depends on is missing, or its manifest cannot be read"], declared
     for module, version in sorted(selected.items()):
         files = inputs.folder(os.path.join(releases, module, version), f"{module} {version}")
         wrong += check_packages.check_package(releases, module, version)
+        if "-" in version:
+            wrong.append(f"{module} {version} is itself a candidate, and a release cannot depend on one")
         if f"{module}.ttl" in files:
-            graph(files[f"{module}.ttl"], f"{module} {version}")
+            declared |= terms(graph(files[f"{module}.ttl"], f"{module} {version}"))
             lock[module] = {"version": version, "manifest": sha256(files["manifest.json"]),
                             "graph": sha256(files[f"{module}.ttl"])}
-    return lock, wrong
+    return lock, wrong, declared
 
 
 def graph(data, what):
@@ -250,9 +263,15 @@ def graph(data, what):
         g = Graph().parse(data=data, format="turtle", publicID=NOWHERE)
     except Exception as exc:   # rdflib raises several parser types
         raise Refusal(f"cannot read {what} as Turtle ({type(exc).__name__})") from None
-    if any(isinstance(t, URIRef) and t.startswith(NOWHERE) for triple in g for t in triple):
+    if f"<{NOWHERE}" in g.serialize(format="nt"):
         raise Refusal(f"{what} has a relative IRI, so it says something else in every folder; write the IRI in full")
     return g
+
+
+def terms(g):
+    """The subjects that a graph declares as terms, or states something of that only a term has."""
+    return ({s for s, t in g.subject_objects(RDF.type) if str(t).startswith(VOCABULARIES) and t not in RECORDS}
+            | {s for s, p in g.subject_predicates() if p in TERM_ONLY or p.startswith(str(OWL)) and p not in LINKS})
 
 
 def findings(module, files):
@@ -279,7 +298,7 @@ def question_results(data, uses, graphs, examples, today):
         report = json.loads(data.decode("utf-8"), object_pairs_hook=one_each)
         if report["report"] != READINESS or not isinstance(report["uses"], list):
             raise ValueError
-        read = {c["sha256"] for c in report["candidates"]}
+        read = Counter(c["sha256"] for c in report["candidates"])
         if any(c["format"] != "turtle" for c in report["candidates"]):
             raise ValueError
         by_use = one_each([(u["id"], u) for u in report["uses"]])
@@ -291,7 +310,7 @@ def question_results(data, uses, graphs, examples, today):
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise Refusal(f'readiness is not a "{READINESS}" report of check_readiness.py') from None
     blocks = [f"the questions were not asked of {name} as it is now" for name, d in graphs.items() if d not in read]
-    outside = len(read - set(graphs.values()) - set(examples.values()))
+    outside = (read - Counter([*graphs.values(), *examples.values()])).total()
     if outside:
         blocks.append(f"the questions also read {outside} file(s) that are no part of the release and no named example")
     notes = [f"the questions also read the example {name}, which is no part of the release"
@@ -319,9 +338,8 @@ def not_counted(decision, author):
     return None
 
 
-def assess(path, releases, today):
+def assess(path, releases, today, inputs):
     """Everything the gate knows about the candidate as it is now."""
-    inputs = Inputs()
     gate = read_gate(path, inputs)
     here = lambda name: os.path.join(gate["_base"], name)
     answers = read_answers(here(gate["answers"]), inputs)
@@ -340,7 +358,9 @@ def assess(path, releases, today):
         manifest = check_packages.read_manifest(releases, module, version)
     except (OSError, ValueError):
         manifest = {}
-    lock, wrong = dependencies(releases, manifest, inputs)
+    lock, wrong, declared = dependencies(releases, manifest, inputs)
+    if not blocks:
+        declared |= terms(graph(files[f"{module}.ttl"], where))
     blocks += wrong
     to_see = findings(module, files) if not blocks else []
     mappings = {}
@@ -355,9 +375,10 @@ def assess(path, releases, today):
     for name in gate.get("examples", []):
         data = inputs.read(here(name), "an example")
         examples[name] = sha256(data)
-        declared = sorted({str(s) for t in TERMS for s in graph(data, name).subjects(RDF.type, t)})
-        if declared:
-            blocks.append(f"the example {name} declares {declared[0]}; a term belongs in the release")
+        example = graph(data, name)
+        found = sorted(str(s) for s in terms(example) | declared & set(example.subjects()))
+        if found:
+            blocks.append(f"the example {name} declares or describes the term {found[0]}, which belongs in the release")
     matched = {"none": gate.get("no_identities")}
     if "identities" in gate:
         waiting, matched = waiting_matches(here(gate["identities"]), inputs)
@@ -381,7 +402,7 @@ def assess(path, releases, today):
     inputs.unchanged()
     return {"gate": REPORT, "state": verdict(bool(blocks), *stands.values()), "binds": binds, **parts,
             "blocks": blocks, "to_see": to_see, "notes": notes, "questions": questions, "authorities": stands,
-            "decisions": decisions}, files, inputs
+            "decisions": decisions}, files
 
 
 def lines(report):
@@ -406,9 +427,11 @@ def lines(report):
 def new_report(path, releases):
     """Create the report file before anything is issued, outside the packages, and never replace one."""
     try:
-        root = os.path.realpath(releases)
-        if os.path.commonpath([root, os.path.realpath(path)]) == root:
-            raise Refusal("write the report outside the releases folder; a package never changes")
+        top = [releases, *(e.path for e in os.scandir(releases) if e.is_dir())]
+        roots = {os.path.realpath(p) for p in top + [e.path for m in top[1:] for e in os.scandir(m) if e.is_dir()]}
+        real = os.path.realpath(path)
+        if any(os.path.commonpath([root, real]) == root for root in roots):
+            raise Refusal("write the report outside the releases folder and its packages; a package never changes")
         return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), "w", encoding="utf-8")
     except OSError as exc:
         raise Refusal(f"cannot create the report ({type(exc).__name__}); an existing one is never replaced") from None
@@ -423,9 +446,8 @@ def write_report(f, report):
         raise Refusal(f"cannot write the report ({type(exc).__name__})") from None
 
 
-def released(report, candidate, answers_path, releases, inputs):
+def released(report, candidate, answers, releases, inputs):
     """The files of the release, refused unless they are the approved candidate with the approval that stands."""
-    answers = read_answers(answers_path, inputs)
     want = report["version"].split("-", 1)[0]
     if (answers["module"], answers["version"]) != (report["module"], want):
         raise Refusal(f"the release answers must name {report['module']} {want}")
@@ -438,11 +460,11 @@ def released(report, candidate, answers_path, releases, inputs):
     if changed:
         raise Refusal(f"the release answers do not give the approved candidate again: {', '.join(changed)}")
     inputs.unchanged()
-    return answers, files
+    return files
 
 
-def issue(args, report, candidate, inputs):
-    answers, files = released(report, candidate, args.answers, args.releases, inputs)
+def issue(args, report, candidate, answers, inputs):
+    files = released(report, candidate, answers, args.releases, inputs)
     f, done = new_report(args.report, args.releases), False
 
     def last_look():
@@ -508,21 +530,22 @@ def main(argv=None):
             out, intact = read_package(args.package, args.releases)
             print("\n".join(identities.visible(line) for line in out))
             return 0 if intact else 1
-        today = now().date()
+        today, inputs = now().date(), Inputs()
         if args.command == "issue":
-            today = max(today, date.fromisoformat(build_package.read_answers(args.answers)["issued"] or "0001-01-01"))
+            answers = read_answers(args.answers, inputs)
+            today = max(today, date.fromisoformat(answers["issued"] or "0001-01-01"))
         elif args.as_of:
             try:
                 today = date.fromisoformat(args.as_of)
             except ValueError:
                 raise Refusal("--as-of must be a day such as 2027-03-31") from None
-        report, candidate, inputs = assess(args.gate, args.releases, today)
+        report, candidate = assess(args.gate, args.releases, today, inputs)
         print("\n".join(identities.visible(line) for line in lines(report)))
         if args.command == "check":
             if args.report:
                 write_report(new_report(args.report, args.releases), report)
         elif report["state"] == MAY:
-            found = issue(args, report, candidate, inputs)
+            found = issue(args, report, candidate, answers, inputs)
             if found:
                 print("\n".join(identities.visible(f"FAIL {line}") for line in found))
                 return 1

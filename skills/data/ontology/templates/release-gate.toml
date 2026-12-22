@@ -23,7 +23,8 @@ no_identities = 'Replace with why this release matches no records.'
 # The SSSOM files that belong to the candidate, if there are any.
 # mappings = ['lending.sssom.tsv']
 
-# Example graphs that the questions also read (references/new-module.md, rule 9). They hold records and declare no term.
+# Example graphs that the questions also read (references/new-module.md, rule 9). They hold records. They
+# neither declare nor describe a term.
 # examples = ['lending-example.ttl']
 
 # Run "release_gate.py check" first. It prints the digest that a decision binds to. Then add one table for each

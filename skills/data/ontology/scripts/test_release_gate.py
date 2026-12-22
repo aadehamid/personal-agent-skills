@@ -80,8 +80,11 @@ class Project:
             del answers["issued"], answers["approval"]
         self.build("core.yaml", answers)
 
-    def build(self, name, answers):
+    def build_file(self, name, answers):
         (self.dir / name).write_text(yaml.safe_dump(answers), encoding="utf-8")
+
+    def build(self, name, answers):
+        self.build_file(name, answers)
         code, out = call(build_package, "build", self.dir / name, "--releases", self.releases)
         self.case.assertEqual(code, 0, out)
 
@@ -331,10 +334,23 @@ class Release(Base):
             self.refused_report(p, place)
         self.assertEqual(p.issue()[0], 0)
 
+    def test_a_report_never_goes_into_a_package_that_the_releases_folder_links_to(self):
+        p = Project(self)
+        p.decide()
+        for link, real, place in (("releases/old/1.0.0", "store/1.0.0", ""), ("releases/more", "other", "1.0.0/")):
+            (p.dir / real / place).mkdir(parents=True)
+            (p.dir / link).parent.mkdir(exist_ok=True)
+            (p.dir / link).symlink_to(p.dir / real)
+            for folder in (link, real):
+                self.refused_report(p, f"{folder}/{place}r.json")
+                self.assertEqual(call(release_gate, "check", p.dir / "gate.toml", "--releases", p.releases, "--report",
+                                      p.dir / folder / place / "r.json")[0], 2)
+        self.assertEqual(p.issue()[0], 0)
+
     def refused_report(self, p, place):
         code, out = p.issue(place)
         self.assertEqual((code, p.issued()), (2, []), out)
-        self.assertIn("outside the releases folder", out)
+        self.assertIn("outside the releases folder and its packages", out)
         self.assertFalse((p.dir / place).exists())
 
     def test_shapes_that_share_a_blank_node_are_built_alike_and_issued(self):
@@ -357,13 +373,27 @@ _:shared s:path <https://e.org/p> ; s:maxCount 1 .
                          (p.releases / "lending/1.0.0/shapes.ttl").read_bytes())
 
     def test_a_release_that_fails_its_own_check_is_not_kept(self):
-        p = Project(self, requires="1.0.0-rc.1")
+        p = Project(self)
         p.decide()
-        self.assertEqual(p.check()[0], 0)
-        code, out = p.issue()
+        with mock.patch.object(build_package, "problems", return_value=["lending 1.0.0: something"]):
+            code, out = p.issue()
         self.assertEqual((code, p.issued()), (1, []), out)
-        self.assertIn("unissued candidate core", out)
+        self.assertIn("FAIL lending 1.0.0: something", out)
         self.assertFalse((p.dir / "issued.json").exists())
+
+    def test_a_date_changed_after_the_first_read_stops_the_release(self):
+        p = Project(self)
+        p.questions(checks=[{"question": "HO1", "role": "held-out", "outcome": "pass"},
+                            {"question": "CQ2", "role": "noncritical", "outcome": "fail"}],
+                    exceptions=[{"question": "CQ2", "state": "valid", "expires": "2099-12-31"}])
+        p.decide()
+        assess = release_gate.assess
+
+        def later(*args):
+            p.build_file("release.yaml", {**p.answers, "issued": "2100-01-01"})
+            return assess(*args)
+        with mock.patch.object(release_gate, "assess", later):
+            self.refused(p, "changed during the run", issued="2026-12-22")
 
 
 class Blocks(Base):
@@ -534,12 +564,45 @@ class Blocks(Base):
         code, out, report = p.check()
         self.assertEqual((code, report["notes"]),
                          (0, ["the questions also read the example example.ttl, which is no part of the release"]), out)
-        path.write_text("<https://e.org/1> a <http://www.w3.org/2002/07/owl#Class> .", encoding="utf-8")
-        p.readiness["candidates"][-1]["sha256"] = sha(path)
+        p.readiness["candidates"].append(p.readiness["candidates"][-1])
         p.save()
-        self.assertEqual(set(p.check()[2]["authorities"].values()), {"stale"})
         p.decide()
-        self.blocked(p, "the example example.ttl declares https://e.org/1")
+        self.blocked(p, "the questions also read 1 file(s) that are no part of the release")
+
+    def test_an_example_that_declares_or_describes_a_term_blocks(self):
+        """A record may use the release's terms; a statement about a term, old or new, belongs in the release."""
+        o, r, k = ("http://www.w3.org/2002/07/owl#", "http://www.w3.org/2000/01/rdf-schema#",
+                   "http://www.w3.org/2004/02/skos/core#")
+        lib = "https://id.example.org/library/"
+        for text, term in ((f"<e:1> a <{o}Class>", "e:1"), (f"<e:1> a <{o}FunctionalProperty>", "e:1"),
+                           (f"<e:1> a <{o}TransitiveProperty>", "e:1"), (f"<e:1> a <{k}Concept>", "e:1"),
+                           ("<e:1> a <http://www.w3.org/ns/shacl#NodeShape>", "e:1"),
+                           (f"<e:1> <{r}subClassOf> <e:2>", "e:1"), (f"<e:1> <{r}domain> <e:2>", "e:1"),
+                           (f"<e:1> <{o}inverseOf> <e:2>", "e:1"), (f"<e:1> <{k}broader> <e:2>", "e:1"),
+                           (f'<{lib}Loan> <{r}label> "Loan"@fr', lib + "Loan"),
+                           (f'<{lib}core-term> <{r}label> "x"@en', None),
+                           (f"<e:1> a <{lib}Loan>, <{o}NamedIndividual> ; <{o}sameAs> <e:2> ; <{r}label> 'a'@en",
+                            None)):
+            with self.subTest(text=text):
+                p = Project(self)
+                (p.dir / "example.ttl").write_text(text + " .", encoding="utf-8")
+                p.gate["examples"] = ["example.ttl"]
+                p.decide()
+                code, out, report = p.check()
+                self.assertEqual((code, report["blocks"]), (1, [
+                    f"the example example.ttl declares or describes the term {term}, which belongs in the release"])
+                    if term else (0, []), out)
+
+    def test_an_example_that_describes_a_term_of_a_dependency_blocks(self):
+        p = Project(self, requires="1.0.0")
+        (p.dir / "example.ttl").write_text("<https://id.example.org/library/Thing> <e:p> 1 .", encoding="utf-8")
+        p.gate["examples"] = ["example.ttl"]
+        self.blocked(p, "describes the term https://id.example.org/library/Thing")
+
+    def test_a_candidate_that_depends_on_a_candidate_is_blocked(self):
+        p = Project(self, requires="1.0.0-rc.1")
+        p.decide()
+        self.blocked(p, "core 1.0.0-rc.1 is itself a candidate")
 
     def test_an_example_that_the_questions_did_not_read_still_binds(self):
         p = Project(self)
@@ -550,16 +613,19 @@ class Blocks(Base):
         self.assertEqual(set(p.check()[2]["authorities"].values()), {"stale"})
 
     def test_a_dependency_that_says_something_else_in_each_folder_is_refused(self):
-        p = Project(self, requires="1.0.0")
-        path, manifest = p.releases / "core/1.0.0/core.ttl", p.releases / "core/1.0.0/manifest.json"
-        path.write_text(path.read_text(encoding="utf-8") + "<entry> a <https://e.org/T> .\n", encoding="utf-8")
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-        data["files"]["core.ttl"] = sha(path)
-        manifest.write_text(json.dumps(data), encoding="utf-8")
-        p.questions()
-        code, out, _ = p.check()
-        self.assertEqual(code, 2)
-        self.assertIn("core 1.0.0 has a relative IRI", out)
+        for line in ("<entry> a <e:T> .", "<e:1> a <T> .", "<e:1> <p> 1 .", '<e:1> <e:p> "x"^^<aDatatype> .',
+                     '<e:1> <e:p> ( [ <e:p> "x"^^<#d> ] ) .'):
+            with self.subTest(line=line):
+                p = Project(self, requires="1.0.0")
+                path, manifest = p.releases / "core/1.0.0/core.ttl", p.releases / "core/1.0.0/manifest.json"
+                path.write_text(path.read_text(encoding="utf-8") + line + "\n", encoding="utf-8")
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                data["files"]["core.ttl"] = sha(path)
+                manifest.write_text(json.dumps(data), encoding="utf-8")
+                p.questions()
+                code, out, _ = p.check()
+                self.assertEqual(code, 2)
+                self.assertIn("core 1.0.0 has a relative IRI", out)
 
     def test_a_use_that_this_release_does_not_name_is_noted(self):
         p = Project(self)
