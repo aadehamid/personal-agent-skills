@@ -17,6 +17,7 @@ import unittest
 from unittest import mock
 
 import rdflib
+from rdflib import Literal
 import measure
 from replay import BadInput
 from test_replay import Date, Node, Rows
@@ -372,6 +373,11 @@ class Joins(Case):
     def test_a_joined_entry_must_be_named(self):
         del self.raw["joined"]
         self.refused("list an entry that it joins")
+        # one variable in two places does not make room for another one
+        self.raw["inputs"]["weight"]["unit_from"] = "bakery"
+        query = (self.dir / "lines.rq").read_text(encoding="utf-8")
+        self.write("lines.rq", query.replace(" ?weightUnit WHERE", " WHERE"))
+        self.refused("list an entry that it joins")
 
     def test_two_kinds_of_entry_can_share_the_recorded_property(self):
         self.raw["versions"][0]["recorded"] = B + "recordedAt"
@@ -494,9 +500,18 @@ class Trust(Case):
             ("7.50", "decimal", True),
             ("true", "boolean", True),
             ("2026-03", "gYearMonth", True),
+            ("24:00:00Z", "time", True),
+            ("false", "boolean", True),
+            ("0", "integer", True),
+            ("0.00", "decimal", True),
+            ("", "string", True),
+            ("INF", "float", True),
             ("2026-03-04T24:00:00.000000001Z", "dateTime", False),
             ("2026-03-04T08:00:00", "dateTimeStamp", False),
             ("2026-03-04", "dateTime", False),
+            ("24:00:01Z", "time", False),
+            ("2026-03-04T08:00:00+15:00", "dateTime", False),
+            ("INF", "decimal", False),
             ("2026-02-30", "date", False),
             ("2026-03-04T08:00:00Z", "date", False),
             ("\u0661", "integer", False),
@@ -513,6 +528,37 @@ class Trust(Case):
                 self.untrusted("not valid for its datatype")
                 self.raw["approved"][0]["rows"] = rows
                 self.refused("not valid for its datatype")
+
+    def test_one_value_has_one_name(self):
+        for kind, *spellings in (
+            ("dateTime", "2026-04-01T00:00:00Z", "2026-03-31T24:00:00Z", "2026-03-31T24:00:00.0+00:00"),
+            ("dateTime", "2026-03-04T08:00:00.12", "2026-03-04T08:00:00.1200", " 2026-03-04T08:00:00.12 "),
+            ("dateTimeStamp", "2026-03-04T08:00:00+01:00", "2026-03-04T08:00:00.00+01:00"),
+            ("date", "2026-03-04Z", "2026-03-04+00:00", "2026-03-04-00:00"),
+            ("time", "00:00:00Z", "24:00:00Z", "00:00:00.0+00:00"),
+            ("boolean", "false", "0"),
+            ("integer", "0", "-0", "+00"),
+            ("float", "INF", "+INF"),
+        ):
+            for text in spellings:
+                with self.subTest(kind=kind, text=text):
+                    name = measure.name_of(Literal(text, datatype=XSD + kind, normalize=False))
+                    self.assertEqual(name, f'"{spellings[0]}"^^<{XSD}{kind}>')
+        names = {
+            measure.name_of(Literal(text, datatype=XSD + kind, normalize=False))
+            for text, kind in (
+                ("2026-03-04T08:00:00Z", "dateTime"),
+                ("2026-03-04T08:00:00", "dateTime"),
+                ("2026-03-04T09:00:00+01:00", "dateTime"),
+                ("2026-03-04T08:00:00.0000000001Z", "dateTime"),
+                ("2026-03-04T08:00:00Z", "dateTimeStamp"),
+                ("2026-03-04", "date"),
+                ("2026-03-04Z", "date"),
+                ("0", "integer"),
+                ("0", "boolean"),
+            )
+        }
+        self.assertEqual(len(names - {None}), 9)
 
     def test_a_line_that_must_not_count(self):
         self.write("counted.rq", COUNTED.replace("}", "; b:bakery b:north }"))

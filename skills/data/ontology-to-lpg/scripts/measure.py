@@ -145,6 +145,11 @@ def number_in(text, what):
 DATE = re.compile(r"\d{4}-\d\d-\d\d", re.ASCII)
 TIME = re.compile(r"(\d{4}-\d\d-\d\dT)(\d\d:\d\d:\d\d)(\.\d+)?"
                   r"(Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)", re.ASCII)
+DAY, ZONE = r"(?P<day>\d{4}-\d\d-\d\d)", r"(?P<zone>Z|[+-]\d\d:\d\d)"
+CLOCK = r"(?P<clock>\d\d:\d\d:\d\d)(?P<part>\.\d+)?"
+CLOCKS = {XSD.date: re.compile(f"{DAY}{ZONE}?", re.ASCII), XSD.time: re.compile(f"{CLOCK}{ZONE}?", re.ASCII),
+          XSD.dateTime: re.compile(f"{DAY}T{CLOCK}{ZONE}?", re.ASCII),
+          XSD.dateTimeStamp: re.compile(f"{DAY}T{CLOCK}{ZONE}", re.ASCII)}
 
 
 def moment(text):
@@ -283,7 +288,7 @@ class Measure(replay.Files):
             raise BadInput(f"{name} changed while it was read; run this again when nothing writes to it")
         if uses["dataset"] or uses["from"] or uses["service"]:
             raise BadInput(f"{name} uses GRAPH, FROM or SERVICE; the sources are one graph, read from files")
-        if len(query.algebra["PV"]) != len(columns):
+        if {str(v) for v in query.algebra["PV"]} != set(columns):
             raise BadInput(f"{name} must return {', '.join(columns)} and nothing else; list an entry that it joins, "
                            "such as a price, in joined")
         found = list(parts_of(query.algebra))
@@ -305,11 +310,10 @@ class Measure(replay.Files):
         for row in raw.get("rows", []):
             if not isinstance(row, list) or len(row) != len(self.grain) + 1 or not all(isinstance(v, str) for v in row):
                 raise BadInput("an approved row holds a term for each variable of grain, and then the figure, as texts")
-            terms = [term_in(v, self.ca.N_TRIPLES_TERM) for v in row[:-1]]
-            if not all(term and is_valid(term) for term in terms):
+            key = tuple(name_of(term_in(v, self.ca.N_TRIPLES_TERM)) for v in row[:-1])
+            if None in key:
                 raise BadInput("an approved row has a term that is not in N-Triples syntax, that is a blank node, or "
                                "that is not valid for its datatype")
-            key = tuple(name_of(term) for term in terms)
             if key in rows:
                 raise BadInput("two approved rows are about the same thing")
             rows[key] = number_in(row[-1], "an approved figure")
@@ -355,47 +359,58 @@ def term_in(text, syntax):
     return next(graph.objects(), None)
 
 
-def is_valid(term):
-    """Whether a term can say what a figure is about. What rdflib accepts depends on the version of Python."""
-    if not isinstance(term, Literal):
-        return not isinstance(term, BNode)
-    text = str(term).strip(SPACE)
-    if term.datatype in (XSD.dateTime, XSD.dateTimeStamp):
-        return bool(TIME.fullmatch(text) and moment(text)
-                    or term.datatype == XSD.dateTime and TIME.fullmatch(text + "Z") and moment(text + "Z"))
-    if term.datatype == XSD.date:   # a day with or without a zone
-        return any(TIME.fullmatch(t) and moment(t) for t in (f"{text[:10]}T00:00:00{text[10:]}",
-                                                             f"{text[:10]}T00:00:00{text[10:]}Z"))
-    if term.datatype == XSD.boolean:
-        return text in ("true", "false", "1", "0")
-    return not term.ill_typed and (term.datatype not in NUMERIC or bool(NUMBER.fullmatch(text)))
-
-
 def name_of(term):
-    """A term of the grain as text. Two spellings of one number are one name, and two datatypes are two."""
+    """The one name of what a figure is about, in N-Triples syntax, or None for a term that cannot say it: a blank
+    node, or a value that is not valid for its datatype. Two spellings of one value have one name, and two datatypes
+    have two. rdflib judges no time here, because its answer depends on the version of Python."""
     if not isinstance(term, Literal):
-        return term.n3()
+        return term.n3() if isinstance(term, URIRef) else None
     if term.language:
         return Literal(str(term), lang=term.language.lower()).n3()
-    if term.datatype in (None, XSD.string):
+    text, kind = str(term).strip(SPACE), term.datatype
+    if kind in (None, XSD.string):
         return Literal(str(term)).n3()
-    if term.datatype in NUMERIC and not NUMBER.fullmatch(str(term).strip(SPACE)):
-        return term.n3()
-    if term.datatype in NUMERIC | {XSD.boolean} | replay.TIMES - {XSD.duration}:
-        return Literal(str(replay.loose(term)), datatype=term.datatype, normalize=False).n3()
-    return Literal(str(term), datatype=term.datatype, normalize=False).n3()
+    if kind in CLOCKS:
+        text = time_name(text, kind)
+    elif kind == XSD.boolean:
+        text = {"true": "true", "1": "true", "false": "false", "0": "false"}.get(text)
+    elif term.ill_typed:
+        return None
+    elif kind in LARGEST and text in ("INF", "+INF", "-INF", "NaN"):
+        text = text.lstrip("+")
+    elif kind in NUMERIC:
+        text = str(replay.loose(term)) if NUMBER.fullmatch(text) else None
+    else:
+        text = str(term)
+    return None if text is None else Literal(text, datatype=kind, normalize=False).n3()
+
+
+def time_name(text, kind):
+    """A date, a time of day or both, with its own zone and every decimal. The hour 24 is the start of the next day."""
+    found = CLOCKS[kind].fullmatch(text)
+    if not found:
+        return None
+    part = found.groupdict()
+    fraction, zone = (part.get("part") or "").rstrip("0").rstrip("."), part["zone"] or ""
+    whole = f"{part.get('day') or '2000-01-01'}T{part.get('clock') or '00:00:00'}{part.get('part') or ''}{zone or 'Z'}"
+    if not TIME.fullmatch(whole) or not (at := moment(whole)):
+        return None
+    day, clock = at[1][0].isoformat()[:19].split("T")
+    zone = "Z" if zone in ("+00:00", "-00:00") else zone
+    return {XSD.date: day, XSD.time: clock + fraction}.get(kind, f"{day}T{clock}{fraction}") + zone
 
 
 def stored_name(term):
     """The name of a term of the grain in a graph, which has fewer datatypes: numbers, booleans, times and text."""
-    if isinstance(term, Literal) and not term.language and not term.ill_typed:
-        if term.datatype in NUMERIC and NUMBER.fullmatch(str(term).strip(SPACE)):
-            return f"number {Fraction(str(term).strip(SPACE))}"
-        if term.datatype == XSD.dateTimeStamp:
-            return name_of(Literal(str(term), datatype=XSD.dateTime, normalize=False))
-        if term.datatype not in replay.TIMES | {XSD.boolean}:
-            return Literal(str(term)).n3()
-    return name_of(term)
+    name = name_of(term)
+    if name is None or not isinstance(term, Literal) or term.language:
+        return name
+    if term.datatype in NUMERIC:
+        text = str(term).strip(SPACE)
+        return f"number {Fraction(text) if NUMBER.fullmatch(text) else text.lstrip('+')}"
+    if term.datatype == XSD.dateTimeStamp:
+        return name_of(Literal(str(term), datatype=XSD.dateTime, normalize=False))
+    return name if term.datatype in replay.TIMES | {XSD.boolean} else Literal(str(term)).n3()
 
 
 # ---- the calculation ---------------------------------------------------------------------
@@ -452,13 +467,14 @@ def read_lines(measure, cutoff):
             raise Untrusted(f"a line has no {missing[0]}")
         if any(at[name] not in stand for name in (measure.entry, *measure.joined)):
             raise Untrusted("a line rests on something that is no entry with a record and a recorded time")
-        if not all(is_valid(at[g]) for g in measure.grain):
+        names = [name_of(at[g]) for g in measure.grain]
+        if None in names:
             raise Untrusted("a figure is about a blank node, which a later run cannot recognize, or about a value that "
                             "is not valid for its datatype")
         entry = str(at[measure.entry])
         if entry in lines:
             raise Untrusted("an entry is on more than one line, so a join or a second value counts it twice")
-        line = lines[entry] = {"grain": [name_of(at[g]) for g in measure.grain], **stand[at[measure.entry]],
+        line = lines[entry] = {"grain": names, **stand[at[measure.entry]],
                                "joined": {j: stand[at[j]] for j in measure.joined}, "inputs": {}, "converted": {},
                                "terms": [at[g] for g in measure.grain]}
         for name, given in measure.inputs.items():

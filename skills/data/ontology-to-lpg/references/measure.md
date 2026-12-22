@@ -58,7 +58,7 @@ A changed source file does not make a calculation stale by itself. What counts i
 - It does not derive the measure's unit from the units of its inputs. An input without `unit_from` has the unit that you state, and nothing checks it.
 - It cannot see an entry that a query joins and does not return. A new version of such an entry with the same value leaves an earlier calculation current.
 - An entry that was edited in place is noticed only when it changes an approved figure or a calculation passed with `--previous`.
-- An entry, its record and what a figure is about cannot be blank nodes, because a later run could not recognize them. All recorded times must be of one kind: dates without a zone, or times with one.
+- An entry, its record and what a figure is about cannot be blank nodes, because a later run could not recognize them. All recorded times must be of one kind: dates without a zone, or times with one. In the grain, two spellings of one value are one thing, such as `24:00:00` and the start of the next day. A time written with another zone offset is another thing. Years run from 0001 to 9999.
 - It reads the sources as one graph, without named graphs or inference, and it holds them in memory.
 - A record holds a digest of itself, which shows an accidental edit. The digest is no signature.
 - A graph has fewer datatypes than RDF. A date and a text stay apart, but a month of type `xsd:gYearMonth` is a text there.
