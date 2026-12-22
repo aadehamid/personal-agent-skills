@@ -220,6 +220,13 @@ class Rules(Base):
                 self.book.data["rule"][0]["example"] = [self.book.data["rule"][0]["example"][keep]]
                 self.held("no example of each sort")
 
+    def test_a_rule_that_gets_no_match_right_links_nothing(self):
+        self.book.data["record"] += [self.book.record("a-1", "A", key("number", "1")),
+                                     self.book.record("a-2", "A", key("number", "01"))]
+        self.book.data["rule"][0]["example"][0]["records"] = ["a-1", "a-2"]
+        self.book.merge()
+        self.held("no example of each sort")
+
     def test_a_missed_example_is_counted_and_listed(self):
         self.book.data["record"].append(self.book.record("old-1", "A. Silva", key("number", "04411")))
         self.book.data["rule"][0]["example"].append({"records": ["hr-1", "old-1"], "same": True})
@@ -265,6 +272,44 @@ class Rules(Base):
         self.held("a consumer is affected")
         self.book.merge(decision="D4", impact=["the lending report must follow the retired identifier"])
         self.assertEqual(self.things()[0]["p3"]["now"], ["p1"])
+
+    def test_all_keys_of_a_rule_must_agree_on_one_day(self):
+        def spans(number, site):
+            return [key("number", "4411", **{"from": f"{number}-01-01", "until": f"{number + 1}-01-01"}),
+                    key("site", "north", **{"from": f"{site}-01-01", "until": f"{site + 1}-01-01"})]
+        for first, second, outcome in (((2020, 2022), (2020, 2022), "held"), ((2020, 2020), (2020, 2020), "applied"),
+                                       ((2020, 2020), (2020, 2022), "held")):
+            with self.subTest(first=first, second=second):
+                book = Ledger(self).merge()
+                book.data["kind"][0]["reissued"] = True
+                book.data["rule"][0]["keys"] = ["number", "site"]
+                book.data["record"] += [book.record("e-1", "E", *spans(2010, 2010)),
+                                        book.record("e-2", "E", *spans(2010, 2010))]
+                book.data["rule"][0]["example"][0]["records"] = ["e-1", "e-2"]
+                book.data["record"][0]["key"] = spans(*first)
+                book.data["record"][2]["key"] = spans(*second)
+                self.assertEqual(self.things(book=book)[1]["events"][4]["outcome"], outcome)
+
+    def test_a_shared_birth_date_does_not_hide_another_one(self):
+        self.book.data["record"][1]["key"][1]["value"] = "1980-02-01"
+        self.book.data["record"][2]["key"].append(key("born", "1980-02-01"))
+        self.book.merge("p2", "p1", decision="D3").correct("hr-2", key("born", "1995-06-30")).merge(decision="D4")
+        _, report = self.things(1)
+        self.assertEqual((report["events"][6]["outcome"], report["events"][6]["reasons"]),
+                         ("held", ["the key born differs"]))
+
+    def test_what_is_ruled_out_does_not_make_a_match_ambiguous(self):
+        for born, apart in (("1995-06-30", False), (None, True)):
+            with self.subTest(born=born, apart=apart):
+                book = Ledger(self)
+                book.data["record"][1]["key"] = [key("number", "4411")] + ([key("born", born)] if born else [])
+                book.data["record"][2]["key"].append(key("born", "1980-02-01"))
+                book.data["record"].append(book.record("x-1", "X", key("number", "5")))
+                book.data["rule"][0]["example"][1]["records"] = ["hr-1", "x-1"]
+                if apart:
+                    book.apart().apart("p2", "p3")
+                book.merge()
+                self.assertEqual(self.things(book=book)[0]["p3"]["now"], ["p1"])
 
     def test_a_match_that_fits_two_people_is_held(self):
         self.book.data["record"].append(self.book.record("web-1", "A.S.", key("number", "4411")))
@@ -359,6 +404,12 @@ class Undo(Base):
         things, report = self.things(1)
         self.assertEqual((report["events"][5]["outcome"], things["p3"]["now"]), ("held", ["p3"]))
 
+    def test_undoing_an_undo_joins_nothing_that_was_never_joined(self):
+        self.book.data["record"][1]["key"].pop()
+        self.book.merge("p3", "p1", decision="D3").event("undo", event=5).merge("p1", "p2", decision="D4")
+        self.book.event("undo", event=6)
+        self.refused("event 8 cannot take effect", "undo event 7 first")
+
     def test_what_was_recorded_in_between_is_listed(self):
         self.book.apart().merge().event("rename", thing="p1", label="Ana Reis-Silva").event("undo", event=6)
         things, report = self.things(1)
@@ -401,6 +452,19 @@ class History(Base):
                 code, out = self.book.tool("--show", name)
                 self.assertEqual((code, out.splitlines()[0]), (0, f"{name}: now {now}"))
                 self.assertIn("5. 2026-12-03 p3 goes into p1", out)
+
+    def test_parts_that_were_joined_again_lead_to_one_thing(self):
+        self.book.data["record"][1]["key"].pop()
+        self.book.apart("p1", "p2").event("undo", event=5).event("propose", things=["p3", "p2"]).merge()
+        self.book.event("split", thing="p1", impact=[], decision="D6", into=[
+            {"thing": "p5", "label": "a", "records": ["hr-1"]}, {"thing": "p6", "label": "b", "records": ["crm-1"]}])
+        self.book.merge("p5", "p2", decision="D7").merge("p6", "p2", decision="D8")
+        things, _ = self.things(0)
+        self.assertEqual(things["p3"]["now"], ["p2"])
+        out = self.book.tool("--show", "p3")[1]
+        for step in ("p3 goes into p1", "p1 becomes p5, p6", "p5 goes into p2", "p6 goes into p2"):
+            self.assertIn(step, out)
+        self.assertIn("p3 goes into p1", self.book.tool("--show", "p6")[1])
 
     def test_an_undone_or_held_event_stays_in_the_history(self):
         self.book.merge().event("undo", event=5).merge("p2", "p1", score=0.9)
@@ -472,8 +536,7 @@ class Corrections(Base):
     def lost(self, words):
         things, report = self.things(1)
         self.assertEqual(things["p3"]["now"], ["p1"])
-        self.assertEqual(report["to_review"][0], "event 6 made p3 and p1 one, and the records no longer support it: "
-                         + words)
+        self.assertTrue(report["to_review"][0].endswith(words) or words in report["to_review"][0], report["to_review"])
 
     def test_a_correction_that_takes_away_a_link_is_listed_and_the_link_can_be_undone(self):
         self.book.apart().merge().correct("crm-1", key("number", "5000"))
@@ -483,7 +546,7 @@ class Corrections(Base):
 
     def test_a_correction_that_shows_two_people_is_listed_for_a_decision_too(self):
         self.book.apart().merge(decision="D3").correct("crm-1", key("born", "1990-01-01"))
-        self.lost("the key born differs")
+        self.lost("p1 holds records in which the key born differs")
 
     def test_a_correction_counts_for_later_matches_and_is_in_the_history(self):
         self.book.data["rule"][0]["example"][0]["records"] = ["hr-1", "web-1"]
@@ -507,6 +570,20 @@ class Corrections(Base):
         self.book.event("undo", event=6).merge()
         _, report = self.things(1)
         self.assertEqual([e["outcome"] for e in report["events"][5:]], ["undone", "applied", "applied", "held"])
+
+    def test_a_split_does_not_hide_a_correction_that_shows_two_people(self):
+        born = key("born", "1980-02-01")
+        self.book.data["record"][1]["key"] = [born]
+        self.book.data["record"][2]["key"] = [born]
+        self.book.merge("p2", "p1", decision="D3").merge(decision="D4")
+        self.book.event("split", thing="p1", impact=[], decision="D6", into=[
+            {"thing": "p5", "label": "a", "records": ["hr-1", "hr-2"]},
+            {"thing": "p6", "label": "b", "records": ["crm-1"]}]).correct("hr-2", key("born", "1995-06-30"))
+        self.assertIn("p5 holds records in which the key born differs", " ".join(self.things(1)[1]["to_review"]))
+
+    def test_a_link_is_listed_when_its_rule_no_longer_passes_its_examples(self):
+        self.book.apart().merge().correct("hr-2", key("number", "4411"))
+        self.lost("the rule links two records that its own example keeps apart")
 
     def test_a_rule_approved_later_links_nothing(self):
         self.book.data["rule"][0]["date"] = "2026-12-04"
@@ -625,6 +702,15 @@ class Input(Base):
         (self.book.dir / "report.json").write_text("mine")
         code, out = self.book.tool("--report", "report.json")
         self.assertEqual((code, (self.book.dir / "report.json").read_text()), (2, "mine"), out)
+
+    @unittest.skipIf(sys.platform == "win32", "needs a limit on file size")
+    def test_a_report_that_cannot_be_written_in_full_leaves_nothing(self):
+        import resource
+        self.book.tool("--report", "whole.json")
+        r = subprocess.run([sys.executable, str(TOOL), "--ledger", "ledger.toml", "--report", "part.json"],
+                           cwd=self.book.dir, capture_output=True, text=True,
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024)))
+        self.assertEqual((r.returncode, r.stderr, (self.book.dir / "part.json").exists()), (2, "", False), r.stdout)
 
     def test_the_command_needs_one_task(self):
         for args in ((), ("--report", "a.json", "--show", "p1"), ("--show", "p1", "--previous", "a.json")):
