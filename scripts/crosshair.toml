@@ -230,3 +230,19 @@ verdict_rule = [
     'post: (_ == "blocked") == (not pinned and answered and not (broken or unaccepted or unnamed))',
     'post: _ in ("pass", "blocked", "fail")',
 ]
+
+['skills/data/ontology-to-lpg/scripts/test_measure.py']
+rounding_rule = [
+    '(numerator: int, denominator: int, mode: int) -> int',
+    'pre: 0 < denominator <= 50 and -500 <= numerator <= 500 and 0 <= mode <= 2',
+    'post: abs(_ * denominator - numerator) < denominator',
+    'post: mode == 2 or 2 * abs(_ * denominator - numerator) <= denominator',
+    'post: mode != 2 or abs(_ * denominator) <= abs(numerator)',
+    'post: mode != 0 or 2 * abs(_ * denominator - numerator) != denominator or _ % 2 == 0',
+    'post: mode != 1 or 2 * abs(_ * denominator - numerator) != denominator or abs(_ * denominator) > abs(numerator)',
+]
+standing_rule = [
+    '(same_at_its_cutoff: bool, same_now: bool) -> str',
+    'post: (_ == "current") == (same_at_its_cutoff and same_now)',
+    'post: (_ == "stale") == (not same_at_its_cutoff)',
+]
