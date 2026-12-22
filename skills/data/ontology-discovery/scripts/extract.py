@@ -432,6 +432,19 @@ def screened(doc, source, sources):
     return parts, withheld_lines, names, runs, bool(names) or any(sid != source["id"] for sid in docs)
 
 
+def screen(names, runs):
+    """A check of one text that spaCy may read: what it repeats of the restricted material, or None. As in a line of the
+    document, spacing does not matter, and a name counts by its words too, however many it has."""
+    given = [(what, tc.spaced(name)) for what, name in names]
+    by_words = [(what, f" {' '.join(tc.words(name))} ") for what, name in names if tc.words(name)]
+
+    def hit(value):
+        value = tc.spaced(value)
+        mine = f" {' '.join(tc.words(value))} "
+        return tc.repeated(value, given, runs) or next((what for what, name in by_words if name in mine), None)
+    return hit
+
+
 def withheld_notes(source, sources, withheld_lines, elsewhere):
     """What was skipped as restricted, and what a person with access must check."""
     skipped, to_review = [], []
@@ -461,8 +474,9 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     parts, withheld_lines, names, runs, elsewhere = screened(doc, source, sources)
     # spaCy reads every pattern when it builds the pipeline, so a pattern that repeats restricted material is refused
     # before it is built.
+    hit = screen(names, runs)
     for k, pattern in enumerate(patterns["patterns"], 1):
-        if tc.repeated(pattern["phrase"], names, runs) or tc.repeated(pattern["id"], names, runs):
+        if hit(pattern["phrase"]) or tc.repeated(pattern["id"], names, runs):
             raise Invalid(f"pattern {k} repeats restricted material; ask the steward to remove it; nothing was "
                           "written")
     skipped, to_review = withheld_notes(source, sources, withheld_lines, elsewhere)

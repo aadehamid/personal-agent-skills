@@ -23,22 +23,22 @@ predicate (prefLabel, altLabel, hiddenLabel or abbreviation), the text to match 
 the preferred label. What may not enter is decided from all the files together, whichever file or abbreviation brings
 it. A concept stays out when any file marks it owl:deprecated (with anything but the boolean false), when it is
 excluded, and in a vocabulary where it is not approved; a deprecated scheme is refused. An excluded label stays out, and
-so does a hidden one when any vocabulary without permission hides it, whatever its case, spacing or compatibility form.
+so does a hidden one when any vocabulary without permission hides it, however its words are spaced or their letters
+encoded: a refusal compares the words that a match compares, more broadly.
 When an approved concept also has that text as a preferred or alternative label, it is matched as that label. A label
 without a letter or digit is not matched, though a preferred one is still the display name. The matcher only counts what
 stays out. The profile's own words, such as a scope, and the IRIs are shown as they are. A concept needs a full IRI: a
 relative one is refused unless the file has an @base. The same input and rdflib give the same bytes.
 
 match checks first that the profile says the same (a comment aside) and that every vocabulary is the file the matcher
-was built from. After any change,
-someone with authority updates the profile, and the matcher must be built again. It reads the document as extract.py
-does: the same permissions, blocks, NFC form and offsets, and the same guarantee that spaCy never reads restricted
-lines. A label matches as whole words, ignoring case (MASSE is Maße) and line breaks; an abbreviation only in the case
-written, so that IT is not "it". The report (ontology-terms-report/1) gives:
+was built from. After any change, someone with authority updates the profile, and the matcher must be built again. It
+reads the document as extract.py does: the same permissions, blocks, NFC form and offsets, and the same guarantee that
+spaCy never reads restricted lines. A label matches as whole words, ignoring case (MASSE is Maße) and line breaks; an
+abbreviation only in the case written, so that IT is not "it". The report (ontology-terms-report/1) gives:
   items            each matched text with its place in the original file and every concept it may name, with the kind
                    and language of each label that matched (an abbreviation has the profile's language). A text that
-                   may name several is listed for review, and so are matches that overlap and name different concepts:
-                   nothing is merged.
+                   may name several is listed for review, and so are matches that overlap and may name different
+                   concepts: nothing is merged.
   unmatched_lines  the lines read in which nothing matched, for a person to sample for new terms.
 A match with a hidden label shows the document's own words and the preferred label, and says hiddenLabel.
 An item is a candidate for review: a match does not show that the document means that concept, and no match does not
@@ -73,8 +73,11 @@ PREDICATES = ("prefLabel", "altLabel", "hiddenLabel", "abbreviation")
 ENTRY = ("concept", "scheme", "scope", "predicate", "language", "text", "display")
 MATCHER = ("matcher", "version", "language", "approved_by", "rdflib", "profile_sha256", "vocabularies", "left_out",
            "entries", "sha256")
-IRI = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:[^\x00-\x20<>\"{}|\\^`\ud800-\udfff]+")
-DATE = re.compile(r"(\d{4}-\d\d-\d\d)(T\d\d:\d\d:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)?")
+IRI_CHAR = r"(?:%[0-9A-Fa-f]{2}|[^\x00-\x20\x7f-\x9f<>\"{}|\\^`%#\[\]\ud800-\udfff])"
+IRI = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:(?=[^#])"      # a scheme, and an address in brackets only as a host
+                 rf"(?://(?:{IRI_CHAR}*@)?\[[0-9A-Fa-f:.]+\])?{IRI_CHAR}*(?:#{IRI_CHAR}*)?")
+DATE = re.compile(r"(\d{4}-\d\d-\d\d)(T\d\d:\d\d:\d\d(\.\d+)?)?(Z|[+-](0\d|1[0-3]):[0-5]\d|[+-]14:00)?", re.ASCII)
+TAG = re.compile(r"[a-z]+(-[a-z0-9]+)*")
 LEFT_OUT = ("deprecated concepts", "concepts not approved", "excluded concepts", "excluded labels",
             "hidden labels not permitted", "labels in another language", "concepts without a preferred label",
             "members of a scheme that are not concepts", "labels that cannot be matched")
@@ -110,16 +113,19 @@ def one_line(value):
 
 
 def words(text):
-    """Where each word of the text starts and ends. A word is a run of letters, digits, marks and underscores; any other
-    character, and each East Asian wide one, is a word of its own. Neither case nor language changes where a word ends,
-    so a label and its uppercase form are the same words."""
+    """Where each word of the text starts and ends. A word is a run of letters, digits, underscores and joining
+    characters; any other character, and each East Asian wide one, is a word of its own. A mark belongs to the character
+    before it, so no word ends inside a letter. Neither case nor language changes where a word ends."""
     out, joins = [], False
     for i, ch in enumerate(text):
+        kind = unicodedata.category(ch)
         if ch.isspace():
             joins = False
             continue
-        word = (ch.isalnum() or ch == "_" or unicodedata.category(ch)[0] == "M" or unicodedata.category(ch) == "Cf") \
-            and unicodedata.east_asian_width(ch) != "W"
+        if kind[0] == "M" and out and out[-1][1] == i:
+            out[-1][1] = i + 1
+            continue
+        word = (ch.isalnum() or ch == "_" or kind[0] == "M" or kind == "Cf") and unicodedata.east_asian_width(ch) != "W"
         if word and joins:
             out[-1][1] = i + 1
         else:
@@ -128,15 +134,18 @@ def words(text):
     return out
 
 
-def tight(text):
-    """The text without case or spaces. Two labels that match the same words are equal here."""
-    return "".join(unicodedata.normalize("NFC", text).casefold().split())
+def compared(text):
+    """What a match compares, except for an abbreviation, which is compared more strictly: the words, case-folded."""
+    return tuple(text[a:b].casefold() for a, b in words(text))
 
 
 def alike(text):
-    """The text as a refusal compares it: tight, and compatibility forms are equal too. It is never narrower than a
-    match, so no other spelling of a refused label can bring it back."""
-    return tight(tc.folded(unicodedata.normalize("NFKC", text)))
+    """What a refusal compares: the words that a match compares, joined, without compatibility forms or characters that
+    do not show. It is worked out from those words alone, so two texts that match the same words are always equal here,
+    and no other spelling of a refused label can bring it back."""
+    joined = tc.folded("".join(compared(text)))
+    return unicodedata.normalize("NFKC", "".join(ch for ch in joined if not ch.isspace()
+                                                 and unicodedata.category(ch) != "Cf"))
 
 
 def matchable(value):
@@ -188,6 +197,8 @@ def read_profile(path):
                  "hidden": "hidden" in v, "real": tc.inside(base, v["path"], f"{where} path")}
         if any(entry["id"] == o["id"] or entry["scheme"] == o["scheme"] for o in profile["vocabulary"]):
             raise Invalid(f"{where}: its id or scheme is given to an earlier vocabulary too")
+        if not IRI.fullmatch(entry["scheme"]):
+            raise Invalid(f"{where}: scheme must be a full and valid IRI")
         profile["vocabulary"].append(entry)
     for i, a in tables(data, "abbreviation"):
         tc.fields(a, f"abbreviation {i}", ("text", "concept"))
@@ -247,10 +258,10 @@ def approved_on(values, rdflib, XSD):
 
 
 def concepts(raw, entry, i, language):
-    """What one vocabulary says. found: each concept of the scheme, with whether it is accepted, its labels and how many
-    are in another language. others: the scheme's members that are not concepts. And, from every statement in the file,
-    also about concepts of other schemes: retired, the IRIs it marks as deprecated; said, for each IRI and predicate its
-    labels in any language, as a refusal compares them."""
+    """What one vocabulary says. found: each concept of the scheme, with whether it is accepted, its labels, its
+    preferred labels (names) and how many labels are in another language. others: the scheme's members that are not
+    concepts. And, from every statement in the file, also about concepts of other schemes: retired, the IRIs it marks as
+    deprecated; said, for each IRI and predicate its labels in any language, as a refusal compares them."""
     try:
         import rdflib
         from rdflib.namespace import DCTERMS, OWL, RDF, SKOS, XSD
@@ -279,7 +290,7 @@ def concepts(raw, entry, i, language):
             if isinstance(c, rdflib.URIRef) and not IRI.fullmatch(str(c)):
                 raise Invalid(f"vocabulary {i} gives a concept an IRI that is not valid")
         found = {str(c): {"accepted": approved_on(graph.objects(c, DCTERMS.dateAccepted), rdflib, XSD),
-                          "labels": set(), "elsewhere": 0}
+                          "labels": set(), "names": [], "elsewhere": 0}
                  for c in members & typed if isinstance(c, rdflib.URIRef)}
         said = {}
         for predicate, pairs in labels.items():
@@ -292,6 +303,8 @@ def concepts(raw, entry, i, language):
                     continue
                 if tag == language or tag.startswith(language + "-"):
                     found[str(c)]["labels"].add((predicate, tag, text))
+                    if predicate == "prefLabel":        # each as written, so that two are never taken for one
+                        found[str(c)]["names"].append((tag != language, tag, text))
                 else:
                     found[str(c)]["elsewhere"] += 1
     if not found:
@@ -320,9 +333,8 @@ def refusals(profile, read):
     return whole, excluded, concealed
 
 
-def preferred(labels, language, i):
+def preferred(names, i):
     """The display name: the preferred label in the profile's language, or in its first regional form."""
-    names = [(tag != language, tag, text) for predicate, tag, text in labels if predicate == "prefLabel"]
     if len({tag for _, tag, _ in names}) != len(names):
         raise Invalid(f"vocabulary {i}: a concept has two preferred labels in one language")
     return min(names)[2] if names else None
@@ -347,7 +359,7 @@ def compiled(profile):
             if why:
                 left_out[why] += 1
                 continue
-            name = preferred(c["labels"], profile["language"], i)
+            name = preferred(c["names"], i)
             left_out["labels in another language"] += c["elsewhere"]
             if name is None:
                 left_out["concepts without a preferred label"] += 1
@@ -363,13 +375,13 @@ def compiled(profile):
                     left_out["labels that cannot be matched"] += 1
                 else:
                     entries.append({**base, "predicate": predicate, "language": tag, "text": text})
-                    shown.add((iri, tight(text)))
+                    shown.add((iri, compared(text)))
     for k, a in enumerate(profile["abbreviation"], 1):
         iri, text = a["concept"], a["text"]
         if iri not in display:
             raise Invalid(f"abbreviation {k} names no concept in the matcher")
-        # An abbreviation may repeat a label that entered, but bring back no other.
-        hidden = alike(text) in concealed.get(iri, ()) and (iri, tight(text)) not in shown
+        # An abbreviation may repeat the words of a label that entered, which match already, but bring back no other.
+        hidden = alike(text) in concealed.get(iri, ()) and (iri, compared(text)) not in shown
         if hidden or alike(text) in excluded.get(iri, ()):
             raise Invalid(f"abbreviation {k} is a label of that concept that is excluded, or hidden without permission")
         entries += [{**base, "predicate": "abbreviation", "language": profile["language"], "text": text}
@@ -401,8 +413,9 @@ def build(profile_path, authority_path, matcher_path):
 # Matching.
 
 def well_formed(m, profile):
-    """Whether the matcher holds what build writes for this profile, and nothing else."""
+    """Whether the matcher has the shape that build writes for this profile, and nothing else."""
     home = {v["scheme"]: v for v in profile["vocabulary"]}
+    abbreviations = {(a["text"], a["concept"]) for a in profile["abbreviation"]}
 
     def entry(e):
         if not (isinstance(e, dict) and set(e) == set(ENTRY) and all(isinstance(x, str) for x in e.values())):
@@ -410,7 +423,9 @@ def well_formed(m, profile):
         v = home.get(e["scheme"])
         return (v is not None and e["scope"] == v["scope"] and e["predicate"] in PREDICATES
                 and (v["hidden"] or e["predicate"] != "hiddenLabel")
-                and (e["language"] + "-").startswith(profile["language"] + "-")
+                and ((e["text"], e["concept"]) in abbreviations and e["language"] == profile["language"]
+                     if e["predicate"] == "abbreviation" else TAG.fullmatch(e["language"])
+                     and (e["language"] + "-").startswith(profile["language"] + "-"))
                 and IRI.fullmatch(e["concept"]) and e["text"] == one_line(e["text"]) and matchable(e["text"])
                 and e["display"] == one_line(e["display"]))
     entries, counts = m.get("entries"), m.get("left_out")
@@ -424,9 +439,14 @@ def well_formed(m, profile):
 
 def read_matcher(path, profile):
     _, m = extract.read_json(path, "matcher")
-    if not isinstance(m, dict) or m.get("matcher") != MATCHER_VERSION or m.get("sha256") != sealed(m):
+    try:
+        written = isinstance(m, dict) and m.get("matcher") == MATCHER_VERSION and m.get("sha256") == sealed(m)
+        encodable = written and not any("\ud800" <= ch <= "\udfff" for value in tc.strings(m) for ch in value)
+    except RecursionError:
+        raise Invalid("the matcher is nested too deeply to be one that build wrote; build the matcher again") from None
+    if not written:
         raise Invalid("the matcher is not one that build wrote, or it has been edited; build the matcher again")
-    if any("\ud800" <= ch <= "\udfff" for value in tc.strings(m) for ch in value):
+    if not encodable:
         raise Invalid("the matcher holds text that is not valid Unicode; build the matcher again")
     if m.get("profile_sha256") != profile["sha256"]:
         raise Invalid(f"the matcher was built from another version of the profile; {REBUILD}")
@@ -500,8 +520,8 @@ def settle(items):
         for j in items[k + 1:]:
             if j["chars"][0] >= i["chars"][1]:
                 break
-            if named != {c["concept"] for c in j["candidates"]}:
-                out.append(f"items {i['n']} and {j['n']} overlap and name different concepts; a person decides")
+            if len(named | {c["concept"] for c in j["candidates"]}) > 1:
+                out.append(f"items {i['n']} and {j['n']} overlap and may name different concepts; a person decides")
     return out
 
 
@@ -527,13 +547,13 @@ def match(profile_path, matcher_path, sources_path, chosen, report_path):
         raise Invalid("the report path already exists; nothing is replaced")
     doc = extract.Text(source)
     parts, withheld_lines, names, runs, elsewhere = extract.screened(doc, source, sources)
-    # What spaCy is given is screened as it is given: on one line, with single spaces.
-    given = names + [(what, tc.spaced(name)) for what, name in names]
-    given_runs = runs | {tuple(tc.words(name)) for _, name in names} - {()}
-    for value in {v for e in matcher["entries"] for v in e.values()}:
-        if tc.repeated(value, given, given_runs):
-            raise Invalid("a label or name in the matcher repeats restricted material; ask the steward to exclude it; "
-                          "nothing was written")
+    # The matcher's own words are screened as the lines of the document are, before spaCy or the report has them.
+    hit = extract.screen(names, runs)
+    own = [matcher["version"], matcher["approved_by"]]
+    own += [value for part in matcher["entries"] + matcher["vocabularies"] for value in part.values()]
+    if any(hit(value) for value in dict.fromkeys(own)):
+        raise Invalid("a label or another value in the matcher repeats restricted material; ask the steward to exclude "
+                      "the label or to reword the profile; nothing was written")
     skipped, to_review = extract.withheld_notes(source, sources, withheld_lines, elsewhere)
     report = {"terms": REPORT_VERSION,
               "source": {"id": source["id"], "title": source["title"], "version": source["version"],
@@ -549,7 +569,7 @@ def match(profile_path, matcher_path, sources_path, chosen, report_path):
         for first, last in parts:
             text, original, fell_back = extract.mapped(doc, first, last)
             line, places = one_space(text)   # a label may run over the end of a line
-            if tc.repeated(line, given, given_runs):
+            if hit(line):
                 to_review.append(f"lines {first}-{last} were withheld before matching: read as one line, they repeat "
                                  "restricted material; a person with access must check them")
                 continue
@@ -567,7 +587,7 @@ def match(profile_path, matcher_path, sources_path, chosen, report_path):
         for (a, b), entries in sorted(found.items()):
             entry = extract.item(doc, "term", a, b, ())
             quiet -= set(range(entry["lines"][0], entry["lines"][1] + 1))
-            if tc.repeated(entry["text"], names, runs):
+            if hit(entry["text"]):
                 dropped += 1
                 continue
             entry = {k: v for k, v in entry.items() if k not in ("label", "patterns")}
@@ -583,7 +603,8 @@ def match(profile_path, matcher_path, sources_path, chosen, report_path):
     report.update({"matching": "done" if version else "skipped", "spacy": version, "note": NOTE, "skipped": skipped,
                    "items": items, "unmatched_lines": unmatched, "to_review": to_review})
     summary = console(report)
-    tc.refuse_repeats("report", [*tc.strings(report), summary], names, runs)
+    names += [(what, tc.spaced(name)) for what, name in names]
+    tc.refuse_repeats("report", [*map(tc.spaced, tc.strings(report)), summary], names, runs)
     extract.write_report(report, report_path)
     return 3 if version is None else 1 if to_review else 0, summary
 

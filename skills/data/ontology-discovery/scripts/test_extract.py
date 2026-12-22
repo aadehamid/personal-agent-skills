@@ -614,6 +614,22 @@ class WithoutSpacy(unittest.TestCase):
         self.assertNotIn(MARKER, out)
         self.assertFalse((p.dir / "candidates.json").exists())
 
+    def test_a_pattern_that_writes_a_restricted_name_another_way_is_refused(self):
+        long = "one, two three four five six seven"
+        for title, phrase in (("Secret, vault", "secret vault"), ("Secret  vault", "secret vault"),
+                              (long, long.replace(",", ""))):
+            p = Project(self)
+            p.source("S1", "memo.md", "Memo\nA loan needs approval.\n")
+            p.source("S9", "vault.md", "Vault\n" + SECRET + "\n", access="restricted", title=title)
+            p.patterns([("claim-needs", "claim", "needs"), ("term-name", "term", phrase)])
+            code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
+            self.assertEqual(code, 2, out)
+            self.assertIn("pattern 2 repeats restricted material", out)
+
+    def test_a_screened_text_may_be_spaced_in_any_way(self):
+        hit = extract.screen([("a title", "!!! ???"), ("an id", "S1")], set())
+        self.assertEqual([hit(v) for v in ("so !!!\n ??? now", "see (S1)", "S10 !!! ?")], ["a title", "an id", None])
+
     def test_a_pattern_joining_a_restricted_name_to_a_word_is_refused(self):
         p = Project(self)
         p.source("S1", "memo.md", "Memo\nA loan needs approval.\n")
