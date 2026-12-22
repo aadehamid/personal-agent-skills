@@ -42,6 +42,7 @@ changed since, and says when the two reports used different cues. It never says 
 Exit codes: 0 done, nothing to confirm; 1 done, and to_review (or the comparison) lists what to confirm; 2 invalid input
 or an existing report: nothing is written. An error names a field and a position, never a value from the inputs.
 """
+import collections
 import datetime
 import hashlib
 import json
@@ -117,8 +118,26 @@ def phrase_list(value, where):
     return out
 
 
+FOLDS = {}   # letters that ignoring case turns into two or three, such as \u00df into ss
+for _n in range(0xDF, 0xFB18):   # every such letter lies here, and a test checks it
+    if len(_fold := chr(_n).casefold()) > 1 and _n != 0x130:   # re matches the dotted capital I itself
+        FOLDS.setdefault(_fold, []).append(chr(_n))
+FOLDED = re.compile("|".join(sorted((re.escape(x) for f, chars in FOLDS.items() for x in (f, *chars)), key=len,
+                                    reverse=True)), re.IGNORECASE)
+
+
+def pattern_of(phrase):
+    """The pattern for the words of a phrase, however wide the space between them. MASSE is Ma\u00dfe."""
+    out, at = "", 0
+    for m in FOLDED.finditer(phrase):
+        fold = m[0].casefold()
+        out += re.escape(phrase[at:m.start()]) + "(?:" + "|".join(map(re.escape, (fold, *FOLDS[fold]))) + ")"
+        at = m.end()
+    return (out + re.escape(phrase[at:])).replace(r"\ ", r"\s+")
+
+
 def either(phrases):
-    return "|".join(re.escape(p).replace(r"\ ", r"\s+") for p in sorted(phrases, key=len, reverse=True)) or r"(?!)"
+    return "|".join(pattern_of(p) for p in sorted(phrases, key=len, reverse=True)) or r"(?!)"
 
 
 def read_cues(path):
@@ -184,7 +203,7 @@ def read_cues(path):
 def matcher(phrase, date, amount):
     """The pattern for one phrase. Its group named slot holds the date or amount."""
     date = date.replace(r"([./-])", r"(?P<sep>[./-])").replace(r"\1", r"(?P=sep)")
-    parts = [re.escape(p).replace(r"\ ", r"\s+") for p in re.split(r"\{(?:date|amount)\}", phrase)]
+    parts = [pattern_of(p) for p in re.split(r"\{(?:date|amount)\}", phrase)]
     slot = date if "{date}" in phrase else amount
     body = f"(?P<slot>{slot})".join(parts)
     return re.compile(rf"(?<![\w]){body}(?!\w)", re.IGNORECASE)
@@ -242,7 +261,8 @@ def cues_in(text, cues):
     for c in found:
         outer = next((t for t in top if t["start"] <= c["start"] and c["end"] <= t["end"]
                       and (t["start"], t["end"]) != (c["start"], c["end"])), None)
-        if outer is None:
+        # A plain force such as "may only" does not hide the limit in it.
+        if outer is None or (outer["means"] in FORCE and c["means"] not in FORCE and c["kind"] != "amount"):
             top.append(c)
         elif c["kind"] != "amount":
             outer["inside"].append(text[c["start"]:c["end"]])
@@ -361,45 +381,48 @@ def quoted(page, passage):
 
 # Comparing.
 
+def aspect(q):
+    """What one cue says, as the aspect of a claim it is about and a value that can be compared."""
+    kind, value = q["kind"].replace("_", " "), q["value"] or q["text"]
+    if kind == "modality":
+        value = q["means"]
+    elif kind == "threshold":
+        value = f"{q['means']} {q['value'] or 'an amount that was not read'}"
+    elif kind == "date":
+        kind, value = f"date, {q['means'] or 'role not known'}", q["day"] or q["text"]
+    return kind, tc.spaced(q.get("rest") or value).casefold()
+
+
 def aspects(qualifiers):
-    """What the cues say, by aspect, in a form that can be compared."""
     out = {}
-    for q in qualifiers:
-        kind, value = q["kind"].replace("_", " "), q["value"] or q["text"]
-        if kind == "modality":
-            value = q["means"]
-        elif kind == "threshold":
-            value = f"{q['means']} {q['value'] or 'an amount that was not read'}"
-        elif kind == "date":
-            kind, value = f"date, {q['means'] or 'role not known'}", q["day"] or q["text"]
-        out.setdefault(kind, set()).add(tc.spaced(q.get("rest") or value).casefold())
+    for kind, value in map(aspect, qualifiers):
+        out.setdefault(kind, set()).add(value)
     return out
 
 
 def left_out(quotes, statement, exception):
-    """What limits the source's sentences and is not in the claim's own words, with the number of the claim it is in. A
-    person words a condition or an exception anew, so for those only their number counts. quotes: for each sentence its
-    number and its qualifiers, also of the passages behind the claim's exception. exception: the qualifiers of that
-    exception, or None when this source gives it none."""
-    mine = aspects(statement + (exception or []))
-    have = {k: sum(q["kind"] == k for q in statement + (exception or [])) for k in COUNTED}
+    """What the source's sentences say and the claim's own words do not, with the number of the claim it is in. Each cue
+    counts, so one limit does not stand for two; a force counts once. A person words a condition, an exception or a
+    negation anew, so of those only the number is compared. quotes: for each sentence its number and its qualifiers,
+    also of the passages behind the claim's exception. exception: the qualifiers of that exception, or None when this
+    source gives it none."""
+    def same(q):
+        return q["kind"] if q["kind"] in COUNTED else aspect(q)
+    have = collections.Counter(map(same, statement + (exception or [])))
     if exception is not None:   # the same exception may stand in both, so the larger number counts
-        have["exception"] = max(sum(q["kind"] == "exception" for q in x) for x in (statement, exception))
-        have["exception"] = max(have["exception"], 1)
-    out, counted = [], {k: [] for k in COUNTED}
+        have["exception"] = max(1, *(sum(q["kind"] == "exception" for q in x) for x in (statement, exception)))
+    places = {}
     for n, qualifiers in quotes:
         for q in qualifiers:
-            if q["kind"] in COUNTED:
-                counted[q["kind"]].append(f"in claim {n}: {q['kind']}: \"{q['rest']}\"")
-        for aspect, values in sorted(aspects(qualifiers).items()):
-            if aspect not in COUNTED:
-                out += [f"the claim's own words leave out what its source says in claim {n}: {aspect}: \"{v}\""
-                        for v in sorted(values - mine.get(aspect, set()))]
-    for aspect, places in counted.items():
-        if len(places) > have[aspect]:
-            says = "; ".join(places)
-            out.append(f"the claim's own words give {have[aspect]} of the {len(places)} here: {says}" if have[aspect]
-                       else f"the claim's own words leave out what its source says {says}")
+            kind, value = aspect(q)
+            places.setdefault(same(q), []).append(f"in claim {n}: {kind}: \"{q.get('rest') or value}\"")
+    out = []
+    for key, says in places.items():
+        if key[0] == "modality":
+            says = says[:1]
+        if len(says) > have[key]:
+            out.append(f"the claim's own words give {have[key]} of the {len(says)} here: {'; '.join(says)}" if have[key]
+                       else f"the claim's own words leave out what its source says {'; '.join(says)}")
     return out
 
 
@@ -589,7 +612,7 @@ def compare(args):
         known = {tuple(s["chars"]) for s in near}
         rest = [s for s in report["sentences"] if tuple(s["chars"]) not in known and not touches(s, entry["chars"])]
         # An effective date may stand anywhere in the document, such as in a section of its own.
-        dated = [s for s in rest if any(any(d) for d in effective(s["qualifiers"]))]
+        dated = [s for s in rest if any(effective(s["qualifiers"]))]
         apart = len(rest) - len(dated)
         lines.append(f"{name} {entry['reading'].upper()}: \"{entry['text']}\"")
         lines += [f"   {said(q)}" for q in entry["qualifiers"]]
@@ -605,7 +628,7 @@ def compare(args):
         found.append({**aspects(entry["qualifiers"]), "beside the claim": {
             tc.spaced(s["text"]).casefold() for s in (*near, *dated)
             if not any(touches(s, e["chars"]) for e in other)}})
-        outside.append(any(any(d) for s in (*near, *dated) for d in effective(s["qualifiers"])))
+        outside.append(any(any(effective(s["qualifiers"])) for s in (*near, *dated)))
     if first[1]["cues"]["sha256"] != second[1]["cues"]["sha256"]:
         code = 1
         lines.append("The two reports used different cues files, so a difference, or none, may come from the cues.")

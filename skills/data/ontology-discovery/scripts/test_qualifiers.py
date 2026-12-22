@@ -184,6 +184,14 @@ class Variants(Base):
                 desk.read(sid=sid, report=f"{sid}-q.json")
             self.assertIn(f"DIFFERS beside the claim: {says}", desk.compare("S1-q.json", 1, "S2-q.json", 1)[1])
 
+    def test_dates_that_cannot_be_read_are_compared_too(self):
+        desk = Desk(self, "# A", "> The clerk must sign.", "# Validity", "Effective upon approval.")
+        desk.add("# A", "> The clerk must sign.", "# Validity", "Effective immediately.", name="new.md", sid="S2")
+        for sid in ("S1", "S2"):
+            desk.read(sid=sid, report=f"{sid}-q.json")
+        self.assertIn('first "effective upon approval."; second "effective immediately."',
+                      desk.compare("S1-q.json", 1, "S2-q.json", 1)[1])
+
     def test_a_comparison_repeats_what_the_reports_leave_to_a_person(self):
         desk = Desk(self, "# Rule", "> The clerk must sign.", "It expires on 31 Jan. 2026.", "This one is secret.",
                     "", "# Dates", "It takes effect on 1 May 2025.", "", "# Cards", "This is not for a city.",
@@ -243,6 +251,15 @@ class Variants(Base):
             with self.subTest(exception):
                 out = desk.claim("A clerk must pay.", quote, (2, 2), exception=exception, quote="unless the board")[1]
                 self.assertEqual("give 1 of the 2 here" in out, lost, out)
+
+    def test_one_amount_or_date_does_not_stand_for_two(self):
+        for limit in ("at least 500 dollars", "from 1 March 2026", "two approvals"):
+            line = f"The clerk may pay {limit} and the manager may refund {limit}."
+            desk = Desk(self, line)
+            self.assertIn("give 1 of the 2 here", desk.claim(line.replace(f" {limit}.", "."), line, (1, 1))[1])
+            for statement, quote in ((line, line), (line.lower(), line)):
+                out = desk.claim(statement, quote, (1, 1))[1]
+                self.assertNotIn("the claim's own words", out)
 
     def test_conditions_of_two_passages_are_counted_together(self):
         desk = Desk(self, "A clerk must pay if the vendor is approved.", "A clerk must sign if the invoice is valid.")
@@ -481,11 +498,34 @@ class Reach(Base):
                               ("A clerk should sign.", "no limit found"), ("A clerk may sign.", "no limit found")):
             self.assertEqual(self.one(line)["reading"], reading)
         self.assertNotIn("in no claim", Desk(self, "> A clerk must sign if approved.").read()[1])
-        self.assertEqual(self.kinds(self.one("A clerk must not sign.")), [("modality", "prohibition", "must not")])
+        for means, words in (("prohibition", "must not"), ("no obligation", "need not")):
+            self.assertEqual(self.kinds(self.one(f"A clerk {words} sign.")), [("modality", means, words)])
 
     def test_a_longer_cue_counts_once_and_shows_what_is_inside(self):
         q = self.one("It shall hold for not more than 5 days.")["qualifiers"][1]
         self.assertEqual((q["means"], q["value"], q["inside"]), ("at most", "5 days", ["not", "more than 5 days"]))
+
+    def test_a_plain_force_does_not_hide_the_limit_in_it(self):
+        desk = Desk(self, "> The clerk may only sign on paper.")
+        cues = TEMPLATE.read_text(encoding="utf-8").replace("permission = [", "permission = ['may only', ")
+        desk.file("cues.toml", cues)
+        entry = desk.read()[2]["claims"][0]
+        self.assertEqual((entry["reading"], self.kinds(entry)),
+                         ("to confirm", [("modality", "permission", "may only"), ("condition", None, "only")]))
+
+    def test_case_is_ignored_where_a_letter_becomes_two(self):
+        for cue, text in (("au\u00dfer", "AUSSER"), ("ausser", "au\u00dfer"), ("au\u00dfer", "AU\u1e9eER"),
+                          ("first of", "\ufb01rst of"), ("off duty", "o\ufb00 duty"), ("office", "o\ufb03ce")):
+            with self.subTest(cue + text):
+                desk = Desk(self, f"> Der Antrag gilt {text} bei Barzahlung.")
+                cues = TEMPLATE.read_text(encoding="utf-8").replace("exception = [", f"exception = ['{cue}', ")
+                desk.file("cues.toml", cues)
+                self.assertEqual(self.kinds(desk.read()[2]["claims"][0]), [("exception", None, text)])
+
+    def test_each_letter_that_becomes_two_is_known(self):
+        many = {chr(n) for n in range(sys.maxunicode + 1) if len(chr(n).casefold()) > 1}
+        self.assertEqual({c for chars in qualifiers.FOLDS.values() for c in chars}, many - {"\u0130"})
+        self.assertEqual(self.kinds(self.one("\u0130F it is new, it must stop."))[0][0], "condition")
 
     def test_a_condition_is_shown_with_the_rest_of_its_sentence(self):
         for line in ("If it is new, big or odd, it must stop.", "If it is new \u2013 it must stop.",
@@ -698,6 +738,9 @@ class Input(Base):
         self.assertIn("an earlier extract.py wrote it; run extract.py again", desk.run_tool(
             "--sources", "sources.toml", "--cues", "cues.toml", "--source", "S1", "--candidates", "S1.json",
             "--report", "old.json")[1])
+        code, out = desk.run_tool(*replay)
+        self.assertEqual(code, 1)
+        self.assertIn("UNCHECKED an earlier extract.py wrote this report", out)
 
     def test_the_candidates_of_another_source_are_refused(self):
         desk = Desk(self, f"> {RULE}")

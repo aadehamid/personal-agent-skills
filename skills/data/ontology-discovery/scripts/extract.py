@@ -626,8 +626,11 @@ def replay(report_path, sources_path):
     sources = tc.read_sources(sources_path)
     source, sha256, items, _ = read_candidates(report_path, sources)
     code, lines = check_items(source, sha256, items, sources)
-    then = read_json(report_path, "report")[1]["source"].get("read_sha256")   # an older report does not say
-    if code == 0 and then is not None:
+    then = read_json(report_path, "report")[1]["source"].get("read_sha256")
+    if code == 0 and then is None:
+        return 1, [*lines, "UNCHECKED an earlier extract.py wrote this report, which does not say what could be "
+                           "read then; run extract.py again"]
+    if code == 0:
         doc = Text(source)
         if then != read_sha256(doc, screened(doc, source, sources)[0]):
             return 1, ["FAILED what may be read of the source has changed since the report; run extract.py again"]

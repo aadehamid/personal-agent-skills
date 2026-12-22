@@ -630,7 +630,8 @@ class WithoutSpacy(unittest.TestCase):
         p.source("S1", "memo.md", "Memo\nloan loan\n")
         p.write_sources()
         report = {"candidates": extract.CANDIDATES_VERSION,
-                  "source": {"id": "S1", "sha256": sha((p.dir / "memo.md").read_bytes())},
+                  "source": {"id": "S1", "sha256": sha((p.dir / "memo.md").read_bytes()),
+                             "read_sha256": sha(b"Memo\nloan loan")},
                   "items": [{"n": 1, "text": "loan", "chars": [5, 9], "bytes": [10, 14]}]}
         p.file("candidates.json", json.dumps(report))
         code, out = p.replay()
