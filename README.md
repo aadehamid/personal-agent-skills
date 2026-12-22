@@ -33,7 +33,7 @@ folder, add those remotes on the Cloud environment named
 | Category | Skill | What it does |
 |---|---|---|
 | engineering | [way-of-working](skills/engineering/way-of-working/SKILL.md) | Hamid's engineering standard for agent work on any repo: recorded decisions, PRs for every change, checks before every push, shared deterministic tools and guardrails, and a retro loop that improves the standard. |
-| engineering | [night-run](skills/engineering/night-run/SKILL.md) | Lets an agent work through a goal while you are away. You approve a written brief before you leave; the agent ships each item through the pull-request loop, logs each decision it makes for you, and ends with a morning summary. |
+| engineering | [night-run](skills/engineering/night-run/SKILL.md) | Lets an agent work through a goal while you are away. You approve a written brief before you leave. The agent uses the pull-request loop and reports decisions, results and blocked steps in a morning summary. |
 | engineering | [consistency-graph](skills/engineering/consistency-graph/SKILL.md) | Builds a graph from a project's own sources on every run and checks where they disagree, with an impact query for a planned change. Starts each project's tool from a tested template. |
 | engineering | [relate-project-memory](skills/engineering/relate-project-memory/SKILL.md) | Gives a repository one Relate memory that every coding agent reads and saves through `scripts/memory.sh`. An installer copies and updates the tested script, Cypher and tests; the skill adapts the rest to the project's rules. |
 | planning | [project-discovery](skills/planning/project-discovery/SKILL.md) | Turns an idea or existing project into a tailored documentation package, with guided discovery, reference assessment, interactive or batch drafting, approval tracking, and review. |
@@ -88,9 +88,11 @@ choose a compatible interpreter.
 Each function needs its own reviewed entry in [the inventory](scripts/crosshair.toml).
 The [readiness inventory](skills/data/ontology-validation/scripts/readiness-contracts.toml)
 travels with the skill. Its paths start in that skill's scripts folder.
-The [inventory test](scripts/test_check_contracts.py) compares function
-docstrings in tracked Python files with both inventories. Stage new files
-before running the full check so it can see their `post:` lines.
+The [inventory test](scripts/test_check_contracts.py) compares declarations
+in tracked Python docstrings with both inventories. Stage new files before
+running the check. The scan catches unsupported forms such as `:post:`,
+`post[items]:` and class invariants too. If one appears, extend the coverage
+check under review or use supported syntax without changing the obligation.
 
 Record the signature followed by every `pre:` and `post:` in source order.
 Use a module function with typed positional arguments, a return annotation

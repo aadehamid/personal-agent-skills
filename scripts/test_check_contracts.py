@@ -2,6 +2,7 @@
 import ast
 from itertools import product
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -20,28 +21,42 @@ def coverage_pair(a: int, b: int, x: int, y: int, n: int) -> bool:
     return covers((a, b), [x, y, x][:n])
 
 
+def declared_posts(path):
+    """Find candidates even when the inventory cannot handle their contract syntax."""
+    for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            doc = ast.get_docstring(node, clean=False) or ""
+            for number, line in enumerate(doc.splitlines(), node.body[0].lineno):
+                if re.match(r":?(?:post|inv)[:\[]", line.strip()):
+                    yield node.name, number
+
+
 class Coverage(unittest.TestCase):
     def test_tracked_postconditions_have_reviewed_entries(self):
         # Check the inventory itself. A new caller or merge can otherwise
         # leave a whole function out of the set the driver runs.
         root = check_contracts.ROOT
         tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "*.py"], cwd=root)
-        found = []
-        for name in tracked.decode().split("\0"):
-            if not name:
-                continue
-            tree = ast.parse((root / name).read_bytes(), filename=name)
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    doc = ast.get_docstring(node, clean=False) or ""
-                    for number, line in enumerate(doc.splitlines(), node.body[0].lineno):
-                        if line.strip().startswith("post:"):
-                            found.append((name, node.name, number))
+        found = [(name, function, n)
+                 for name in tracked.decode().split("\0") if name
+                 for function, n in declared_posts(root / name)]
         registered = [(t.source.relative_to(root).as_posix(), t.function, n)
                       for base, path in check_contracts.INVENTORIES
                       for t in targets(base, path) for n in t.posts]
         self.maxDiff = None
         self.assertCountEqual(registered, found)
+
+    def test_new_clauses_are_found_even_outside_the_supported_inventory_syntax(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "new.py"
+            for header in ("post:", ":post:", "post[]:", "post[x]:", ":post[x]::"):
+                with self.subTest(header=header):
+                    path.write_text(f'def f(x):\n    """{header} __return__ == x"""\n    return x\n')
+                    self.assertEqual(list(declared_posts(path)), [("f", 2)])
+            path.write_text('class C:\n    """inv: True"""\n    async def f(self):\n        """post: True"""\n')
+            self.assertEqual(list(declared_posts(path)), [("C", 2), ("f", 4)])
+            path.write_text('def f(x):\n    """Post an invoice. The word post is prose."""\n    return x\n')
+            self.assertEqual(list(declared_posts(path)), [])
 
     def test_small_reports_match_an_independent_oracle(self):
         # Include missing, repeated, reordered, substituted and surplus rows.

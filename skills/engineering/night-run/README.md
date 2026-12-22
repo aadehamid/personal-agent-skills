@@ -1,6 +1,6 @@
 # night-run
 
-Lets an agent work through a goal while you are away, such as overnight. Before you leave, you and the agent write a brief: your permission, the goal, the order of work, how decisions get made, and which reviewers to use. The agent then ships each item through your normal pull-request loop. It decides what the evidence settles and logs each decision for you to read in the morning, so nothing waits on you.
+Lets an agent work through a goal while you are away, such as overnight. Before you leave, you and the agent write a brief: your permission, the goal, the order of work, how decisions get made, and which reviewers to use. The agent then ships each item through your normal pull-request loop. It records delegated decisions, pauses steps that need your action and continues independent work. The morning log shows what shipped and what still needs you.
 
 The skill works for any agent that reads `SKILL.md` files, on any project. The project's own rules always win over it. The reviewers, check command and log path come from the brief, so the skill names no project and no model.
 

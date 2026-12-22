@@ -89,6 +89,18 @@ class VerificationGuide(unittest.TestCase):
         self.assertTrue(fields["description"].strip())
         self.assertTrue(body.strip())
 
+    def test_standalone_overview_and_brief_keep_permission_stops(self):
+        night = self.stage(NIGHT_RUN)
+        for path in ("SKILL.md", "references/brief.md", "references/loop.md"):
+            with self.subTest(path=path):
+                text = " ".join((night / path).read_text(encoding="utf-8").lower().split())
+                self.assertIn("install", text)
+                self.assertIn("elevated privileges", text)
+                self.assertIn("invoke", text)
+        for path in ("SKILL.md", "README.md"):
+            text = (night / path).read_text(encoding="utf-8").lower()
+            self.assertNotRegex(text, r"nothing wait(?:s|ing) on (?:you|the owner)")
+
     def test_invalid_navigation_links(self):
         root = self.stage()
         self.check_navigation(root)

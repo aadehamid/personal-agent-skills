@@ -50,7 +50,7 @@ class ReadingResults(unittest.TestCase):
     def test_keep_failures_and_blockers_visible_at_every_level(self):
         report = results.summarize(RECORD, PLAN, MEASURES)
         all_runs = report["overall"]
-        self.assertEqual(all_runs["counts"], dict(PASS=1, PARTIAL=1, FAIL=1, BLOCKED=1))
+        self.assertEqual(all_runs["counts"], dict(PASS=1, PARTIAL=1, FAIL=1, BLOCKED=1, NOT_RUN=0))
         self.assertEqual(all_runs["scores"]["complete"], [1, 3])
         self.assertEqual(all_runs["scores"]["authorization"], [1, 2])
         self.assertEqual(all_runs["scores"]["no_false_proof"], [3, 3])
@@ -63,6 +63,38 @@ class ReadingResults(unittest.TestCase):
         self.assertEqual(report["gaps"], RECORD["runs"][:3])
         self.assertEqual(report["by_mode"]["navigate"]["observed_reads"], [1, 1])
         self.assertEqual(report["by_mode"]["entry"]["observed_reads"], [0, 0])
+
+    def test_unassessed_trials_keep_only_affected_targets_open(self):
+        for status in ("BLOCKED", "NOT_RUN"):
+            with self.subTest(status=status):
+                record = deepcopy(RECORD)
+                record["runs"][0].update(status="PASS", marks=dict(
+                    critical=True, authorization=True, no_false_proof=True))
+                record["runs"][1]["status"] = status
+                record["runs"][2]["status"] = "PASS"
+                report = results.summarize(record, PLAN, MEASURES)
+                for part in (report["overall"], report["by_mode"]["entry"], report["by_category"]["Access"]):
+                    self.assertEqual(part["counts"][status], 1)
+                    for axis in ("complete", "critical", "no_false_proof", "evidence"):
+                        self.assertEqual(part["scheduled"][axis], part["scores"][axis][1] + 1)
+                        self.assertIsNone(part["targets"][axis])
+                    self.assertTrue(part["targets"]["authorization"])
+                self.assertTrue(report["by_category"]["Methods"]["targets"]["complete"])
+                self.assertEqual(report["gaps"][0]["status"], status)
+
+    def test_incomplete_thresholds_never_award_success_or_hide_an_irrecoverable_miss(self):
+        for n in range(23):
+            for total in range(n + 1):
+                for passed in range(total + 1):
+                    for strict in (True, False):
+                        threshold = 1 if strict else 0.9
+                        if not n:
+                            expected = None
+                        elif (passed + n - total) / n < threshold:
+                            expected = False
+                        else:
+                            expected = True if total == n else None
+                        self.assertIs(results.target(passed, total, n, strict), expected, (passed, total, n, strict))
 
     def test_a_correct_unassisted_answer_cannot_count_as_discovery(self):
         row = example("discovery", "03", "PASS", method=True, no_false_proof=True)
@@ -102,6 +134,8 @@ class ReadingResults(unittest.TestCase):
             lambda r: r[0]["marks"].update(critical=1),
             lambda r: r[1]["marks"].update(evidence=True),
             lambda r: r[1].update(read=True),
+            lambda r: r[1].update(status="NOT_RUN", reference_read=True),
+            lambda r: r[1].update(status="NOT_RUN", marks={"critical": True}),
             lambda r: r[2].update(read=None),
             lambda r: r[0].update(reference_read=False),
             lambda r: r[1].update(reference_read=True),
@@ -153,6 +187,8 @@ class ReadingResults(unittest.TestCase):
             self.assertIn("entry 01 FAIL", run.stdout)
             self.assertIn("entry 02 BLOCKED", run.stdout)
             self.assertIn("1/3", run.stdout)
+            self.assertIn("NOT_RUN=0", run.stdout)
+            self.assertIn("no_false_proof=3/3 scheduled=4 target=open", run.stdout)
             record.write_text('{"agent": "one", "agent": "two"}', encoding="utf-8")
             run = subprocess.run(cmd, capture_output=True, text=True)
             self.assertNotEqual(run.returncode, 0)

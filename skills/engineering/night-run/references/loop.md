@@ -14,10 +14,11 @@ Each item in the queue runs this loop. It is the project's own pull-request loop
 
 Use the verification checkpoint in way-of-working where installed.
 Identify what could go wrong and retain the project's required checks.
-The brief cannot start a workflow the host reserves for user invocation.
-Log the required invocation or missing approval, who can provide it and
-what it blocks. Keep that step on hold. Continue independent authorized
-work as the brief allows.
+If the host or `disable-model-invocation: true` reserves a workflow for
+the user, leave it for the user to invoke. Stop before an unapproved
+install, charge or use of elevated privileges, even on a local machine.
+Log what is missing, who can provide it and what it blocks. Continue
+independent authorized work as the brief allows.
 
 Check the current revision. If a required result is missing, stale or
 inconclusive, or a counterexample remains open, keep the affected claim

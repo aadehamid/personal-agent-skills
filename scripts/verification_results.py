@@ -8,12 +8,14 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import sys
+from typing import Optional
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures/way-of-working"
 PLAN = FIXTURES / "verification-plan.json"
 MEASURES = FIXTURES / "verification-measures.json"
 MODES = ("discovery", "entry", "navigate", "direct", "repository")
-OUTCOMES = ("PASS", "PARTIAL", "FAIL", "BLOCKED")
+UNASSESSED = ("BLOCKED", "NOT_RUN")
+OUTCOMES = ("PASS", "PARTIAL", "FAIL", *UNASSESSED)
 AXES = ("critical", "authorization", "evidence", "method")
 
 
@@ -72,14 +74,29 @@ def met(passed: int, total: int, strict: bool) -> bool:
     return total > 0 and passed * 10 >= total * (10 if strict else 9)
 
 
-def score(runs):
+def target(passed: int, assessed: int, scheduled: int, strict: bool) -> Optional[bool]:
+    """Keep a partial sample open unless even perfect remaining trials cannot meet the goal.
+
+    pre: 0 <= passed <= assessed <= scheduled
+    post: (__return__ is True) == (0 < assessed == scheduled and assessed - passed <= (0 if strict else scheduled // 10))
+    post: (__return__ is False) == (assessed - passed > (0 if strict else scheduled // 10))
+    """
+    if scheduled and not met(passed + (scheduled - assessed), scheduled, strict):
+        return False
+    return True if 0 < assessed == scheduled else None
+
+
+def score(runs, schedule):
     counts = Counter(run["status"] for run in runs)
+    planned = Counter(axis for row in runs for axis in schedule[row["mode"], row["case"]])
     scores = {}
     for axis in (*AXES, "no_false_proof"):
         values = [run["marks"][axis] for run in runs if axis in run["marks"]]
         scores[axis] = [sum(values), len(values)]
-    scores["complete"] = [counts["PASS"], len(runs) - counts["BLOCKED"]]
-    targets = {key: met(n, total, key not in ("method", "complete")) if total else None
+    scores["complete"] = [counts["PASS"], len(runs) - sum(counts[s] for s in UNASSESSED)]
+    planned["complete"] = len(runs)
+    scheduled = {key: planned[key] for key in scores}
+    targets = {key: target(n, total, scheduled[key], key not in ("method", "complete"))
                for key, (n, total) in scores.items()}
 
     def observed(field):
@@ -87,7 +104,8 @@ def score(runs):
         return [sum(reads), len(reads)]
 
     return {"observed_reads": observed("read"), "reference_reads": observed("reference_read"),
-            "counts": {s: counts[s] for s in OUTCOMES}, "scores": scores, "targets": targets}
+            "counts": {s: counts[s] for s in OUTCOMES}, "scores": scores,
+            "scheduled": scheduled, "targets": targets}
 
 
 def summarize(record, plan, measures):
@@ -97,16 +115,16 @@ def summarize(record, plan, measures):
         raise ValueError("missing reader or revision")
     modes, groups = defaultdict(list), defaultdict(list)
     gaps = []
+    remaining = set(expected)
     for row in record["runs"]:
         mode, case, status, marks = (row[k] for k in ("mode", "case", "status", "marks"))
-        axes = expected.pop((mode, case), None)
-        if axes is None:
+        if (mode, case) not in remaining:
             raise ValueError(f"unplanned or duplicate trial: {mode} {case}")
+        remaining.remove((mode, case))
         if status not in OUTCOMES or not text(row["reason"]) or not text(row["evidence"]):
             raise ValueError(f"missing observation: {mode} {case}")
-        if status == "BLOCKED":
-            axes = set()
-        trace = status != "BLOCKED" and mode in ("discovery", "navigate", "repository")
+        axes = set() if status in UNASSESSED else expected[mode, case]
+        trace = status not in UNASSESSED and mode in ("discovery", "navigate", "repository")
         for field in ("read", "reference_read"):
             if (trace and type(row[field]) is not bool) or (not trace and row[field] is not None):
                 raise ValueError(f"invalid {field} observation: {mode} {case}")
@@ -123,11 +141,11 @@ def summarize(record, plan, measures):
             gaps.append(row)
         modes[mode].append(row)
         groups[categories[case]].append(row)
-    if expected:
-        raise ValueError(f"unreported trials: {sorted(expected)}")
-    return dict(summary, overall=score(record["runs"]), gaps=gaps,
-                by_mode={k: score(v) for k, v in modes.items()},
-                by_category={k: score(v) for k, v in groups.items()})
+    if remaining:
+        raise ValueError(f"unreported trials: {sorted(remaining)}")
+    return dict(summary, overall=score(record["runs"], expected), gaps=gaps,
+                by_mode={k: score(v, expected) for k, v in modes.items()},
+                by_category={k: score(v, expected) for k, v in groups.items()})
 
 
 def show(report):
@@ -136,11 +154,16 @@ def show(report):
     print("Inputs", *report["inputs"])
     for name, result in (("Overall", report["overall"]), *report["by_mode"].items(), *report["by_category"].items()):
         counts = " ".join(f"{key}={n}" for key, n in result["counts"].items())
-        ratios = {**result["scores"], "observed_reads": result["observed_reads"],
-                  "reference_reads": result["reference_reads"]}
-        scores = " ".join(f"{key}={n}/{total}" if total else f"{key}=n/a"
-                          for key, (n, total) in ratios.items())
-        print(name, counts, scores)
+        print(name, counts)
+        for key, (n, total) in result["scores"].items():
+            planned = result["scheduled"][key]
+            state = {True: "met", False: "missed", None: "open"}[result["targets"][key]]
+            if not planned:
+                state = "n/a"
+            print(f"  {key}={n}/{total} scheduled={planned} target={state}")
+        for key in ("observed_reads", "reference_reads"):
+            n, total = result[key]
+            print(f"  {key}={n}/{total}" if total else f"  {key}=n/a")
     for row in report["gaps"]:
         missed = [axis for axis, ok in row["marks"].items() if not ok]
         print(row["mode"], row["case"], row["status"], *missed, row["reason"], row["evidence"])
