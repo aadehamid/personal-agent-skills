@@ -100,6 +100,9 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    `uv run --no-project python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json`
    In a later session, add `--previous <earlier-report>.json`, and keep the earlier report. Each change since then
    blocks the uses it touches until a person confirms it. Only then compare the next record with the new report.
+   When step 2 found terms that sit inside longer terms, give each approved pattern its item in a `[[phrase]]`, and add
+   `--candidates <candidates>.json`. Show the steward every reading of an overlap. The longest is not the right one by
+   default, and an overlap is no evidence that one item is a kind of another.
    When a strict view has a second parent, show the steward both. Never drop one, relax the view or duplicate the item
    to get past it. Start formal modeling only for a use that is `ready to model`.
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.

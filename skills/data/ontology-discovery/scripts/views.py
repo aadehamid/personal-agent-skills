@@ -3,7 +3,7 @@
 approves a model, merges two items or picks a parent.
 
     uv run --no-project python views.py --sources SOURCES.toml --record VIEWS.toml --report REPORT.json
-        [--previous EARLIER.json]
+        [--previous EARLIER.json] [--candidates CANDIDATES.json]
 
 SOURCES is the sources record of trace_claim.py. Every piece of evidence is a passage in one of its sources, opened
 and checked as trace_claim.py checks a claim's.
@@ -26,6 +26,8 @@ VIEWS (ontology-views/1, templates/views.toml):
   [[omission]]  what is left out: what, kind (excluded on purpose, or uncovered), reason, review_when (what brings it
                 back), affects (uses), and optionally the item and the view where it has no place.
   [[use]]       what the model is for: id, statement, needs (items) and views.
+  [[phrase]]    the item that an approved pattern of extract.py stands for: pattern (its id) and item. Two patterns may
+                stand for one item, and one phrase for two items when two patterns hold it.
 Ids are unique across items, views, boundaries and uses. There is no way to write that two items are the same: that is
 a decision for the ontology skill's mapping steps.
 
@@ -46,15 +48,21 @@ permission to release.
 An item that nothing is filed under needs an omission for each view it has no place in. A parent, such as a department,
 does not: it belongs to its own view, and the report lists the views it is not in (not_in).
 
+--candidates names a report of extract.py, whose terms are checked against the document again. Every term stays in the
+report with its patterns, items and characters, short phrases inside a long one included. Terms that overlap, and a term
+that stands for several items, are listed for the steward: the tool does not pick the longest, and an overlap says
+nothing about how the items are related. It changes no place and no use.
+
 --previous names an earlier report of this tool, which is not changed. Every difference between the two is listed,
-except an item, view, boundary or use that is only new. What this record does not have is named by its position in the
-earlier report, because its words may be restricted now. A difference blocks each use that rests on it in either report.
-A use rests on the items it needs and all above them, with their places in its views; on the label and definition of any
-other item that shares a label or a term record with one of these; on each term with one of these as a meaning, or with
-an exception that affects it, as a whole; on each omission that affects it or concerns one of these in its views; and on
-the version of each source that these cite. What a report leaves out is not compared: a quotation that was not found, a
-link that does not resolve (the review list has a line for each), and what a linked file says. Once a person has
-confirmed the changes, compare the next record with this report.
+except an item, view, boundary, use or phrase that is only new. The terms found in a document are not compared. What
+this record does not have is named by its position in the earlier report, because its words may be restricted now. A
+difference blocks each use that rests on it in either report. A use rests on the items it needs and all above them, with
+their places in its views; on the label and definition of any other item that shares a label or a term record with one
+of these; on each term with one of these as a meaning, or with an exception that affects it, as a whole; on each
+omission that affects it or concerns one of these in its views; and on the version of each source that these cite. What
+a report leaves out is not compared: a quotation that was not found, a link that does not resolve (the review list has a
+line for each), and what a linked file says. Once a person has confirmed the changes, compare the next record with this
+report.
 
 A record that rests on restricted evidence is refused, and so is a report that would repeat restricted material, by
 trace_claim.py's rules and limits. An error names the field and the position, never a value from the inputs.
@@ -177,7 +185,7 @@ def read_omission(t, where, ids, there):
 def read_record(path, sources):
     data = tc.read_toml(path, "views record")
     tc.fields(data, "the views record", ("views", "id", "question", "item", "view", "place", "use"),
-              ("boundary", "term", "omission"))
+              ("boundary", "term", "omission", "phrase"))
     if data["views"] != RECORD_VERSION:
         raise Invalid(f"the views record must say views = \"{RECORD_VERSION}\"")
     r = {"id": tc.ident(data["id"], "the record's id"), "question": tc.text(data["question"], "the question"),
@@ -220,6 +228,12 @@ def read_record(path, sources):
     r["there"] = {v: set(up).union(*up.values()) for v, up in r["up"].items()}   # with those that are only parents
     r["terms"] = [read_term(t, w, ids, sources) for t, w in tables(data, "term")]
     r["omissions"] = [read_omission(t, w, ids, r["there"]) for t, w in tables(data, "omission")]
+    r["phrases"] = {}
+    for t, w in tables(data, "phrase"):
+        tc.fields(t, w, ("pattern", "item"))
+        if tc.ident(t["pattern"], f"{w} pattern") in r["phrases"]:
+            raise Invalid(f"{w} gives a pattern that an earlier table has; a pattern stands for one item")
+        r["phrases"][t["pattern"]] = ids.one(t["item"], "item", f"{w} item")
     return r
 
 
@@ -451,6 +465,50 @@ def readiness(r, use, reached, entries, terms, shared):
     return sorted(set(why))
 
 
+# Phrases in a document.
+
+def read_terms(path, sources):
+    """The source of a candidates report, and its terms, checked against the document."""
+    source, sha256, items, extraction = extract.read_candidates(path, sources)
+    if extraction is None:
+        raise Invalid("the candidates report holds no extraction")
+    code, _ = extract.check_items(source, sha256, items)
+    if code:
+        raise Invalid("the candidates report does not match the document; extract.py --replay says which items")
+    for k, i in enumerate(items, 1):
+        if i.get("label") not in extract.LABELS or not isinstance(i.get("patterns"), list) or not i["patterns"] \
+                or not all(isinstance(p, str) and tc.ID.fullmatch(p) for p in i["patterns"]):
+            raise Invalid(f"the candidates report's item {k} is not one extract.py wrote")
+    doc = extract.Text(source)
+    terms = [{"text": i["text"], "chars": i["chars"], "lines": [doc.line_of(i["chars"][0]),
+              doc.line_of(i["chars"][1] - 1)], "patterns": i["patterns"]} for i in items if i["label"] == "term"]
+    return source, extraction, sorted(terms, key=lambda t: t["chars"])
+
+
+def show_phrases(r, path, sources):
+    """The report's entry for the terms of a document, and what the steward must decide about them."""
+    source, extraction, terms = read_terms(path, sources)
+    groups, end = [], -1
+    for n, t in enumerate(terms, 1):
+        t.update(n=n, items=list(dict.fromkeys(r["phrases"][p] for p in t["patterns"] if p in r["phrases"])))
+        if t["chars"][0] >= end:
+            groups.append([])
+        groups[-1].append(t)
+        end = max(end, t["chars"][1])
+    notes = [f"pattern {p} stands for no item in the record"
+             for p in dict.fromkeys(p for t in terms for p in t["patterns"] if p not in r["phrases"])]
+    overlaps = [g for g in groups if len(g) > 1 or len(g[0]["items"]) > 1]
+    for g in overlaps:
+        said = "; ".join(f"{t['n']} \"{tc.spaced(t['text'])}\" ({', '.join(t['items']) or 'no item'})" for t in g)
+        first, last = g[0]["lines"][0], max(t["lines"][1] for t in g)
+        where = f"line {first}" if first == last else f"lines {first}-{last}"
+        notes.append(f"{where} can be read in more than one way: {said}. The "
+                     "steward decides which is meant; nothing is merged or placed")
+    return {"source": {"id": source["id"], "title": source["title"], "version": source["version"],
+                       "sha256": source["sha256"]}, "candidates_sha256": extraction,
+            "terms": terms, "overlaps": [[t["n"] for t in g] for g in overlaps]}, notes
+
+
 # An earlier report.
 
 def facts(report):
@@ -477,6 +535,8 @@ def facts(report):
         out["boundary", b["id"]] = b, set()
     for u in report["uses"]:
         out["use", u["id"]] = [u[k] for k in ("statement", "needs", "views")], {u["id"]}
+    for pattern, item in report.get("phrases", {}).items():   # an earlier report may have none
+        out["phrase", pattern] = item, set()
     for n, t in enumerate(report["terms"], 1):
         affected = {u for x in t["exceptions"] for u in x["affects"]}
         meanings = [(m["item"], m["context"]) for m in t["meanings"]]
@@ -524,7 +584,7 @@ def since(before, report):
 
 # The report.
 
-def examine(sources_path, record_path, previous_path=None):
+def examine(sources_path, record_path, previous_path=None, candidates_path=None):
     sources = tc.read_sources(sources_path)
     r = read_record(record_path, sources)
     earlier, before = (reconcile.read_sealed(previous_path, "views", REPORT_VERSION) if previous_path
@@ -538,7 +598,8 @@ def examine(sources_path, record_path, previous_path=None):
               "by_view": [{"id": view, **v} for view, v in r["views"].items()], "items": entries,
               "boundaries": r["boundaries"], "terms": terms, "omissions": r["omissions"], "uses": r["uses"],
               "sources": [{k: s[k] for k in ("id", "title", "version", "sha256")} for sid, s in sources.items()
-                          if sid in cited([entries, terms])]}
+                          if sid in cited([entries, terms])],
+              "phrases": r["phrases"]}
     reached, changes = rests_on(report), []
     why = {u["id"]: readiness(r, u, reached[u["id"]], entries, terms, shared) for u in r["uses"]}
     if before:
@@ -558,9 +619,13 @@ def examine(sources_path, record_path, previous_path=None):
                if o["kind"] == "uncovered"]
     review += [f"the use {u['id']} is blocked: {w}" for u in r["uses"] for w in u["blocked_by"]]
     review += [f"{note}; a person must confirm it" for note, _ in changes]
+    document, notes = show_phrases(r, candidates_path, sources) if candidates_path else (None, [])
+    if r["phrases"] and not candidates_path:
+        notes = ["the record's phrases were not looked for: no candidates report was given"]
+    review += notes
     if tc.unread_workbooks(sources):
         review.append(tc.WORKBOOK_NOTE)
-    report["to_review"] = review
+    report.update({"document": document} if document else {}, to_review=review)
     return report, evidence.names, evidence.runs
 
 
@@ -584,8 +649,8 @@ def console(report):
     return "".join(tc.visible(line) + "\n" for line in lines)
 
 
-def run(sources_path, record_path, report_path, previous_path=None):
-    report, names, runs = examine(sources_path, record_path, previous_path)
+def run(sources_path, record_path, report_path, previous_path=None, candidates_path=None):
+    report, names, runs = examine(sources_path, record_path, previous_path, candidates_path)
     summary = console(report)
     tc.refuse_repeats("report", [*tc.strings(report), summary], names, runs)
     data = reconcile.sealed(report)
@@ -597,7 +662,7 @@ def run(sources_path, record_path, report_path, previous_path=None):
 
 
 class Arguments(tc.Arguments):
-    needs = "--sources, --record and --report, each with one path (--previous may follow)"
+    needs = "--sources, --record and --report, each with one path (--previous and --candidates may follow)"
 
 
 def main(argv=None):
@@ -605,11 +670,12 @@ def main(argv=None):
     for name in ("sources", "record", "report"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--previous")
+    parser.add_argument("--candidates")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
-        code, summary = run(args.sources, args.record, args.report, args.previous)
+        code, summary = run(args.sources, args.record, args.report, args.previous, args.candidates)
     except Invalid as exc:
         print(f"ERROR {tc.visible(str(exc))}", file=sys.stderr)
         return 2

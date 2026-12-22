@@ -2,8 +2,10 @@
 
 Run: uv run --no-project python -m unittest test_views
 """
+import importlib.util
 import itertools
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -99,11 +101,13 @@ class Project(tt.Project):
             "review_when": "The limit changes.", "affects": [], **changes})
         return self
 
-    def check(self, name="report.json", previous=None):
+    def check(self, name="report.json", previous=None, candidates=None):
         args = ["--sources", self.write_sources(), "--record", self.file("views.toml", toml(self.r)),
                 "--report", self.dir / name]
         if previous:
             args += ["--previous", self.dir / previous]
+        if candidates:
+            args += ["--candidates", self.dir / candidates]
         r = subprocess.run([sys.executable, str(HERE / "views.py"), *map(str, args)], capture_output=True, text=True)
         path = self.dir / name
         if r.returncode == 2:
@@ -800,6 +804,173 @@ class NextSession(Base):
             code, out, _ = p.check(name="second.json", previous="first.json")
             self.assertEqual((code, out.count("\n")), (2, 1), out)
             self.assertIn("previous report", out)
+
+
+LOAN = """# Lending policy
+
+A secured loan agreement needs a signature.
+A secured loan needs collateral.
+"""
+
+
+class Phrases(Base):
+    """A long term keeps the short ones inside it, each with its own item, and the steward picks the reading."""
+
+    PATTERNS = {"p-agreement": ("secured loan agreement", "agreement"), "p-loan": ("secured loan", "secured-loan"),
+                "p-contract": ("loan agreement", "loan-contract")}
+
+    def project(self):
+        """Three items that a longer phrase and the two inside it stand for, each in a product and a document view."""
+        p = Project(self)
+        p.source("L1", "lending.md", LOAN)
+        shelf = [("agreement", "Secured loan agreement"), ("secured-loan", "Secured loan"),
+                 ("loan-contract", "Loan agreement"), ("products", "Products"), ("papers", "Papers")]
+        p.r.update({
+            "item": [{"id": i, "label": label, "definition": [passage("L1", 3, "A secured loan agreement")]}
+                     for i, label in shelf],
+            "view": [{"id": "by-kind", "label": "Kind", "criterion": "What is it?", "strict": True},
+                     {"id": "by-use", "label": "Use", "criterion": "Who reads it?", "strict": True}],
+            "place": [{"item": i, "view": v, "under": u, "relation": "is one of",
+                       "basis": [passage("L1", 3, "A secured loan agreement needs a signature.")]}
+                      for i, a, b in (("agreement", "papers", "products"), ("secured-loan", "products", "papers"),
+                                      ("loan-contract", "papers", "products"))
+                      for v, u in (("by-kind", a), ("by-use", b))],
+            "use": [{"id": "find", "statement": "Find loans.", "needs": ["secured-loan"], "views": ["by-kind"]}],
+            "phrase": [{"pattern": k, "item": i} for k, (_, i) in self.PATTERNS.items()]})
+        return p
+
+    def candidates(self, p, phrases=None, **changes):
+        """A candidates report in the form extract.py writes, found here by a plain search."""
+        items = []
+        for pid, (phrase, _) in (phrases or self.PATTERNS).items():
+            a = LOAN.find(phrase)
+            while a != -1:
+                b = a + len(phrase)
+                items.append({"label": "term", "text": phrase, "chars": [a, b], "bytes": [a, b], "lines": [1, 1],
+                              "patterns": [pid], "status": "candidate"})
+                a = LOAN.find(phrase, b)
+        source = next(s for s in p.sources if s["id"] == "L1")
+        p.file("candidates.json", json.dumps({
+            "candidates": "ontology-candidates/1", "extraction": "done",
+            "source": {k: source[k] for k in ("id", "title", "version", "sha256")}, "items": items, **changes}))
+        return p
+
+    def test_every_phrase_is_kept_with_its_item_its_characters_and_its_views(self):
+        report = self.reviewed(self.candidates(self.project()),
+                               'line 3 can be read in more than one way: 1 "secured loan" (secured-loan); '
+                               '2 "secured loan agreement" (agreement); '
+                               '3 "loan agreement" (loan-contract)', candidates="candidates.json")
+        found = report["document"]
+        start = LOAN.index("secured loan agreement")
+        self.assertEqual([(t["text"], t["items"], t["chars"], t["lines"]) for t in found["terms"]], [
+            ("secured loan", ["secured-loan"], [start, start + 12], [3, 3]),
+            ("secured loan agreement", ["agreement"], [start, start + 22], [3, 3]),
+            ("loan agreement", ["loan-contract"], [start + 8, start + 22], [3, 3]),
+            ("secured loan", ["secured-loan"], [LOAN.rindex("secured"), LOAN.rindex("secured") + 12], [4, 4])])
+        self.assertEqual(found["overlaps"], [[1, 2, 3]])
+        self.assertEqual({p["view"]: p["path"] for p in self.entry(report, "secured-loan")["places"]},
+                         {"by-kind": ["products"], "by-use": ["papers"]})
+
+    def test_an_overlap_changes_no_place_and_no_use(self):
+        p = self.candidates(self.project())
+        _, _, alone = p.check(name="alone.json")
+        _, _, report = p.check(candidates="candidates.json")
+        for key in ("items", "uses", "terms", "boundaries", "by_view"):
+            self.assertEqual(report[key], alone[key])
+        self.assertIn("the record's phrases were not looked for: no candidates report was given", alone["to_review"])
+
+    def test_one_phrase_may_stand_for_two_items(self):
+        p = self.project()
+        p.r["phrase"] = [{"pattern": "one", "item": "secured-loan"}, {"pattern": "two", "item": "agreement"}]
+        self.candidates(p, {"one": ("collateral", None)})
+        path = p.dir / "candidates.json"
+        path.write_text(path.read_text().replace('["one"]', '["one", "two"]'))
+        report = self.reviewed(p, '1 "collateral" (secured-loan, agreement)', candidates="candidates.json")
+        self.assertEqual(report["document"]["overlaps"], [[1]])
+
+    def test_phrases_side_by_side_do_not_overlap(self):
+        p = self.candidates(self.project(), {"p-loan": ("secured ", None), "p-contract": ("loan", None)})
+        code, out, report = p.check(candidates="candidates.json")
+        self.assertEqual((code, report["document"]["overlaps"]), (0, []), out)
+
+    def test_two_short_phrases_inside_a_long_one_are_one_overlap(self):
+        p = self.candidates(self.project(), {"p-agreement": ("secured loan agreement", None), "p-loan": ("loan", None),
+                                             "p-contract": ("agreement", None)})
+        _, _, report = p.check(candidates="candidates.json")
+        self.assertEqual(report["document"]["overlaps"], [[1, 2, 3]])
+
+    def test_a_claim_is_not_a_phrase(self):
+        p = self.candidates(self.project())
+        path = p.dir / "candidates.json"
+        data = json.loads(path.read_text())
+        data["items"].append({**data["items"][0], "label": "claim"})
+        path.write_text(json.dumps(data))
+        _, _, report = p.check(candidates="candidates.json")
+        self.assertEqual(len(report["document"]["terms"]), 4)
+
+    def test_a_pattern_without_an_item_is_listed(self):
+        p = self.project()
+        p.r["phrase"].pop()
+        self.reviewed(self.candidates(p), "pattern p-contract stands for no item in the record",
+                      '3 "loan agreement" (no item)', candidates="candidates.json")
+
+    def test_a_report_that_does_not_fit_the_document_is_refused(self):
+        def changed(p):
+            p.file("lending.md", LOAN + "More.\n")
+
+        for change, words in ((changed, "does not match the document"),
+                              (lambda p: self.candidates(p, extraction="skipped"), "holds no extraction"),
+                              (lambda p: self.candidates(p, items=[{"text": "x"}]), "does not match"),
+                              (lambda p: self.candidates(p, items=[{**self.first(p), "patterns": [["a"]]}]), "item 1"),
+                              (lambda p: self.candidates(p, items=[{**self.first(p), "label": ["term"]}]), "item 1")):
+            with self.subTest(words=words):
+                p = self.candidates(self.project())
+                change(p)
+                code, out, _ = p.check(candidates="candidates.json")
+                self.assertEqual(code, 2, out)
+                self.assertIn(words, out)
+
+    def first(self, p):
+        return json.loads((p.dir / "candidates.json").read_text())["items"][0]
+
+    def test_a_phrase_that_stands_for_another_item_since_then_is_listed(self):
+        p = self.candidates(self.project())
+        p.check(name="first.json", candidates="candidates.json")
+        p.r["phrase"][1]["item"] = "agreement"
+        report = self.reviewed(p, "the phrase p-loan is not as it was in the previous report", name="second.json",
+                               previous="first.json", candidates="candidates.json")
+        self.assertEqual(self.use(report, "find")["state"], "ready to model")   # a phrase is no part of a use
+        p.r["phrase"].pop(1)
+        self.reviewed(p, "phrase 2 of the previous report is not in this record", name="third.json",
+                      previous="first.json", candidates="candidates.json")
+
+    def test_a_pattern_stands_for_one_item(self):
+        p = self.project()
+        p.r["phrase"].append({"pattern": "p-loan", "item": "agreement"})
+        self.refused(p, "phrase table 4", "a pattern stands for one item")
+
+    @unittest.skipUnless(importlib.util.find_spec("spacy") or os.environ.get("REQUIRE_SPACY"), "spaCy is not installed")
+    def test_spacy_keeps_what_the_longest_match_alone_loses(self):
+        import spacy
+        import spacy.util
+        p = self.project()
+        p.file("patterns.toml", toml({"patterns": "ontology-patterns/1", "language": "en", "approved_by": "the steward",
+                                      "pattern": [{"id": k, "label": "term", "phrase": phrase}
+                                                  for k, (phrase, _) in self.PATTERNS.items()]}))
+        r = subprocess.run([sys.executable, str(HERE / "extract.py"), "--sources", str(p.write_sources()), "--patterns",
+                            str(p.dir / "patterns.toml"), "--source", "L1", "--report", str(p.dir / "candidates.json")],
+                           capture_output=True, text=True)
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        _, _, report = p.check(candidates="candidates.json")
+        kept = [t["text"] for t in report["document"]["terms"]]
+        self.assertEqual(kept, ["secured loan", "secured loan agreement", "loan agreement", "secured loan"])
+        nlp = spacy.blank("en")
+        nlp.add_pipe("span_ruler").add_patterns([{"label": "term", "id": k, "pattern": phrase}
+                                                 for k, (phrase, _) in self.PATTERNS.items()])
+        doc = nlp(LOAN)
+        longest = [s.text for s in sorted(spacy.util.filter_spans(doc.spans["ruler"]), key=lambda s: s.start)]
+        self.assertEqual(longest, ["secured loan agreement", "secured loan"])
+        self.assertIn("loan agreement", set(kept) - set(longest))   # a valid item, and in no other place in the text
 
 
 class Input(Base):
