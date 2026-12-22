@@ -133,3 +133,8 @@ id = 'route'
 statement = 'Send each invoice to the people who approve it.'
 needs = ['invoice-approval']
 views = ['by-department']
+
+# The item that an approved pattern of extract.py stands for, when the run gets a candidates report (--candidates).
+[[phrase]]
+pattern = 'term-invoice-approval'
+item = 'invoice-approval'

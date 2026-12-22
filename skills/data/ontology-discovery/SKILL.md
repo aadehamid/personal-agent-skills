@@ -41,9 +41,9 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    `uv run --no-project --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --report <new-file>.json --draft-claim <new-file>.toml`
    on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
    against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
-   place in the original file. Check the offsets with `--replay <report> --sources sources.toml`. Exit 3 means
-   spaCy or its language data is missing: say so, and continue by hand from step 8. When the report says a person
-   with access must check the candidates, say so before anyone shares them.
+   place in the original file. Check it with `--replay <report> --sources sources.toml`, again whenever the sources
+   record changes. Exit 3 means spaCy or its language data is missing: say so, and continue by hand from step 8.
+   When the report says a person with access must check the candidates, say so before anyone shares them.
    Done when the report exists and replays with exit 0, or exit 3 is reported.
 3. **Read a workbook, when one is evidence.** Copy `templates/workbook-profile.toml`, fill in the sheet, its key
    column and the columns to read, and have someone who knows the sheet review it. Then run
@@ -100,6 +100,9 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    `uv run --no-project python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json`
    In a later session, add `--previous <earlier-report>.json`, and keep the earlier report. Each change since then
    blocks the uses it touches until a person confirms it. Only then compare the next record with the new report.
+   When step 2 found terms, give each approved pattern its item in a `[[phrase]]`, and add
+   `--candidates <candidates>.json`. Show the steward every reading of an overlap. The longest is not the right one by
+   default, and an overlap is no evidence that one item is a kind of another.
    When a strict view has a second parent, show the steward both. Never drop one, relax the view or duplicate the item
    to get past it. Start formal modeling only for a use that is `ready to model`.
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.

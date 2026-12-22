@@ -162,6 +162,8 @@ echo "== ontology-discovery skill scripts =="
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_trace_claim test_check_request test_extract test_workbook test_reconcile test_reuse test_terms test_views)
 # Local extraction again with its optional spaCy; REQUIRE_SPACY turns a missing spaCy into a failure, not a skip.
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_SPACY=1 uv run --no-project --with spacy==3.8.21 python -m unittest -q test_extract)
+# Overlapping phrases again with spaCy, compared with its longest-match filter.
+(cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_SPACY=1 uv run --no-project --with spacy==3.8.21 python -m unittest -q test_views.Phrases)
 # The terminology matcher again with its optional rdflib and spaCy.
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_RDFLIB=1 REQUIRE_SPACY=1 uv run --no-project --with rdflib --with spacy==3.8.21 python -m unittest -q test_terms)
 # Workbook intake again with its optional openpyxl, for the same reason.

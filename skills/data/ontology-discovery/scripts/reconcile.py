@@ -326,9 +326,10 @@ def run(sources_path, extraction_path, profile_path, identifiers_path, report_pa
         raise Invalid("the identifier list was reviewed against another version of the workbook's protected columns; a "
                       "person must review it again")
     earlier, before = read_previous(previous_path) if previous_path else (None, [])
-    code, _ = extract.check_items(source, sha256, items)
+    code, _ = extract.check_items(source, sha256, items, sources)
     if code:
-        raise Invalid("the extraction report does not match the document; extract.py --replay says which items")
+        raise Invalid("the extraction report does not match the document and its restrictions now; "
+                      "extract.py --replay says which items")
     doc = extract.Text(source)
     letters = {c["column"] for c in profile["columns"]} | set(book["protected"])
     clauses = []
