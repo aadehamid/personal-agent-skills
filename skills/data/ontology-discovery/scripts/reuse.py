@@ -12,7 +12,8 @@ REUSE (ontology-reuse/1, templates/reuse.toml) holds one question about one term
   [[term.definition]] passages.
   [[search]]       one per place searched: where (local, owner, industry, registry or publisher), name, date, query,
                    and either not_run, why it could not run, or both found, the numbers of the alternatives it found
-                   (empty for no hits), and [[search.result]] passages, the words that show what it returned.
+                   (empty for no hits), and [[search.result]] passages, the words that show what it returned. saved
+                   lists the sources saved from that place: the definitions and licences read there.
   [[alternative]]  one per existing term, each found by a search: id (a whole number, 1 to 9999, kept from one run to
                    the next), label, kind, publisher, scope, scope_is (its scope beside the term's: same, narrower,
                    wider, overlaps, different or unknown), correspondence (exact, close, broader, narrower, related,
@@ -34,9 +35,10 @@ A proposed correspondence has one standing:
               not the same; or it is called broader with a narrower scope, or narrower with a wider one.
   stands      otherwise. It is still a proposal.
 A shared label is reported and counts for nothing. A search counts when its result can be read and is not hearsay: an
-interview shows only what a local or owner search returned. An alternative is a lead when no search outside a registry
-that counts found it, or when its definition is quoted from what a registry returned, which is no proof of a licence
-either (a copy of that file counts as the file). It is the project's own when only local and owner searches found it.
+interview shows only what a local or owner search returned. A definition is a lead, and a licence is not read, unless
+each of its sources was saved by a search outside a registry that counts and found the alternative. A source that a
+registry returned, or that was saved there, never qualifies, and neither does a copy of it. An alternative is the
+project's own when only local and owner searches found it.
 
 The report offers every possible ruling as a line, such as "R1 map 1 <digest>" or "R1 gap <digest>", with what each one
 still lacks. The digest covers the question, everything the report shows and the content of every source it cites, so
@@ -92,7 +94,8 @@ CORRESPONDENCES = ("exact", "close", "broader", "narrower", "related", "distinct
 MATCHES = CORRESPONDENCES[:5]
 CONTRADICTS = {"exact": ("narrower", "wider", "overlaps", "different"), "broader": ("narrower",),
                "narrower": ("wider",)}
-LEAD = "only a registry's listing was found, which is a lead; find and read its publisher's own copy"
+LEAD = ("no readable search outside a registry saved this definition, so it is a lead; read the publisher's own copy "
+        "and record where it was saved")
 ALWAYS = ("term", "conflict", "research")
 NEEDS = {"map": ("published", "read", "fits", "licence"), "import": ("published", "read", "fits", "licence"),
          "reject": ("published", "read"), "gap": ("searched", "settled", "nothing fits")}
@@ -208,16 +211,21 @@ def read_alternative(table, where, sources):
 
 
 def read_search(table, where, known, sources):
-    tc.fields(table, where, ("where", "name", "date", "query"), ("found", "not_run", "result"))
+    tc.fields(table, where, ("where", "name", "date", "query"), ("found", "not_run", "result", "saved"))
     if not ("found" in table) == ("result" in table) == ("not_run" not in table):
         raise Invalid(f"{where} must give either not_run, the reason, or both found, a list of alternatives' numbers, "
                       "and result, the words that show what it returned")
+    saved = distinct([sid if isinstance(sid, str) else None for sid in each(table.get("saved", []), f"{where} saved")],
+                     f"{where} saved")
+    if "not_run" in table and saved or not set(saved) <= set(sources):
+        raise Invalid(f"{where} saved must list sources in the record, and only when the search ran")
     found = [number(n, f"{where} found") for n in each(table.get("found", []), f"{where} found")]
     if not set(distinct(found, f"{where} found")) <= known:
         raise Invalid(f"{where} found a number that no alternative has")
     return {"where": choice(table["where"], PLACES, f"{where} where"), "name": tc.text(table["name"], f"{where} name"),
             "date": date(table["date"], f"{where} date"), "query": tc.text(table["query"], f"{where} query"),
-            "found": found, "result": passages(table, "result", where, sources) if "result" in table else [],
+            "found": found, "saved": saved,
+            "result": passages(table, "result", where, sources) if "result" in table else [],
             "not_run": tc.text(table["not_run"], f"{where} not_run") if "not_run" in table else None}
 
 
@@ -296,6 +304,17 @@ def origins(items, sources):
     return {sources[sid]["sha256"] for sid in cited(items, sources)}
 
 
+def firsthand(items, a, q, sources, counted):
+    """Whether every passage comes from a source that a search outside a registry, which counts and found the
+    alternative, saved; and none from what a registry returned or was saved there."""
+    def held(s):
+        return origins([{"source": sid} for sid in s["saved"]] + s["result"], sources)
+    listed = set().union(*[held(s) for s in q["searches"] if s["where"] == "registry"])
+    saved = {sid for s, counts in zip(q["searches"], counted) if counts and a["id"] in s["found"]
+             for sid in s["saved"]}
+    return all(p["source"] in saved for p in items) and listed.isdisjoint(origins(items, sources))
+
+
 def compare(a, q, sources, term_read, trace, counted):
     """The report's entry for one alternative, and what a ruling needs to know about it. counted: for each search
     whether it counts."""
@@ -305,15 +324,14 @@ def compare(a, q, sources, term_read, trace, counted):
                                              "licence": (), "same": None}
     term = q["term"]
     finders = [s["where"] for s, counts in zip(q["searches"], counted) if counts and a["id"] in s["found"]]
-    listings = origins([p for s in q["searches"] if s["where"] == "registry" for p in s["result"]], sources)
-    lead = set(finders) <= {"registry"} or not listings.isdisjoint(origins(a["definition"], sources))
+    lead = bool(a["definition"]) and not firsthand(a["definition"], a, q, sources, counted)
     own = bool(finders) and all(s["where"] in OWN for s in q["searches"] if a["id"] in s["found"])
     spoken = not own and interviewed(definition)
     read = verified(definition) and not spoken
     result = standing(a["correspondence"], read and term_read, a["kind"] == term["kind"], a["scope_is"])
     same = label_words(a["label"]) == label_words(term["label"])
     licensed = (a["licence"] is not None and verified(basis) and not interviewed(basis)
-                and listings.isdisjoint(origins(a["licence_basis"], sources)))
+                and firsthand(a["licence_basis"], a, q, sources, counted))
     licence = WITHHELD if withheld(basis) else {"text": a["licence"], "allows": a["allows"], "basis": basis}
     entry = {"id": a["id"], "status": "read" if read else "unverified",
              **{k: a[k] for k in ("label", "kind", "publisher", "scope", "scope_is")},
@@ -327,15 +345,17 @@ def compare(a, q, sources, term_read, trace, counted):
                    "same": same and not (result == "stands" and a["correspondence"] == "exact")}
 
 
-def show_search(s, result, counts, hidden):
+def show_search(s, result, counts, hidden, sources):
     """The report's entry for one search. One that touches withheld evidence keeps its words to itself."""
     seen = {"where": s["where"], "date": s["date"], "found": [n for n in s["found"] if n not in hidden],
             "withheld": sum(n in hidden for n in s["found"])}
-    if seen["withheld"] or withheld(result):
+    restricted = any(tc.withheld_whole(sources[sid], sources) for sid in s["saved"])
+    if seen["withheld"] or withheld(result) or restricted:
         return {**seen, "status": "withheld"}
     status = ("not run" if s["not_run"] else "unverified" if not counts else
               "found" if s["found"] else "no hits")
-    return {**seen, "status": status, "name": s["name"], "query": s["query"], "not_run": s["not_run"], "result": result}
+    return {**seen, "status": status, "name": s["name"], "query": s["query"], "saved": s["saved"],
+            "not_run": s["not_run"], "result": result}
 
 
 def show_conflict(q, trace, blocked):
@@ -513,7 +533,7 @@ def examine(sources_path, question_path, authority_path):
               for outcome, n, lacks in options(q, counted, seen, term_read, broken, waiting)]
     body = {"reuse": REPORT_VERSION, "question": {"id": q["id"], "text": q["question"]},
             "term": {**{k: q["term"][k] for k in ("label", "kind", "scope", "purpose")}, "definition": term_items},
-            "searches": [show_search(s, r, c, hidden) for s, r, c in zip(q["searches"], results, counted)],
+            "searches": [show_search(s, r, c, hidden, sources) for s, r, c in zip(q["searches"], results, counted)],
             "alternatives": entries, "conflict": conflict, "options": offers}
     digest = evidence(q, sources, docs, body)
     offers = [{"line": ruling_line(q["id"], o["outcome"], o["alternative"], digest), **o} for o in offers]

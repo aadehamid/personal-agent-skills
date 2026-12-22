@@ -64,7 +64,8 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
    place: this project and its releases, the owner's candidates, the sector's own sources, registries, and publishers'
    artifacts. The ontology skill's `references/external-ontologies.md` says where to look and how to read a licence.
    Save what each search returned as a source and quote the words that show it; record one you could not run as
-   `not_run`. Save each definition and licence you read as a source, compare scope and meaning, and run
+   `not_run`. Save each definition and licence you read as a source, list it under
+   `saved` in the search of the place it came from, compare scope and meaning, and run
    `uv run --no-project python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json`
    When definitions disagree, record the conflict: offer `wayfinder` for the open decision and `grill-with-docs` to put
    the alternatives to the expert, and run either only after an explicit yes. Without them, or when you may not publish

@@ -114,6 +114,8 @@ class Project(tt.Project):
             line = f"{len(hits)} result{'' if len(hits) == 1 else 's'} for exposure"
             line += ": " * bool(hits) + "; ".join(f"{a['label']}, {a['publisher']}" for a in hits)
             self.returned(s, [a["id"] for a in hits], line)
+            s["saved"] = [] if s["where"] == "registry" else sorted(
+                {p["source"] for a in hits for key in ("definition", "licence_basis") for p in a.get(key, [])})
         return self
 
     def returned(self, search, found, line):
@@ -130,7 +132,7 @@ class Project(tt.Project):
         return self
 
     def not_run(self, i):
-        for key in ("found", "result"):
+        for key in ("found", "result", "saved"):
             self.q["search"][i].pop(key)
         self.q["search"][i]["not_run"] = "offline"
 
@@ -353,13 +355,30 @@ class Registry(Base):
         p.q["alternative"][0]["licence_basis"] = [passage("F-registry", 3, LICENCE)]
         self.state(p.rule("map"), "blocked", "licence")
 
+    def test_another_page_of_the_registry_is_no_publishers_copy(self):
+        for key, line, quote, words in (("definition", 1, OWED, "lead"), ("licence_basis", 2, LICENCE, "licence")):
+            for place in (["registry"], ["registry", "publisher"], []):     # where the page was saved, or not recorded
+                p = Project(self).alternatives(Project.risk(), by={1: ("registry", "publisher")})
+                p.source("R1", "entry.txt", f"Exposure: {OWED}.\n{LICENCE}\n")
+                p.q["alternative"][0][key] = [passage("R1", line, quote)]
+                for s in p.q["search"]:
+                    s["saved"] = s["saved"] + (["R1"] if s["where"] in place else [])
+                self.state(p.rule("map"), "blocked", words)
+
+    def test_a_source_counts_only_where_the_term_was_found(self):
+        p = Project(self)
+        p.q["search"][2]["saved"] = []
+        p.q["search"][4]["saved"] = ["V1"]      # saved from a publisher whose search did not find the term
+        self.state(p.rule("map"), "blocked", "lead", "licence")
+
     def test_a_copy_of_a_registry_listing_is_still_the_listing(self):
         for copy_of in ({"kind": "compiled", "compiled_from": "F-registry", "method": "by hand"}, {}):
             for key, quote, words in (("definition", OWED, "registry"), ("licence_basis", LICENCE, "licence")):
                 p = Project(self).alternatives(Project.risk(), by={1: ("registry", "publisher")})
                 text = f"Search\n{HIT}\nExposure: {OWED}. {LICENCE}\n"
                 p.rewrite("F-registry", text)
-                p.source("K1", "copy.txt", text, **copy_of)
+                p.source("K1", "copy.txt", text + "\n" * len(copy_of), **copy_of)   # a compiled copy differs in bytes
+                p.q["search"][4]["saved"] = ["K1", "V1"]
                 p.q["alternative"][0][key] = [passage("K1", 3, quote)]
                 self.state(p.rule("map"), "blocked", words)
         p = Project(self).alternatives(Project.risk(), by={1: ("registry", "publisher")})     # the result is the copy
@@ -417,7 +436,7 @@ class Ruling(Base):
         p.not_run(1)
         code, out, report = p.rule("map").check()
         self.assertEqual((code, report["decision"]["state"]), (1, "recorded"), out)
-        for words in ("no search of a publisher", "search 2 (owner) was not run", "alternative 2: only a registry"):
+        for words in ("no search of a publisher", "search 2 (owner) was not run", "alternative 2: no readable search"):
             self.assertTrue(any(words in line for line in report["to_review"]), (words, report["to_review"]))
 
     def test_without_a_ruling_the_report_lists_each_ruling_and_what_it_lacks(self):
@@ -546,6 +565,7 @@ class Ruling(Base):
                 p.source("C1", "risk-copy.txt", STANDARD + "\n\n\n", kind="compiled", compiled_from="O1",
                          method="by hand")
                 p.q["alternative"][0]["licence_basis"] = [passage("C1", 4, LICENCE)]
+                p.q["search"][2]["saved"].append("C1")
                 p.rule("map")
                 self.assertEqual(p.check("before.json")[2]["decision"]["state"], "recorded")
                 change(p)
@@ -704,10 +724,18 @@ class Restricted(Base):
     def test_a_search_that_found_a_withheld_alternative_names_nothing(self):
         p = self.hidden()
         os.symlink("board/secret-terms.txt", p.dir / "alias.txt")
-        p.q["search"][4].update(name="Board Office", query="Chairman waiver")
+        p.q["search"][4].update(name="Board Office", query="Chairman waiver", saved=[])
         code, out, report = p.check()
         self.assertEqual(set(report["searches"][4]), {"where", "date", "status", "found", "withheld"}, out)
         for word in ("Board Office", "Chairman", "alias"):
+            self.assertNotIn(word, out + json.dumps(report))
+
+    def test_a_search_that_saved_a_restricted_source_names_nothing(self):
+        p = self.hidden()
+        p.q["search"][0].update(name="Committee list", saved=["P1"])
+        code, out, report = p.check()
+        self.assertEqual(report["searches"][0]["status"], "withheld", out)
+        for word in ("P1", "Committee list"):
             self.assertNotIn(word, out + json.dumps(report))
 
     def test_a_search_whose_result_is_withheld_names_nothing_and_does_not_count(self):
@@ -791,7 +819,9 @@ class Input(unittest.TestCase):
                 lambda q: q["search"][0].update(not_run="offline"), lambda q: q["search"][0].pop("found"),
                 lambda q: q["search"][0].update(found=[7]), lambda q: q["search"][2].update(found=[]),
                 lambda q: q["search"][2].update(found=[1, 1]), lambda q: q["search"][0].pop("result"),
-                lambda q: q["search"][0].update(result=[]), lambda q: q.update(alternative=[alt(q), alt(q)])):
+                lambda q: q["search"][0].update(result=[]),
+                lambda q: q["search"][0].update(saved=["ZZ"]), lambda q: q["search"][0].update(saved=[["V1"]]),
+                lambda q: q.update(alternative=[alt(q), alt(q)])):
             self.refused(edit(change))
 
     def test_research_that_is_done_gives_its_answer(self):

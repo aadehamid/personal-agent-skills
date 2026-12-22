@@ -28,6 +28,7 @@ name = 'Risk Board vocabulary'
 date = '2026-12-19'
 query = 'exposure'
 found = [1]
+saved = ['V1']              # the sources saved from this place, with the definitions and licences read there
 
 [[search.result]]
 source = 'S1'

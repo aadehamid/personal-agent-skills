@@ -17,7 +17,7 @@ The design below is the agent's, made under a standing delegation from the owner
 
 - **`ontology-discovery/scripts/reuse.py` checks one question about one term.** The question file lists the term, each place searched and each existing term found. Every definition, licence, search result and research answer is a passage in a recorded source, opened at its lines by the claim tracer's rules, so the version comes from the source that was read.
 - **A person compares meanings; the tool checks what the comparison rests on.** An exact match stands only when both definitions were read, the scopes are the same and the two are the same kind of thing. The report shows that two labels are the same, and gives it no weight.
-- **A registry's listing is a lead.** It is never ground for a ruling until its publisher's own copy is read. The tool works this out from the searches that found the term; the author does not state it. A copy of the listing is still the listing.
+- **A registry's listing is a lead.** It is never ground for a ruling until its publisher's own copy is read. Each search lists the documents saved from that place. A definition or licence counts only when a readable search outside a registry saved it; anything else, a copy of a registry's page included, is a lead.
 - **Unread is blocked, not absent.** A source nobody could read, a search that was not run, or one whose result cannot be read rules out a gap. A person may still map to a term that was read; the report then lists what was not.
 - **A shared label with another meaning needs a conflict record.** It links a local record of the open decision and the research it waits for. A ruling waits until that research is done.
 - **The report offers the rulings, and the expert picks one.** It lists each possible ruling as a line, such as "R1 map 1" and a digest, with what that ruling still lacks. The expert answers in writing: that line, then their reasons. The answer is a source of its own, with the expert as its named speaker, and the authority roster must let them approve. The first line must be that line and nothing else, apart from spaces at its ends, so words about one thing cannot support another.
@@ -33,7 +33,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - The tool cannot tell whether the numbers a search found fit the words it returned, or who really wrote the ruling. The report shows the words, and a person checks both.
 - An expert who rules in a meeting must confirm it in writing, because the line has a 64-character digest to copy.
 - Two harmless uses of one word in different fields also need a short conflict record. So does an alternative whose evidence is withheld, whatever its label.
-- One term per question. A definition in a workbook or a PDF needs a text copy before it can be cited.
+- One term per question. A definition in a workbook or a PDF cannot be verified by this tool: a text copy is checked against its original, which must be readable text too. Record it as `unread`, and have a person compare it.
 - A recorded ruling mints nothing. The ontology skill's change and mapping steps still apply.
 
 ## Alternatives considered
