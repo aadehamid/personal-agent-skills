@@ -31,5 +31,6 @@ skipped question as agreement is recorded here.
 | 2026-12-21 | [Finding ontology candidates locally with spaCy rules](2026-12-21-ontology-local-extraction.md) | Decided |
 | 2026-12-21 | [Reading a workbook as typed ontology evidence](2026-12-21-ontology-workbook-intake.md) | Decided |
 | 2026-12-21 | [Putting a document's clause beside a workbook's cell](2026-12-21-ontology-reconciliation.md) | Decided |
+| 2026-12-22 | [Checking for an existing term before making a new one](2026-12-22-ontology-reuse-question.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.

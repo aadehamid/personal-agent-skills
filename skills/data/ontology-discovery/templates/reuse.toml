@@ -1,0 +1,75 @@
+# One question about reusing an existing term (contract ontology-reuse/1). Copy it beside the sources record and
+# replace the examples. Every definition and licence is a passage in a recorded source: its lines and exact words. Run
+#   uv run --no-project python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json
+# The docstring of scripts/reuse.py explains each field and what a ruling needs.
+reuse = 'ontology-reuse/1'
+id = 'R1'
+question = 'Do we need our own term for exposure?'
+
+[term]
+label = 'exposure'
+kind = 'concept'            # concept, class, property or individual
+scope = 'retail lending'
+purpose = 'Report what each borrower owes the bank.'
+
+[[term.definition]]
+source = 'G1'
+lines = [2, 2]
+quote = 'the amount a borrower owes the bank today'
+
+# One per place searched: local (this project and its releases), owner (candidates from the term's owner), industry
+# (the sector's own sources), registry, publisher (artifacts read at their publisher). found = [] means no hits. When a
+# search could not run, replace found with not_run = 'the reason'.
+[[search]]
+where = 'industry'
+name = 'Risk Board vocabulary'
+date = '2026-12-19'
+query = 'exposure'
+found = [1]
+
+[[alternative]]
+id = 1                      # keep this number from one run to the next
+label = 'Exposure'
+kind = 'concept'
+from = 'industry'           # where the definition below was copied from; a registry's listing is only a lead
+publisher = 'Risk Board'
+scope = 'all lending'
+scope_is = 'wider'          # beside the term's scope: same, narrower, wider, overlaps, different or unknown
+correspondence = 'broader'  # exact, close, broader, narrower, related, distinct or unresolved
+difference = 'It also counts lending to companies.'
+consequences = ['Our figures are a part of the figures the board publishes.']
+licence = 'CC BY 4.0'
+allows = ['map']            # what the licence lets this project do: map, import
+
+# When nobody could read the definition, replace this table with unread = 'the reason'.
+[[alternative.definition]]
+source = 'V1'
+lines = [2, 2]
+quote = 'the amount a borrower owes the bank today'
+
+[[alternative.licence_basis]]
+source = 'V1'
+lines = [4, 4]
+quote = 'CC BY 4.0, free to share and adapt with attribution.'
+
+# When definitions disagree: a link to the local record of the open decision, and the research it waits for.
+[conflict]
+statement = 'The board counts lending to companies; we do not.'
+decision = 'decisions/exposure.md'
+
+[[conflict.research]]
+question = 'Does the board publish a term for retail lending alone?'
+state = 'open'              # open or done; a done one links its record
+
+# Add the ruling only after an authorized expert gave it. on is the question's sha256 from the report they ruled on.
+# [ruling]
+# by = 'steward'            # a holder in the authority roster who may grant approve
+# date = '2026-12-20'
+# outcome = 'map'           # map, import, reject or gap; a gap names no alternative
+# alternative = 1
+# rationale = 'The board covers our scope and more.'
+# on = 'the 64 hex digits'
+# [[ruling.words]]
+# source = 'I1'
+# lines = [1, 1]
+# quote = 'the exact words of the ruling'
