@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deliver an RDF release to one consumer: load it beside the copy in use, and switch only to a copy that passes.
 
-Run: uv run --no-project --with pyoxigraph --with rdflib python deliver.py <command> ...
+Run: uv run --no-project --python=">=3.11" --with pyoxigraph --with rdflib python deliver.py <command> ...
 
   ask <delivery.toml>
       Answer the consumer's questions from the release files. This needs no store.

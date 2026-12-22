@@ -1,0 +1,232 @@
+# Reviewed signatures, preconditions and postconditions. Each file is relative to the check root.
+
+['skills/writing/clear-writing/evals/grade.py']
+shorter_reply = [
+    '(words: int) -> bool',
+    'post: __return__ == (1 <= words <= ORIGINAL_REPITCH_WORDS - 1)',
+]
+
+['skills/data/ontology-engineering/scripts/test_resume.py']
+stale_up_to_three = [
+    '(d0: bool, d1: bool, d2: bool, e10: bool, e20: bool, e21: bool) -> int',
+    'post: bool(__return__ & 1) == d0',
+    'post: bool(__return__ & 2) == (d1 or (e10 and d0))',
+    'post: bool(__return__ & 4) == (d2 or (e20 and bool(__return__ & 1)) or (e21 and bool(__return__ & 2)))',
+]
+
+['skills/data/ontology-engineering/scripts/test_route.py']
+new_work_never_widens = [
+    '(index: int, requested: bool, granted: bool, valid: bool) -> bool',
+    'pre: 0 <= index < 14',
+    'post: not __return__ or (requested and granted and valid)',
+    'post: not __return__ or request.ACTIONS[index] in request.PERMITS["new-work"] + request.OPTIONAL',
+    'post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["new-work"] + request.OPTIONAL)',
+]
+review_never_widens = [
+    '(index: int, requested: bool, granted: bool, valid: bool) -> bool',
+    'pre: 0 <= index < 14',
+    'post: not __return__ or (requested and granted and valid)',
+    'post: not __return__ or request.ACTIONS[index] in request.PERMITS["review"] + request.OPTIONAL',
+    'post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["review"] + request.OPTIONAL)',
+]
+change_never_widens = [
+    '(index: int, requested: bool, granted: bool, valid: bool) -> bool',
+    'pre: 0 <= index < 14',
+    'post: not __return__ or (requested and granted and valid)',
+    'post: not __return__ or request.ACTIONS[index] in request.PERMITS["change"] + request.OPTIONAL',
+    'post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["change"] + request.OPTIONAL)',
+]
+incident_never_widens = [
+    '(index: int, requested: bool, granted: bool, valid: bool) -> bool',
+    'pre: 0 <= index < 14',
+    'post: not __return__ or (requested and granted and valid)',
+    'post: not __return__ or request.ACTIONS[index] in request.PERMITS["incident"] + request.OPTIONAL',
+    'post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["incident"] + request.OPTIONAL)',
+]
+
+['skills/data/ontology-engineering/scripts/test_budget.py']
+reservation_arithmetic = [
+    '(limit: int, held: int, committed: int, amount: int) -> bool',
+    'pre: 0 <= held and 0 <= committed and held + committed <= limit',
+    'post: not __return__ or (amount > 0 and held + amount + committed <= limit)',
+]
+settlement_arithmetic = [
+    '(limit: int, held: int, committed: int, amount: int, cost: int) -> bool',
+    'pre: 0 < amount <= held and 0 <= committed and held + committed <= limit',
+    'post: not __return__ or ((held - amount) + (committed + cost) <= held + committed <= limit and cost >= 0)',
+]
+
+['skills/data/ontology-discovery/scripts/test_trace_claim.py']
+status_rule = [
+    '(restricted: bool, readable: bool, current: bool, in_range: bool, copy_lossless: bool, found: bool) -> str',
+    'post: (__return__ == "withheld") == restricted',
+    'post: (__return__ == "verified") == (not restricted and readable and current and in_range and copy_lossless and found)',
+    'post: __return__ != "unresolved" or (not restricted and not (readable and current and in_range))',
+    'post: __return__ != "rejected" or (not restricted and readable and current and in_range and not copy_lossless)',
+]
+overlap_rule = [
+    '(first: int, last: int, a: int, b: int) -> bool',
+    'pre: 1 <= first <= last and 1 <= a <= b',
+    'post: __return__ == (max(first, a) <= min(last, b))',
+]
+
+['skills/data/ontology-discovery/scripts/test_extract.py']
+permitted_rule = [
+    '(n: int, a: int, b: int) -> bool',
+    'pre: 0 <= n <= 6 and 1 <= a <= b <= 8',
+    'post: __return__',
+]
+
+['skills/data/ontology-discovery/scripts/test_workbook.py']
+treatment_rule = [
+    '(protected_column: bool, workbook_protects: bool, formula: bool, repeats: bool, covered: bool, resolved: bool) -> str',
+    'post: (__return__ == "denied") == protected_column',
+    'post: __return__ != "shown" or not (protected_column or repeats or covered or (formula and workbook_protects))',
+    'post: __return__ != "shown" or resolved',
+    'post: __return__ == "withheld" or protected_column or not (repeats or (formula and workbook_protects))',
+]
+
+['skills/data/ontology-discovery/scripts/test_reconcile.py']
+outcome_rule = [
+    '(denied: bool, rows: int, sure: bool, has_value: bool, comparable: bool, equal: bool) -> str',
+    'pre: rows >= 0',
+    'post: (__return__ == "denied") == denied',
+    'post: (__return__ == "missing") == (not denied and rows == 0)',
+    'post: (__return__ == "held") == (not denied and (rows > 1 or (rows == 1 and not sure)))',
+    'post: denied or rows != 1 or not sure or (__return__ == "no value") == (not has_value)',
+    'post: denied or rows != 1 or not sure or (__return__ == "not compared") == (has_value and not comparable)',
+    'post: denied or rows != 1 or not sure or (__return__ == "agrees") == (has_value and comparable and equal)',
+    'post: denied or rows != 1 or not sure or (__return__ == "conflicts") == (has_value and comparable and not equal)',
+]
+
+['skills/data/ontology-discovery/scripts/test_reuse.py']
+standing_rule = [
+    '(correspondence: int, both_read: bool, same_kind: bool, scope: int) -> str',
+    'pre: 0 <= correspondence < 7 and 0 <= scope < 6',
+    'post: both_read or __return__ == "unverified"',
+    'post: __return__ != "stands" or correspondence != 0 or (same_kind and scope == 0)',
+    'post: __return__ != "stands" or scope != 5',
+    'post: __return__ != "stands" or correspondence >= 5 or same_kind',
+    'post: __return__ != "stands" or correspondence != 6',
+    'post: not (both_read and same_kind and scope == 0 and correspondence < 6) or __return__ == "stands"',
+]
+
+['skills/data/ontology-discovery/scripts/test_terms.py']
+admitted_rule = [
+    '(deprecated: bool, accepted: bool, needs_acceptance: bool, excluded: bool) -> str',
+    'post: (__return__ == "") == (not deprecated and not excluded and (accepted or not needs_acceptance))',
+    'post: not deprecated or __return__ == "deprecated concepts"',
+]
+
+['skills/data/ontology-discovery/scripts/test_views.py']
+standing_rule = [
+    '(read: bool, circular: bool, strict: bool, parents: int) -> str',
+    'pre: 1 <= parents <= 4',
+    'post: (__return__ == "stands") == (read and not circular and parents == 1)',
+    'post: (__return__ == "rejected") == (circular or (strict and parents > 1))',
+    'post: __return__ != "for review" or (read and not strict and parents > 1)',
+]
+
+['skills/data/ontology-discovery/scripts/test_qualifiers.py']
+days_rule = [
+    '(first: int, second: int, year: int, digits: int) -> list',
+    'pre: 0 <= first <= 99 and 0 <= second <= 99 and 1 <= year <= 9999 and 0 <= digits <= 4',
+    'post: len(__return__) <= 2',
+    'post: digits == 4 or not __return__',
+    'post: all((m, d) in ((first, second), (second, first)) for m, d in __return__)',
+    'post: len(__return__) < 2 or (first != second and first <= 12 and second <= 12)',
+]
+reading_rule = [
+    '(own: int, beside: int) -> str',
+    'pre: own >= 0 and beside >= 0',
+    'post: (__return__ == "no limit found") == (own == 0 and beside == 0)',
+    'post: (__return__ == "to confirm") == (own > 0)',
+]
+
+['skills/data/ontology-validation/scripts/test_check_answer.py']
+judge_up_to_three = [
+    '(lexical: int, kind: int, a: int, a_kind: int, a_unbound: bool, b: int, b_kind: int, b_unbound: bool, c: int, c_kind: int, c_unbound: bool, n: int) -> tuple',
+    'pre: 0 <= n <= 3',
+    'post: __return__[0] in ("pass", "fail")',
+    'post: (__return__[0] == "pass") == (__return__[1] is None)',
+    'post: (__return__[0] == "pass") == (n == 1 and not a_unbound and (a, a_kind) == (lexical, kind))',
+    'post: (__return__[1] == "missing") == (n == 0)',
+    'post: (__return__[1] == "unbound") == ((n >= 1 and a_unbound) or (n >= 2 and b_unbound) or (n == 3 and c_unbound))',
+    'post: (__return__[1] == "duplicate") == (__return__[1] != "unbound" and ((n == 2 and (a, a_kind) == (b, b_kind)) or (n == 3 and (a, a_kind) == (b, b_kind) == (c, c_kind))))',
+    'post: (__return__[1] == "multiple-values") == (n > 1 and __return__[1] not in ("unbound", "duplicate"))',
+    'post: (__return__[1] == "wrong-datatype") == (n == 1 and not a_unbound and a == lexical and a_kind != kind)',
+    'post: (__return__[1] == "wrong-value") == (n == 1 and not a_unbound and a != lexical)',
+]
+
+['skills/data/ontology-validation/scripts/test_answer_set.py']
+match_up_to_three = [
+    '(e00: bool, e01: bool, e02: bool, e10: bool, e11: bool, e12: bool, e20: bool, e21: bool, e22: bool) -> int',
+    'post: __return__ == brute_force_size(3, 3, lambda i, j: (e00, e01, e02, e10, e11, e12, e20, e21, e22)[i * 3 + j])',
+]
+
+['skills/data/ontology/scripts/test_identities.py']
+link_rule = [
+    '(decided: bool, tested: bool, agree: bool, conflict: bool, unique: bool, affects: bool, waits: bool) -> bool',
+    'post: not (conflict and __return__)',
+    'post: decided or __return__ == (tested and agree and unique and not (affects or waits or conflict))',
+    'post: not decided or __return__ == (not conflict)',
+]
+
+['skills/data/ontology/scripts/test_conclusions.py']
+answer_rule = [
+    '(for_it: bool, against: bool, waits_for: bool, waits_against: bool, complete: bool, pending: bool) -> str',
+    'post: (__return__ == "supported") == (for_it and not against and not waits_against)',
+    'post: (__return__ == "contradicted") == (against and not for_it and not waits_for)',
+    'post: __return__ != "absent" or complete and not (pending or for_it or against or waits_for or waits_against)',
+    'post: (__return__ == "unknown") <= (not (for_it or against or waits_for or waits_against))',
+]
+
+['skills/data/ontology/scripts/test_release_gate.py']
+approval_rule = [
+    '(first: int, yes: bool, second: int, also: bool, now: int) -> str',
+    'post: (__return__ == "approved") == (also if second == now else first == now and yes)',
+    'post: __return__ != "missing"',
+]
+issue_rule = [
+    '(blocked: bool, t: int, d: int, r: int, now: int) -> bool',
+    'post: __return__ == (not blocked and t == now and d == now and r == now)',
+]
+
+['skills/data/rdf-store/scripts/test_deliver.py']
+state_rule = [
+    '(reached: bool, same_data: bool, same_answers: bool, age: int, fresh: int, superseded: bool) -> str',
+    'pre: fresh > 0',
+    'post: (__return__ == "current") == (reached and same_data and same_answers and not superseded and 0 <= age <= fresh)',
+    'post: (__return__ == "unavailable") == (not reached)',
+    'post: (__return__ == "damaged") == (reached and not (same_data and same_answers))',
+]
+
+['skills/data/ontology/scripts/test_yaml_inputs.py']
+wrong_width_release_date = [
+    '(value: str) -> bool',
+    'pre: len(value) != 10',
+    'post: not __return__',
+]
+
+['skills/data/ontology-validation/scripts/contract_report.py']
+verdict = [
+    '(exit_code: int, diagnostic: bool, complete: bool, refuted: bool) -> str',
+    'post: (__return__ == "holds") == (exit_code == 0 and not diagnostic and complete and not refuted)',
+    'post: (__return__ == "counterexample") == (exit_code == 1 and not diagnostic and complete and refuted)',
+    'post: __return__ in ("holds", "counterexample", "unclear")',
+]
+
+['scripts/test_check_contracts.py']
+coverage_pair = [
+    '(a: int, b: int, x: int, y: int, n: int) -> bool',
+    'pre: 0 <= n <= 3',
+    'post: __return__ == (n == 2 and a != b and ((a == x and b == y) or (a == y and b == x)))',
+]
+
+['skills/data/ontology-to-lpg/scripts/test_replay.py']
+verdict_rule = [
+    '(pinned: bool, answered: bool, broken: bool, unaccepted: bool, unnamed: bool) -> str',
+    'post: (_ == "pass") == (pinned and answered and not (broken or unaccepted or unnamed))',
+    'post: (_ == "blocked") == (not pinned and answered and not (broken or unaccepted or unnamed))',
+    'post: _ in ("pass", "blocked", "fail")',
+]

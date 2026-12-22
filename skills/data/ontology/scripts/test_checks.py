@@ -1083,7 +1083,8 @@ class CheckScriptSkeleton(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith("GIT_") and k not in ("BASH_ENV", "ENV")}
         self.env.update(GIT_PAGER="cat", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         os.makedirs(os.path.join(self.tmp, "scripts"))
         shutil.copy(os.path.join(TEMPLATES, "check.sh"), os.path.join(self.tmp, "scripts", "check.sh"))
@@ -1226,7 +1227,8 @@ class CheckScriptWithoutGit(CheckScriptSkeleton):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith("GIT_") and k not in ("BASH_ENV", "ENV")}
         os.makedirs(os.path.join(self.tmp, "scripts"))
         shutil.copy(os.path.join(TEMPLATES, "check.sh"), os.path.join(self.tmp, "scripts", "check.sh"))
 

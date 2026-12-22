@@ -2,7 +2,7 @@
 """The discovery specialist's entry: check a request before starting discovery directly, with the same checks
 the coordinator runs.
 
-    uv run --no-project python check_request.py REQUEST.toml --authority AUTHORITY.toml --tools TOOLS.toml [--json]
+    uv run --no-project --python=">=3.11" python check_request.py REQUEST.toml --authority AUTHORITY.toml --tools TOOLS.toml [--json]
 
 It runs request.py, a byte-identical copy of ontology-engineering's, as the specialist ontology-discovery: new
 work gets the same route, allowed actions and stops as the coordinator's route.py gives it, and any other kind

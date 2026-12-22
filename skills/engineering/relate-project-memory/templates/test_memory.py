@@ -72,7 +72,7 @@ def fact(fid, text, slot=SLOT, **extra):
 
 def git_env():
     return {k: v for k, v in os.environ.items()
-            if not k.startswith("GIT_") and k not in ("PROJECT_MEMORY_DB", "MEMORY_PYTHON")}
+            if not k.startswith("GIT_") and k not in ("PROJECT_MEMORY_DB", "MEMORY_PYTHON", "BASH_ENV", "ENV")}
 
 
 def copy_script(dest):

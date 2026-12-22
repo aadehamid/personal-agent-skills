@@ -2,8 +2,8 @@
 """Step 2: replay a ledger of identity events, say which identifier each record has now, and show how it came to be.
 References/record-identity.md holds the rules; templates/identities.toml is a worked example.
 
-    uv run --no-project python identities.py --ledger IDENTITIES.toml --report NEW.json [--previous EARLIER.json]
-    uv run --no-project python identities.py --ledger IDENTITIES.toml --show ID
+    uv run --no-project --python=">=3.11" python identities.py --ledger IDENTITIES.toml --report NEW.json [--previous EARLIER.json]
+    uv run --no-project --python=">=3.11" python identities.py --ledger IDENTITIES.toml --show ID
 
 The ledger (ontology-identities/1) has an id and these tables:
   [[kind]]    a kind of thing. names = "terms" (vocabulary terms) or "records" (individuals that source records

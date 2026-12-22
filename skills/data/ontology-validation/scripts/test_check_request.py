@@ -1,6 +1,6 @@
 """A real read-only review through the specialist's entry: check the request, then check the answer.
 
-Run: uv run --no-project --with rdflib python -m unittest test_check_request
+Run: uv run --no-project --python=">=3.11" --with rdflib python -m unittest test_check_request
 """
 import hashlib
 import json

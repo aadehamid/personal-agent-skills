@@ -4,7 +4,7 @@
 Set RDF_STORE_LIVE_SLOTS to the base URLs of two empty Fuseki datasets that nothing else uses, with a space between
 them, to run the class Delivers against them too. The run empties both.
 
-Run: uv run --no-project --with pyoxigraph --with rdflib python -m unittest test_deliver
+Run: uv run --no-project --python=">=3.11" --with pyoxigraph --with rdflib python -m unittest test_deliver
 """
 import contextlib
 from datetime import datetime, timedelta, timezone

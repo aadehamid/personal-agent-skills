@@ -15,7 +15,8 @@ MARKERS = [line.strip() for line in Path(SNIPPET).read_text().splitlines() if li
 
 
 def run(home, *args, glob=True, tools=None):
-    env = dict(os.environ, HOME=home)
+    env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
+    env["HOME"] = home
     if tools:
         env["PATH"] = str(tools) + os.pathsep + env["PATH"]
     return subprocess.run(["bash", SCRIPT, *(["--global"] if glob else []), *args], env=env, capture_output=True, text=True,

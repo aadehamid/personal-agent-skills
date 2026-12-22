@@ -5,18 +5,26 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "pre-push")
 ZERO = "0" * 40
 SHA = "1" * 40
 
 
+def hook_env():
+    # Leave Git's hook variables and noninteractive shell startup files behind.
+    # In particular, BASH_ENV can reset PATH after the fixture selects its stub.
+    return {"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1"}
+
+
 def run(stdin, check_status=0):
     with tempfile.TemporaryDirectory() as repo:
         # Git sets GIT_DIR when it runs a hook; inherited, it would point git init at this repository.
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env = hook_env()
         subprocess.run(["git", "init", "-q", repo], env=env, check=True)
         os.makedirs(os.path.join(repo, "scripts", "hooks"))
         hook = os.path.join(repo, "scripts", "hooks", "pre-push")
@@ -52,58 +60,153 @@ class CheckScriptGuards(unittest.TestCase):
 
 
 class SymbolicGate(unittest.TestCase):
-    """Exercise the real check.sh through its first two symbolic targets.
+    """Run the gate until the second target. The uv stub records both calls outside the reports."""
 
-    Supply verifier output at the uv boundary. The second target always stops
-    the fixture, so reaching it means the gate accepted the first result.
+    grade = "skills/writing/clear-writing/evals/grade.py"
+    resume = "skills/data/ontology-engineering/scripts/test_resume.py"
+    lib = "skills/data/ontology-validation/scripts/contract_report.py"
+    source = '''def shorter_reply(words: int) -> bool:
+    """Small rule.
+    pre: words >= 0
+    post: __return__ == (words > 0)
+    post: __return__ or words == 0
     """
+    return words > 0
+'''
+    manifest = f"""['{grade}']
+shorter_reply = ['(words: int) -> bool', 'pre: words >= 0', 'post: __return__ == (words > 0)',
+                 'post: __return__ or words == 0']
+['{resume}']
+stale_up_to_three = ['(n: int) -> bool', 'post: __return__']
+"""
 
-    def test_only_a_successful_confirmation_reaches_the_next_check(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-            subprocess.run(["git", "init", "-q", folder], check=True, env=env)
-            for name in ("scripts", "skills/research/knowledge-ingest/cli",
-                         "skills/writing/clear-writing/evals", "skills/data/ontology-engineering/scripts"):
-                (root / name).mkdir(parents=True)
-            for script in ("check.sh", "tree-state.py"):
-                shutil.copy2(Path(CHECK).with_name(script), root / "scripts")
-            uv = root / "uv"
-            uv.write_text("""#!/bin/sh
+    @classmethod
+    def setUpClass(cls):
+        # Select once, before installing the stub or stripping the environment.
+        # The suite normally already runs under the gate's Python.
+        cls.python = sys.executable
+        if sys.version_info < (3, 11):
+            cls.python = subprocess.check_output(
+                ["uv", "python", "find", "--offline", "--no-project", ">=3.11"], text=True
+            ).strip()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = root = Path(tmp.name).resolve() / "test checkout"
+        self.path = root / self.grade
+        self.trace = root / "calls"
+        self.baseline = root / "scripts/crosshair.toml"
+        for name in (self.grade, self.resume, self.lib, "scripts/check.sh", "skills/research/knowledge-ingest/cli/x"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+        repo = Path(CHECK).resolve().parent.parent
+        for name in ("scripts/check.sh", "scripts/tree-state.py", "scripts/check_contracts.py", self.lib):
+            shutil.copy2(repo / name, root / name)
+        self.path.write_text(self.source)
+        (root / self.resume).write_text('def stale_up_to_three(n: int) -> bool:\n    """post: __return__"""\n    return True\n')
+        self.baseline.write_text(self.manifest)
+        subprocess.run(["git", "init", "-q", root], check=True, env=hook_env())
+        stub = root / "uv"
+        stub.write_text("""#!/bin/sh
 case "$*" in
-  "run pytest "*) exit 0 ;;
+  "run pytest "*) echo START >> "$TRACE"; exit 0 ;;
+  "run --no-project python scripts/check_contracts.py")
+    [ "$UV_PYTHON" = ">=3.11" ] || exit 98
+    echo DRIVER >> "$TRACE"
+    exec "$DRIVER_PYTHON" scripts/check_contracts.py ;;
   *" crosshair check "*" --report_all grade.shorter_reply")
-    echo FIRST >&2
+    echo FIRST >> "$TRACE"
     printf '%s' "$REPORT"
     printf '%s' "$WARNING" >&2
+    if [ "$CODE" = signal ]; then kill -TERM $$; fi
     exit "$CODE" ;;
   *" crosshair check "*" --report_all test_resume.stale_up_to_three")
-    echo NEXT >&2
-    exit 1 ;;
+    echo NEXT >> "$TRACE"; exit 1 ;;
   *) echo "Unexpected uv call: $*" >&2; exit 99 ;;
 esac
-""", encoding="utf-8")
-            uv.chmod(0o755)
-            env["PATH"] = folder + os.pathsep + env["PATH"]
-            confirmed = "sample.py:1: info: Confirmed over all paths.\n"
-            timeout = "sample.py:2: info: Not confirmed.\n"
-            warning = "WARNING: Targets found, but contain no checkable functions.\n"
-            for code, report, error, accepted in (
-                (0, confirmed, "", True),
-                (0, "", "", False),
-                (0, "", warning, False),
-                (0, timeout, "", False),
-                (0, confirmed + timeout, "", False),
-                (1, confirmed, "", False),
-            ):
-                with self.subTest(code=code, report=report, error=error):
-                    result = subprocess.run(["bash", "scripts/check.sh"], cwd=root,
-                                            env=dict(env, REPORT=report, WARNING=error, CODE=str(code)),
-                                            capture_output=True, encoding="utf-8")
-                    self.assertEqual(result.returncode, 1, result)
-                    self.assertNotIn("Unexpected uv call", result.stderr)
-                    self.assertIn("FIRST", result.stderr.splitlines(), result)
-                    self.assertEqual("NEXT" in result.stderr.splitlines(), accepted, result)
+""")
+        stub.chmod(0o755)
+
+    def line(self, number):
+        return f"{self.path}:{number}: info: Confirmed over all paths.\n"
+
+    def check_gate(self, report, calls, code=0, warning=""):
+        self.trace.write_text("")
+        env = hook_env()
+        env.update(DRIVER_PYTHON=self.python,
+                   PATH=str(self.root) + os.pathsep + env["PATH"], REPORT=report,
+                   WARNING=warning, CODE=str(code), TRACE=str(self.trace))
+        p = subprocess.run(["bash", "scripts/check.sh"], cwd=self.root, env=env,
+                           capture_output=True, encoding="utf-8")
+        self.assertEqual(self.trace.read_text().split(), ["START", "DRIVER", *calls], p)
+        self.assertEqual(p.returncode, 1, p)
+        self.assertNotIn("Unexpected uv call", p.stderr)
+        return p.stderr
+
+    def test_only_a_successful_confirmation_reaches_the_next_check(self):
+        a, b = self.line(4), self.line(5)
+        ok = a + b
+        for name, stream, code, warning in (
+            ("one missing", a, 0, ""),
+            ("empty", "", 0, ""),
+            ("no contracts", "", 0, "WARNING: Targets found, but contain no checkable functions.\n"),
+            ("duplicate", ok + a, 0, ""),
+            ("substituted", b + b, 0, ""),
+            ("other line", a + self.line(3), 0, ""),
+            ("extra", ok + self.line(6), 0, ""),
+            ("other file", ok.replace(str(self.path), str(self.root / "grade.py")), 0, ""),
+            ("unqualified", ok.replace(str(self.path), "grade.py"), 0, ""),
+            ("timeout", b.replace("Confirmed over all paths.", "Not confirmed."), 0, ""),
+            ("partial timeout", a + b.replace("Confirmed over all paths.", "Not confirmed."), 0, ""),
+            ("warning", ok, 0, "unsupported operation\n"),
+            ("incomplete refutation", a + b.replace("info: Confirmed over all paths.",
+                                                   "error: false when calling shorter_reply(1)"), 1, ""),
+            ("counterexample", a + b.replace("info: Confirmed over all paths.",
+                                             "error: false when calling shorter_reply(1) (which returns False)"), 1, ""),
+            ("failure", ok, 1, ""),
+            ("execution error", ok, 2, ""),
+            ("signal", ok, "signal", ""),
+            ("bare carriage return", ok[:-1] + "\r", 0, ""),
+            ("missing newline", ok[:-1], 0, ""),
+            ("truncated", ok[:-6], 0, ""),
+            ("blank line", ok + "\n", 0, ""),
+            ("malformed", a + "wrong: info: Confirmed over all paths.\n", 0, ""),
+        ):
+            with self.subTest(case=name):
+                error = self.check_gate(stream, ["FIRST"], code, warning)
+                reason = "counterexample" if name == "counterexample" else "unclear"
+                self.assertIn(f"({reason}):", error)
+        self.check_gate(ok, ["FIRST", "NEXT"])
+        self.check_gate(b + a, ["FIRST", "NEXT"])
+        self.check_gate(ok.replace("\n", "\r\n"), ["FIRST", "NEXT"])
+
+    def test_changed_contract_requires_a_reviewed_update(self):
+        a, b = self.line(4), self.line(5)
+        for change in (self.source.replace("    post: __return__ or words == 0\n", ""),
+                       self.source.replace("or words == 0", "or words < 1"),
+                       self.source.replace("words >= 0", "words >= 2"),
+                       self.source.replace("words: int", "words: bool"),
+                       self.source.replace("pre:", "raises: ValueError\n    pre:")):
+            with self.subTest(source=change):
+                self.path.write_text(change)
+                self.check_gate(a + b if "or words" in change else a, [])
+        self.path.write_text(self.source.replace("or words == 0", "or words < 1"))
+        self.baseline.write_text(self.manifest.replace("or words == 0", "or words < 1"))
+        self.check_gate(a + b, ["FIRST", "NEXT"])
+        self.baseline.write_text(self.manifest)
+        self.path.write_text(self.source)
+        self.check_gate(a + b, ["FIRST", "NEXT"])
+
+    def test_relocation_and_spacing_use_the_current_lines(self):
+        self.path.write_text("\n\n" + self.source.replace("words > 0", "words>0"))
+        self.check_gate(self.line(4) + self.line(5), ["FIRST"])
+        self.check_gate(self.line(6) + self.line(7), ["FIRST", "NEXT"])
+
+    def test_inherited_shell_startup_cannot_run_in_the_fixture(self):
+        startup = self.root / "startup"
+        startup.write_text('echo STARTUP >> "$TRACE"\nPATH=/usr/bin:/bin\n')
+        with patch.dict(os.environ, {"BASH_ENV": str(startup), "ENV": str(startup), "UV_PYTHON": "invalid"}):
+            self.check_gate(self.line(4) + self.line(5), ["FIRST", "NEXT"])
 
 
 class PrePushHook(unittest.TestCase):

@@ -1,6 +1,6 @@
 """Tests for conclusions.py through its command line, and for its rule for an answer over every combination.
 
-Run: uv run --no-project python -m unittest test_conclusions
+Run: uv run --no-project --python=">=3.11" python -m unittest test_conclusions
 """
 import copy
 import itertools

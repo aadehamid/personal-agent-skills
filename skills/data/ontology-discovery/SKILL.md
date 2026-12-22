@@ -23,10 +23,13 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
 `scripts/terms.py` finds approved vocabulary terms in a document, `scripts/reuse.py` compares a term with existing
 ones, and `scripts/views.py` shows where one item belongs in several classifications. Each docstring holds its file formats, rules and exit codes.
 
+Use Python 3.11 or later for the TOML files. If uv picks an older interpreter,
+set `UV_PYTHON` to a compatible version for this session.
+
 ## The steps
 
 0. **When you start without the coordinator, check the request first.** Run
-   `uv run --no-project python scripts/check_request.py request.toml --authority authority.toml --tools tools.toml`
+   `uv run --no-project --python=">=3.11" python scripts/check_request.py request.toml --authority authority.toml --tools tools.toml`
    with the request, authority roster and tools profile from ontology-engineering's templates. New work allows
    reading, extracting and drafting; any other kind of request goes back to ontology-engineering's `route.py`.
    Done when it exits 0, or you have reported each STOP line to the owner and stopped.
@@ -39,7 +42,7 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    or the project record.
 2. **Optionally, find candidates locally.** When the owner has approved patterns, copy `templates/patterns.toml`
    and run
-   `uv run --no-project --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --report <new-file>.json --draft-claim <new-file>.toml`
+   `uv run --no-project --python=">=3.11" --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --report <new-file>.json --draft-claim <new-file>.toml`
    on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
    against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
    place in the original file. Check it with `--replay <report> --sources sources.toml`, again whenever the sources
@@ -48,7 +51,7 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    Done when the report exists and replays with exit 0, or exit 3 is reported.
 3. **Read a workbook, when one is evidence.** Copy `templates/workbook-profile.toml`, fill in the sheet, its key
    column and the columns to read, and have someone who knows the sheet review it. Then run
-   `uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/workbook.py --sources sources.toml --profile workbook-profile.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/workbook.py --sources sources.toml --profile workbook-profile.toml --report <new-file>.json`
    Each value keeps its cell, type, number format and unit. Give each value with its cell reference, exactly as the
    report has it: an `empty` cell is empty, not zero, and a `held` record is not one row or the other. Exit 3 means
    openpyxl is missing: say so, and record the cells by hand as the report describes.
@@ -57,7 +60,7 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    `templates/identifiers.toml`. Propose each link from the two reports, and have someone who knows both sources
    check it: the record, the column and, where given, what the clause states. Keep each link's number from one run to
    the next. Then run
-   `uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/reconcile.py --sources sources.toml --extraction <candidates>.json --profile workbook-profile.toml --identifiers identifiers.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/reconcile.py --sources sources.toml --extraction <candidates>.json --profile workbook-profile.toml --identifiers identifiers.toml --report <new-file>.json`
    Add `--previous <earlier-report>.json` when you have reconciled these sources before, and keep the earlier report.
    Show both accounts for every pair that is not `agrees`, and leave the choice to their owners. Exit 3 means
    openpyxl is missing: say so, and set the two accounts side by side by hand.
@@ -65,8 +68,8 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
 5. **Optionally, find the approved terms a document already uses.** When the project has SKOS vocabularies, copy
    `templates/terms.toml` and have the person who approves the labels, by the authority roster, sign it. Build the
    matcher, then match one permitted original:
-   `uv run --no-project --with rdflib python scripts/terms.py build --profile terms.toml --authority authority.toml --matcher <new-file>.json`
-   `uv run --no-project --with spacy==3.8.21 python scripts/terms.py match --profile terms.toml --matcher <matcher>.json --sources sources.toml --source <id> --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" --with rdflib python scripts/terms.py build --profile terms.toml --authority authority.toml --matcher <new-file>.json`
+   `uv run --no-project --python=">=3.11" --with spacy==3.8.21 python scripts/terms.py match --profile terms.toml --matcher <matcher>.json --sources sources.toml --source <id> --report <new-file>.json`
    Show the approver what build prints as `left out`: a high count can mean a wrong scheme, language or approval.
    When the tool refuses a matcher because something changed, ask the steward to approve the change in the profile,
    then build again. Exit 3 means rdflib or spaCy is missing: say so, and compare by hand.
@@ -78,7 +81,7 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    Save what each search returned as a source and quote the words that show it; record one you could not run as
    `not_run`. Save each definition and licence you read as a source, list it under
    `saved` in the search of the place it came from, compare scope and meaning, and run
-   `uv run --no-project python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json`
    When definitions disagree, record the conflict: offer `wayfinder` for the open decision and `grill-with-docs` to put
    the alternatives to the expert, and run either only after an explicit yes. Without them, or when you may not publish
    to a tracker, keep a local record and link it. Start research agents only with permission.
@@ -98,7 +101,7 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    When one word has several meanings, give each meaning its own item. Offer `grill-with-docs` for the workshop, and
    `wayfinder` when the decision needs another session. Run either only after an explicit yes, and without them write
    the same record by hand. Link the glossary entry and the decision, and leave the definition with its item. Then run
-   `uv run --no-project python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json`
    In a later session, add `--previous <earlier-report>.json`, and keep the earlier report. Each change since then
    blocks the uses it touches until a person confirms it. Only then compare the next record with the new report.
    When step 2 found terms, give each approved pattern its item in a `[[phrase]]`, and add
@@ -117,7 +120,7 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    restricted passage, title or path.
 9. **Check what limits the claim.** Copy `templates/cues.toml`, replace the examples with the words this kind of
    document uses, and have the person who approves them sign it. Run
-   `uv run --no-project python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source <id> --claim claim.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source <id> --claim claim.toml --report <new-file>.json`
    and add `--candidates <candidates>.json` to read every claim that step 2 found. The tool reads the whole sentence
    around each quotation. When it says that your words leave something out, put it back: a condition, an exception, an
    amount or a date belongs in the statement, or in `[exception]`. The tool settles no limit, and neither do you:
@@ -132,7 +135,7 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    claim to its glossary entry and decision record.
    Done when the transcript is recorded as a source and the claim names both links.
 11. **Trace the claim.**
-   `uv run --no-project python scripts/trace_claim.py --sources sources.toml --claim claim.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" python scripts/trace_claim.py --sources sources.toml --claim claim.toml --report <new-file>.json`
    Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read its ERROR line, correct the
    record or the claim, and run again with a new report path.
 12. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified

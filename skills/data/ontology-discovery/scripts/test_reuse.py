@@ -1,6 +1,6 @@
 """Tests for reuse.py: compare a term with what already exists, and check a ruling on it before anyone relies on it.
 
-Run: uv run --no-project python -m unittest test_reuse
+Run: uv run --no-project --python=">=3.11" python -m unittest test_reuse
 """
 import copy
 import itertools

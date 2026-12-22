@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Choose the route a task may use, from controlled metering of every route on held-out tasks.
 
-    uv run --no-project python compare_routes.py ROUTES.toml --metering METERING.toml [--json]
+    uv run --no-project --python=">=3.11" python compare_routes.py ROUTES.toml --metering METERING.toml [--json]
 
 ROUTES (ontology-routes/1, templates/routes.toml) holds the task and the candidate routes:
   [task]   the capability the work needs, the localities its data may go to, the actions it was granted (a

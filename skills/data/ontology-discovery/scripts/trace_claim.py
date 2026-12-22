@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Trace one proposed claim to the passages it cites, and write a review packet. Nothing here approves anything.
 
-    uv run --no-project python trace_claim.py --sources SOURCES.toml --claim CLAIM.toml --report PACKET.json
+    uv run --no-project --python=">=3.11" python trace_claim.py --sources SOURCES.toml --claim CLAIM.toml --report PACKET.json
 
 Two files go in, both TOML; nothing is changed and one new file is written.
 

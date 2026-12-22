@@ -98,7 +98,11 @@ class StopCursorReview(unittest.TestCase):
             os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
 
     def run_stop(self, *args, env=None):
-        base = {k: v for k, v in os.environ.items() if not k.startswith(("CURSOR_", "FAKE_", "GH_"))}
+        return self.command("42", "abc123", *args, env=env)
+
+    def command(self, *args, env=None):
+        base = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")
+               and not k.startswith(("CURSOR_", "FAKE_", "GH_"))}
         base.update(PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_STATE=self.dir, FAKE_JQ=JQ,
                     HOME=self.dir, CURSOR_API_KEY=KEY, FAKE_LABEL_EXISTS="1")
         base.update(env or {})
@@ -108,7 +112,7 @@ class StopCursorReview(unittest.TestCase):
             open(label, "w").close()
         elif os.path.exists(label):
             os.remove(label)
-        return subprocess.run([STOP, "42", "abc123", *args], env=base, capture_output=True, text=True)
+        return subprocess.run([STOP, *args], env=base, capture_output=True, text=True)
 
     def calls(self, tool):
         path = os.path.join(self.dir, tool)
@@ -246,8 +250,8 @@ class StopCursorReview(unittest.TestCase):
                 self.assertFalse(any(c.startswith(("pr edit", "label create")) for c in self.calls("gh")))
 
     def test_usage_errors_exit_64(self):
-        self.assertEqual(subprocess.run([STOP, "42"], capture_output=True).returncode, 64)
-        self.assertEqual(subprocess.run([STOP, "42", "abc", "--label"], capture_output=True).returncode, 64)
+        self.assertEqual(self.command("42").returncode, 64)
+        self.assertEqual(self.command("42", "abc", "--label").returncode, 64)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ Read it before a consumer relies on the graph for an answer, and after each new 
 1. Write an answer contract for each question, as the `ontology-validation` skill describes. Its `basis` names the authority for the expected answer.
 2. Write the same question in Cypher. Return the contract's variables by name. For an IRI, return the node itself and not its `uri` property. Name every property and class that the SPARQL query names.
 3. Copy `templates/projection-uses.toml` and list each use with its questions.
-4. Run `uv run --no-project --with rdflib --with neo4j python scripts/replay.py uses.toml --env <connection.env>`. The env file has the format that `load_verify.py` reads. Keep it outside the repository.
+4. Run `uv run --no-project --python=">=3.11" --with rdflib --with neo4j python scripts/replay.py uses.toml --env <connection.env>`. The env file has the format that `load_verify.py` reads. Keep it outside the repository.
 5. Add `--report <new file>` only when a named reviewer may read what was lost.
 
 Done when: the script exits 0, or each use that did not pass is withheld from its consumer.

@@ -2,7 +2,7 @@
 """Explain what a ledger of evidence supports on a date, as it was known on another date. Nothing here approves a
 statement or a rule, and an answer is no ontology assertion.
 
-    uv run --no-project python conclusions.py --ledger LEDGER.toml --report NEW.json [--previous EARLIER.json]
+    uv run --no-project --python=">=3.11" python conclusions.py --ledger LEDGER.toml --report NEW.json [--previous EARLIER.json]
 
 LEDGER (ontology-conclusions/1, templates/conclusions.toml) holds these tables. Every id is used once.
   source        id, title, recorded; copy_of, when it repeats an earlier source and so adds no independent support

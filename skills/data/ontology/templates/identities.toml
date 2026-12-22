@@ -1,7 +1,7 @@
 # A ledger of identity events (contract ontology-identities/1; rules: references/record-identity.md). Copy it into the
 # project, replace the examples, and only ever add events at the end. It can hold names of people: keep it, its reports
 # and its history out of public places. Run
-#   uv run --no-project python scripts/identities.py --ledger identities.toml --report <new-file>.json
+#   uv run --no-project --python=">=3.11" python scripts/identities.py --ledger identities.toml --report <new-file>.json
 # The docstring of scripts/identities.py explains each field.
 identities = 'ontology-identities/1'
 id = 'library-identities'

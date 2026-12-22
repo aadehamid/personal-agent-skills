@@ -1,0 +1,130 @@
+"""Exercise the coverage check independently of the CrossHair reports it reads."""
+from itertools import product
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import check_contracts
+from contract_report import Target, classify, covers, targets, verdict
+
+
+def coverage_pair(a: int, b: int, x: int, y: int, n: int) -> bool:
+    """Two expected lines, zero to three observations, arbitrary line numbers.
+
+    pre: 0 <= n <= 3
+    post: __return__ == (n == 2 and a != b and ((a == x and b == y) or (a == y and b == x)))
+    """
+    return covers((a, b), [x, y, x][:n])
+
+
+class Coverage(unittest.TestCase):
+    def test_small_reports_match_an_independent_oracle(self):
+        # Include missing, repeated, reordered, substituted and surplus rows.
+        for size in range(5):
+            for expected in product((1, 2, 3), repeat=size):
+                unique = all(expected.count(line) == 1 for line in expected)
+                ordered = sorted(expected)
+                for length in range(5):
+                    for seen in product((1, 2, 3, 4), repeat=length):
+                        want = bool(expected) and unique and ordered == sorted(seen)
+                        self.assertEqual(covers(expected, list(seen)), want, (expected, seen))
+
+    def test_exit_status_cannot_substitute_for_a_complete_report(self):
+        state = {(0, False, True, False): "holds", (1, False, True, True): "counterexample"}
+        for code in (-9, 0, 1, 2, 124):
+            for flags in product((False, True), repeat=3):
+                self.assertEqual(verdict(code, *flags), state.get((code, *flags), "unclear"))
+
+    def test_every_row_matters(self):
+        target, = [t for root, manifest in check_contracts.INVENTORIES for t in targets(root, manifest)
+                   if t.name == "test_check_answer.judge_up_to_three"]
+        self.assertEqual(len(target.posts), 9)
+        rows = [f"{target.source}:{line}: info: Confirmed over all paths.\n" for line in target.posts]
+
+        def holds(report):
+            return classify(target, 0, "".join(report), "")[0] == "holds"
+
+        self.assertTrue(holds(rows))
+        for i, row in enumerate(rows):
+            for replacement in ("", row + row, rows[i - 1], row.replace(".py:", ".py:0"),
+                                row.replace("Confirmed", "Not confirmed"), row.replace(".py:", "2.py:")):
+                self.assertFalse(holds(rows[:i] + [replacement] + rows[i + 1:]), (i, replacement))
+        report = "".join(rows)
+        for length in range(len(report)):
+            self.assertFalse(holds(report[:length]), length)
+        self.assertTrue(holds(reversed(rows)))
+
+    def test_failed_launch_or_expired_process_cannot_pass(self):
+        target = Target(check_contracts.ROOT / "test_sample.py", "f", (5,), ("int",), "int")
+        for error in (FileNotFoundError("uv"), subprocess.TimeoutExpired("uv", 600)):
+            with patch.object(subprocess, "run", side_effect=error), self.assertRaises(type(error)):
+                check_contracts.check(target)
+
+
+class Inventory(unittest.TestCase):
+    source = '''def f(n: int) -> int:
+    """pre: n > 0
+    post: __return__ > 0
+    """
+    return n
+'''
+    table = """['t.py']
+f = ['(n: int) -> int', 'pre: n > 0', 'post: __return__ > 0']
+"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.path = self.root / "t.py"
+        self.path.write_text(self.source)
+        self.manifest = self.root / "expected.toml"
+        self.manifest.write_text(self.table)
+
+    def read(self):
+        return list(targets(self.root, self.manifest))
+
+    def test_unreviewed_or_ambiguous_declarations_stop_before_execution(self):
+        expected = [Target(self.path, "f", (3,), ("int",), "int")]
+        self.assertEqual(self.read(), expected)
+        for change in (
+            "", self.source * 2, "@decorator\n" + self.source,
+            self.source.replace("post:", "post[]:"),
+            self.source.replace("n > 0\n    post", "n > 0\n    pre: n>0\n    post"),
+            self.source.replace("post: ", "post:\n        "),
+            self.source.replace("post: ", r"po\x73t: "),
+            self.source.replace("post: ", '""" """post: '),
+            self.source.replace("int) -> int", "int) -> bool"),
+            self.source.replace("pre: ", ":pre: "),
+        ):
+            with self.subTest(change=change), self.assertRaises((ValueError, SyntaxError)):
+                self.path.write_text(change)
+                self.read()
+        self.path.write_text(self.source)
+        self.assertEqual(self.read(), expected)
+
+    def test_no_extra_lines_even_in_a_comment(self):
+        for mark in "\v\f\x1c\x1d\x1e\x85\u2028\u2029":
+            hidden = f" # comment{mark}pre: False"
+            for end in ("n > 0", "__return__ > 0"):
+                with self.subTest(mark=mark, clause=end, file="source"), self.assertRaises(ValueError):
+                    self.path.write_text(self.source.replace(end, end + hidden))
+                    self.read()
+                self.path.write_text(self.source)
+                with self.subTest(mark=mark, clause=end, file="inventory"), self.assertRaises(ValueError):
+                    self.manifest.write_text(self.table.replace(end, end + hidden))
+                    self.read()
+                self.manifest.write_text(self.table)
+
+    def test_invalid_inventories(self):
+        (self.root / "link.py").symlink_to(self.path)
+        for table in ("", "['t.py']", self.table * 2, self.table.replace("t.py", "link.py"),
+                      self.table.replace("t.py", "../t.py"), self.table.replace("f =", "g ="),
+                      self.table.replace("f =", "f = 0\nx ="), self.table.split(", 'post")[0] + "]"):
+            with self.subTest(table=table), self.assertRaises(ValueError):
+                self.manifest.write_text(table)
+                self.read()
+        self.manifest.write_text(self.table)
+        self.assertEqual(self.read(), [Target(self.path, "f", (3,), ("int",), "int")])

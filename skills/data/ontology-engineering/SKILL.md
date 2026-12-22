@@ -20,6 +20,9 @@ You coordinate. You route each request to the skill that serves it, with exactly
 hold billable work within the limits the cost owner set, and keep the project resumable. Specialists own their methods and checks; you decide only where work goes
 and what it may do. Approval stays with the people the authority roster names.
 
+Use Python 3.11 or later for the TOML files. If uv picks an older interpreter,
+set `UV_PYTHON` to a compatible version for this session.
+
 ## Route a request
 
 1. **Write the request.** Copy `templates/request.toml`: its kind (new work, review, change or incident), who
@@ -28,7 +31,7 @@ and what it may do. Approval stays with the people the authority roster names.
    installed, with versions) with the project.
    Done when every target carries the digest of the file the work will act on.
 2. **Route it.** Run this from the skill folder:
-   `uv run --no-project python scripts/route.py request.toml --authority authority.toml --tools tools.toml`
+   `uv run --no-project --python=">=3.11" python scripts/route.py request.toml --authority authority.toml --tools tools.toml`
    It reads the three files and nothing else, and writes nothing. Its docstring, in
    `scripts/request.py`, holds the formats, the rules and the exit codes.
    Done when you can name the entry point and its version, the allowed actions, and each stop.
@@ -51,7 +54,7 @@ Billable work runs only against a **ledger** the cost owner created first (`scri
    localities its data may go to, the actions route.py allowed, the bar) and each candidate route, and
    `templates/metering.toml` with every attempt each route made at held-out tasks from two unrelated domains,
    from simulated meters or runs the cost owner authorized. Run
-   `uv run --no-project python scripts/compare_routes.py routes.toml --metering metering.toml`
+   `uv run --no-project --python=">=3.11" python scripts/compare_routes.py routes.toml --metering metering.toml`
    Done when it names the selected route, or every route is EXCLUDED with its reason and you have stopped.
 2. **Have the cost owner set the limits.** The cost owner runs `budget.py LEDGER init` with the limit, the
    allowed localities, the elapsed time, the delegation limit and the attempts per step. Without a ledger, no
@@ -78,7 +81,7 @@ holds the record format, the report format and the exit codes.
    each approval the digest it approved and its intended use. Write the next action and what it needs.
    Done when `resume.py` exits 0 on the record and its next action is the one you would give a newcomer.
 2. **Resume from the record, not from recall.** On any host, run
-   `uv run --no-project python scripts/resume.py PATH/project.toml --report resume.json`. It needs only a POSIX
+   `uv run --no-project --python=">=3.11" python scripts/resume.py PATH/project.toml --report resume.json`. It needs only a POSIX
    host (Linux or macOS) with Python 3.11 or later and its standard library: no network, no memory store, no
    packages.
    Done when you can name the baseline digest, the next action and whether it is ready, each open decision and

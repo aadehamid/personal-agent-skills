@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that a SPARQL SELECT returns exactly the expected answer, under a frozen answer contract.
 
-Run: uv run --no-project --with rdflib python check_answer.py --contract <contract.toml> [--contract ...]
+Run: uv run --no-project --python=">=3.11" --with rdflib python check_answer.py --contract <contract.toml> [--contract ...]
      [--report <report.json>] <candidate.ttl>...
 
 The ontology skill's run_regression.py asks whether a query returns a row (presence) or none (absence). This

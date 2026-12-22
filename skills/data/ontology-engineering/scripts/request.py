@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Route an ontology request to one entry point without widening anyone's authority.
 
-    uv run --no-project python route.py REQUEST.toml --authority AUTHORITY.toml --tools TOOLS.toml [--json]
+    uv run --no-project --python=">=3.11" python route.py REQUEST.toml --authority AUTHORITY.toml --tools TOOLS.toml [--json]
 
 This module is shared: ontology-engineering's route.py (the coordinator) and each specialist's check_request.py
 run the same code, so both accept and refuse the same requests for the same reasons. The copies must stay

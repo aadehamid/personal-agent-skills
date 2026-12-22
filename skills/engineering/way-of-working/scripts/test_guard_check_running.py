@@ -55,7 +55,9 @@ class GuardTest(unittest.TestCase):
         return folder
 
     def start(self, command, cwd=None, ready=None):
-        env = dict(os.environ, PASK_TEST_CHECK_READY=ready) if ready is not None else None
+        env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV", "PASK_TEST_CHECK_READY")}
+        if ready is not None:
+            env["PASK_TEST_CHECK_READY"] = ready
         proc = subprocess.Popen(command, cwd=cwd or self.base, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 start_new_session=True, env=env)

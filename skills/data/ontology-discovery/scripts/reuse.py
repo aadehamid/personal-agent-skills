@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare a term with what already exists, and check a ruling on it. Nothing here approves or mints anything.
 
-    uv run --no-project python reuse.py --sources SOURCES.toml --question REUSE.toml --report REPORT.json
+    uv run --no-project --python=">=3.11" python reuse.py --sources SOURCES.toml --question REUSE.toml --report REPORT.json
         [--authority AUTHORITY.toml]
 
 SOURCES is the sources record of trace_claim.py. Every definition, licence, search result and research answer is a

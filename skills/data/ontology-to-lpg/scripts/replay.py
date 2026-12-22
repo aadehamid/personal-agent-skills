@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ask a use's questions of the approved RDF and of its property graph, and say what the graph lost.
 
-Run: uv run --no-project --with rdflib --with neo4j python replay.py <uses.toml> --env <connection.env>
+Run: uv run --no-project --python=">=3.11" --with rdflib --with neo4j python replay.py <uses.toml> --env <connection.env>
          [--report <new.json>] [--query-timeout <seconds>]
 
 load_verify.py proves that the graph holds the files it was given. This script compares the graph with the approved

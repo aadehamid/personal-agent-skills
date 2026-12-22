@@ -1,6 +1,6 @@
 """Tests for route.py and request.py: route a request to one entry point without widening anyone's authority.
 
-Run: uv run --no-project python -m unittest test_route
+Run: uv run --no-project --python=">=3.11" python -m unittest test_route
 """
 import contextlib
 import copy

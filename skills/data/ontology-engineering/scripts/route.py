@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The coordinator's entry: route an ontology request to one entry point without widening anyone's authority.
 
-    uv run --no-project python route.py REQUEST.toml --authority AUTHORITY.toml --tools TOOLS.toml [--json]
+    uv run --no-project --python=">=3.11" python route.py REQUEST.toml --authority AUTHORITY.toml --tools TOOLS.toml [--json]
 
 The formats, rules and exit codes are in request.py, which each specialist's check_request.py shares.
 """

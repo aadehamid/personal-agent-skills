@@ -78,7 +78,38 @@ workspaces/       eval run outputs (not tracked)
 
 Category names are short and lowercase: `writing`, `coding`, `data`, `engineering`, `ops`, `research`. Add a new one when no existing category fits.
 
+## Check CrossHair coverage
+
+From the repository root, run
+`uv run --no-project --python=">=3.11" python scripts/check_contracts.py`.
+The hook and CI run it through `scripts/check.sh`. The checks outside
+a uv project use Python 3.11 or later for `tomllib`. If you set `UV_PYTHON`,
+choose a compatible interpreter.
+Each function needs its own reviewed entry in [the inventory](scripts/crosshair.toml).
+The [readiness inventory](skills/data/ontology-validation/scripts/readiness-contracts.toml)
+travels with the skill. Its paths start in that skill's scripts folder.
+
+Record the signature followed by every `pre:` and `post:` in source order.
+Use a module function with typed positional arguments, a return annotation
+and a plain triple-quoted docstring. Put one expression on each physical
+line. The checker rejects unusual line separators, even in comments. The checker compares Python syntax and finds the
+current lines. You can move the function or change spacing. Include a
+deliberate change to a contract and its inventory in the same review.
+Check any change to the meaning of a helper, a type or a constant separately.
+Add a failing example and confirm the restored code passes.
+
+The pinned [CrossHair CLI](https://github.com/pschanely/CrossHair/blob/960888f9631ae82be72790e16aad19e7509426af/crosshair/main.py#L606-L644)
+reports source locations. Run it fresh on one function at a time in a
+trusted, unchanged checkout. A pass requires exit zero, empty stderr and
+exactly one complete confirmation per expected location in any order.
+A saved line at the same path and position cannot identify which revision
+or expression produced it. The check covers the declared properties and
+analyzed paths. It cannot establish that the specifications are sufficient.
+
 ## Stage portable ontology skills
+
+Use Python 3.11 or later for the ontology tools. If uv picks an older
+interpreter, set `UV_PYTHON` to a compatible version for the session.
 
 Use the reviewed source commit to copy the ontology skills into a release. The default selection is ontology, RDF store, ontology-to-LPG and ontology visualization, with ontology-validation, which two of them need. Repeat `--skill` to select a different set from the supported skills. Selecting ontology-change also stages ontology and ontology-to-LPG, and selecting ontology-to-LPG also stages ontology, because their documents link into those skills' references. RDF store and ontology-to-LPG also bring ontology-validation, whose answer checker their scripts import.
 

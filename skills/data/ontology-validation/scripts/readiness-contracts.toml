@@ -1,0 +1,25 @@
+# Reviewed signatures, preconditions and postconditions. Each file is relative to the check root.
+
+['test_readiness.py']
+judge_up_to_two = [
+    '(r0: bool, r1: bool, held_out: int, n0: bool, e0: bool, n1: bool, e1: bool, authorization: int) -> int',
+    'pre: 0 <= held_out <= 2',
+    'pre: 0 <= authorization <= 2',
+    'post: (__return__ == 3) == (r0 and r1 and held_out > 0 and (n0 or e0) and (n1 or e1) and authorization == 0)',
+    'post: (__return__ == 0) == (not (r0 and r1 and held_out > 0))',
+]
+one_check_counts_only_an_exact_pass = [
+    '(present: bool, current_contract: bool, current_query: bool, listing: int, changed: bool, context: int, status: int) -> bool',
+    'pre: 0 <= listing < 5 and 0 <= context <= 2 and 0 <= status <= 2',
+    'post: __return__ == counts_as_pass(present, current_contract, current_query, listing, changed, context, status)',
+]
+exception_valid_only_in_scope = [
+    '(role: int, expires: int, as_of: int, listing: int) -> bool',
+    'pre: 0 <= role <= 3 and 0 <= expires <= 3 and 0 <= as_of <= 3 and 0 <= listing < 5',
+    'post: __return__ == (role == 2 and expires >= as_of and sorted(LISTINGS[listing]) == sorted(ASSESSED))',
+]
+authorization_valid_only_when_exact = [
+    '(given: bool, names_use: bool, same_profile: bool, listing: int) -> bool',
+    'pre: 0 <= listing < 5',
+    'post: __return__ == (given and names_use and same_profile and sorted(LISTINGS[listing]) == sorted(ASSESSED))',
+]

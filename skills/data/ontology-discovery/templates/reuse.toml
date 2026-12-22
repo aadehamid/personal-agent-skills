@@ -1,7 +1,7 @@
 # One question about reusing an existing term (contract ontology-reuse/1). Copy it beside the sources record and
 # replace the examples. Every definition, licence, search result and research answer is a passage in a recorded source:
 # its lines and exact words. Run
-#   uv run --no-project python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json
+#   uv run --no-project --python=">=3.11" python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json
 # The docstring of scripts/reuse.py explains each field and what a ruling needs.
 reuse = 'ontology-reuse/1'
 id = 'R1'

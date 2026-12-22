@@ -99,8 +99,8 @@ class AgyReview(unittest.TestCase):
 
     def env(self):
         # Host variables are dropped so a case never depends on the pane the tests run in.
-        env = {k: v for k, v in os.environ.items()
-               if not k.startswith(("GIT_", "HERDR_", "REX_", "HC_", "AGY_REVIEW_"))}
+        env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")
+               and not k.startswith(("GIT_", "HERDR_", "REX_", "HC_", "AGY_REVIEW_"))}
         env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
                    GIT_CONFIG_GLOBAL=os.devnull)
         return env
