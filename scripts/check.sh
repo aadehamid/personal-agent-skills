@@ -103,6 +103,8 @@ echo "== ontology release gate =="
 for rule in approval_rule issue_rule; do
   check_contract skills/data/ontology/scripts "test_release_gate.$rule" --with rdflib --with pyyaml --with pyshacl
 done
+echo "== rdf-store delivery state =="
+check_contract skills/data/rdf-store/scripts test_deliver.state_rule --with pyoxigraph --with rdflib
 echo "== ontology release date width =="
 check_contract skills/data/ontology/scripts test_yaml_inputs.wrong_width_release_date \
   --with rdflib --with pyyaml --with pyshacl
@@ -228,6 +230,7 @@ PY
 echo
 echo "== rdf-store skill scripts =="
 (cd skills/data/rdf-store/scripts && uv run --no-project --with pyoxigraph python3 -m unittest -q test_rdf_store)
+(cd skills/data/rdf-store/scripts && uv run --no-project --with pyoxigraph --with rdflib python3 -m unittest -q test_deliver)
 (cd skills/data/rdf-store/docker && python3 -m unittest -q test_fuseki_image)
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   (cd skills/data/rdf-store/docker && docker compose config -q) && echo "  ok  rdf-store docker/compose.yaml parses"

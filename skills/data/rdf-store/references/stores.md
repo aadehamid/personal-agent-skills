@@ -10,13 +10,15 @@ Use a running Fuseki server outside the release workspace. For a round trip, use
 
 `roundtrip --store fuseki --gsp <data URL> --query <query URL> --update <update URL>` works with any store that implements the SPARQL 1.1 Graph Store HTTP Protocol (indirect graph identification, `?graph=<IRI>`), the SPARQL 1.1 Protocol and SPARQL 1.1 Update.
 
-- **Publishing.** With `--update`, the whole dataset goes in one request. SPARQL 1.1 Update says a store should apply a request atomically. A store that applies only part of a failed request can leave some graphs loaded. Without `--update`, each HTTP PUT loads one graph. If a PUT fails after earlier requests succeeded, the earlier graphs remain. A failed write exits 1 and produces no report. A hash mismatch exits 1 with a diff after the write. This skill has not tested a partial write failure against a live Fuseki dataset.
+- **Publishing.** With `--update`, the whole dataset goes in one request. SPARQL 1.1 Update says a store should apply a request atomically. A store that applies only part of a failed request can leave some graphs loaded. Without `--update`, each HTTP PUT loads one graph. If a PUT fails after earlier requests succeeded, the earlier graphs remain. A failed write exits 1 and produces no report. A hash mismatch exits 1 with a diff after the write. `deliver.py` was tested against live Fuseki datasets that lost a graph or changed a value after the write. A request that is applied only in part was tested with a stand-in server, not with Fuseki.
 - **Blank nodes stay in one graph.** Each graph travels as its own document, so a blank node that occurs in two graphs cannot survive the trip; the run refuses such a dataset (exit 2) before any request. Skolemize it, or keep each blank node in one graph.
 - **Exporting.** Use `export --store fuseki --gsp <data URL> --query <query URL> --out <new file>` against a readable dataset. Export uses its existing graphs and needs only the data and query endpoints. The script lists the store's named graphs with a SPARQL query, reads each back with HTTP GET as N-Triples, and reads the default graph with `?default`. Each graph is a separate document, so its blank nodes are standardized apart from every other graph's.
 
 Before every load or retry, verify that the data, query and supplied update URLs address the same fresh, empty and dedicated dataset. Keep exclusive write access. Check the stored default graph with `?default` and query the full dataset for any triples in named graphs. Check the endpoint configuration when a proxy or query view can hide stored graphs. The loader checks for named graph triples over SPARQL and reads the stored default graph before writing. If either check finds triples, the loader exits 1 before writing and produces no report. Keep the target exclusive for the duration of the load because the check and write are separate requests.
 
 The Fuseki client sends unauthenticated requests and refuses `--env`. Use a trusted connection and credential-free endpoint URLs.
+
+To keep serving an earlier release while a new one loads, use `deliver.py` with two datasets (`delivery.md`).
 
 ## Databricks: a Delta triple table
 

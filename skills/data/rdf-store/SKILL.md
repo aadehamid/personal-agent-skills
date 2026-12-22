@@ -1,7 +1,7 @@
 ---
 name: rdf-store
 description: >-
-  Gated method for loading RDF releases (Turtle, N-Triples, N-Quads) into a triple store and proving by a round trip that nothing was lost. Use when loading an ontology or any RDF dataset into Apache Jena Fuseki or another SPARQL 1.1 store; storing RDF in Databricks as a Delta table and reading it back; exporting a store's copy to N-Quads or Turtle; skolemizing blank nodes before a load; comparing two RDF datasets for loss with RDF Dataset Canonicalization (RDFC-1.0); or checking that a store, an export or a migration kept every triple, literal, datatype, language tag and named graph.
+  Gated method for loading RDF releases (Turtle, N-Triples, N-Quads) into a triple store and proving by a round trip that nothing was lost. Use when loading an ontology or any RDF dataset into Apache Jena Fuseki or another SPARQL 1.1 store; storing RDF in Databricks as a Delta table and reading it back; exporting a store's copy to N-Quads or Turtle; skolemizing blank nodes before a load; comparing two RDF datasets for loss with RDF Dataset Canonicalization (RDFC-1.0); checking that a store, an export or a migration kept every triple, literal, datatype, language tag and named graph; or delivering a release to a consumer who relies on its answers, its version and its freshness.
 ---
 
 # RDF store
@@ -26,17 +26,24 @@ The script is `scripts/rdfstore.py`; run it with `uv run --no-project --with pyo
    Done when: you can name the cause of every missing and extra quad, fixed it in the load or the store, and step 4 passes.
 6. **Export a copy, when a consumer needs one** (a rebuild of another store, a Turtle file per graph). `rdfstore.py export --store ... --out <dataset.nq> [--ttl-dir <dir>]`. For Fuseki export, pass `--gsp` and `--query`. `--out` must be a new file and `--ttl-dir` an empty or new folder; the outputs are written all together or not at all.
    Done when: `rdfstore.py compare <packed release.nq> <dataset.nq>` exits 0.
+7. **Deliver to a consumer, when somebody relies on the copy.** Read `references/delivery.md`. Fill `templates/delivery.toml` with the consumer, the release files and the questions it relies on. `deliver.py ask <delivery.toml>` answers the questions from the files alone. For a store, `deliver.py load <delivery.toml> --slot <name>` loads the release beside the copy in use and switches only when the graphs, the datatypes, the triples and the answers all pass.
+   Done when: a consumer of files has `ask` exit 0; a consumer of a store has `load` exit 0 and `deliver.py status <record.json> --contract <delivery.toml>` print `current`.
 
 ## Rules that apply at every step
 
 - **The hash is the proof; counts are a quick look.** `references/no-loss.md`, "The proof".
 - **Export everything the store holds,** never only what you loaded, so a leftover graph shows as extra.
 - **Keep credentials out of arguments and logs.** Put the Databricks token in its env file outside the repository. The script redacts that token from messages and reports. Use credential-free URLs for the Fuseki requests.
+- **A right answer does not excuse lost data, and complete data does not excuse a wrong answer.** Check both, each by itself.
 - **A store's copy is disposable.** Rebuild it from the release files; never fix a release by editing its copy in a store.
 
 ## Files
 
 - `scripts/rdfstore.py`: `skolemize`, `pack`, `roundtrip`, `export` and `compare`; exit 0 on a pass, 1 on a failed check or request, 2 on bad input (found before any store is touched).
+- `scripts/deliver.py`: `ask`, `load` and `status` for one consumer's delivery; exit 0 when it is delivered or current, 1 when not, 2 on bad input. It needs `--with pyoxigraph --with rdflib` and the `ontology-validation` skill beside this one.
+- `templates/delivery.toml`: one consumer's delivery file.
+- `scripts/test_deliver.py`: its tests; `RDF_STORE_LIVE_SLOTS` runs them on two Fuseki datasets, which the run empties.
 - `scripts/test_rdf_store.py`: the offline tests and opt-in live checks, run by the repository's check script; live tests run when `RDF_STORE_LIVE_FUSEKI` or `RDF_STORE_LIVE_DATABRICKS` is set. `scripts/testdata/` holds W3C RDFC-1.0 test cases.
 - `references/no-loss.md`: graphs, skolemization, the proof and reading a diff.
+- `references/delivery.md`: slots, the four checks, the record, and what to do with each state.
 - `references/stores.md`: Fuseki and other Graph Store Protocol stores, and the Databricks Delta table.
