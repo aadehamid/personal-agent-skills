@@ -91,6 +91,7 @@ ONE_LINE_BREAKERS = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 OPEN_OK = "([{\"'‘“«—–"        # a quotation may start after one of these, or after a space
 CLOSE_OK = ".,;:!?)]}\"'’”»—–"  # and end before one of these, or before a space
 REPLACEMENT = "\ufffd"
+BOM = "\ufeff"
 APOSTROPHES = "'’‘ʼ"
 
 
@@ -442,6 +443,10 @@ class Document:
                 decoded = None
             self.lines.append(None if decoded is None or REPLACEMENT in decoded else decoded)
             self.loose.append(line.decode("utf-8", errors="replace").replace(REPLACEMENT, " "))
+        # A byte-order mark in front of a file is not part of its text.
+        for kept in (self.lines, self.loose):
+            if kept and kept[0]:
+                kept[0] = kept[0].removeprefix(BOM)
 
     def readable(self):
         return self.error is None
@@ -733,7 +738,7 @@ def headings(markdown):
     spaces in) or a Setext heading (a line underlined with = or -), outside fenced code blocks and HTML
     comments."""
     out, fence, comment, previous = set(), None, False, None
-    for line in split_lines(markdown):
+    for line in split_lines(markdown.removeprefix(BOM)):
         indent = len(line) - len(line.lstrip(" "))
         mark = re.match(r" {0,3}(`{3,}|~{3,})", line)
         if comment:

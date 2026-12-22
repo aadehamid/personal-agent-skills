@@ -862,6 +862,15 @@ class EvidenceEdges(unittest.TestCase):
         self.assertEqual(packet["sources"], [])
         self.assertNotIn("COPY-17", json.dumps(packet) + out)
 
+    def test_a_byte_order_mark_does_not_hide_the_first_heading_or_word(self):
+        p = Project(self)
+        p.source("S1", "policy.md", "\ufeffA loan needs approval.\n")
+        p.file("GLOSSARY.md", "\ufeff# Loan approval\n")
+        p.claim([basis(quote="A loan needs approval.", lines=[1, 1])], glossary="GLOSSARY.md#loan-approval")
+        packet = p.run()[2]
+        self.assertEqual(packet["basis"][0]["status"], "verified")
+        self.assertFalse([line for line in packet["to_review"] if "glossary link" in line])
+
     def test_a_heading_inside_a_code_block_is_not_an_anchor(self):
         for fence in ("```", "~~~"):
             with self.subTest(fence=fence):
