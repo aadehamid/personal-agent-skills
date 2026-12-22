@@ -259,6 +259,7 @@ class Rules(Base):
     def test_a_number_that_can_pass_on_must_be_held_at_the_same_time(self):
         spans = {"together": ({"from": "2020-01-01", "until": "2022-01-01"}, {"from": "2021-01-01"}, "applied"),
                  "one after the other": ({"from": "2020-01-01", "until": "2022-01-01"}, {"from": "2022-01-02"}, "held"),
+                 "the last year": ({"from": "9999-01-01"}, {"from": "9999-01-01"}, "applied"),
                  "one day": ({"from": "2022-01-01", "until": "2022-01-01"}, {"from": "2022-01-01"}, "applied"),
                  "unknown": ({"from": "2020-01-01"}, {}, "held")}
         for name, (first, second, outcome) in spans.items():
@@ -507,9 +508,20 @@ class Undo(Base):
         self.book.apart().event("role", thing="p1", role="clerk", context="x", **{"from": "2024-01-01"}).merge()
         self.book.event("split", thing="p1", impact=["the report follows"], decision="D6", into=[
             {"thing": "p5", "label": "a", "records": ["hr-1"]}, {"thing": "p6", "label": "b", "records": ["crm-1"]}])
-        _, report = self.things(1)
-        self.assertEqual(report["to_review"], ["p1 had roles before event 8 split it; record each one again on the "
-                                               "part it belongs to"])
+        role = {"role": "clerk", "context": "x", "from": "2024-01-01"}
+        waits = ["p1 had roles before event 8 split it; record each one again on the part it belongs to: clerk in x"]
+        self.assertEqual(self.things(1)[1]["to_review"], waits)
+        self.book.event("role", thing="p2", **role).event("role", thing="p5", **{**role, "from": "2025-01-01"})
+        self.assertEqual(self.things(1)[1]["to_review"], waits)   # another thing, and another period
+        self.book.event("role", thing="p5", **role)
+        self.assertEqual(self.things()[1]["to_review"], [])
+
+    def test_a_role_of_a_split_thing_can_be_given_to_what_a_part_became(self):
+        role = {"role": "clerk", "context": "x", "from": "2024-01-01"}
+        self.book.data["record"][1]["key"].pop()
+        self.book.event("role", thing="p1", **role).merge(decision="D3").split()
+        self.book.merge("p6", "p2", decision="D4").event("role", thing="p2", **role)
+        self.assertNotIn("had roles before", " ".join(self.things()[1]["to_review"]))
 
 
 class History(Base):
@@ -726,6 +738,18 @@ class PreviousReport(Base):
         self.book.event("name", thing="p4", kind="person", label="A.S.", record="web-1").merge()
         later(self.book.data, ("hr-1", "web-1"), ("crm-1", "web-1"))
         self.held("p4 fits the rule too")
+
+    def test_a_split_answers_an_example_that_keeps_two_records_apart(self):
+        self.book.data["record"].append(self.book.record("web-1", "A.S."))
+        self.book.data["rule"].append({**self.book.data["rule"][0], "version": "2", "example": [
+            {"records": ["crm-1", "web-1"], "same": False}]})
+        self.book.event("name", thing="p4", kind="person", label="A.S.", record="web-1")
+        self.book.merge("p4", "p1", decision="D3").merge()
+        self.assertIn("event 7 made p3 and p1 one by a rule", " ".join(self.things(1)[1]["to_review"]))
+        self.book.event("split", thing="p1", impact=[], decision="D6", into=[
+            {"thing": "p5", "label": "a", "records": ["hr-1", "crm-1"]},
+            {"thing": "p6", "label": "b", "records": ["web-1"]}])
+        self.assertNotIn("event 7 made", " ".join(self.things(None)[1]["to_review"]))
 
     def test_an_edited_report_is_refused(self):
         self.book.report("first.json")

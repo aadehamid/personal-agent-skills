@@ -496,7 +496,7 @@ def agreeing(state, rule, a, b):
 
     def held(record, name, on):
         return {(k["issuer"], k["value"]) for k in values(state, [record], name)
-                if ("from" in k or not reissued) and k.get("from", "") <= on <= k.get("until", "9999")}
+                if ("from" in k or not reissued) and k.get("from", "") <= on <= k.get("until", "9999-12-31")}
 
     def match(r, s):
         days = {k.get("from", "") for x in (r, s) for k in state.keys[x]}
@@ -707,9 +707,10 @@ def build(book, earlier=None):
         if open_pairs:
             review.append(f"{', '.join(ids)} share a label; they stay separate things until a person has compared them")
     for n, e in enumerate(book["events"], 1):
-        if e["do"] == "split" and outcomes[n - 1]["outcome"] == "applied" and state.roles(e["thing"]):
+        waiting = roles_to_place(book, state, outcomes, n) if e["do"] == "split" else []
+        if waiting:
             review.append(f"{e['thing']} had roles before event {n} split it; record each one again on the part it "
-                          "belongs to")
+                          "belongs to: " + ", ".join(f"{r['role']} in {r['context']}" for r in waiting))
     for n, meanwhile in after_undo(book, outcomes).items():
         a, b = book["events"][n - 1]["thing"], book["events"][n - 1]["into"]
         review.append(f"event {outcomes[n - 1]['undone_by']} undid the merge of {a} into {b}; check whether what was "
@@ -733,6 +734,24 @@ def build(book, earlier=None):
     return {**report, "to_review": review}
 
 
+def roles_to_place(book, state, outcomes, n):
+    """The roles that a thing had when event n split it, and that nobody recorded again on what its parts are now."""
+    e = book["events"][n - 1]
+    if outcomes[n - 1]["outcome"] != "applied":
+        return []
+    parts, placed = {p["thing"] for p in e["into"]}, []
+    for f, o in zip(book["events"][n:], outcomes[n:]):
+        if o["outcome"] != "applied" or f.get("thing") not in parts:
+            continue
+        if f["do"] == "role":
+            placed.append({k: f[k] for k in ("role", "context", "from", "until") if k in f})
+        elif f["do"] == "merge":
+            parts.add(f["into"])
+        elif f["do"] == "split":
+            parts |= {p["thing"] for p in f["into"]}
+    return [r for r in state.roles(e["thing"]) if r not in placed]
+
+
 def unsupported(book, state, outcomes):
     """What still stands, although a later correction or policy took away what it rested on."""
     out = []
@@ -750,8 +769,8 @@ def unsupported(book, state, outcomes):
                                              ["the rule's keys do not agree at one time"])
             fits = set().union(*(state.fitting(rule, x) for x in together)) - together
             why += [f"{x} fits the rule too" for x in state.things if x in fits]
-            why += ["an approved example keeps two of these records apart"] if kept_apart(
-                book["rules"].values(), a + b) else []
+            why += ["an approved example keeps two of these records apart"] if any(kept_apart(
+                book["rules"].values(), [r for r in a + b if state.live_of(r) == x]) for x in together) else []
             if any(why):
                 out.append(f"event {n} made {e['thing']} and {e['into']} one by a rule that no longer supports it: "
                            + "; ".join(filter(None, why)))
