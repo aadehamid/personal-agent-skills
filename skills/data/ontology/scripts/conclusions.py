@@ -17,8 +17,8 @@ LEDGER (ontology-conclusions/1, templates/conclusions.toml) holds these tables. 
                 "unknown", and the statement then supports nothing
   rule          id (NAME@VERSION), if (what must hold), then (what follows), source, where, approved_by, decision, from,
                 recorded; until; context; overrides, the earlier rules it goes before; its exceptions as
-                [[rule.exception]] tables (id, statement, if), or no_exceptions, who looked and where; drops, the
-                exceptions of the version before it that no longer apply. In if and then, ?name stands for any thing.
+                [[rule.exception]] tables (id, statement, if), or no_exceptions, who looked and where; drops, each
+                exception of any earlier version that this one leaves out. In if and then, ?name stands for any thing.
                 From the day it starts, a new version replaces the ones before it
   completeness  id, predicate, source, where, approved_by, from, recorded; until; subject; context: within these, the
                 source would show it, so no evidence means no
@@ -43,13 +43,14 @@ source that no step shows.
 
 A rule applies when every part of its if holds. Its exception blocks it only with evidence that the exception holds. An
 exception is open, and listed, when some part of it has no evidence either way. When its parts are only unresolved, the
-rule waits.
+rule waits. The tool looks at each part by itself. When two unresolved parts could never hold together, the rule waits
+all the same, so the answer can be unresolved where a person sees that it is settled; it never claims more for it.
 Two rules that disagree leave the answer unresolved, unless one names the other in overrides. A rule never overrides
 evidence. The rules may not form a circle; use a reasoner for transitive and other recursive meaning.
 
 --previous takes the report of an earlier run. It refuses a ledger in which an entry of that report was changed or
-removed, or a new one is dated before the last day that report knew. So an answer as known before that day stays the
-same.
+removed, its rules stand in another order, or a new entry is dated before the last day that report knew. So an answer
+as known before that day stays the same.
 
 The tool cannot tell whether a source is right, whether a passage says what a statement claims (trace_claim.py checks a
 quotation), or whether an exception is missing that nobody wrote down. The report repeats the ledger's words: keep it
@@ -98,9 +99,6 @@ def read_ledger(path):
     if data["conclusions"] != LEDGER:
         raise Invalid(f"the ledger must say conclusions = \"{LEDGER}\"")
     book = {"id": text(data["id"], "the ledger's id"), **{t: {} for t in TABLES}}
-    book["dates"] = {t["id"]: day(t["recorded"], f"withdrawal table {n} recorded")
-                     for n, t in enumerate(rows(data, "withdrawal", "withdrawal"), 1)
-                     if isinstance(t.get("id"), str) and "recorded" in t}
     used = set()
     for table in TABLES:
         for n, t in enumerate(rows(data, table, table), 1):
@@ -117,7 +115,6 @@ def read_ledger(path):
             kinds = [book["thing"][known_id(book, "thing", x, f"predicate table {n} {k}")]["kind"] for x in p[k]]
             if k == "example" and not (kinds[0] in p["from"] and kinds[1] in p["to"]):
                 raise Invalid(f"predicate table {n} example does not fit its own from and to")
-    del book["dates"]
     return book
 
 
@@ -294,17 +291,20 @@ def read_rule(book, t, w):
         raise Invalid(f"{w} needs its exceptions, or no_exceptions with who looked for one and where, and not both")
     if "no_exceptions" in t:
         out["no_exceptions"] = text(t["no_exceptions"], f"{w} no_exceptions")
-    lost = {e for v in replaced(book, t["id"], out) for e in book["rule"][v]["exceptions"]} - set(out["exceptions"])
+    earlier = [book["rule"][v] for v in versions(book, t["id"])]
+    if any(out["recorded"] < v["recorded"] for v in earlier):
+        raise Invalid(f"{w} is recorded before an earlier version of the same rule")
     out["drops"] = names(t.get("drops", []), f"{w} drops")
-    if set(out["drops"]) != lost:
-        raise Invalid(f"{w} must name in drops each exception of the versions it replaces that is missing, and no "
-                      "other")
-    says = [book["predicate"][x["predicate"]]["says"] for x in out["if"]]
+    if set(out["drops"]) != {e for v in earlier for e in v["exceptions"]} - set(out["exceptions"]):
+        raise Invalid(f"{w} must name in drops each exception of any earlier version that it leaves out, and no other")
+    def says(several):
+        return [book["predicate"][x["predicate"]]["says"] for x in several]
     then = book["predicate"][out["then"]["predicate"]]["says"]
-    if then != "obligation" and "obligation" in says:
-        raise Invalid(f"{w} infers a fact or a cause from an obligation; that something must be done does not show "
-                      "that it was")
-    if then == "cause" and "cause" not in says:
+    if then != "obligation" and "obligation" in says(out["if"] + [
+            q for x in out["exceptions"].values() for q in x["if"]]):
+        raise Invalid(f"{w} infers a fact or a cause from an obligation, or from its absence; that something must be "
+                      "done does not show that it was")
+    if then == "cause" and "cause" not in says(x for x in out["if"] if x["holds"]):
         raise Invalid(f"{w} infers a cause from facts alone; that two things go together does not show a cause")
     return out
 
@@ -312,32 +312,6 @@ def read_rule(book, t, w):
 def versions(book, name):
     """The versions of this rule that the ledger holds, in its order."""
     return [r for r in book["rule"] if VERSIONED.fullmatch(r)[1] == VERSIONED.fullmatch(name)[1]]
-
-
-def replaced(book, name, new):
-    """The versions that a new one can take the place of. An earlier one counts unless a version between them, which
-    this one follows on every day and in every context, has taken its place already."""
-    def withdrawn(v):   # a withdrawal is read later, so it can not make this rule wrong afterwards
-        return any(book["dates"].get(x, "9") <= new["recorded"] for x in (v, *origins(book, book["rule"][v]["source"])))
-    family = versions(book, name)
-    out = []
-    for i, v in enumerate(family):
-        old = book["rule"][v]
-        if new["recorded"] < old["recorded"]:
-            raise Invalid("a new version of a rule is recorded before the version in front of it")
-        if "context" in old and new.get("context", old["context"]) != old["context"]:
-            continue
-        if not any(w["from"] <= new["from"] and "until" not in w and w.get("context", new.get("context")) ==
-                   new.get("context") and not withdrawn(x) for x, w in ((x, book["rule"][x]) for x in family[i + 1:])):
-            out.append(v)
-    return out
-
-
-def origins(book, source):
-    """A source and all that it is a copy of."""
-    while source:
-        yield source
-        source = book["source"][source].get("copy_of")
 
 
 def read_completeness(book, t, w):
@@ -483,9 +457,11 @@ class World:
                              self.hopeful.support(about, holds) for holds in (True, False)))
 
     def covering(self, about):
-        """The completeness tables by which no evidence about this means no."""
-        return [x for x, c in self.complete.items()
-                if c["predicate"] == about[0] and c.get("subject", about[1]) == about[1]]
+        """The completeness tables by which no evidence about this means no. None can show that something is not so
+        of a kind of thing that the predicate is not about."""
+        p = self.book["predicate"][about[0]]
+        fits = all(self.book["thing"][x]["kind"] in p[end] for x, end in zip(about[1:], ("from", "to")))
+        return [x for x, c in self.complete.items() if fits and covers(c, about)]
 
     def met(self, part, binding):
         """yes, no, waits or unknown: whether this part of a rule or an exception holds."""
@@ -549,9 +525,12 @@ class World:
         for about, holds, support in reversed(kept):
             self.add(about, holds, support)
 
-
     def block(self, about, why, found):
         self.blocked.setdefault((found["rule"], about), []).append((why, found))
+
+
+def covers(completeness, about):
+    return completeness["predicate"] == about[0] and completeness.get("subject", about[1]) == about[1]
 
 
 def filled(several, binding):
@@ -589,7 +568,8 @@ def in_order(rules):
 
 def steps(world, about):
     """What the answer rests on, the question first: for each atom its answer, what supports each side, the completeness
-    entries behind a no, and what does not count and why. It follows each premise and each part of an exception."""
+    entries about it while no side is settled, and what does not count and why. It follows each premise and each part
+    of an exception."""
     out, todo = {}, [about]
     while todo:
         a = todo.pop(0)
@@ -598,7 +578,7 @@ def steps(world, about):
         got, for_it, against = world.answer(a), world.support(a, True), world.support(a, False)
         left, more = not_counted(world, a)
         out[a] = {"about": list(a), "answer": got, "for": for_it, "against": against,
-                  "complete_by": world.covering(a) if got == "absent" else [], "not_counted": left}
+                  "complete_by": [] if got in ("supported", "contradicted") else world.covering(a), "not_counted": left}
         todo += [q for x in for_it + against for q in behind(x)] + more
     return list(out.values())
 
@@ -613,6 +593,10 @@ def not_counted(world, about):
     out, more = [], []
     p, s, o = about
     both = (about, (p, o, s)) if world.book["predicate"][p]["one_way"] else (about,)
+    settled = world.answer(about) in ("supported", "contradicted")
+    for name, x in world.book["completeness"].items():
+        if not settled and covers(x, about) and ("completeness", name) in world.why_not:
+            out.append({"id": name, "why": world.why_not["completeness", name]})
     for name, x in world.book["statement"].items():
         if (atom(x) == about or atom(x) in both and x["holds"]) and ("statement", name) in world.why_not:
             out.append({"id": name, "why": world.why_not["statement", name]})
@@ -628,8 +612,8 @@ def not_counted(world, about):
             if blocked or any(x.get("rule") == name for side in world.sides.get(a, {}).values() for x in side):
                 continue
             why = world.why_not.get(("rule", name))
-            if not why and a != about:
-                continue   # nothing is missing here: this rule would only speak against it
+            if not why and a != about and settled:
+                continue   # this rule would only speak against it, and nothing waits for that
             if not why:
                 lacks = [q for q in rule["if"] if variables(q) <= set(b) and world.met(q, b) in ("no", "unknown")]
                 why = "nothing shows that " + (say(atom(lacks[0], b), lacks[0]["holds"]) if lacks else "its if holds")
@@ -676,14 +660,17 @@ def build(book, earlier=None):
     if earlier:
         since(book, earlier, tables)
     return {"conclusions": REPORT, "ledger": book["id"], "last": last, "answers": answers, "tables": tables,
-            "to_review": review}
+            "rule_order": list(book["rule"]), "to_review": review}
 
 
 def open_points(book, got):
     """What a person must look at before anyone relies on the answer."""
-    out, asked = [], book["predicate"][got["steps"][0]["about"][0]]["says"]
+    out, found = [], {tuple(s["about"]): s for s in got["steps"]}
     for s in got["steps"]:
         p = book["predicate"][s["about"][0]]
+        if p["says"] != "fact":
+            out += [f"the {p['says']} {say(s['about'])} rests on the observed pattern {x}, through a rule; check that "
+                    "the rule itself does not come from how often it happens" for x in patterns(found, s)]
         if s["answer"] == "unresolved":
             out.append(f"{say(s['about'])} is unresolved; a person must decide")
         turned = [s["about"][0], *s["about"][:0:-1]]
@@ -694,11 +681,22 @@ def open_points(book, got):
             out += [f"{x['rule']} counts although nobody has ruled out its exception {e['id']}: "
                     f"{book['rule'][x['rule']]['exceptions'][e['id']]['statement']}"
                     for e in x.get("exceptions", []) if e["state"] == "open"]
-            if x.get("origin") == "observed pattern" and asked != "fact":
-                out.append(f"this {asked} rests on the observed pattern {x['evidence']}, through a rule; check that "
-                           "the rule itself does not come from how often it happens")
         out += [f"{x['id']} is not counted: {x['why']}" for x in s["not_counted"] if x["why"] in (HELD, UNDATED)]
     return out
+
+
+def patterns(found, step):
+    """The observed patterns behind what the rules infer in this step."""
+    out, seen, todo = {}, set(), [step]
+    while todo:
+        for x in (s := todo.pop())["for"] + s["against"]:
+            if x.get("origin") == "observed pattern":
+                out[x["evidence"]] = True
+            for a in behind(x):
+                if a in found and a not in seen:
+                    seen.add(a)
+                    todo.append(found[a])
+    return list(out)
 
 
 def since(book, earlier, tables):
@@ -711,7 +709,7 @@ def since(book, earlier, tables):
             raise Invalid(f"a {t} of the previous report is changed or gone; withdraw it and add another entry instead")
         if any(x.get("recorded", earlier["last"]) < earlier["last"] for k, x in book[t].items() if k not in old):
             raise Invalid(f"a new {t} is dated before the last day of the previous report; give the day it was added")
-    if list(tables["rule"])[:len(earlier["tables"]["rule"])] != list(earlier["tables"]["rule"]):
+    if list(book["rule"])[:len(earlier["rule_order"])] != earlier["rule_order"]:
         raise Invalid("the rules of the previous report are in another order; their order says which one replaces or "
                       "overrides which, so add new ones at the end")
 
@@ -724,6 +722,8 @@ def read_previous(path):
             raise ValueError
         if day(data["last"], "last") != data["last"] or not all(isinstance(data["tables"][t], dict) for t in TABLES):
             raise ValueError
+        if sorted(data["rule_order"]) != sorted(data["tables"]["rule"]):
+            raise ValueError
     except (Invalid, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise Invalid("the previous report is not one this tool wrote, or was edited") from None
     return data
@@ -734,7 +734,7 @@ def say(about, holds=True):
 
 
 def lines_of(book, answer):
-    """The answer as text: what is asked, both answers, and the steps of the first."""
+    """The answers as text: what is asked, then each answer with its steps."""
     q = answer["asked"]
     where = "".join(f", {k} {v}" for k, v in q["context"].items())
     lines = [f"{answer['id']}: {say(atom(q))}, on {q['on']}{where}"]
@@ -754,8 +754,8 @@ def lines_of(book, answer):
                         body = f"{x['origin']} {x['evidence']}, from {x['source']}"
                     lines.append(f"    {verb}{say(s['about'])}: {body}"
                                  + (" (it states the opposite direction)" if x.get("reversed") else ""))
-            lines += [f"    {say(s['about'])}: no evidence counts as no, by {c}, from "
-                      f"{book['completeness'][c]['source']}" for c in s["complete_by"]]
+            lines += [f"    {say(s['about'])}: no evidence {'counts' if s['answer'] == 'absent' else 'would count'} "
+                      f"as no, by {c}, from {book['completeness'][c]['source']}" for c in s["complete_by"]]
             lines += [f"    {say(s['about'])}: not counted: {x['id']}, {x['why']}" for x in s["not_counted"]]
     return lines
 

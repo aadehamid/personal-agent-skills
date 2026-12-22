@@ -180,12 +180,16 @@ class Kinds(Base):
         self.assertEqual(self.answers(), [("unknown", "unknown")])
         self.book.rule("done@1", **{"if": [NEEDS], "then": {**NEEDS, "predicate": "has"}})
         self.refused("rule table 3", "infers a fact or a cause from an obligation")
+        self.book.data["rule"][2].update({"if": [LARGE], "exception": [{**CITY, "if": [{**NEEDS, "holds": False}]}]})
+        self.refused("rule table 3", "from an obligation, or from its absence")
 
     def test_frequency_and_sequence_show_no_obligation_and_no_cause(self):
         needs = self.book.data["predicate"][2]
         needs["evidence"] = ["observed pattern"]
         self.refused("predicate table 3", "shows no obligation and no cause")
         needs.update(says="cause", evidence=["source statement"])
+        self.refused("rule table 1", "infers a cause from facts alone")
+        self.book.data["rule"][0]["if"].append({**NEEDS, "holds": False})
         self.refused("rule table 1", "infers a cause from facts alone")
 
     def test_an_obligation_reaches_no_fact_through_a_cause(self):
@@ -202,7 +206,24 @@ class Kinds(Base):
         answer, review, _ = self.first()
         self.assertEqual(answer["as_known"]["answer"], "supported")
         self.assertEqual([x[:58] for x in review if "pattern" in x],
-                         ["Q1: this obligation rests on the observed pattern S1, thro"])
+                         ["Q1: the obligation loan-1 needs two rests on the observed "])
+
+    def test_a_cause_that_rests_on_a_pattern_is_listed_when_the_question_is_about_a_fact(self):
+        ends = {"example": ["loan-1", "two"], "counterexample": ["two", "loan-1"]}
+        self.book.data["predicate"][0]["evidence"].append("observed pattern")
+        self.book.data["statement"][0]["origin"] = "observed pattern"
+        self.book.data["predicate"] += [
+            predicate("leads-to", "loan", "approval", says="cause", evidence=["source statement"], **ends),
+            predicate("brings", "loan", "approval", says="cause", evidence=["source statement"], **ends),
+            predicate("has", "loan", "approval", **ends)]
+        leads, brings, has = ({**NEEDS, "predicate": p} for p in ("leads-to", "brings", "has"))
+        bare = {"exception": None, "no_exceptions": "n"}
+        self.book.state("S2", "leads-to", "loan-1", "two").rule("b@1", **{"if": [LARGE, leads]}, then=brings, **bare)
+        self.book.rule("h@1", **{"if": [brings]}, then=has, **bare).ask("has", "loan-1", "two")
+        answer, review, _ = self.first()
+        self.assertEqual(answer["as_known"]["answer"], "supported")
+        self.assertEqual([x[:69] for x in review], [
+            "Q1: the cause loan-1 brings two rests on the observed pattern S1, thr"])
 
     def test_a_predicate_says_which_evidence_it_accepts(self):
         self.book.ask().state("S2", "has-size", "loan-2", "large", origin="model suggestion")
@@ -351,28 +372,66 @@ class Exceptions(Base):
         self.assertEqual(answer["as_known"]["answer"], "supported")   # settling it either way changes nothing
         self.assertIn("Q1: loan-1 secured-by city is unresolved; a person must decide", review)
 
-    def test_a_version_answers_for_the_exceptions_of_each_version_it_replaces(self):
+    def test_a_version_names_each_earlier_exception_that_it_leaves_out(self):
         bare = {"exception": None, "no_exceptions": "n"}
         self.book.ask().rule("policy-two@2", context={"branch": "north"}, drops=["city"], **bare)
-        self.book.rule("policy-two@3", context={"branch": "south"}, **bare)
-        self.refused("rule table 4", "must name in drops each exception")
+        self.book.rule("policy-two@3", **bare)
+        self.refused("rule table 4", "must name in drops each exception of any earlier version")
         self.book.data["rule"][3]["drops"] = ["city"]
         self.assertEqual(self.answers()[0][0], "supported")
-        self.book.data["rule"][3].update(drops=[], context={"branch": "north"})   # version 2 dropped it here already
+        self.book.data["rule"][3].pop("no_exceptions")
+        self.book.data["rule"][3].update(drops=[], exception=[CITY])
         self.assertEqual(self.answers()[0][0], "supported")
-        self.book.data["rule"][0]["context"] = {"branch": "south"}   # version 2 never takes the place of this one
-        self.book.data["rule"][2]["drops"] = []
-        self.assertEqual(self.answers()[0][0], "supported")
-        self.book.data["rule"][2]["drops"] = ["city"]
-        self.book.data["rule"][0].pop("context")
-        self.book.withdraw("policy-two@2")   # later than version 3, so it can not make that one wrong
-        self.assertEqual(self.answers()[0][0], "supported")
-        self.book.data["withdrawal"][0]["recorded"] = "2026-02-01"
-        self.refused("rule table 4", "must name in drops each exception")
+
+    def test_each_part_of_a_rule_is_judged_by_itself(self):
+        """Two parts that could never hold together still wait: the answer claims less than it could, never more."""
+        bare = {"exception": None, "no_exceptions": "n"}
+        self.book.state("S2", "secured-by", "loan-1", "city").state("S3", "secured-by", "loan-1", "city", holds=False)
+        knows = [{"predicate": "knows", "subject": a, "object": b} for a, b in (("ana", "bea"), ("ana", "cy"))]
+        fixed = {**SECURED, "subject": "loan-1"}
+        self.book.rule("p@1", **{"if": [fixed]}, then=knows[0], **bare)
+        self.book.rule("q@1", **{"if": [{**fixed, "holds": False}]}, then=knows[1], **bare)
+        self.book.rule("r@1", **{"if": knows}, then={**knows[0], "predicate": "reports-to", "subject": "bea",
+                                                     "object": "ana"}, **bare).ask("reports-to", "bea", "ana")
+        answer, review, _ = self.first()
+        self.assertEqual(answer["as_known"]["answer"], "unresolved")
+        self.assertIn("Q1: loan-1 secured-by city is unresolved; a person must decide", review)
+
+    def test_nothing_is_absent_of_a_kind_that_the_predicate_is_not_about(self):
+        for name, kinds in (("rated", ["loan", "person"]), ("has", ["loan", "person"]), ("licensed", ["person"])):
+            self.book.data["predicate"].append({**predicate(name, "", "size", example=["ana", "large"],
+                                                            counterexample=["bea", "large"]), "from": kinds})
+        who = {"predicate": "rated", "subject": "?who", "object": "large"}
+        self.book.data["rule"] = []
+        self.book.rule("l@1", **{"if": [who, {**who, "predicate": "licensed", "holds": False}]}, exception=None,
+                       no_exceptions="n", then={**who, "predicate": "has"}).complete("licensed")
+        self.book.state("S2", "rated", "cy", "large").state("S3", "rated", "loan-1", "large")
+        self.book.ask("has", "loan-1", "large").ask("has", "cy", "large")
+        self.assertEqual([a[0] for a in self.answers()], ["unknown", "supported"])
+
+    def test_a_waiting_statement_behind_the_opposite_direction_is_shown(self):
+        self.book.data["rule"] = []
+        self.book.state("S2", "knows", "ana", "bea", verdict="HOLD", source="audit").complete("reports-to")
+        self.book.rule("o@1", exception=None, no_exceptions="n", then={
+            "predicate": "reports-to", "subject": "ana", "object": "cy"}, **{
+            "if": [{"predicate": "knows", "subject": "ana", "object": "bea"}]}).ask("reports-to", "cy", "ana")
+        answer, review, out = self.first()
+        self.assertEqual((answer["as_known"]["answer"], answer["as_known"]["needs"]), ("unknown", ["policy", "audit"]))
+        self.assertIn("Q1: S2 is not counted: it waits for a verdict", review)
+        self.assertIn("cy reports-to ana: not counted: o@1, nothing shows that ana knows bea", out)
+        self.assertIn("cy reports-to ana: no evidence would count as no, by C1, from system", out)
+
+    def test_a_completeness_entry_that_no_longer_counts_is_shown(self):
+        self.book.complete(source="audit").withdraw("audit").ask("secured-by", "loan-1", "city")
+        self.assertEqual(self.answers(), [("absent", "unknown")])
+        self.assertIn("loan-1 secured-by city: not counted: C1, its source audit was withdrawn on 2026-03-01",
+                      self.first()[2])
+        self.book.state("S2", "secured-by", "loan-1", "city")
+        self.assertNotIn("C1", self.first()[2])   # it no longer matters
 
     def test_versions_are_recorded_in_order(self):
         self.book.ask().rule("policy-two@2", recorded="2026-01-31")
-        self.refused("recorded before the version in front of it")
+        self.refused("recorded before an earlier version of the same rule")
 
     def test_a_rule_says_that_it_has_no_exception_or_names_it(self):
         self.book.ask().data["rule"][1].pop("exception")
@@ -622,7 +681,8 @@ class Rules(Base):
         self.assertEqual(self.answers()[0][0], "unknown")   # it can only be ruled out, by the opposite direction
         self.book.data["rule"][-1]["if"][1]["holds"] = False
         self.assertEqual(self.answers()[0][0], "unresolved")
-        self.book.data["rule"][-1].update({"if": [LARGE]}, exception=[{**CITY, "if": [pair("reports-to", "cy", "ana")]}])
+        self.book.data["rule"][-1].update({"if": [LARGE]}, exception=[
+            {**CITY, "if": [pair("reports-to", "cy", "ana")]}])
         self.book.data["rule"][-1].pop("no_exceptions")
         self.assertEqual(self.answers()[0][0], "supported")   # the exception can never apply either
 
@@ -690,12 +750,23 @@ class LaterRuns(Base):
     def test_an_edited_report_is_refused(self):
         good = json.loads((self.book.dir / "first.json").read_text(encoding="utf-8"))
         body = {k: v for k, v in good.items() if k != "digest"}
+        rules = dict(reversed(good["tables"]["rule"].items()))   # the digest does not see the order of these
+        (self.book.dir / "first.json").write_text(json.dumps({**good, "tables": {**good["tables"], "rule": rules}}),
+                                                  encoding="utf-8")
+        self.assertEqual(self.again()[0], 0)
+        self.book.data["rule"].reverse()
+        self.assertEqual(self.again()[0], 2)
+        self.book.data["rule"].reverse()
+        order = [*reversed(good["rule_order"])]
+        (self.book.dir / "first.json").write_text(json.dumps({**good, "rule_order": order}), encoding="utf-8")
+        self.assertEqual(self.again()[0], 2)
 
         def sealed(d):
             return {**d, "digest": conclusions.digest(d)}
         for bad in ({**good, "last": "2026-01-01"}, body, [], sealed({"conclusions": good["conclusions"]}),
                     sealed({**body, "last": 5}), sealed({**body, "last": "2026-2-1"}), sealed({**body, "tables": {}}),
-                    sealed({**body, "ledger": 5}), sealed({**body, "conclusions": "x"})):
+                    sealed({**body, "ledger": 5}), sealed({**body, "conclusions": "x"}),
+                    sealed({**body, "rule_order": good["rule_order"][1:]})):
             with self.subTest(str(bad)[:60]):
                 (self.book.dir / "first.json").write_text(json.dumps(bad), encoding="utf-8")
                 code, out, _ = self.again()

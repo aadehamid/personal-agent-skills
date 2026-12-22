@@ -24,8 +24,8 @@ A model's suggestion is a statement too, with origin `model suggestion`. Few pre
 5. **Record a condition; do not drop it.** A condition goes in the rule's `if`, an exception in `[[rule.exception]]`, and a role, place or branch in `context`. When you looked for exceptions and found none, say who looked and where in `no_exceptions`. *Why:* a rule that lost its condition applies to everything.
 6. **An exception applies only with evidence.** Without any, the rule counts and the report lists the exception as open. Look for the evidence, or cover it with a completeness entry.
 7. **No evidence means unknown.** It means no only where a completeness entry says that a named source would show it, for a predicate, a period and, where needed, one subject.
-8. **Never let the later rule win by its date.** Two rules that disagree leave the answer unresolved until the person who may decide names the earlier rule in `overrides`. A new version of the same rule does replace the old one. It names in `drops` each exception it leaves out, of every version whose place it takes. Add new rules at the end: their order says which one is the later.
-9. **An obligation is no evidence of a fact.** That a loan needs two approvals does not show that it had them. How often something happens shows no obligation, and one event after another shows no cause. The tool refuses these. An observed pattern may still support a fact that an approved rule rests on; the tool then lists the obligation or cause, so that a person checks where the rule came from.
+8. **Never let the later rule win by its date.** Two rules that disagree leave the answer unresolved until the person who may decide names the earlier rule in `overrides`. A new version of the same rule does replace the old one. It names in `drops` each exception of any earlier version that it leaves out, also one that a version between them dropped. Add new rules at the end: their order says which one is the later.
+9. **An obligation is no evidence of a fact.** That a loan needs two approvals does not show that it had them, and neither does the lack of an obligation. How often something happens shows no obligation, and one event after another shows no cause. The tool refuses these. An observed pattern may still support a fact that an approved rule rests on; the tool then lists the obligation or cause, so that a person checks where the rule came from.
 10. **Only add.** Take an entry back with a withdrawal and its reason. *Why:* the answer that people acted on in February must still be there in March.
 
 ## Working order
@@ -46,6 +46,7 @@ The ledger is project evidence and no part of a release (`foundations.md`, polic
 - It finds no exception that nobody wrote down. It refuses a rule that says nothing about exceptions, and a new version that drops one without saying so.
 - It refuses a statement written backwards when the ends are of different kinds or the pair is the counterexample. Another backwards pair of one kind passes, unless a source also states the right direction.
 - It says unknown, not absent, when a statement that waits for a verdict might change the answer. In rare cases a closer look would show that it can not.
+- It looks at each part of a rule by itself. When two unresolved parts could never hold together, the answer stays unresolved, and a person settles the disagreement first.
 - When a rule fails on a `?name` that the question does not fix, `needs` can name a source that no step shows.
 - It compares no amounts or units. Give a thing its size class first, by a statement with the amount in `where`.
 - Rules may not form a circle. For a transitive relationship use a reasoner (`quality.md`, "Reasoner and datatype checks").
