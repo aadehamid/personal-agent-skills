@@ -95,6 +95,8 @@ echo "== ontology-validation readiness proof and its guards =="
   --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py)
 echo "== ontology identity links =="
 check_contract skills/data/ontology/scripts test_identities.link_rule
+echo "== ontology conclusions =="
+check_contract skills/data/ontology/scripts test_conclusions.answer_rule
 echo "== ontology release date width =="
 check_contract skills/data/ontology/scripts test_yaml_inputs.wrong_width_release_date \
   --with rdflib --with pyyaml --with pyshacl

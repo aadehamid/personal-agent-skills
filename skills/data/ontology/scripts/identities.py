@@ -826,9 +826,16 @@ def since(earlier, report):
             raise Invalid(f"a {what} of the previous report is changed or gone; add {event} instead")
 
 
+def one_each(pairs):
+    """An object of a report. A name given twice is no report of ours: json would keep the last and hide the first."""
+    if len({k for k, _ in pairs}) != len(pairs):
+        raise ValueError
+    return dict(pairs)
+
+
 def read_previous(path):
     try:
-        data = json.loads(read_file(path, "previous report").decode("utf-8"))
+        data = json.loads(read_file(path, "previous report").decode("utf-8"), object_pairs_hook=one_each)
         seal = data.pop("digest")
         if data["identities"] != REPORT or seal != digest(data):
             raise ValueError
