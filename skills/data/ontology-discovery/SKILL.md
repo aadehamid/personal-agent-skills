@@ -18,8 +18,9 @@ description: >-
 You propose; people decide. You read sources the owner permits, propose a claim in your own words, and prove each
 word you quote from them. `scripts/trace_claim.py` opens every cited passage and writes the review packet.
 `scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules. `scripts/workbook.py`
-reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` puts a clause beside a cell, and
-`scripts/reuse.py` compares a term with existing ones. Each docstring holds its file formats, rules and exit codes.
+reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` puts a clause beside a cell,
+`scripts/terms.py` finds approved vocabulary terms in a document, and `scripts/reuse.py` compares a term with existing
+ones. Each docstring holds its file formats, rules and exit codes.
 
 ## The steps
 
@@ -41,7 +42,7 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
    on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
    against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
    place in the original file. Check the offsets with `--replay <report> --sources sources.toml`. Exit 3 means
-   spaCy or its language data is missing: say so, and continue by hand from step 6. When the report says a person
+   spaCy or its language data is missing: say so, and continue by hand from step 7. When the report says a person
    with access must check the candidates, say so before anyone shares them.
    Done when the report exists and replays with exit 0, or exit 3 is reported.
 3. **Read a workbook, when one is evidence.** Copy `templates/workbook-profile.toml`, fill in the sheet, its key
@@ -60,7 +61,16 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
    Show both accounts for every pair that is not `agrees`, and leave the choice to their owners. Exit 3 means
    openpyxl is missing: say so, and set the two accounts side by side by hand.
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
-5. **Before proposing a new term, compare it with what exists.** Copy `templates/reuse.toml`. Search five kinds of
+5. **Optionally, find the approved terms a document already uses.** When the project has SKOS vocabularies, copy
+   `templates/terms.toml` and have the person who approves the labels sign it. Build the matcher, then match one
+   permitted original:
+   `uv run --no-project --with rdflib python scripts/terms.py build --profile terms.toml --matcher <new-file>.json`
+   `uv run --no-project --with spacy==3.8.21 python scripts/terms.py match --profile terms.toml --matcher <matcher>.json --sources sources.toml --source <id> --report <new-file>.json`
+   When the tool refuses a matcher because something changed, ask the steward to approve the change in the profile,
+   then build again. Exit 3 means rdflib or spaCy is missing: say so, and compare by hand.
+   Done when a person has settled each shared or overlapping match and has sampled `unmatched_lines` for new terms, or
+   both are in your summary.
+6. **Before proposing a new term, compare it with what exists.** Copy `templates/reuse.toml`. Search five kinds of
    place: this project and its releases, the owner's candidates, the sector's own sources, registries, and publishers'
    artifacts. The ontology skill's `references/external-ontologies.md` says where to look and how to read a licence.
    Save what each search returned as a source and quote the words that show it; record one you could not run as
@@ -77,7 +87,7 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
    A rejection settles one alternative, not the question: keep that report and ask again about the rest.
    Done when a map, an import or a gap is `recorded`, or you have reported that the question is still open or blocked;
    and, either way, every `to_review` line is settled by a person or carried into your summary.
-6. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
+7. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
    relies on, give the lines and copy the words exactly. Put what you conclude beyond those words in `inference`.
    Record the exception the source states, if it states one, with its own passages, and each passage that
    contradicts the claim under `contrary` with a note. Cite the original document; cite a compiled copy only when
@@ -85,17 +95,17 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
    Start from the draft claim when step 2 wrote one, and put it in your own words.
    Done when every quotation is copied from the lines you cite, and nothing in the claim's own words repeats a
    restricted passage, title or path.
-7. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
+8. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
    the caller and run it only after an explicit yes; it adds no action. Without it, write the transcript by hand,
    from `templates/interview-record.md` in ontology-engineering. Record the transcript as an `interview` source
    with the speaker, the attribution the speaker agreed to (named or withheld), the date and the scope. Link the
    claim to its glossary entry and decision record.
    Done when the transcript is recorded as a source and the claim names both links.
-8. **Trace the claim.**
+9. **Trace the claim.**
    `uv run --no-project python scripts/trace_claim.py --sources sources.toml --claim claim.toml --report <new-file>.json`
    Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read its ERROR line, correct the
    record or the claim, and run again with a new report path.
-9. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
+10. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
    quotation with its locator, the inference, the exception, each unresolved or rejected passage with its reason,
    the number withheld, and every `to_review` line.
    If the record holds restricted material, say that a person with access must confirm the claim's own wording
@@ -131,5 +141,6 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
   leave a disagreement open for its owner.
 - **A match is a candidate, not a fact.** A pattern match, or its absence, establishes nothing. List every
   ambiguous match for the steward, and never merge two readings of one passage.
+- **A hidden label is for matching only.** Show the preferred label. When one word names two concepts, show both.
 - **Nothing here approves.** A claim's disposition is open, disputed, accepted-for-review or rejected. Approval
   belongs to the claim's owner, through the ontology skill's change and release steps.

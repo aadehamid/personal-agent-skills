@@ -1,0 +1,378 @@
+"""Tests for terms.py: build a matcher from approved SKOS labels, and find candidate concepts in a permitted document.
+
+Run: uv run --no-project --with spacy==3.8.21 --with rdflib python -m unittest test_terms
+Without spaCy or rdflib, the tests that need them skip; REQUIRE_SPACY=1 and REQUIRE_RDFLIB=1 turn a skip into a failure.
+"""
+import importlib.util
+import itertools
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+import terms  # noqa: E402
+import test_extract as te  # noqa: E402
+
+
+def needs(*modules):
+    absent = [m for m in modules
+              if importlib.util.find_spec(m) is None and os.environ.get(f"REQUIRE_{m.upper()}") != "1"]
+    return unittest.skipIf(absent, f"not installed: {', '.join(absent)}")
+
+
+PREFIXES = """@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+"""
+LENDING = PREFIXES + """@prefix l: <https://example.org/lending/> .
+l:exposure a skos:Concept ; skos:inScheme l:scheme ; dcterms:dateAccepted "2026-01-05"^^xsd:date ;
+    skos:prefLabel "exposure"@en, "engagement"@fr ; skos:altLabel "amount owed"@en, "amount outstanding"@en-GB ;
+    skos:hiddenLabel "expozure"@en .
+l:default a skos:Concept ; skos:inScheme l:scheme ; dcterms:dateAccepted "2026-01-05"^^xsd:date ;
+    skos:prefLabel "probability of default"@en ; skos:altLabel "chairman's list"@en .
+l:old a skos:Concept ; skos:inScheme l:scheme ; dcterms:dateAccepted "2020-01-05"^^xsd:date ; owl:deprecated true ;
+    skos:prefLabel "gearing"@en .
+l:draft a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "haircut"@en .
+l:other a skos:Concept ; skos:inScheme l:elsewhere ; dcterms:dateAccepted "2026-01-05"^^xsd:date ;
+    skos:prefLabel "covenant"@en .
+"""
+CLIMATE = PREFIXES + """@prefix c: <https://example.org/climate/> .
+c:exposure a skos:Concept ; skos:inScheme c:scheme ; skos:prefLabel "Exposure"@en .
+"""
+MEMO = """# Lending memo
+The exposure rose in May. An expozure was found.
+The amount owed by the caf\u00e9 is small.
+
+It uses PD, but it never uses pd.
+Gearing, haircut and the chairman's list are old words.
+A moratorium is new.
+"""
+L, C = "https://example.org/lending/", "https://example.org/climate/"
+
+
+class Project(te.Project):
+    def __init__(self, case, memo=MEMO):
+        super().__init__(case)
+        self.source("S1", "memo.md", memo)
+        self.vocabularies, self.abbreviations = [], [{"text": "PD", "concept": L + "default"}]
+        self.excluded = [{"concept": L + "default", "label": "chairman's list", "reason": "restricted"}]
+        self.vocabulary("LEND", "lending.ttl", LENDING, scheme=L + "scheme", scope="retail lending", hidden="permitted")
+        self.vocabulary("CLIM", "climate.ttl", CLIMATE, scheme=C + "scheme", scope="natural hazards",
+                        approval="whole vocabulary")
+
+    def vocabulary(self, vid, name, text, **extra):
+        self.file(name, text)
+        self.vocabularies.append({"id": vid, "path": name, "sha256": te.sha(text.encode()), "approval": "each concept",
+                                  **extra})
+
+    def write_profile(self, **head):
+        body = "".join(f"{k} = {te.toml_value(v)}\n" for k, v in {
+            "terms": "ontology-terms/1", "version": "2026.12", "language": "en", "approved_by": "vocabulary steward",
+            **head}.items())
+        for name, tables in (("vocabulary", self.vocabularies), ("abbreviation", self.abbreviations),
+                             ("exclude", self.excluded)):
+            for t in tables:
+                body += f"\n[[{name}]]\n" + "".join(f"{k} = {te.toml_value(v)}\n" for k, v in t.items())
+        return self.file("terms.toml", body)
+
+    def call(self, *args, env=None):
+        wrapper = te.WRAPPER.replace('if os.environ.get("BLOCK_SPACY"):',
+                                     'if os.environ.get("BLOCK_RDFLIB"):\n    sys.modules["rdflib"] = None\n'
+                                     'if os.environ.get("BLOCK_SPACY"):')
+        r = subprocess.run([sys.executable, "-c", wrapper, str(HERE / "terms.py"), *map(str, args)],
+                           capture_output=True, text=True, cwd=self.dir,
+                           env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1", **(env or {})})
+        self.case.assertNotIn("NETWORK ATTEMPT", r.stderr)
+        self.case.assertNotIn("Traceback", r.stderr)
+        return r.returncode, r.stdout + r.stderr
+
+    def build(self, name="matcher.json", env=None, **head):
+        code, out = self.call("build", "--profile", self.write_profile(**head), "--matcher", self.dir / name, env=env)
+        path = self.dir / name
+        return code, out, json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    def match(self, name="report.json", matcher="matcher.json", source="S1", env=None):
+        path = self.dir / name
+        code, out = self.call("match", "--profile", self.dir / "terms.toml", "--matcher", self.dir / matcher,
+                              "--sources", self.write_sources(), "--source", source, "--report", path, env=env)
+        return code, out, json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    def both(self):
+        code, out, _ = self.build()
+        self.case.assertIn(code, (0, 1), out)
+        return self.match()
+
+
+def found(report):
+    return {(i["text"], c["concept"].split("example.org/")[1], tuple(c["predicates"]))
+            for i in report["items"] for c in i["candidates"]}
+
+
+@needs("rdflib")
+class Build(unittest.TestCase):
+    def test_every_entry_keeps_where_its_label_comes_from(self):
+        code, out, m = Project(self).build()
+        self.assertEqual(code, 0, out)
+        entry = next(e for e in m["entries"] if e["text"] == "amount outstanding")
+        self.assertEqual(entry, {"concept": L + "exposure", "scheme": L + "scheme", "scope": "retail lending",
+                                 "predicate": "altLabel", "language": "en-gb", "text": "amount outstanding",
+                                 "display": "exposure"})
+        self.assertEqual([(v["id"], v["sha256"]) for v in m["vocabularies"]],
+                         [("LEND", te.sha(LENDING.encode())), ("CLIM", te.sha(CLIMATE.encode()))])
+        self.assertEqual((m["version"], m["approved_by"]), ("2026.12", "vocabulary steward"))
+
+    def test_only_approved_labels_enter(self):
+        m = Project(self).build()[2]
+        text = json.dumps(m)
+        for word in ("gearing", "haircut", "chairman", "engagement", "covenant"):
+            self.assertNotIn(word, text)
+        self.assertEqual(m["left_out"], {"deprecated concepts": 1, "concepts not approved": 1, "excluded concepts": 0,
+                                         "excluded labels": 1, "hidden labels not permitted": 0,
+                                         "labels in another language": 1, "concepts without a preferred label": 0,
+                                         "members of a scheme that are not concepts": 0})
+
+    def test_nothing_is_left_out_without_a_count(self):
+        p = Project(self)
+        p.vocabularies, p.abbreviations, p.excluded = [], [], []
+        p.vocabulary("LEND", "lending.ttl", LENDING + 'l:thing skos:inScheme l:scheme ; skos:prefLabel "thing"@en .\n'
+                     'l:bare a skos:Concept ; skos:inScheme l:scheme ; dcterms:dateAccepted "2026-01-05"^^xsd:date ;\n'
+                     '    skos:prefLabel "untagged" .\n', scheme=L + "scheme", scope="retail lending")
+        m = p.build()[2]
+        self.assertEqual([m["left_out"][k] for k in ("members of a scheme that are not concepts",
+                                                     "concepts without a preferred label", "labels in another language",
+                                                     "hidden labels not permitted")], [1, 1, 2, 1])
+
+    def test_a_hidden_label_needs_permission(self):
+        p = Project(self)
+        del p.vocabularies[0]["hidden"]
+        m = p.build()[2]
+        self.assertNotIn("expozure", json.dumps(m))
+        self.assertEqual(m["left_out"]["hidden labels not permitted"], 1)
+
+    def test_an_excluded_preferred_label_takes_its_concept_out(self):
+        p = Project(self)
+        p.abbreviations = []
+        p.excluded = [{"concept": L + "default", "label": "Probability of Default", "reason": "restricted"}]
+        self.assertNotIn(L + "default", json.dumps(p.build()[2]))
+        p = Project(self)
+        p.abbreviations, p.excluded = [], [{"concept": L + "default", "reason": "restricted"}]
+        m = p.build()[2]
+        self.assertNotIn(L + "default", json.dumps(m))
+        self.assertEqual(m["left_out"]["excluded concepts"], 1)
+
+    def test_the_same_input_gives_the_same_bytes(self):
+        p = Project(self)
+        p.build("a.json")
+        p.build("b.json")
+        self.assertEqual((p.dir / "a.json").read_bytes(), (p.dir / "b.json").read_bytes())
+
+    def refused(self, p, words, **head):
+        code, out, m = p.build(**head)
+        self.assertEqual((code, m), (2, None), out)
+        self.assertIn(words, out)
+
+    def test_input_that_nobody_approved_is_refused(self):
+        p = Project(self)
+        p.file("lending.ttl", LENDING.replace("exposure\"@en", "exposition\"@en"))
+        self.refused(p, "not the version")
+        for change, words in ((lambda p: p.vocabularies[0].update(scheme=L + "none"), "vocabulary 1 holds no concept"),
+                              (lambda p: p.abbreviations.append({"text": "GR", "concept": L + "old"}),
+                               "abbreviation 2"),
+                              (lambda p: p.abbreviations.append({"text": "X", "concept": L + "none"}),
+                               "abbreviation 2"),
+                              (lambda p: p.abbreviations.append({"text": "Chairman's list", "concept": L + "default"}),
+                               "abbreviation 2"),
+                              (lambda p: p.excluded.append({"concept": L + "none", "reason": "x"}), "exclude 2"),
+                              (lambda p: p.excluded.append({"concept": L + "exposure", "label": "none", "reason": "x"}),
+                               "exclude 2"),
+                              (lambda p: p.vocabularies[0].update(approval="some"), "approval"),
+                              (lambda p: p.vocabularies[0].update(hidden="yes"), "hidden"),
+                              (lambda p: p.vocabularies[1].update(id="LEND"), "vocabulary 2"),
+                              (lambda p: p.vocabularies[0].update(path="../x.ttl"), "leaves its folder")):
+            p = Project(self)
+            change(p)
+            self.refused(p, words)
+        self.refused(Project(self), "terms = ", terms="ontology-terms/2")
+
+    def test_a_vocabulary_that_is_not_sound_is_refused(self):
+        for text, words in ((LENDING + "l:x l:y", "Turtle"),
+                            (LENDING + 'l:exposure skos:prefLabel "risk"@en .', "two preferred labels"),
+                            (LENDING.replace('"amount owed"@en', '"\\n"@en'), "one line")):
+            p = Project(self)
+            p.vocabularies = []
+            p.vocabulary("LEND", "lending.ttl", text, scheme=L + "scheme", scope="retail lending")
+            self.refused(p, words)
+
+
+@needs("rdflib", "spacy")
+class Match(unittest.TestCase):
+    def test_a_homonym_gives_both_concepts_and_merges_neither(self):
+        code, out, report = Project(self).both()
+        item = next(i for i in report["items"] if i["text"] == "exposure")
+        self.assertEqual([(c["concept"], c["scope"]) for c in item["candidates"]],
+                         [(C + "exposure", "natural hazards"), (L + "exposure", "retail lending")])
+        self.assertEqual((code, item["status"]), (1, "candidate"))
+        self.assertTrue(any("exposure" in line and "2 concepts" in line for line in report["to_review"]), out)
+
+    def test_restricted_deprecated_and_draft_labels_never_match(self):
+        code, out, report = Project(self).both()
+        self.assertFalse({"Gearing", "haircut", "chairman's list"} & {i["text"] for i in report["items"]})
+        self.assertNotIn("chairman", out + json.dumps(report))
+
+    def test_a_hidden_label_is_never_a_display_term(self):
+        report = Project(self).both()[2]
+        item = next(i for i in report["items"] if i["text"] == "expozure")
+        self.assertEqual([(c["display"], c["predicates"]) for c in item["candidates"]], [("exposure", ["hiddenLabel"])])
+
+    def test_overlapping_terms_with_different_concepts_are_listed(self):
+        p = Project(self, "The probability of default exposure is high.\n")
+        p.vocabularies = []
+        p.vocabulary("LEND", "lending.ttl", LENDING.replace('"amount owed"@en', '"default exposure"@en'),
+                     scheme=L + "scheme", scope="retail lending")
+        code, out, report = p.both()
+        self.assertEqual([i["text"] for i in report["items"]],
+                         ["probability of default", "default exposure", "exposure"])
+        overlaps = [line for line in report["to_review"] if "overlap" in line]
+        self.assertEqual(len(overlaps), 1, out)     # exposure lies inside another label of its own concept
+        self.assertIn("items 1 and 2", overlaps[0])
+
+    def test_what_could_not_be_read_as_usual_is_listed(self):
+        p = Project(self, "\u1112\u1161\u11ab exposure\n\n" + "exposure " * 112000 + "\n\nThe amount owed.\n")
+        code, out, report = p.both()
+        self.assertEqual({tuple(i["lines"]) for i in report["items"]}, {(1, 1), (5, 5)})
+        self.assertTrue(any(line.startswith("lines 1-1 were matched without NFC") for line in report["to_review"]))
+        self.assertTrue(any(line.startswith("lines 3-3 were not read") for line in report["to_review"]))
+        self.assertEqual(report["unmatched_lines"], [])
+
+    def test_the_whole_report_is_screened(self):
+        p = Project(self)
+        p.source("P1", "private.md", "nothing alike\n", access="restricted", title="credit policy")
+        p.build()
+        code, out, report = p.match()
+        self.assertEqual((code, report), (2, None), out)
+
+    def test_an_abbreviation_matches_only_as_written(self):
+        report = Project(self).both()[2]
+        self.assertEqual([i["text"] for i in report["items"] if i["text"].lower() == "pd"], ["PD"])
+        self.assertIn(("PD", "lending/default", ("abbreviation",)), found(report))
+
+    def test_a_line_without_a_match_is_listed_not_dropped(self):
+        code, out, report = Project(self).both()
+        self.assertEqual(report["unmatched_lines"], [[1, 1], [6, 7]])
+        self.assertTrue(any("no match" in line for line in report["to_review"]), out)
+        self.assertNotIn("moratorium", json.dumps(report["items"]))
+
+    def test_offsets_point_into_the_original_file(self):
+        memo = "Le cafe\u0301 paid the amount\n owed.\n"
+        p = Project(self, memo)
+        report = p.both()[2]
+        raw = (p.dir / "memo.md").read_bytes()
+        for i in report["items"]:
+            self.assertEqual(memo[slice(*i["chars"])], i["text"])
+            self.assertEqual(raw[slice(*i["bytes"])].decode(), i["text"])
+        self.assertIn("exposure", {c["display"] for i in report["items"] for c in i["candidates"]})
+
+    def test_a_changed_vocabulary_needs_a_new_matcher(self):
+        p = Project(self)
+        p.build()
+        changed = LENDING.replace('"amount owed"@en', '"sum owed"@en')
+        p.file("lending.ttl", changed)
+        code, out, report = p.match()
+        self.assertEqual((code, report), (2, None))
+        self.assertIn("build the matcher again", out)
+        p.vocabularies[0]["sha256"] = te.sha(changed.encode())
+        self.assertEqual(p.build("new.json")[0], 0)
+        self.assertEqual(p.match()[0], 2)           # the old matcher stays refused after the steward's approval
+        code, out, report = p.match("after.json", matcher="new.json")
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("amount owed", {i["text"] for i in report["items"]})
+
+    def test_an_edited_matcher_is_refused(self):
+        p = Project(self)
+        m = p.build()[2]
+        m["entries"][0]["display"] = "something else"
+        p.file("matcher.json", json.dumps(m))
+        self.assertEqual(p.match()[0], 2)
+
+    def test_restricted_lines_never_reach_spacy(self):
+        p = Project(self)
+        p.sources[0]["restricted_lines"] = [[2, 2]]
+        p.build()
+        code, out, report = p.match(env={"SPY": str(p.dir / "spy.txt")})
+        self.assertNotIn("rose in May", (p.dir / "spy.txt").read_text())
+        self.assertNotIn("expozure", {i["text"] for i in report["items"]})
+        self.assertFalse(any(a <= 2 <= b for a, b in report["unmatched_lines"]))
+        self.assertTrue(any("withheld" in line for line in report["skipped"]), out)
+
+    def test_a_label_that_repeats_another_sources_restricted_text_is_refused(self):
+        p = Project(self)
+        p.source("P1", "private.md", "amount owed\n", access="restricted")
+        p.build()
+        code, out, report = p.match()
+        self.assertEqual((code, report), (2, None))
+        self.assertNotIn("amount owed", out)
+
+    def test_no_report_or_matcher_is_replaced(self):
+        p = Project(self)
+        p.build()
+        before = (p.dir / "matcher.json").read_bytes()
+        self.assertEqual(p.build()[0], 2)
+        self.assertEqual((p.dir / "matcher.json").read_bytes(), before)
+        p.file("report.json", "keep me")
+        code, out = p.call("match", "--profile", p.dir / "terms.toml", "--matcher", p.dir / "matcher.json",
+                           "--sources", p.write_sources(), "--source", "S1", "--report", p.dir / "report.json")
+        self.assertEqual(code, 2, out)
+        self.assertEqual((p.dir / "report.json").read_text(), "keep me")
+
+
+def admitted_rule(deprecated: bool, accepted: bool, needs_acceptance: bool, excluded: bool) -> str:
+    """Only an approved concept that is neither deprecated nor excluded enters the matcher.
+
+    post: (__return__ == "") == (not deprecated and not excluded and (accepted or not needs_acceptance))
+    post: not deprecated or __return__ == "deprecated concepts"
+    """
+    return terms.admitted(deprecated, accepted, needs_acceptance, excluded) or ""
+
+
+class Rules(unittest.TestCase):
+    def test_only_an_approved_concept_enters(self):
+        for d, a, n, x in itertools.product((False, True), repeat=4):
+            expected = ("deprecated concepts" if d else "concepts not approved" if n and not a else
+                        "excluded concepts" if x else "")
+            self.assertEqual(admitted_rule(d, a, n, x), expected)
+
+    def test_white_space_collapses_and_every_character_keeps_its_place(self):
+        for n in range(7):
+            for letters in itertools.product("ab \n", repeat=n):
+                text = "".join(letters)
+                out, places = terms.one_space(text)
+                self.assertEqual(len(out), len(places))
+                self.assertNotIn("  ", out)
+                self.assertEqual(out.split(), text.split())
+                for ch, i in zip(out, places):
+                    self.assertTrue(text[i] == ch or (ch == " " and text[i].isspace()))
+
+
+class Without(unittest.TestCase):
+    def test_a_missing_rdflib_is_reported(self):
+        code, out, m = Project(self).build(env={"BLOCK_RDFLIB": "1"})
+        self.assertEqual((code, m), (3, None), out)
+        self.assertIn("rdflib", out)
+
+    @needs("rdflib")
+    def test_a_missing_spacy_is_reported_and_finds_nothing(self):
+        p = Project(self)
+        p.build()
+        code, out, report = p.match(env={"BLOCK_SPACY": "1"})
+        self.assertEqual((code, report["matching"], report["items"]), (3, "skipped", []), out)
+        self.assertIn("by hand", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

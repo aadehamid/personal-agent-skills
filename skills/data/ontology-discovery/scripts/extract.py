@@ -269,19 +269,26 @@ def trim(doc, a, b):
     return a, b
 
 
-def extract_block(nlp, doc, first, last):
-    """The matches (label, pattern id, start, end) and the items of one block, offsets in the original file, and
-    whether its NFC form could not be mapped back; None when the block is longer than spaCy reads at once."""
+def mapped(doc, first, last):
+    """The text of lines first..last as it is matched, how a span of it maps back to the original file, and whether
+    its NFC form could not be mapped back."""
     base = doc.starts[first - 1]
     block = doc.text[base:doc.ends[last - 1]]
     normalized, starts, ends = normalize(block)
-    if len(normalized) > nlp.max_length:
-        return None
-    spacy_doc = nlp(normalized)
 
     def original(a, b):
         return base + starts[a], base + ends[b - 1]
 
+    return normalized, original, normalized != unicodedata.normalize("NFC", block)
+
+
+def extract_block(nlp, doc, first, last):
+    """The matches (label, pattern id, start, end) and the items of one block, offsets in the original file, and
+    whether its NFC form could not be mapped back; None when the block is longer than spaCy reads at once."""
+    normalized, original, fell_back = mapped(doc, first, last)
+    if len(normalized) > nlp.max_length:
+        return None
+    spacy_doc = nlp(normalized)
     matches = [(span.label_, span.id_, *original(span.start_char, span.end_char))
                for span in spacy_doc.spans["candidates"]]
     sentences = [original(s.start_char, s.end_char) for s in spacy_doc.sents if s.text.strip()]
@@ -294,7 +301,7 @@ def extract_block(nlp, doc, first, last):
             found.append(("claim", pid, *trim(doc, *sentence)))
         else:
             found.append(("exception", pid, *trim(doc, a, sentence[1])))
-    return matches, found, normalized != unicodedata.normalize("NFC", block)
+    return matches, found, fell_back
 
 
 def item(doc, label, a, b, pids):
@@ -398,9 +405,8 @@ def write_report(report, path):
     write_new(path, data, "report")
 
 
-def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
-    sources = tc.read_sources(sources_path)
-    patterns = read_patterns(patterns_path)
+def permitted_original(sources, chosen):
+    """The chosen source, when it is an original document that may be read."""
     if chosen not in sources:
         raise Invalid("the chosen source is not in the sources record")
     source = sources[chosen]
@@ -409,10 +415,12 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     if source["kind"] != "original":
         raise Invalid("extract from an original document: offsets in a compiled copy or a transcript record are "
                       "not the original's")
-    for path, what in [(report_path, "report")] + ([(draft_path, "draft claim")] if draft_path else []):
-        if os.path.lexists(path):
-            raise Invalid(f"the {what} path already exists; nothing is replaced")
-    doc = Text(source)
+    return source
+
+
+def screened(doc, source, sources):
+    """The parts of the document spaCy may read, the lines withheld from it, the restricted names and runs of words,
+    and whether another source holds restricted material."""
     # Only sources with restricted material are read to protect it, chosen by the tracer's own rule, so a compiled
     # copy of restricted material is read too.
     docs = tc.restricted_docs(sources, sources)
@@ -421,29 +429,46 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     # names a restricted source, or a name wrapped across two lines, never reaches it.
     name_runs = {tuple(tc.words(name)) for _, name in names} - {()}
     parts, withheld_lines = blocks(doc, source, runs | name_runs, names)
+    return parts, withheld_lines, names, runs, bool(names) or any(sid != source["id"] for sid in docs)
+
+
+def withheld_notes(source, sources, withheld_lines, elsewhere):
+    """What was skipped as restricted, and what a person with access must check."""
+    skipped, to_review = [], []
+    if source["ranges"]:
+        skipped.append(plural(len(source["ranges"]), "restricted passage was", "restricted passages were")
+                       + " withheld before processing")
+    if withheld_lines:
+        to_review.append(plural(len(withheld_lines), "line was withheld before processing: it repeats",
+                                "lines were withheld before processing: they repeat")
+                         + " restricted material; a person with access must check it")
+    # The screen of other sources' restricted material is best effort, so a person with access checks the candidates.
+    if elsewhere:
+        to_review.append(SCREEN_NOTE)
+    if tc.unread_workbooks(sources):
+        to_review.append(tc.WORKBOOK_NOTE)
+    return skipped, to_review
+
+
+def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
+    sources = tc.read_sources(sources_path)
+    patterns = read_patterns(patterns_path)
+    source = permitted_original(sources, chosen)
+    for path, what in [(report_path, "report")] + ([(draft_path, "draft claim")] if draft_path else []):
+        if os.path.lexists(path):
+            raise Invalid(f"the {what} path already exists; nothing is replaced")
+    doc = Text(source)
+    parts, withheld_lines, names, runs, elsewhere = screened(doc, source, sources)
     # spaCy reads every pattern when it builds the pipeline, so a pattern that repeats restricted material is refused
     # before it is built.
     for k, pattern in enumerate(patterns["patterns"], 1):
         if tc.repeated(pattern["phrase"], names, runs) or tc.repeated(pattern["id"], names, runs):
             raise Invalid(f"pattern {k} repeats restricted material; ask the steward to remove it; nothing was "
                           "written")
-    skipped = []
-    if source["ranges"]:
-        skipped.append(plural(len(source["ranges"]), "restricted passage was", "restricted passages were")
-                       + " withheld before processing")
+    skipped, to_review = withheld_notes(source, sources, withheld_lines, elsewhere)
     report = {"candidates": CANDIDATES_VERSION,
               "source": {"id": source["id"], "title": source["title"], "version": source["version"],
                          "sha256": doc.sha256}}
-    to_review = []
-    if withheld_lines:
-        to_review.append(plural(len(withheld_lines), "line was withheld before processing: it repeats",
-                                "lines were withheld before processing: they repeat")
-                         + " restricted material; a person with access must check it")
-    # The screen of other sources' restricted material is best effort, so a person with access checks the candidates.
-    if names or any(sid != source["id"] for sid in docs):
-        to_review.append(SCREEN_NOTE)
-    if tc.unread_workbooks(sources):
-        to_review.append(tc.WORKBOOK_NOTE)
     try:
         version, nlp = pipeline(patterns)
     except Skipped as exc:

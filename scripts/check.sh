@@ -82,6 +82,7 @@ check_contract skills/data/ontology-discovery/scripts test_extract.permitted_rul
 check_contract skills/data/ontology-discovery/scripts test_workbook.treatment_rule
 check_contract skills/data/ontology-discovery/scripts test_reconcile.outcome_rule
 check_contract skills/data/ontology-discovery/scripts test_reuse.standing_rule
+check_contract skills/data/ontology-discovery/scripts test_terms.admitted_rule
 echo "== ontology-validation exact-answer verdict =="
 check_contract skills/data/ontology-validation/scripts test_check_answer.judge_up_to_three --with rdflib
 echo "== ontology-validation answer-set pairing =="
@@ -154,9 +155,11 @@ echo
 echo "== ontology-engineering skill scripts =="
 (cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_resume test_route test_budget test_compare_routes)
 echo "== ontology-discovery skill scripts =="
-(cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_trace_claim test_check_request test_extract test_workbook test_reconcile test_reuse)
+(cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_trace_claim test_check_request test_extract test_workbook test_reconcile test_reuse test_terms)
 # Local extraction again with its optional spaCy; REQUIRE_SPACY turns a missing spaCy into a failure, not a skip.
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_SPACY=1 uv run --no-project --with spacy==3.8.21 python -m unittest -q test_extract)
+# The terminology matcher again with its optional rdflib and spaCy.
+(cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_RDFLIB=1 REQUIRE_SPACY=1 uv run --no-project --with rdflib --with spacy==3.8.21 python -m unittest -q test_terms)
 # Workbook intake again with its optional openpyxl, for the same reason.
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_OPENPYXL=1 uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python -m unittest -q test_workbook)
 # Reconciliation uses both.

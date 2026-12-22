@@ -1,0 +1,36 @@
+# Finding approved vocabulary terms in a document
+
+Status: Decided  
+Date: 2026-12-22
+
+## Context
+
+Before anyone proposes a new term, it helps to see which approved terms a document already uses. A vocabulary in SKOS holds preferred, alternative and hidden labels, and a project adds abbreviations. The same word can name two concepts, some labels are retired or restricted, and a vocabulary changes over time.
+
+The owner approved spaCy for local extraction, and rdflib is already used by this repository's ontology checks. No other tool is needed.
+
+## Decision
+
+The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
+
+- **`ontology-discovery/scripts/terms.py` builds a matcher, then matches with it.** The matcher is a file a person can read. Each entry keeps the concept's IRI, scheme, scope, language and label kind. The file carries the digest of the profile and of each vocabulary.
+- **Only approved labels enter.** A profile, signed by the person who approves the labels, pins each vocabulary by digest. A concept that is deprecated, not yet accepted, or excluded stays out, and so does an excluded label. The matcher counts what was left out and does not name it.
+- **A hidden label matches only with permission and is never a display name.** The report shows the document's own words and the preferred label.
+- **An abbreviation matches only in the case written.** Otherwise "IT" would match every "it".
+- **A match is a candidate.** A word that two concepts share gives both, listed for a person to decide. The tool never says that a passage means a concept or that two concepts are the same.
+- **Lines with no match are listed.** A matcher can only find terms it knows, so a person samples those lines for new ones.
+- **A changed vocabulary needs a new matcher.** Matching stops until someone with authority approves the change in the profile and the matcher is built again.
+- Reading the document follows `extract.py`: the same permissions, the same offsets, and spaCy never reads restricted lines.
+
+## Consequences
+
+- A plural or another inflection is not matched unless the vocabulary lists it as a label.
+- A label without a language tag is not matched, and the count shows it.
+- The vocabulary files must be in Turtle.
+- The matcher's digest shows an edit. It does not prove who built the file.
+- An excluded label is written in the profile, so the profile itself may need restricted access.
+
+## Alternatives considered
+
+- **Match with a trained model.** It would find variants, but it cannot say which approved label it relied on.
+- **Compile the vocabulary on every match.** It would need rdflib each time and leave no file for a person to review.
