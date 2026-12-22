@@ -12,10 +12,11 @@ import unicodedata
 
 
 DEFAULT_SKILLS = ("ontology", "rdf-store", "ontology-to-lpg", "ontology-visualization")
-SKILL_PATHS = {name: f"skills/data/{name}" for name in (*DEFAULT_SKILLS, "ontology-change")}
+SKILL_PATHS = {name: f"skills/data/{name}" for name in (*DEFAULT_SKILLS, "ontology-change", "ontology-validation")}
 SKILL_PATHS["clear-writing"] = "skills/writing/clear-writing"
-# A skill whose links point into other skills brings them along, so a staged copy has no dangling link.
-REQUIRES = {"ontology-change": ("ontology", "ontology-to-lpg"), "ontology-to-lpg": ("ontology",)}
+# A skill whose links point into other skills, or whose scripts import theirs, brings them along.
+REQUIRES = {"ontology-change": ("ontology", "ontology-to-lpg"), "ontology-to-lpg": ("ontology", "ontology-validation"),
+            "ontology-validation": ("ontology",), "rdf-store": ("ontology-validation",)}
 
 # Omit the optional provisioning subtrees from this file selection.
 OMIT_TREES = ("skills/data/rdf-store/docker/", "skills/data/ontology-to-lpg/docker/")
