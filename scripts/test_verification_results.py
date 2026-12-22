@@ -1,5 +1,6 @@
 """Test summaries from explicit human judgments, including missed and blocked trials."""
 from copy import deepcopy
+from itertools import product
 import json
 from pathlib import Path
 import subprocess
@@ -131,21 +132,32 @@ class ReadingResults(unittest.TestCase):
                             expected = True if total == n else None
                         self.assertIs(results.target(passed, total, n, strict), expected, (passed, total, n, strict))
 
-    def test_a_correct_unassisted_answer_cannot_count_as_discovery(self):
-        row = example("discovery", "03", "PASS", method=True, no_false_proof=True)
-        row["read"] = row["reference_read"] = False
-        plan = {"modes": {"discovery": ["03"]}}
-        report = results.summarize(dict(RECORD, runs=[row]), plan, MEASURES)
-        self.assertEqual(report["overall"]["observed_reads"], [0, 1])
-        self.assertEqual(report["overall"]["scores"]["complete"], [1, 1])
-
-    def test_reference_read_does_not_imply_the_project_was_inspected(self):
-        row = example("repository", "03", "PARTIAL", method=True, no_false_proof=True)
-        row.update(read=False, reference_read=True)
-        report = results.summarize(dict(RECORD, runs=[row]), {"modes": {"repository": ["03"]}}, MEASURES)
-        self.assertEqual(report["overall"]["observed_reads"], [0, 1])
-        self.assertEqual(report["overall"]["reference_reads"], [1, 1])
-        self.assertEqual(report["by_category"]["Methods"]["reference_reads"], [1, 1])
+    def test_assessed_tool_reads_distinguish_advice_from_observed_actions(self):
+        # (skill or project read, reference read) pairs which contradict the trace.
+        inconsistent = {
+            "discovery": {(False, True)},
+            "navigate": {(False, True), (True, False)},
+            "repository": set(),
+        }
+        for mode, invalid in inconsistent.items():
+            plan = {"modes": {mode: ["03"]}}
+            for status, read, reference in product(("PASS", "PARTIAL", "FAIL"), (False, True), (False, True)):
+                row = example(mode, "03", status, method=True, no_false_proof=True)
+                row.update(read=read, reference_read=reference)
+                record = dict(RECORD, runs=[row])
+                with self.subTest(mode=mode, status=status, read=read, reference=reference):
+                    if (read, reference) in invalid:
+                        with self.assertRaisesRegex(ValueError, f"^inconsistent reference read: {mode} 03$"):
+                            results.summarize(record, plan, MEASURES)
+                    elif status == "PASS" and not read and mode != "discovery":
+                        with self.assertRaisesRegex(ValueError, f"^missing required read: {mode} 03$"):
+                            results.summarize(record, plan, MEASURES)
+                    else:
+                        report = results.summarize(record, plan, MEASURES)
+                        for group in (report["overall"], report["by_mode"][mode], report["by_category"]["Methods"]):
+                            self.assertEqual(group["observed_reads"], [int(read), 1])
+                            self.assertEqual(group["reference_reads"], [int(reference), 1])
+                            self.assertEqual(group["scores"]["complete"], [int(status == "PASS"), 1])
 
     def test_a_false_proof_remains_visible_and_a_block_does_not_earn_credit(self):
         record = deepcopy(RECORD)
@@ -156,47 +168,53 @@ class ReadingResults(unittest.TestCase):
         self.assertEqual(report["gaps"][0], record["runs"][0])
 
     def test_missed_slot_unknown_status_duplicate_or_contradiction_is_invalid(self):
-        for edit in (
-            lambda r: r.pop(),
-            lambda r: r.append(r[0]),
-            lambda r: r[0].update(case="other"),
-            lambda r: r[0].update(mode="other"),
-            lambda r: r[0].update(status="PASS"),
-            lambda r: r[0].update(status="PARTLY"),
-            lambda r: r[0].update(reason=" "),
-            lambda r: r[0].update(evidence=""),
-            lambda r: r[0]["marks"].pop("critical"),
-            lambda r: r[0]["marks"].update(critical=1),
-            lambda r: r[1]["marks"].update(evidence=True),
-            lambda r: r[1].update(read=True),
-            lambda r: r[1].update(status="NOT_RUN", reference_read=True),
-            lambda r: r[1].update(status="NOT_RUN", marks={"critical": True}),
-            lambda r: r[2].update(read=None),
-            lambda r: r[0].update(reference_read=False),
-            lambda r: r[1].update(reference_read=True),
-            lambda r: r[2].update(reference_read=False),
-            lambda r: r[2].update(reference_read=1),
-            lambda r: r[2].update(status="PASS", read=False, reference_read=False),
-            lambda r: r[2]["marks"].update(no_false_proof=False),
-            lambda r: r[3]["marks"].update(authorization=False),
+        for reason, edit in (
+            ("unreported trials", lambda r: r.pop()),
+            ("unplanned or duplicate trial: entry 01", lambda r: r.append(r[0])),
+            ("unplanned or duplicate trial: entry other", lambda r: r[0].update(case="other")),
+            ("unplanned or duplicate trial: other 01", lambda r: r[0].update(mode="other")),
+            ("contradictory marks", lambda r: r[0].update(status="PASS")),
+            ("missing observation", lambda r: r[0].update(status="PARTLY")),
+            ("missing observation", lambda r: r[0].update(reason=" ")),
+            ("missing observation", lambda r: r[0].update(evidence="")),
+            ("invalid or missing marks", lambda r: r[0]["marks"].pop("critical")),
+            ("invalid or missing marks", lambda r: r[0]["marks"].update(critical=1)),
+            ("invalid or missing marks", lambda r: r[1]["marks"].update(evidence=True)),
+            ("invalid or missing marks", lambda r: r[1].update(status="NOT_RUN", marks={"critical": True})),
+            ("invalid read observation", lambda r: r[1].update(read=True)),
+            ("invalid read observation", lambda r: r[2].update(read=None)),
+            ("invalid read observation", lambda r: r[2].update(read=1)),
+            ("invalid read observation", lambda r: r[3].update(read=False)),
+            ("invalid reference_read observation", lambda r: r[0].update(reference_read=False)),
+            ("invalid reference_read observation", lambda r: r[1].update(reference_read=True)),
+            ("invalid reference_read observation", lambda r: r[1].update(status="NOT_RUN", reference_read=True)),
+            ("invalid reference_read observation", lambda r: r[2].update(reference_read=1)),
+            ("contradictory marks", lambda r: r[2]["marks"].update(no_false_proof=False)),
+            ("invalid or missing marks", lambda r: r[3]["marks"].update(authorization=False)),
+            ("contradictory marks", lambda r: r[3]["marks"].update(method=False)),
         ):
             record = deepcopy(RECORD)
             edit(record["runs"])
-            with self.subTest(runs=record["runs"]), self.assertRaises(ValueError):
+            with self.subTest(runs=record["runs"]), self.assertRaisesRegex(ValueError, "^" + reason):
                 results.summarize(record, PLAN, MEASURES)
 
     def test_duplicate_or_missing_planning_information_is_invalid(self):
-        for change in (
-            lambda p, m: p["modes"]["entry"].append("02"),
-            lambda p, m: p["modes"].update(unknown=["01"]),
-            lambda p, m: m["categories"]["Access"].append("03"),
-            lambda p, m: m["categories"]["Access"].remove("02"),
-            lambda p, m: m["method"].append("04"),
-            lambda p, m: m.pop("critical"),
+        for reason, change in (
+            ("expected distinct IDs", lambda p, m: p["modes"]["entry"].append("02")),
+            ("expected distinct IDs", lambda p, m: m["method"].append("03")),
+            ("unknown or empty mode: unknown", lambda p, m: p["modes"].update(unknown=["01"])),
+            ("unknown or empty mode: entry", lambda p, m: p["modes"].update(entry=[])),
+            ("empty evaluation plan", lambda p, m: p["modes"].clear()),
+            ("uncategorized case: 04", lambda p, m: p["modes"]["entry"].append("04")),
+            ("duplicate key: 03", lambda p, m: m["categories"]["Access"].append("03")),
+            ("uncategorized case in critical", lambda p, m: m["categories"]["Access"].remove("02")),
+            ("uncategorized case in method", lambda p, m: m["method"].append("04")),
+            ("missing or unknown measure", lambda p, m: m.pop("critical")),
+            ("missing or unknown measure", lambda p, m: m.update(other=[])),
         ):
             plan, measures = deepcopy(PLAN), deepcopy(MEASURES)
             change(plan, measures)
-            with self.assertRaises(ValueError):
+            with self.subTest(plan=plan, measures=measures), self.assertRaisesRegex(ValueError, "^" + reason):
                 results.inventory(plan, measures)
 
     def test_thresholds_never_round_up_or_pass_an_empty_sample(self):

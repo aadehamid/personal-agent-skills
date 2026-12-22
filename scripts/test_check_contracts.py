@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -110,16 +111,19 @@ class Coverage(unittest.TestCase):
                 check_contracts.check(target)
 
 
-class Inventory(unittest.TestCase):
-    source = '''def f(n: int) -> int:
-    """pre: n > 0
-    post: __return__ > 0
+def declarations(*clauses):
+    doc = "\n    ".join(clauses)
+    source = f'''def f(n: int) -> int:
+    """{doc}
     """
     return n
 '''
-    table = """['t.py']
-f = ['(n: int) -> int', 'pre: n > 0', 'post: __return__ > 0']
-"""
+    table = f"['t.py']\nf = {['(n: int) -> int', *clauses]!r}\n"
+    return source, table
+
+
+class Inventory(unittest.TestCase):
+    source, table = declarations("pre: n > 0", "post: __return__ > 0")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -136,42 +140,71 @@ f = ['(n: int) -> int', 'pre: n > 0', 'post: __return__ > 0']
     def test_unreviewed_or_ambiguous_declarations_stop_before_execution(self):
         expected = [Target(self.path, "f", (3,), ("int",), "int")]
         self.assertEqual(self.read(), expected)
-        for change in (
-            "", self.source * 2, "@decorator\n" + self.source,
-            self.source.replace("post:", "post[]:"),
-            self.source.replace("n > 0\n    post", "n > 0\n    pre: n>0\n    post"),
-            self.source.replace("post: ", "post:\n        "),
-            self.source.replace("post: ", r"po\x73t: "),
-            self.source.replace("post: ", '""" """post: '),
-            self.source.replace("int) -> int", "int) -> bool"),
-            self.source.replace("pre: ", ":pre: "),
+        for reason, change in (
+            ("expected one function", ""),
+            ("expected one function", self.source * 2),
+            ("signature changed", "@decorator\n" + self.source),
+            ("unsupported contract", self.source.replace("post:", "post[]:")),
+            ("expected a plain triple-quoted docstring", self.source.replace("post: ", r"po\x73t: ")),
+            ("expected a plain triple-quoted docstring", self.source.replace("post: ", '""" """post: ')),
+            ("signature changed", self.source.replace("int) -> int", "int) -> bool")),
+            ("unsupported contract", self.source.replace("pre: ", ":pre: ")),
+            ("missing, changed or repeated conditions", self.source.replace("> 0", "> 1")),
         ):
-            with self.subTest(change=change), self.assertRaises((ValueError, SyntaxError)):
-                self.path.write_text(change)
+            self.path.write_text(change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "^" + reason):
                 self.read()
+        self.path.write_text(self.source.replace("post: ", "post:\n        "))
+        with self.assertRaises(SyntaxError):
+            self.read()
         self.path.write_text(self.source)
         self.assertEqual(self.read(), expected)
+
+    def test_matching_inventories_still_need_distinct_clauses_and_a_postcondition(self):
+        # Keep source and inventory in agreement so a mismatch cannot mask the defect.
+        pre, post = "pre: n > 0", "post: __return__ > 0"
+        for clauses in ((pre,), (pre, "pre: n>0", post), (pre, post, post)):
+            source, table = declarations(*clauses)
+            self.path.write_text(source)
+            self.manifest.write_text(table)
+            with self.subTest(clauses=clauses), self.assertRaisesRegex(ValueError, "^missing, changed or repeated"):
+                self.read()
 
     def test_no_extra_lines_even_in_a_comment(self):
         for mark in "\v\f\x1c\x1d\x1e\x85\u2028\u2029":
             hidden = f" # comment{mark}pre: False"
             for end in ("n > 0", "__return__ > 0"):
-                with self.subTest(mark=mark, clause=end, file="source"), self.assertRaises(ValueError):
-                    self.path.write_text(self.source.replace(end, end + hidden))
-                    self.read()
+                self.path.write_text(self.source.replace(end, end + hidden))
+                with self.subTest(mark=mark, clause=end, file="source"):
+                    with self.assertRaisesRegex(ValueError, "^missing contract or ambiguous line breaks"):
+                        self.read()
                 self.path.write_text(self.source)
-                with self.subTest(mark=mark, clause=end, file="inventory"), self.assertRaises(ValueError):
-                    self.manifest.write_text(self.table.replace(end, end + hidden))
-                    self.read()
+                self.manifest.write_text(self.table.replace(end, end + hidden))
+                with self.subTest(mark=mark, clause=end, file="inventory"):
+                    if ord(mark) < 32:
+                        with self.assertRaises(tomllib.TOMLDecodeError):
+                            self.read()
+                    else:
+                        with self.assertRaisesRegex(ValueError, "^unsupported contract"):
+                            self.read()
                 self.manifest.write_text(self.table)
 
     def test_invalid_inventories(self):
         (self.root / "link.py").symlink_to(self.path)
-        for table in ("", "['t.py']", self.table * 2, self.table.replace("t.py", "link.py"),
-                      self.table.replace("t.py", "../t.py"), self.table.replace("f =", "g ="),
-                      self.table.replace("f =", "f = 0\nx ="), self.table.split(", 'post")[0] + "]"):
-            with self.subTest(table=table), self.assertRaises(ValueError):
-                self.manifest.write_text(table)
+        self.manifest.write_text(self.table * 2)
+        with self.assertRaises(tomllib.TOMLDecodeError):
+            self.read()
+        for reason, table in (
+            ("empty inventory", ""),
+            ("invalid target file or table", "['t.py']"),
+            ("invalid target file or table", self.table.replace("t.py", "link.py")),
+            ("invalid target file or table", self.table.replace("t.py", "../t.py")),
+            ("expected one function", self.table.replace("f =", "g =")),
+            ("expected one function", self.table.replace("f =", "f = 0\nx =")),
+            ("missing, changed or repeated conditions", self.table.split(", 'post")[0] + "]"),
+        ):
+            self.manifest.write_text(table)
+            with self.subTest(table=table), self.assertRaisesRegex(ValueError, "^" + reason):
                 self.read()
         self.manifest.write_text(self.table)
         self.assertEqual(self.read(), [Target(self.path, "f", (3,), ("int",), "int")])
