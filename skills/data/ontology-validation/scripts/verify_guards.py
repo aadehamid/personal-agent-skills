@@ -14,13 +14,14 @@ exactly once also fails the run, so a change to the guarded code shows here unti
 
 Exit 0 when every removal is caught and every proof holds on the real code, 1 otherwise.
 """
-import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import contract_report
 
 HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent   # the proofs import check_answer.py, which needs the ontology skill beside this one
@@ -84,26 +85,12 @@ GUARDS = (
 )
 
 
-TIME_LIMIT = 600   # seconds for one proof run; past it the run is UNCLEAR
+TIME_LIMIT = contract_report.TIME_LIMIT
 
 
-def classify(kind, returncode, output):
-    """'holds', 'counterexample' with its first line, or 'unclear', from one proof run's exit code and output.
-
-    CrossHair: every line must be a confirmation to hold; a counterexample needs exit 1 and every line a
-    confirmation or a postcondition shown false, so a crash or an error beside it is unclear. unittest: a pass
-    needs its Ran line and OK last; a counterexample needs exit 1, its Ran line, a failed assertion and, as the last
-    line, FAILED with failures alone, so an error printed after the summary is unclear.
-    """
+def classify_unittest(returncode, output):
+    """Accept a clean summary or a failed assertion alone. A crash after the summary invalidates it."""
     lines = output.splitlines()
-    if kind == "crosshair":
-        confirmed = [l for l in lines if l.endswith(": info: Confirmed over all paths.")]
-        refuted = [l for l in lines if ": error: false when calling " in l]
-        if returncode == 0 and lines and len(confirmed) == len(lines):
-            return "holds", output
-        if returncode == 1 and refuted and len(confirmed) + len(refuted) == len(lines):
-            return "counterexample", refuted[0].split(": error: ", 1)[1]
-        return "unclear", output
     ran = any(re.fullmatch(r"Ran \d+ tests? in [\d.]+s", l) for l in lines)
     if returncode == 0 and ran and lines[-1:] == ["OK"]:
         return "holds", output
@@ -121,16 +108,21 @@ def run(proof, folder):
     """
     kind, target = proof
     if kind == "crosshair":
-        argv = [sys.executable, "-m", "crosshair", "check", "--per_condition_timeout=10", "--report_all", target]
+        folder = Path(folder)
+        inventory = contract_report.targets(folder, folder / "readiness-contracts.toml")
+        reviewed = {item.name: item for item in inventory}
+        if reviewed.keys() != {name for tool, name in PROOFS if tool == "crosshair"} or target not in reviewed:
+            return "unclear", "readiness proofs differ from the reviewed inventory"
+        argv = [sys.executable, *contract_report.CHECK_ARGS, target]
     else:
         argv = [sys.executable, "-m", "unittest", "-q", target]
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
     try:
-        done = subprocess.run(argv, cwd=folder, capture_output=True, text=True, env=env, timeout=TIME_LIMIT)
+        code, stdout, stderr = contract_report.run_command(argv, folder, TIME_LIMIT)
     except subprocess.TimeoutExpired:
         return "unclear", f"{target} ran past {TIME_LIMIT} seconds"
-    return classify(kind, done.returncode, (done.stdout + done.stderr).strip())
+    if kind == "crosshair":
+        return contract_report.classify(reviewed[target], code, stdout, stderr)
+    return classify_unittest(code, (stdout + stderr).strip())
 
 
 def main():

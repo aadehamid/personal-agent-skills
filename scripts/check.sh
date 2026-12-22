@@ -49,66 +49,11 @@ export PYTHONDONTWRITEBYTECODE=1
 echo "== knowledge-ingest CLI =="
 (cd skills/research/knowledge-ingest/cli && uv run pytest -q -p no:cacheprovider)
 
-check_contract() (
-  cd "$1"
-  local target="$2" report
-  shift 2
-  report=$(PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 \
-    "$@" python -m crosshair check --per_condition_timeout=10 --report_all "$target") || {
-    printf '%s\n' "$report" >&2
-    exit 1
-  }
-  printf '%s\n' "$report"
-  awk '!/: info: Confirmed over all paths\.$/ { exit 1 } END { if (!NR) exit 1 }' <<<"$report"
-)
-
-echo "== clear-writing reply length =="
-check_contract skills/writing/clear-writing/evals grade.shorter_reply
-echo "== ontology-engineering stale results =="
-check_contract skills/data/ontology-engineering/scripts test_resume.stale_up_to_three
-echo "== ontology-engineering routing authority =="
-for kind in new_work review change incident; do
-  check_contract skills/data/ontology-engineering/scripts "test_route.${kind}_never_widens"
-done
-echo "== ontology-engineering spending arithmetic =="
-for rule in reservation settlement; do
-  check_contract skills/data/ontology-engineering/scripts "test_budget.${rule}_arithmetic"
-done
-echo "== ontology-discovery claim status and restricted lines =="
-for rule in status overlap; do
-  check_contract skills/data/ontology-discovery/scripts "test_trace_claim.${rule}_rule"
-done
-check_contract skills/data/ontology-discovery/scripts test_extract.permitted_rule
-check_contract skills/data/ontology-discovery/scripts test_workbook.treatment_rule
-check_contract skills/data/ontology-discovery/scripts test_reconcile.outcome_rule
-check_contract skills/data/ontology-discovery/scripts test_reuse.standing_rule
-check_contract skills/data/ontology-discovery/scripts test_terms.admitted_rule
-check_contract skills/data/ontology-discovery/scripts test_views.standing_rule
-check_contract skills/data/ontology-discovery/scripts test_qualifiers.days_rule
-check_contract skills/data/ontology-discovery/scripts test_qualifiers.reading_rule
-echo "== ontology-validation exact-answer verdict =="
-check_contract skills/data/ontology-validation/scripts test_check_answer.judge_up_to_three --with rdflib
-echo "== ontology-validation answer-set pairing =="
-check_contract skills/data/ontology-validation/scripts test_answer_set.match_up_to_three --with rdflib
-echo "== ontology-validation readiness verdict =="
-check_contract skills/data/ontology-validation/scripts test_readiness.judge_up_to_two --with rdflib
+echo "== CrossHair contracts =="
+python3 scripts/check_contracts.py
 echo "== ontology-validation readiness proof and its guards =="
 (cd skills/data/ontology-validation/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project \
   --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py)
-echo "== ontology identity links =="
-check_contract skills/data/ontology/scripts test_identities.link_rule
-echo "== ontology conclusions =="
-check_contract skills/data/ontology/scripts test_conclusions.answer_rule
-echo "== ontology release gate =="
-for rule in approval_rule issue_rule; do
-  check_contract skills/data/ontology/scripts "test_release_gate.$rule" --with rdflib --with pyyaml --with pyshacl
-done
-echo "== rdf-store delivery state =="
-check_contract skills/data/rdf-store/scripts test_deliver.state_rule --with pyoxigraph --with rdflib
-echo "== ontology release date width =="
-check_contract skills/data/ontology/scripts test_yaml_inputs.wrong_width_release_date \
-  --with rdflib --with pyyaml --with pyshacl
-
 echo
 echo "== project-discovery validate =="
 (cd skills/planning/project-discovery/scripts && python3 -m unittest test_validate test_subject_case)
@@ -122,6 +67,7 @@ suites=(
   scripts/test_tree_state.py
   scripts/test_shared_request.py
   scripts/test_pre_push_hook.py
+  scripts/test_check_contracts.py
   scripts/test_link_skills.py
   scripts/test_update_pstack.py
   scripts/test_update_ce.py

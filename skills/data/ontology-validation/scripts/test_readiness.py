@@ -15,14 +15,17 @@ import os
 import itertools
 import json
 import shutil
+import subprocess
 import tempfile
 import textwrap
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 import check_answer
 import check_readiness
+import contract_report
 import verify_guards
 from readiness import STATUSES, check_outcome, exception_state, identity, judge_use
 from test_answer_set import toml_value
@@ -928,6 +931,33 @@ def never_false_ready(c_shape: int, h_shape: int, n_shape: int, x_on: int, x_use
 class GuardVerifier(unittest.TestCase):
     """verify_guards.py counts only a real counterexample as caught."""
 
+    def test_a_report_must_belong_to_the_whole_target(self):
+        source = Path(__file__).resolve()
+        rows = source.read_text(encoding="utf-8").splitlines()
+        start = next(i for i, line in enumerate(rows) if line.startswith("def judge_up_to_two("))
+        first, second = [f"{source}:{i+1}: info: Confirmed over all paths.\n"
+                         for i in range(start, start + 18) if rows[i].strip().startswith("post:")]
+        target = ("crosshair", "test_readiness.judge_up_to_two")
+        failure = first.replace("info: Confirmed over all paths.", "error: false when calling judge_up_to_two(0)")
+        for code, out, err, expected in [
+            (0, first + second, "", "holds"),
+            (0, first, "", "unclear"),
+            (0, first + first, "", "unclear"),
+            (0, first, second, "unclear"),
+            (0, first + second, "warning\n", "unclear"),
+            (0, first + second[:-1], "", "unclear"),
+            (1, failure + second, "", "counterexample"),
+            (1, failure, "", "unclear"),
+            (1, failure.replace("(0)", "(0) crash()") + second, "", "unclear"),
+            (1, failure.replace("judge_up_to_two", "other") + second, "", "unclear"),
+            (1, failure + second, "crash\n", "unclear"),
+            (1, first + second, "", "unclear"),
+        ]:
+            with self.subTest(code=code, stream=out, err=err):
+                fake = subprocess.CompletedProcess([], code, out.encode(), err.encode())
+                with patch.object(verify_guards.subprocess, "run", return_value=fake):
+                    self.assertEqual(verify_guards.run(target, source.parent)[0], expected)
+
     def test_only_a_clean_refutation_or_failed_assertion_counts(self):
         ok = "t.py:5: info: Confirmed over all paths."
         bad = "t.py:6: error: false when calling f(1) (which returns True)"
@@ -945,7 +975,13 @@ class GuardVerifier(unittest.TestCase):
                  ("unittest", 1, "SyntaxError: invalid syntax\nRan 0 tests in 0.0s\n\nFAILED (errors=1)"): "unclear"}
         for (kind, code, output), expected in cases.items():
             with self.subTest(kind=kind, output=output):
-                self.assertEqual(verify_guards.classify(kind, code, output)[0], expected)
+                if kind == "crosshair":
+                    locations = {ok: (5,), bad: (6,), ok + "\n" + bad: (5, 6), bad + "\n" + crash: (6, 7), crash: (7,)}
+                    target = contract_report.Target(Path("t.py"), "f", locations.get(output, (5,)))
+                    state, _ = contract_report.classify(target, code, output + "\n" if output else "", "")
+                else:
+                    state, _ = verify_guards.classify_unittest(code, output)
+                self.assertEqual(state, expected)
 
     def test_a_proof_that_runs_past_the_time_limit_is_unclear(self):
         with tempfile.TemporaryDirectory() as folder:

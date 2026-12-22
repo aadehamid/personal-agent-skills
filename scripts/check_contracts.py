@@ -1,0 +1,55 @@
+"""Run the reviewed Home repository contracts with their existing dependencies."""
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+# The readiness harness must also work in a standalone copy of its two skills.
+# Reuse its standard-library report checker without importing any ontology code.
+VALIDATION = ROOT / "skills/data/ontology-validation/scripts"
+sys.path.insert(0, str(VALIDATION))
+from contract_report import CHECK_ARGS, classify, run_command, targets
+
+INVENTORIES = (
+    (ROOT, ROOT / "scripts/crosshair.toml"),
+    (VALIDATION, VALIDATION / "readiness-contracts.toml"),
+)
+DEPENDENCIES = {
+    "test_check_answer": ("rdflib",),
+    "test_answer_set": ("rdflib",),
+    "test_readiness": ("rdflib",),
+    "test_release_gate": ("rdflib", "pyyaml", "pyshacl"),
+    "test_yaml_inputs": ("rdflib", "pyyaml", "pyshacl"),
+    "test_deliver": ("pyoxigraph", "rdflib"),
+}
+
+
+def check(target):
+    args = ["uv", "run", "--quiet", "--no-project", "--with", "crosshair-tool==0.0.118",
+            "--with", "z3-solver==5.5.0.0"]
+    for package in DEPENDENCIES.get(target.source.stem, ()):
+        args.extend(["--with", package])
+    args.extend(["python", *CHECK_ARGS, target.name])
+    code, stdout, stderr = run_command(args, target.source.parent)
+    print(stdout, end="", flush=True)
+    state, detail = classify(target, code, stdout, stderr)
+    if state != "holds":
+        raise ValueError(f"{target.name} exited {code} ({state}): {stderr or detail}")
+
+
+def main():
+    count = posts = 0
+    for root, manifest in INVENTORIES:
+        for target in targets(root, manifest):
+            print(f"Checking {target.name} ({len(target.posts)} postconditions)", flush=True)
+            check(target)
+            count += 1
+            posts += len(target.posts)
+    print(f"CrossHair confirmed {posts} postconditions on {count} targets.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, SyntaxError, OSError, subprocess.TimeoutExpired) as error:
+        sys.exit(f"CrossHair check failed: {error}")
