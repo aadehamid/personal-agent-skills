@@ -34,5 +34,6 @@ skipped question as agreement is recorded here.
 | 2026-12-22 | [Checking for an existing term before making a new one](2026-12-22-ontology-reuse-question.md) | Decided |
 | 2026-12-22 | [Showing one item in several classifications](2026-12-22-ontology-classification-views.md) | Decided |
 | 2026-12-22 | [Finding approved vocabulary terms in a document](2026-12-22-ontology-terminology-matcher.md) | Decided |
+| 2026-12-22 | [Keeping identities stable when records, names and roles change](2026-12-22-ontology-record-identity.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.
