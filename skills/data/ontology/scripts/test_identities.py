@@ -516,6 +516,17 @@ class Undo(Base):
         self.book.event("role", thing="p5", **role)
         self.assertEqual(self.things()[1]["to_review"], [])
 
+    def test_two_people_with_the_same_role_each_get_it_again(self):
+        role = {"role": "clerk", "context": "x", "from": "2024-01-01"}
+        self.book.event("role", thing="p1", **role).event("role", thing="p3", **role).merge(decision="D3").split()
+        self.assertIn("belongs to: clerk in x, clerk in x", " ".join(self.things(1)[1]["to_review"]))
+        self.book.event("role", thing="p5", **role)
+        self.assertIn("belongs to: clerk in x", " ".join(self.things(1)[1]["to_review"]))
+        self.book.event("role", thing="p6", **role)
+        self.assertNotIn("had roles before", " ".join(self.things()[1]["to_review"]))
+        self.book.event("undo", event=10)
+        self.assertIn("belongs to: clerk in x", " ".join(self.things(1)[1]["to_review"]))
+
     def test_a_role_of_a_split_thing_can_be_given_to_what_a_part_became(self):
         role = {"role": "clerk", "context": "x", "from": "2024-01-01"}
         self.book.data["record"][1]["key"].pop()
@@ -750,6 +761,19 @@ class PreviousReport(Base):
             {"thing": "p5", "label": "a", "records": ["hr-1", "crm-1"]},
             {"thing": "p6", "label": "b", "records": ["web-1"]}])
         self.assertNotIn("event 7 made", " ".join(self.things(None)[1]["to_review"]))
+
+    def test_a_split_that_leaves_the_two_records_together_does_not_answer_the_example(self):
+        """p1 and p4 are joined by a decision and p3 by the rule; the split takes p3 away with web-2."""
+        self.book.data["record"] += [self.book.record(r, "A.S.") for r in ("web-1", "web-2")]
+        self.book.data["rule"].append({**self.book.data["rule"][0], "version": "2", "example": [
+            {"records": ["hr-1", "web-1"], "same": False}]})
+        for n, r in ((4, "web-1"), (5, "web-2")):
+            self.book.event("name", thing=f"p{n}", kind="person", label="A.S.", record=r)
+            self.book.merge(f"p{n}", "p1", decision="D3")
+        self.book.merge().event("split", thing="p1", impact=[], decision="D6", into=[
+            {"thing": "p6", "label": "a", "records": ["hr-1", "web-1"]},
+            {"thing": "p7", "label": "b", "records": ["crm-1", "web-2"]}])
+        self.assertIn("an approved example keeps two", " ".join(self.things(1)[1]["to_review"]))
 
     def test_an_edited_report_is_refused(self):
         self.book.report("first.json")

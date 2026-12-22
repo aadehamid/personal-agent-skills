@@ -735,21 +735,24 @@ def build(book, earlier=None):
 
 
 def roles_to_place(book, state, outcomes, n):
-    """The roles that a thing had when event n split it, and that nobody recorded again on what its parts are now."""
+    """The roles that a thing had when event n split it, and that nobody recorded again on what its parts are now. Two
+    people may have had the same role, so each one that is recorded again answers for one."""
     e = book["events"][n - 1]
     if outcomes[n - 1]["outcome"] != "applied":
         return []
-    parts, placed = {p["thing"] for p in e["into"]}, []
+    parts, waiting = {p["thing"] for p in e["into"]}, list(state.roles(e["thing"]))
     for f, o in zip(book["events"][n:], outcomes[n:]):
         if o["outcome"] != "applied" or f.get("thing") not in parts:
             continue
         if f["do"] == "role":
-            placed.append({k: f[k] for k in ("role", "context", "from", "until") if k in f})
+            role = {k: f[k] for k in ("role", "context", "from", "until") if k in f}
+            if role in waiting:
+                waiting.remove(role)
         elif f["do"] == "merge":
             parts.add(f["into"])
         elif f["do"] == "split":
             parts |= {p["thing"] for p in f["into"]}
-    return [r for r in state.roles(e["thing"]) if r not in placed]
+    return waiting
 
 
 def unsupported(book, state, outcomes):
@@ -769,8 +772,11 @@ def unsupported(book, state, outcomes):
                                              ["the rule's keys do not agree at one time"])
             fits = set().union(*(state.fitting(rule, x) for x in together)) - together
             why += [f"{x} fits the rule too" for x in state.things if x in fits]
-            why += ["an approved example keeps two of these records apart"] if any(kept_apart(
-                book["rules"].values(), [r for r in a + b if state.live_of(r) == x]) for x in together) else []
+            parts = {}
+            for r in a + b:
+                parts.setdefault(state.live_of(r), []).append(r)
+            why += ["an approved example keeps two of these records apart"] if any(
+                kept_apart(book["rules"].values(), part) for part in parts.values()) else []
             if any(why):
                 out.append(f"event {n} made {e['thing']} and {e['into']} one by a rule that no longer supports it: "
                            + "; ".join(filter(None, why)))
