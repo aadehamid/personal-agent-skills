@@ -23,8 +23,8 @@ The design below is the agent's, made under a standing delegation from the owner
 - **Two rules that disagree stay unresolved** unless one names the other in a list of rules it goes before. While the one that goes before waits, the other waits too. A later date gives no precedence, and no rule goes before evidence.
 - **An obligation supports no fact and no cause, and facts alone support no cause.** An observed pattern is no evidence for an obligation or a cause. It may support a fact that an approved rule rests on, because a person approved that rule. The report then lists the pattern with the conclusion for review.
 - **Each part of a rule is judged by itself.** Two unresolved parts that could never hold together still leave the answer unresolved. Trying every way to settle every disagreement would take time that grows exponentially, and the simpler rule only ever claims less.
-- **The rules may not form a circle.** This keeps each answer finite and easy to explain. A reasoner covers transitive meaning.
-- **A later run is compared with an earlier report.** The tool refuses a ledger in which an earlier entry changed or disappeared, or a new one is dated before the last day that report knew.
+- **The rules may not form a circle on any day,** also on a day that no question asks about. This keeps each answer finite and easy to explain. A reasoner covers transitive meaning.
+- **A later run is compared with an earlier report.** The tool refuses a ledger in which an earlier entry changed or disappeared, or a new one is dated before the last day that report knew. The report's digest shows an accidental edit. It does not stop somebody who rewrites the report and its digest, so earlier reports belong in version control.
 - The rule for an answer is a pure function, confirmed with CrossHair and tested on every combination of its inputs.
 
 ## Consequences

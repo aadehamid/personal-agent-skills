@@ -145,11 +145,32 @@ class TwoSources(Base):
         self.book.complete().withdraw("policy").ask()
         answer, _, out = self.first()
         self.assertEqual(answer["as_known"]["needs"], ["policy", "system"])
-        self.assertEqual(answer["now"]["answer"], "unknown")
+        self.assertEqual((answer["as_known"]["copies"], answer["now"]["answer"]), ({"copy": "policy"}, "unknown"))
+        self.assertIn("inferred by audit-two@1, from copy, a copy of policy, because", out)
         self.book.withdraw("audit-two@1").data["rule"].pop(0)
         self.book.data["withdrawal"].pop()
         self.assertEqual(self.first()[0]["as_known"]["needs"], ["policy", "system"])   # the original, not its copy
         self.assertIn("its source copy: its original policy was withdrawn", out)
+
+    def test_a_copy_of_a_copy_is_traced_to_its_original(self):
+        for name, of in (("copy", "policy"), ("intranet", "copy"), ("wiki", "copy")):
+            self.book.data["source"].append({"id": name, "title": "t", "recorded": "2026-02-01", "copy_of": of})
+        self.book.data["rule"][0]["source"] = "intranet"
+        self.book.rule("waiver@1", source="wiki", then={**NEEDS, "holds": False}, overrides=["policy-two@1"],
+                       exception=None, no_exceptions="n").withdraw("audit-two@1").complete().ask()
+        answer, _, out = self.first()
+        self.assertEqual(answer["now"]["copies"], {"intranet": "copy", "wiki": "copy", "copy": "policy"})
+        self.assertIn("not counted: policy-two@1, from intranet, a copy of copy, a copy of policy: waiver@1 (from "
+                      "wiki, a copy of copy, a copy of policy) goes before it", out)
+
+    def test_a_rule_that_one_exception_blocks_still_shows_an_open_one(self):
+        self.book.data["rule"].pop()
+        self.book.data["rule"][0]["exception"].append({"id": "other", "statement": "s", "if": [
+            {"predicate": "knows", "subject": "ana", "object": "bea"}]})
+        self.book.state("S2", "secured-by", "loan-1", "city").ask()
+        out = self.first()[2]
+        self.assertRegex(out, "not counted: policy-two@1, from policy: its exception [^ ]+ applies: .*; its exception "
+                              "other is open")
 
     def test_two_statements_of_two_sources_stand_apart(self):
         self.book.state("S2", "has-size", "loan-1", "large", source="audit").ask("has-size", "loan-1", "large")
@@ -899,8 +920,21 @@ class Rules(Base):
         bare = {"exception": None, "no_exceptions": "n"}
         self.book.ask().rule("a@1", then=b, **{"if": [a]}, **bare).rule("b@1", then=a, **{"if": [b]}, **bare)
         self.refused("form a circle")
-        self.book.data["rule"][3]["from"] = "2026-06-01"
+        self.book.data["rule"][3]["from"] = "2026-06-01"   # after the day that the question names
+        self.refused("form a circle")
+        self.book.data["rule"][2]["until"] = "2026-05-31"   # they are never in force together
         self.assertEqual(self.answers()[0][0], "supported")
+        self.book.data["rule"][2].pop("until")
+        self.book.data["rule"][2]["context"], self.book.data["rule"][3]["context"] = {"site": "a"}, {"site": "b"}
+        self.assertEqual(self.answers()[0][0], "supported")
+        self.book.data["rule"][3].pop("context")
+        self.refused("form a circle")
+        self.book.data["rule"][2].pop("context")
+        self.book.withdraw("b@1")
+        self.book.data["rule"][3]["recorded"] = "2026-02-20"
+        self.assertEqual(self.answers()[0][0], "supported")
+        self.book.data["withdrawal"].pop()
+        self.book.data["rule"][3]["recorded"] = self.book.data["rule"][2]["recorded"]
         self.book.data["rule"][3].update({"from": "2026-01-01", "if": [a]})
         self.refused("form a circle")
 

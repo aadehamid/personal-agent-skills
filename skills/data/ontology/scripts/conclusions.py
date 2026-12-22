@@ -39,8 +39,8 @@ Each question is answered twice: with what was known on the day it names, and wi
 answer the report gives needs, the sources without which it would be another answer, and its steps: what each source
 says apart from what a rule infers, what settled each premise and each exception, the exceptions that nobody has ruled
 out, what was not counted and why, and looks_at, the steps it leads to. The opposite direction of a one-way relation is
-a step of its own. When a rule fails on a ?name that the question
-does not fix, needs can name a source that no step shows.
+a step of its own. copies gives each copied source that a step names, with the source it repeats. When a rule fails on
+a ?name that the question does not fix, needs can name a source that no step shows.
 
 A rule applies when every part of its if holds. It concludes nothing that its predicate rules out: the counterexample,
 or a one-way relation of a thing to itself. A predicate is neither so nor not so of a kind of thing that it does not
@@ -50,12 +50,13 @@ unresolved, the rule waits. The tool looks at each part by itself. When two unre
 the rule waits all the same, so the answer can be unresolved where a person sees that it is settled; it never claims
 more for it.
 Two rules that disagree leave the answer unresolved, unless one names the other in overrides. While a rule that goes
-before another waits, the other one waits too. A rule never overrides evidence. The rules may not form a circle; use a
-reasoner for transitive and other recursive meaning.
+before another waits, the other one waits too. A rule never overrides evidence. The rules may not form a circle on
+any day; use a reasoner for transitive and other recursive meaning.
 
 --previous takes the report of an earlier run. It refuses a ledger in which an entry of that report was changed or
 removed, its rules stand in another order, or a new entry is dated before the last day that report knew. So an answer
-as known before that day stays the same.
+as known before that day stays the same. The report's digest shows an edit made by accident. Somebody who rewrites a
+report can also give it a new digest, so keep earlier reports where a change is on record, such as version control.
 
 The tool cannot tell whether a source is right, whether a passage says what a statement claims (trace_claim.py checks a
 quotation), or whether an exception is missing that nobody wrote down. The report repeats the ledger's words: keep it
@@ -377,29 +378,11 @@ def match(part, found, binding):
     return out
 
 
-class World:
-    """What holds on one day in one context, by what was recorded up to another day. gone: sources left out."""
+class Time:
+    """What counts on one day in one context, by what was recorded up to another day. gone: sources left out."""
 
-    def __init__(self, book, on, known, context, gone=(), settled=False):
+    def __init__(self, book, on, known, context, gone=()):
         self.book, self.on, self.known, self.context, self.gone = book, on, known, context, gone
-        self.sides = {}    # atom -> what supports it (True) and what is against it (False)
-        self.near = {}     # (predicate, subject or None, object or None) -> the atoms of sides with these ends
-        self.blocked = {}  # (rule, atom) -> each reason why the rule does not count for it, and the atoms behind it
-        out = {(t, x): self.left_out(t, x) for t in ("statement", "rule", "completeness") for x in book[t]}
-        self.why_not = {key: why for key, why in out.items() if why}
-        waiting = [x for x in book["statement"] if out["statement", x] in (HELD, UNDATED)]
-        # What could count once each waiting statement is settled: nothing it touches is called absent.
-        self.hopeful = World(book, on, known, context, gone, True) if waiting and not settled else None
-        self.complete = {x: c for x, c in book["completeness"].items() if not out["completeness", x]}
-        for x, s in book["statement"].items():
-            if not out["statement", x]:
-                self.add(atom(s), s["holds"], {"evidence": x, "origin": s["origin"], "source": s["source"]})
-        for x in waiting if settled else []:
-            s = book["statement"][x]
-            self.add(atom(s), s["holds"], {"evidence": x, "waits": [list(atom(s))]})
-        rules = {r: x for r, x in book["rule"].items() if not out["rule", r]}
-        for p in in_order(rules):
-            self.infer([r for r in rules if rules[r]["then"]["predicate"] == p])
 
     def unknown_yet(self, table, name):
         """Why the ledger did not have this on that day, or no longer had it, or None."""
@@ -431,7 +414,7 @@ class World:
             for later in family[family.index(name) + 1:]:
                 x = self.book["rule"][later]
                 if x["from"] <= self.on and self.suits(x) and not self.unknown_yet("rule", later):
-                    return f"{later} (from {x['source']}) replaces it from {x['from']}"
+                    return f"{later} (from {cite(self.book, x['source'])}) replaces it from {x['from']}"
         if not self.suits(entry):
             return "it holds in another context"
         return HELD if entry.get("verdict") == "HOLD" else UNDATED if entry["from"] == "unknown" else None
@@ -439,6 +422,31 @@ class World:
     def suits(self, entry):
         """A rule that names no context holds in each one. Anything else holds only in the context it gives."""
         return entry.get("context", self.context) == self.context
+
+
+class World(Time):
+    """What holds at that time."""
+
+    def __init__(self, book, on, known, context, gone=(), settled=False):
+        super().__init__(book, on, known, context, gone)
+        self.sides = {}    # atom -> what supports it (True) and what is against it (False)
+        self.near = {}     # (predicate, subject or None, object or None) -> the atoms of sides with these ends
+        self.blocked = {}  # (rule, atom) -> each reason why the rule does not count for it, and the atoms behind it
+        out = {(t, x): self.left_out(t, x) for t in ("statement", "rule", "completeness") for x in book[t]}
+        self.why_not = {key: why for key, why in out.items() if why}
+        waiting = [x for x in book["statement"] if out["statement", x] in (HELD, UNDATED)]
+        # What could count once each waiting statement is settled: nothing it touches is called absent.
+        self.hopeful = World(book, on, known, context, gone, True) if waiting and not settled else None
+        self.complete = {x: c for x, c in book["completeness"].items() if not out["completeness", x]}
+        for x, s in book["statement"].items():
+            if not out["statement", x]:
+                self.add(atom(s), s["holds"], {"evidence": x, "origin": s["origin"], "source": s["source"]})
+        for x in waiting if settled else []:
+            s = book["statement"][x]
+            self.add(atom(s), s["holds"], {"evidence": x, "waits": [list(atom(s))]})
+        rules = {r: x for r, x in book["rule"].items() if not out["rule", r]}
+        for p in in_order(rules):
+            self.infer([r for r in rules if rules[r]["then"]["predicate"] == p])
 
     def add(self, about, holds, support):
         if about not in self.sides:
@@ -534,8 +542,8 @@ class World:
             # While a rule that goes before this one waits, this one waits for the same things.
             support["waits"] += [q for x in before for q in x["waits"] if q not in support["waits"]]
             if over:
-                self.block(about, " and ".join(f"{r} (from {self.book['rule'][r]['source']}) goes before it"
-                                               for r in dict.fromkeys(over)), support)
+                self.block(about, " and ".join(f"{r} (from {cite(self.book, self.book['rule'][r]['source'])}) goes "
+                                               "before it" for r in dict.fromkeys(over)), support)
             else:
                 kept.append((about, holds, support))
                 by_side.setdefault((about, holds), []).append(support)
@@ -544,6 +552,12 @@ class World:
 
     def block(self, about, why, found):
         self.blocked.setdefault((found["rule"], about), []).append((why, found))
+
+
+def cite(book, source):
+    """A source as an explanation names it: a copy with what it repeats."""
+    original = book["source"][source].get("copy_of")
+    return f"{source}, a copy of {cite(book, original)}" if original else source
 
 
 def ruled_out(book, about):
@@ -585,6 +599,18 @@ def in_order(rules):
             state[p] = "open"
             todo.append(waiting[0])
     return out
+
+
+def no_circle(book, last):
+    """Refuse rules that form a circle on any day, also on one that no question asks about."""
+    rules = book["rule"]
+    try:
+        in_order(rules)
+    except Invalid:   # one may be withdrawn, or they may never be in force together
+        for on in {x["from"] for x in rules.values()}:
+            for context in [{}, *(x["context"] for x in rules.values() if "context" in x)]:
+                time = Time(book, on, last, context)
+                in_order({r: x for r, x in rules.items() if not time.left_out("rule", r)})
 
 
 # Explaining an answer.
@@ -647,7 +673,8 @@ def not_counted(world, about):
             continue
         blocked = world.blocked.get((name, about), [])
         for why, found in blocked:
-            out.append({"id": name, "why": why})
+            out.append({"id": name, "why": why + "".join(f"; its exception {x['id']} is {x['state']}" for x in found[
+                "exceptions"] if x["state"] in ("open", "unresolved"))})
             more += behind(found)
         if blocked or any(x.get("rule") == name for side in world.sides.get(about, {}).values() for x in side):
             continue
@@ -672,8 +699,19 @@ def explain(worlds, book, question, known):
     world = worlds(question["on"], known, question["context"])
     got = world.answer(about)
     roots = [s for s, x in book["source"].items() if "copy_of" not in x and not world.unknown_yet("source", s)]
-    return {"known": known, "answer": got, "steps": steps(world, about), "needs": [
+    found = steps(world, about)
+    named = [x["source"] for s in found for k in ("for", "against", "complete_by", "not_counted") for x in s[k]]
+    return {"known": known, "answer": got, "steps": found, "copies": copies(book, named), "needs": [
         s for s in roots if worlds(question["on"], known, question["context"], (s,)).answer(about) != got]}
+
+
+def copies(book, named):
+    """Each source in named that repeats another one, with that one, up to the original."""
+    out = {}
+    for s in named:
+        while s and s not in out and "copy_of" in book["source"][s]:
+            out[s] = s = book["source"][s]["copy_of"]
+    return out
 
 
 def build(book, earlier=None):
@@ -687,6 +725,7 @@ def build(book, earlier=None):
 
     last = max([x["recorded"] for t in TABLES for x in book[t].values() if "recorded" in x]
                + [q["known"] for q in book["question"].values()], default="")
+    no_circle(book, last)
     answers, review, rejected = [], [], {}   # rejected: also what no question asks about shows that a rule is wrong
     for name, q in book["question"].items():
         then, now = explain(worlds, book, q, q["known"]), explain(worlds, book, q, last)
@@ -785,18 +824,19 @@ def lines_of(book, answer):
             for side, verb in (("for", ""), ("against", "against: ")):
                 for x in s[side]:
                     if "rule" in x:
-                        body = f"inferred by {x['rule']}, from {x['source']}, because "
+                        body = f"inferred by {x['rule']}, from {cite(book, x['source'])}, because "
                         body += ", ".join(say(p, p[3]) for p in x["premises"])
                         body += f"; it waits for {', '.join(map(say, x['waits']))}" if x["waits"] else ""
                         body += "".join(f"; its exception {e['id']} is {e['state']}" for e in x["exceptions"])
                     else:
-                        body = f"{x['origin']} {x['evidence']}, from {x['source']}"
+                        body = f"{x['origin']} {x['evidence']}, from {cite(book, x['source'])}"
                     lines.append(f"    {verb}{say(s['about'])}: {body}"
                                  + (" (it states the opposite direction)" if x.get("reversed") else ""))
             lines += [f"    {say(s['about'])}: no evidence {'counts' if s['answer'] == 'absent' else 'would count'} "
-                      f"as no, by {c['id']}, from {c['source']}" for c in s["complete_by"]]
-            lines += [f"    {say(s['about'])}: not counted: {x['id']}{', from ' + x['source'] if x['source'] else ''}: "
-                      f"{x['why']}" for x in s["not_counted"]]
+                      f"as no, by {c['id']}, from {cite(book, c['source'])}" for c in s["complete_by"]]
+            lines += [f"    {say(s['about'])}: not counted: {x['id']}"
+                      f"{', from ' + cite(book, x['source']) if x['source'] else ''}: {x['why']}"
+                      for x in s["not_counted"]]
     return lines
 
 
