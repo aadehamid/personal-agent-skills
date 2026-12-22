@@ -13,7 +13,7 @@ A slot is one dataset that nothing else writes to. A store-based delivery has tw
 - Two datasets of one server, or one dataset on each of two servers, both work. For a rehearsal, start the recipe in `docker/` twice, with two project names and two ports.
 - The consumer reads the slot's address from the record at each start, or whenever its operator switches it. The tool changes the record and nothing in the consumer.
 - The slot that is not in use still holds the release before, or a rejected load. `load` refuses it unless it holds exactly the release you are loading, or you pass `--clear`. `--clear` empties the whole dataset, so look at what it holds first (`rdfstore.py export`).
-- Two addresses can lead to one dataset. `--clear` therefore works only on a slot that was shown to be another dataset than the one in use: both answered at one time and held different data. The first load into an empty second slot shows it, and the record remembers it. When nothing shows it, for example because the copy in use does not answer, the tool refuses. If you are sure, empty the dataset yourself.
+- Two addresses can lead to one dataset. `load` therefore writes only to a slot that was shown to be another dataset than the one in use: both answered at one time and held different data. The first load into an empty second slot shows it, and the record remembers it from then on. When nothing shows it, for example because the copy in use was lost or does not answer before a second slot was ever used, the tool refuses. `--apart` is your word that they are two datasets. Check the addresses and the server first, because the tool then writes, and with `--clear` it empties the slot.
 - When you point an address at another dataset, start a new record. The old one remembers what was shown before.
 
 ## What the four checks separate
@@ -29,14 +29,14 @@ The store answers the questions itself, over exactly the graphs that the contrac
 
 ## Go back to an earlier release
 
-Run `load` with the delivery file of the earlier release and the slot that holds it. The tool finds the release there, checks it, and switches without writing. When that slot was emptied since, the same command loads the release again from its files. Keep the delivery file and the files of a release for as long as you may go back to it.
+Run `load` with the delivery file of the earlier release and the slot that holds it. The tool finds the release there, checks it, and switches without writing. When that slot was emptied since then, the same command loads the release again from its files. Keep the delivery file and the files of a release for as long as you may go back to it.
 
 ## What each state asks for
 
 | State | Do |
 |---|---|
 | current | Nothing |
-| stale | Load what the delivery file names now: a newer release, or the same release with other questions or terms. When nothing changed but the days passed, load the same release into the other slot, which starts its days again |
+| stale | Load what the delivery file names now: a newer release, or the same release with other files, questions or terms. When nothing changed but the days passed, load the same release into the other slot, which starts its days again |
 | damaged | Something wrote to the dataset, or the store changed an answer. Load the release into the other slot, then find the writer |
 | unavailable | Follow `if_not_current` until the store answers again, or load into a slot that answers |
 

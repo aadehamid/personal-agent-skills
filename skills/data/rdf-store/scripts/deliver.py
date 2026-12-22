@@ -8,8 +8,9 @@ Run: uv run --no-project --with pyoxigraph --with rdflib python deliver.py <comm
   load <delivery.toml> --slot <name> [--clear] [--report <new.json>]
       Load the release into a slot that is not in use, check the slot, and make it the current copy if every check
       passes. A slot that already holds this exact release is checked and not written, which is also the way back to
-      an earlier release. A slot that holds anything else is emptied only with --clear, and only when it was shown to
-      be another dataset than the one in use: both answered, and they held different data. The record remembers that.
+      an earlier release. A slot that holds anything else is emptied only with --clear.
+      Nothing is written to a slot until it was shown to be another dataset than the one in use: both answered, and
+      they held different data. The record remembers that at once. --apart is your word for it when nothing shows it.
   status <record.json> [--contract <delivery.toml>] [--report <new.json>]
       Say whether a consumer may use the current copy. This needs only the record, and no release files.
 
@@ -41,8 +42,8 @@ it was loaded, what the delivery file asked for, and the answers the store gave.
 pass, in one rename. After a failed load it still names the copy it named before, and that copy is checked again.
 status compares the store with the record and reports one state:
   current      the data and the answers are the recorded ones, and the copy is fresh
-  stale        they are, but the copy is older than fresh_days, or --contract names another release, other questions,
-               or other terms than those it was delivered for
+  stale        they are, but the copy is older than fresh_days, or --contract names another release, other files,
+               questions or terms than those it was delivered for
   damaged      the data or an answer is no longer the recorded one
   unavailable  the store did not answer
 
@@ -238,7 +239,7 @@ def answers(delivery, dataset, slot=None):
         scoped, asked = fields.get("graph_scope") == "named", {}
 
         def ask(graph, query, variables):
-            graphs = sorted(ca.named_graphs(graph)) if scoped else delivery.graphs
+            graphs = sorted(map(str, expected.graphs)) if scoped else delivery.graphs
             asked.update(query=query.text, variables=variables, scope="named" if scoped else "default", graphs=graphs)
             rows = (ask_store(slot, query.text, [] if scoped else graphs, graphs if scoped else [])
                     if slot else graph.query(query).bindings)
@@ -282,19 +283,23 @@ def shared_in_store(slot):
     return sum(n > 1 for n in graphs.values())
 
 
-def checks(delivery, held, shared, slot):
+def checks(delivery, held, slot):
     """The four checks of what a slot holds, each made whatever the others find."""
     want, have = set(delivery.graphs), {g for g, _, _ in kinds(held)}
     a, b = kinds(delivery.dataset), kinds(held)
     _, triples = rs.compare(delivery.dataset, held, delivery.lines)
     replies = answers(delivery, held, slot)
+    try:
+        shared = shared_in_store(slot)
+        sharing = [f"{shared} blank nodes are shared by two graphs"] if shared else []
+    except Exception as exc:   # the other checks still count
+        sharing = [f"the store did not say whether two graphs share a blank node: {type(exc).__name__}: {exc}"]
     return {"graphs": {"passed": want == have, "missing": sorted(want - have), "extra": sorted(have - want)},
             "datatypes": {"passed": a == b, "differ": [
                 {"graph": g, "predicate": p, "kind": k, "release": a[g, p, k], "store": b[g, p, k]}
                 for g, p, k in sorted(a.keys() | b.keys()) if a[g, p, k] != b[g, p, k]]},
-            "triples": {"passed": triples["hashes_equal"] and not shared, "release": triples["expected_hash"],
-                        "store": triples["actual_hash"], "diff": triples.get("diff", []) + (
-                            [f"{shared} blank nodes are shared by two graphs"] if shared else [])},
+            "triples": {"passed": triples["hashes_equal"] and not sharing, "release": triples["expected_hash"],
+                        "store": triples["actual_hash"], "diff": triples.get("diff", []) + sharing},
             "answers": {"passed": all(r["status"] == "pass" for r in replies), "questions": replies}}
 
 
@@ -351,6 +356,7 @@ def look(current, wanted=None):
     age = (now() - datetime.fromisoformat(current["loaded_at"])).total_seconds() / 86400
     other = [] if wanted is None else [
         what for what, differs in (("another release", wanted.release["hash"] != current["release"]["hash"]),
+                                   ("other release files", wanted.release["files"] != current["release"]["files"]),
                                    ("other questions or terms", wanted.terms != current["terms"])) if differs]
     found = state(reached, same_data, same_answers, age, current["fresh_days"], bool(other))
     if found == "stale":
@@ -406,9 +412,12 @@ def cmd_load(args):
             can_write(path)
     report = {"report": "rdf-delivery-load/1", "slot": args.slot, "release": delivery.release, "accepted": False}
     try:
-        apart = fill(delivery, slot, args, record)
         held = connect(slot).export()
-        report["checks"] = checks(delivery, held, shared_in_store(slot), slot)
+        if record and both(slot, record) not in record["apart"] and (args.apart or hold_other_data(held, record)):
+            record["apart"].append(both(slot, record))
+            raw = save(delivery.record, record, raw)   # now, because a load that fails later may destroy the proof
+        fill(delivery, slot, args, record, held)
+        report["checks"] = checks(delivery, connect(slot).export(), slot)
         for name, c in report["checks"].items():
             print(f"{'PASS' if c['passed'] else 'FAIL'} {name}")
             for line in c.get("diff", []) + [f"missing {g}" for g in c.get("missing", [])] + [
@@ -428,10 +437,7 @@ def cmd_load(args):
                  "if_not_current": delivery.data["if_not_current"], "terms": delivery.terms,
                  "answers": report["checks"]["answers"]["questions"]}
         try:
-            if read_record(delivery.record)[1] != raw:
-                raise rs.BadInput("another run changed the record")
-            rs.write_atomically(delivery.record, json.dumps({"record": RECORD, "current": entry, "apart": apart},
-                                                            indent=2).encode())
+            save(delivery.record, {"record": RECORD, "current": entry, "apart": record["apart"] if record else []}, raw)
             print(f"DELIVERED slot {args.slot} is the current copy")
         except (rs.BadInput, OSError) as exc:
             report["accepted"], report["error"] = False, str(exc)
@@ -458,38 +464,36 @@ def both(slot, record):
     return sorted([slot, record["current"]["urls"]], key=json.dumps)
 
 
-def shown_apart(held, slot, record):
-    """The pairs of addresses shown to be two datasets, with this slot and the one in use when they hold other data now.
-
-    Two addresses can lead to one dataset. One dataset never holds two different things at one time."""
-    if not record:
-        return []
-    pair = both(slot, record)
-    if pair in record["apart"]:
-        return record["apart"]
+def hold_other_data(held, record):
+    """Whether the copy in use answers and holds other data than this. One dataset never holds two things at a time."""
     try:
-        other = rs.dataset_hash(held) != rs.dataset_hash(connect(record["current"]["urls"]).export())
+        return rs.dataset_hash(held) != rs.dataset_hash(connect(record["current"]["urls"]).export())
     except Exception:   # the copy in use does not answer, so nothing is shown
-        other = False
-    return record["apart"] + [pair] * other
+        return False
 
 
-def fill(delivery, slot, args, record):
-    """Put the release into the slot, unless it is there already. Never empty a slot that may be the one in use."""
-    held = connect(slot).export()
-    apart = shown_apart(held, slot, record)
+def fill(delivery, slot, args, record, held):
+    """Put the release into the slot, unless it is there already. Never write to a slot that may be the one in use."""
+    if len(held) and rs.dataset_hash(held) == delivery.release["hash"] and not shared_in_store(slot):
+        return
+    if record and both(slot, record) not in record["apart"]:
+        raise rs.BadInput(f"slot {args.slot} may be the dataset in use under another address: the copy in use holds "
+                          "the same data or does not answer. It was not written to. If you are sure that it is another "
+                          "dataset, run this again with --apart")
     if len(held):
-        if rs.dataset_hash(held) == delivery.release["hash"] and not shared_in_store(slot):
-            return apart
         if not args.clear:
             raise rs.BadInput(f"slot {args.slot} holds {len(held)} quads of something else; empty it with --clear")
-        if record and both(slot, record) not in apart:
-            raise rs.BadInput(f"slot {args.slot} may be the dataset in use under another address: the copy in use "
-                              "holds the same data or does not answer. It was not emptied. If you are sure that it is "
-                              "another dataset, empty it yourself and run this again")
         connect(slot)._request(slot["update"], "POST", b"DROP ALL", {"Content-Type": "application/sparql-update"})
     connect(slot).publish(delivery.dataset)
-    return apart
+
+
+def save(path, record, raw):
+    """Write the record, unless another run changed it since it was read, and return its bytes."""
+    if read_record(path)[1] != raw:
+        raise rs.BadInput("another run changed the record")
+    new = json.dumps(record, indent=2).encode()
+    rs.write_atomically(path, new)
+    return new
 
 
 def cmd_status(args):
@@ -514,6 +518,7 @@ def main(argv=None):
     s.add_argument("delivery")
     s.add_argument("--slot", required=True)
     s.add_argument("--clear", action="store_true")
+    s.add_argument("--apart", action="store_true")
     s.add_argument("--report")
     s = sub.add_parser("status")
     s.add_argument("record")

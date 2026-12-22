@@ -269,7 +269,8 @@ class Delivers(Base):
             self.assertEqual(self.status()[:2], (1, "damaged"))
         self.assertIn("CQ1 has another answer", self.status()[2])
         self.assertEqual(self.load("1.0.0", "a")[0], 2)   # even an emptied copy in use is not written to
-        self.assertEqual(self.load("1.0.0", "b")[0], 0)
+        self.assertEqual(self.load("1.0.0", "b")[0], 2)   # nothing shows that an empty slot is not this empty copy
+        self.assertEqual(self.load("1.0.0", "b", "--apart")[0], 0)
         self.assertEqual(self.status()[:2], (0, "current"))
 
     def test_a_question_reads_the_graphs_that_its_contract_lists(self):
@@ -289,6 +290,9 @@ class Delivers(Base):
                 self.assertEqual(got, code, out)
                 if not code:
                     self.assertEqual(self.status()[:2], (0, "current"))
+                    self.update(self.bases["a"], f"DROP GRAPH <{FINES.format('1.0.0')}>")
+                    code, out = self.run_tool("status", self.dir / "current.json")
+                    self.assertIn("CQ2 has another answer", out)   # not one from the graph that is still there
                     os.unlink(self.dir / "current.json")
                     self.update(self.bases["a"], "DROP ALL")
 
@@ -339,7 +343,7 @@ class Failures(Base):
         self.server.broken = lambda *_: "before"
         self.assertEqual(self.status()[:2], (1, "unavailable"))
         self.server.broken = lambda slot, *_: "before" if slot == "a" else None
-        self.assertEqual(self.load("1.1.0", "b")[0], 0)
+        self.assertEqual(self.load("1.1.0", "b", "--apart")[0], 0)
 
     def test_a_slot_that_is_the_dataset_in_use_under_another_name_is_not_emptied(self):
         self.deliver_first()
@@ -353,6 +357,59 @@ class Failures(Base):
         self.server.broken = None
         self.assertEqual((code, self.current()), (2, OLD), out)
         self.assertEqual(self.status()[:2], (0, "current"))
+
+    def test_an_emptied_dataset_in_use_is_not_written_to_under_another_name(self):
+        self.deliver_first()
+        self.server.stores["a"] = self.server.stores["b"]   # one dataset with two addresses, and its data was lost
+        code, out, _ = self.load("1.1.0", "b", "--clear")
+        self.assertEqual((code, len(self.held("b")), self.current()), (2, 0, OLD), out)
+        self.assertIn("--apart", out)
+
+    def test_the_operator_can_say_that_a_slot_is_another_dataset(self):
+        self.deliver_first()
+        self.server.broken = lambda slot, *_: "before" if slot == "a" else None
+        self.assertEqual(self.load("1.1.0", "b")[0], 2)
+        code, out, _ = self.load("1.1.0", "b", "--apart")
+        self.assertEqual((code, self.current()), (0, NEW), out)
+
+    def test_a_failed_refresh_keeps_the_proof_that_the_slots_are_two_datasets(self):
+        self.deliver_first()
+        self.server.broken = lambda slot, service, _: "after" if (slot, service) == ("b", "update") else None
+        self.assertEqual(self.load("1.0.0", "b")[0], 1)
+        self.server.broken = None
+        self.assertEqual(self.load("1.0.0", "b")[0], 0)
+        code, out, _ = self.load("1.1.0", "a", "--clear")
+        self.assertEqual((code, self.current()), (0, ("a", NEW[1])), out)
+
+    def test_a_question_whose_graph_was_lost_is_not_answered_from_another_graph(self):
+        self.write("g.rq", "SELECT ?l WHERE { GRAPH ?g { ?c a <http://www.w3.org/2002/07/owl#Class> ; "
+                           "<http://www.w3.org/2000/01/rdf-schema#label> ?l } }")
+        self.write("set.toml", "\n".join((
+            'contract = "answer-set/1"', 'question = "CQ2"', 'query = "g.rq"', 'variables = ["l"]',
+            """expected = [['"Fine"@en']]""", 'multiplicity = "multiset"', 'order = "any"', 'comparison = "rdf-term"',
+            'graph_scope = "named"', f'graphs = ["<{FINES.format("1.0.0")}>"]', 'inference = "none"',
+            'basis = "Rules"')))
+        self.delivery("1.0.0", questions=["set.toml"])
+        self.server.after_update = lambda store, _: store.remove_graph(ox.NamedNode(FINES.format("1.0.0")))
+        code, out, report = self.load("1.0.0", "a")
+        answer = report["checks"]["answers"]["questions"][0]
+        self.assertEqual((code, answer["observed"], answer["asked"]["graphs"]), (1, [], [FINES.format("1.0.0")]), out)
+
+    def test_a_check_that_cannot_be_made_fails_alone(self):
+        self.deliver_first()
+        self.assertEqual(self.load("1.1.0", "b")[0], 0)
+        total = sum(s == "b" for s, _ in self.server.seen)
+        self.server.stores.update(a=ox.Store(), b=ox.Store())
+        (self.dir / "current.json").unlink()
+        self.deliver_first()
+        self.server.seen.clear()
+        # the question about blank nodes is the last request of a load
+        self.server.broken = lambda slot, service, asked: "before" if (slot, asked) == ("b", total) else None
+        code, out, report = self.load("1.1.0", "b")
+        self.assertEqual(code, 1, out)
+        self.assertEqual({k: c["passed"] for k, c in report["checks"].items()},
+                         {"graphs": True, "datatypes": True, "triples": False, "answers": True})
+        self.assertIn("did not say whether two graphs share a blank node", out)
 
     def test_a_blank_node_that_the_store_shares_between_graphs_is_a_loss(self):
         def merge(store, _):
@@ -394,17 +451,22 @@ class Failures(Base):
         self.assertEqual((code, self.server.seen, self.current()), (2, [], OLD), out)
 
     def test_a_record_that_cannot_be_written_leaves_the_earlier_copy_current(self):
-        self.deliver_first()
         write = rs.write_atomically
+        for fails_on in (b'"apart": [', b'"slot": "b"'):   # the proof before the load, or the switch after it
+            with self.subTest(fails_on=fails_on):
+                self.server.stores.update(a=ox.Store(), b=ox.Store())
+                (self.dir / "current.json").unlink(missing_ok=True)
+                self.deliver_first()
 
-        def full(path, *rest):
-            if str(path).endswith("current.json"):
-                raise OSError("disk full")
-            write(path, *rest)
-        with mock.patch.object(rs, "write_atomically", full):
-            code, out, report = self.load("1.1.0", "b")
-        self.assertEqual((code, report["accepted"], self.current()), (1, False, OLD), out)
-        self.assertEqual(report["still_current"]["state"], "current")
+                def full(path, data):
+                    if str(path).endswith("current.json") and fails_on in data:
+                        raise OSError("disk full")
+                    write(path, data)
+                with mock.patch.object(rs, "write_atomically", full):
+                    code, out, report = self.load("1.1.0", "b")
+                self.assertEqual((code, report["accepted"], self.current()), (1, False, OLD), out)
+                self.assertEqual(report["still_current"]["state"], "current")
+                self.assertEqual(len(self.held("b")) > 0, fails_on != b'"apart": [')
 
     def test_a_report_that_cannot_be_written_does_not_hide_the_outcome(self):
         with mock.patch.object(rs, "write_atomically", side_effect=[None, OSError("disk full")]):
@@ -435,7 +497,7 @@ class Failures(Base):
         self.deliver_first()
         self.server.stores["a"].update("DROP ALL")
         self.server.broken = lambda slot, service, _: "before" if (slot, service) == ("b", "update") else None
-        self.assertEqual(self.load("1.1.0", "b")[2]["still_current"]["state"], "damaged")
+        self.assertEqual(self.load("1.1.0", "b", "--apart")[2]["still_current"]["state"], "damaged")
 
     def test_the_order_of_an_answer_counts_when_the_question_asks_for_one(self):
         self.write("l.rq", "SELECT ?l WHERE { <https://e.org/Loan> <http://www.w3.org/2000/01/rdf-schema#label> ?l } "
@@ -485,6 +547,14 @@ class Freshness(Base):
                 self.assertEqual((code, state), (1, "stale"), out)
                 self.assertIn("other questions or terms", out)
                 self.assertIn("read the release files" if new == '"use-files"' else "consumer: stop", out)
+
+    def test_a_copy_is_stale_when_a_release_file_was_packed_again(self):
+        self.deliver_first()
+        path = self.dir / "lending-1.0.0.ttl"
+        path.write_text(path.read_text(encoding="utf-8") + "# packed again\n", encoding="utf-8")
+        code, state, out = self.status("--contract", self.dir / "delivery-1.0.0.toml")
+        self.assertEqual((code, state), (1, "stale"), out)
+        self.assertIn("other release files", out)
 
     def test_the_consumer_is_told_what_its_contract_allows(self):
         for allowed, told in (("stop", "consumer: stop"), ("use-files", "consumer: read the release files instead")):
