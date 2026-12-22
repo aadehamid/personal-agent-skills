@@ -9,7 +9,7 @@ language = 'en'                     # labels tagged en, en-GB and so on; untagge
 approved_by = 'steward'            # a holder in the authority roster who may grant approve
 
 # One per concept scheme. sha256: `shasum -a 256 <path>` on the version approved. approval: 'each concept' when only a
-# concept with dcterms:dateAccepted is approved, or 'whole vocabulary'. A concept marked owl:deprecated never matches.
+# concept whose dcterms:dateAccepted is a date is approved, or 'whole vocabulary'. A concept marked owl:deprecated never matches.
 [[vocabulary]]
 id = 'LENDING'
 path = 'vocabularies/lending.ttl'
@@ -24,7 +24,8 @@ approval = 'each concept'
 text = 'PD'
 concept = 'https://example.org/lending/default'
 
-# A concept or one of its labels that must not be matched or shown. Without label, the whole concept is left out.
+# A concept or one of its labels that must not be matched, or shown as a label. Without label, the whole concept is left
+# out. This file's own words, such as a scope, are shown as written, so do not repeat a restricted label in them.
 [[exclude]]
 concept = 'https://example.org/lending/default'
 label = 'a restricted label'

@@ -13,7 +13,7 @@ PROFILE (ontology-terms/1, templates/terms.toml) says which labels may be matche
   [[vocabulary]]    a SKOS file in Turtle: id, path (inside the profile's folder), sha256 (of the version approved),
                     scheme (the IRI of the concept scheme read from it), scope (what the scheme covers), approval, and
                     optionally hidden = "permitted" to match its hidden labels. approval is "each concept", when only a
-                    concept with dcterms:dateAccepted is approved, or "whole vocabulary".
+                    concept whose dcterms:dateAccepted is a date is approved, or "whole vocabulary".
   [[abbreviation]]  optional: text and concept (the IRI), an abbreviation the project uses for it.
   [[exclude]]       optional: concept, reason and, to leave out one label, label. Without label, or when the label is
                     the preferred one, the whole concept is left out.
@@ -22,19 +22,23 @@ build writes MATCHER (ontology-terms-matcher/1). Each entry keeps the concept's 
 predicate (prefLabel, altLabel, hiddenLabel or abbreviation), the text to match and the display name, which is always
 the preferred label. What may not enter is decided from all the files together, whichever file or abbreviation brings
 it. A concept stays out when any file marks it owl:deprecated (with anything but the boolean false), when it is
-excluded, and in a vocabulary where it is not approved. So does an excluded label, one without a letter or digit, and
-one that a vocabulary without permission hides, unless a file also gives it as a preferred or alternative label. The
-matcher only counts them. A concept needs a full IRI: a relative one is refused unless the file has an @base. The same
-input and rdflib give the same bytes.
+excluded, and in a vocabulary where it is not approved; a deprecated scheme is refused. An excluded label stays out, and
+so does a hidden one when any vocabulary without permission hides it, whatever its case, spacing or compatibility form.
+When an approved concept also has that text as a preferred or alternative label, it is matched as that label. A label
+without a letter or digit is not matched, though a preferred one is still the display name. The matcher only counts what
+stays out. The profile's own words, such as a scope, and the IRIs are shown as they are. A concept needs a full IRI: a
+relative one is refused unless the file has an @base. The same input and rdflib give the same bytes.
 
-match checks first that the profile and every vocabulary are the ones the matcher was built from. After any change,
+match checks first that the profile says the same (a comment aside) and that every vocabulary is the file the matcher
+was built from. After any change,
 someone with authority updates the profile, and the matcher must be built again. It reads the document as extract.py
 does: the same permissions, blocks, NFC form and offsets, and the same guarantee that spaCy never reads restricted
-lines. A label matches as words, ignoring case and line breaks; an abbreviation only in the case written, so that IT
-is not "it". The report (ontology-terms-report/1) gives:
+lines. A label matches as whole words, ignoring case (MASSE is Maße) and line breaks; an abbreviation only in the case
+written, so that IT is not "it". The report (ontology-terms-report/1) gives:
   items            each matched text with its place in the original file and every concept it may name, with the kind
                    and language of each label that matched (an abbreviation has the profile's language). A text that
-                   may name several is listed for review, and so are matches that overlap: nothing is merged.
+                   may name several is listed for review, and so are matches that overlap and name different concepts:
+                   nothing is merged.
   unmatched_lines  the lines read in which nothing matched, for a person to sample for new terms.
 A match with a hidden label shows the document's own words and the preferred label, and says hiddenLabel.
 An item is a candidate for review: a match does not show that the document means that concept, and no match does not
@@ -45,10 +49,12 @@ Exit codes: 0 written, with nothing to settle beyond the candidates; 1 written, 
 or spaCy (match: a report saying so is written) is missing.
 """
 import contextlib
+import datetime
 import hashlib
 import json
 import logging
 import os
+import re
 import sys
 import unicodedata
 import warnings
@@ -65,6 +71,10 @@ REPORT_VERSION = "ontology-terms-report/1"
 APPROVALS = ("each concept", "whole vocabulary")
 PREDICATES = ("prefLabel", "altLabel", "hiddenLabel", "abbreviation")
 ENTRY = ("concept", "scheme", "scope", "predicate", "language", "text", "display")
+MATCHER = ("matcher", "version", "language", "approved_by", "rdflib", "profile_sha256", "vocabularies", "left_out",
+           "entries", "sha256")
+IRI = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:[^\x00-\x20<>\"{}|\\^`\ud800-\udfff]+")
+DATE = re.compile(r"(\d{4}-\d\d-\d\d)(T\d\d:\d\d:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)?")
 LEFT_OUT = ("deprecated concepts", "concepts not approved", "excluded concepts", "excluded labels",
             "hidden labels not permitted", "labels in another language", "concepts without a preferred label",
             "members of a scheme that are not concepts", "labels that cannot be matched")
@@ -84,14 +94,49 @@ def admitted(deprecated, accepted, needs_acceptance, excluded):
 
 
 def one_space(text):
-    """The text with each run of white space as one space, and where each of its characters stands in the original."""
-    places = [i for i, ch in enumerate(text) if not (ch.isspace() and i and text[i - 1].isspace())]
+    """The text as it is matched, and where each of its characters stands in the original: every run of white space is
+    one space, with none in front, and a byte-order mark in front is left out."""
+    places = []
+    for i, ch in enumerate(text):
+        if ch.isspace() and (not places or text[places[-1]].isspace()) or ch == "\ufeff" and not places:
+            continue
+        places.append(i)
     return "".join(" " if text[i].isspace() else text[i] for i in places), places
 
 
 def one_line(value):
     """A label as it is matched: on one line, single spaces, NFC."""
     return unicodedata.normalize("NFC", tc.spaced(value))
+
+
+def words(text):
+    """Where each word of the text starts and ends. A word is a run of letters, digits, marks and underscores; any other
+    character, and each East Asian wide one, is a word of its own. Neither case nor language changes where a word ends,
+    so a label and its uppercase form are the same words."""
+    out, joins = [], False
+    for i, ch in enumerate(text):
+        if ch.isspace():
+            joins = False
+            continue
+        word = (ch.isalnum() or ch == "_" or unicodedata.category(ch)[0] == "M" or unicodedata.category(ch) == "Cf") \
+            and unicodedata.east_asian_width(ch) != "W"
+        if word and joins:
+            out[-1][1] = i + 1
+        else:
+            out.append([i, i + 1])
+        joins = word
+    return out
+
+
+def tight(text):
+    """The text without case or spaces. Two labels that match the same words are equal here."""
+    return "".join(unicodedata.normalize("NFC", text).casefold().split())
+
+
+def alike(text):
+    """The text as a refusal compares it: tight, and compatibility forms are equal too. It is never narrower than a
+    match, so no other spelling of a refused label can bring it back."""
+    return tight(tc.folded(unicodedata.normalize("NFKC", text)))
 
 
 def matchable(value):
@@ -187,11 +232,25 @@ def quiet(rdflib):
         logging.disable(disabled)
 
 
+def approved_on(values, rdflib, XSD):
+    """Whether the values of dcterms:dateAccepted are dates; anything else approves nothing."""
+    def date(o):
+        m = isinstance(o, rdflib.Literal) and o.datatype in (XSD.date, XSD.dateTime) and DATE.fullmatch(str(o))
+        if not m or bool(m[2]) != (o.datatype == XSD.dateTime):
+            return False
+        try:
+            return bool(datetime.datetime.fromisoformat(m[1] + (m[2] or "")[:9]))
+        except ValueError:
+            return False
+    values = list(values)
+    return bool(values) and all(date(o) for o in values)
+
+
 def concepts(raw, entry, i, language):
     """What one vocabulary says. found: each concept of the scheme, with whether it is accepted, its labels and how many
     are in another language. others: the scheme's members that are not concepts. And, from every statement in the file,
-    also about concepts of other schemes: retired, the IRIs it marks as deprecated; shown and hidden, for each IRI its
-    folded labels in any language."""
+    also about concepts of other schemes: retired, the IRIs it marks as deprecated; said, for each IRI and predicate its
+    labels in any language, as a refusal compares them."""
     try:
         import rdflib
         from rdflib.namespace import DCTERMS, OWL, RDF, SKOS, XSD
@@ -211,18 +270,24 @@ def concepts(raw, entry, i, language):
                    if not (isinstance(mark, rdflib.Literal) and mark.datatype == XSD.boolean
                            and str(mark) in ("false", "0"))}
         labels = {predicate: list(graph.subject_objects(SKOS[predicate])) for predicate in PREDICATES[:3]}
-        named = {c for pairs in labels.values() for c, _ in pairs}
-        if any(str(c).startswith(RELATIVE) for c in members | typed | retired | named):
-            raise Invalid(f"vocabulary {i} gives a concept a relative IRI; write it in full or add @base to the file")
-        if scheme in retired:
-            raise Invalid(f"vocabulary {i} marks its own scheme as deprecated")
-        found = {str(c): {"accepted": (c, DCTERMS.dateAccepted, None) in graph, "labels": set(), "elsewhere": 0}
+        # The file may label itself: <> with a preferred label is its title, not a concept.
+        named = {c for pairs in labels.values() for c, _ in pairs} - {rdflib.URIRef(RELATIVE + "//base/")}
+        for c in members | typed | retired | named:
+            if str(c).startswith(RELATIVE):
+                raise Invalid(f"vocabulary {i} gives a concept a relative IRI; write it in full or add @base to the "
+                              "file")
+            if isinstance(c, rdflib.URIRef) and not IRI.fullmatch(str(c)):
+                raise Invalid(f"vocabulary {i} gives a concept an IRI that is not valid")
+        found = {str(c): {"accepted": approved_on(graph.objects(c, DCTERMS.dateAccepted), rdflib, XSD),
+                          "labels": set(), "elsewhere": 0}
                  for c in members & typed if isinstance(c, rdflib.URIRef)}
-        shown, hidden = {}, {}
+        said = {}
         for predicate, pairs in labels.items():
             for c, label in pairs:
                 text, tag = one_line(str(label)), (getattr(label, "language", None) or "").lower()
-                (hidden if predicate == "hiddenLabel" else shown).setdefault(str(c), set()).add(tc.folded(text))
+                if any("\ud800" <= ch <= "\udfff" for ch in text):
+                    raise Invalid(f"vocabulary {i} has a label that is not valid Unicode")
+                said.setdefault(str(c), {}).setdefault(predicate, set()).add(alike(text))
                 if str(c) not in found:
                     continue
                 if tag == language or tag.startswith(language + "-"):
@@ -232,28 +297,26 @@ def concepts(raw, entry, i, language):
     if not found:
         raise Invalid(f"vocabulary {i} holds no concept in its scheme")
     return {"rdflib": rdflib.__version__, "found": {iri: found[iri] for iri in sorted(found)},
-            "others": len(members) - len(found), "retired": {str(c) for c in retired}, "shown": shown, "hidden": hidden}
+            "others": len(members) - len(found), "retired": {str(c) for c in retired}, "said": said}
 
 
 def refusals(profile, read):
     """What no vocabulary or abbreviation may bring in, decided from all the files together: the concepts left out
-    whole, and for each concept the folded labels that are excluded and those that are hidden without permission."""
+    whole, and for each concept the labels that are excluded and those hidden by a vocabulary without permission."""
     whole, excluded, concealed = set(), {}, {}
     for k, e in enumerate(profile["exclude"], 1):
-        iri, folded = e["concept"], e["label"] and tc.folded(e["label"])
-        labels = {(p, tc.folded(t)) for r in read if iri in r["found"] for p, _, t in r["found"][iri]["labels"]}
-        if not any(iri in r["found"] for r in read) or folded and folded not in {t for _, t in labels}:
+        iri, label = e["concept"], e["label"] and alike(e["label"])
+        labels = {(p, t) for r in read for p, texts in r["said"].get(iri, {}).items() for t in texts}
+        if not any(iri in r["found"] for r in read) or label and label not in {t for _, t in labels}:
             raise Invalid(f"exclude {k} names no concept or label in the vocabularies")
-        if folded is None or ("prefLabel", folded) in labels:
+        if label is None or ("prefLabel", label) in labels:
             whole.add(iri)
         else:
-            excluded.setdefault(iri, set()).add(folded)
+            excluded.setdefault(iri, set()).add(label)
     for v, r in zip(profile["vocabulary"], read):
-        for iri, texts in () if v["hidden"] else r["hidden"].items():
-            concealed.setdefault(iri, set()).update(texts)
-    for r in read:      # a text that is also a preferred or alternative label is no secret
-        for iri in concealed.keys() & r["shown"].keys():
-            concealed[iri] -= r["shown"][iri]
+        if not v["hidden"]:
+            for iri, texts in r["said"].items():
+                concealed.setdefault(iri, set()).update(texts.get("hiddenLabel", ()))
     return whole, excluded, concealed
 
 
@@ -271,21 +334,13 @@ def vocabularies(profile):
 
 def compiled(profile):
     """The matcher for a profile."""
-    entries, left_out, display = [], dict.fromkeys(LEFT_OUT, 0), {}
+    entries, left_out, display, shown = [], dict.fromkeys(LEFT_OUT, 0), {}, set()
     read = [concepts(read_vocabulary(v, i), v, i, profile["language"]) for i, v in enumerate(profile["vocabulary"], 1)]
     retired = set().union(*(r["retired"] for r in read))
     whole, excluded, concealed = refusals(profile, read)
-
-    def refused(iri, text):
-        """Why a label of the concept may not be matched, whichever file or abbreviation gives it."""
-        folded = tc.folded(text)
-        if folded in excluded.get(iri, ()):
-            return "excluded labels"
-        if folded in concealed.get(iri, ()):
-            return "hidden labels not permitted"
-        return None if matchable(text) else "labels that cannot be matched"
-
     for i, (v, r) in enumerate(zip(profile["vocabulary"], read), 1):
+        if v["scheme"] in retired:
+            raise Invalid(f"vocabulary {i} covers a scheme that is marked as deprecated")
         left_out["members of a scheme that are not concepts"] += r["others"]
         for iri, c in r["found"].items():
             why = admitted(iri in retired, c["accepted"], v["approval"] == "each concept", iri in whole)
@@ -300,20 +355,25 @@ def compiled(profile):
             base = {"concept": iri, "scheme": v["scheme"], "scope": v["scope"], "display": name}
             display.setdefault(iri, []).append(base)
             for predicate, tag, text in sorted(c["labels"]):
-                why = refused(iri, text)
-                if predicate == "hiddenLabel" and not v["hidden"]:      # also when it is a shown label too
-                    why = "hidden labels not permitted"
-                if why:
-                    left_out[why] += 1
+                if alike(text) in excluded.get(iri, ()):
+                    left_out["excluded labels"] += 1
+                elif predicate == "hiddenLabel" and (not v["hidden"] or alike(text) in concealed.get(iri, ())):
+                    left_out["hidden labels not permitted"] += 1
+                elif not matchable(text):
+                    left_out["labels that cannot be matched"] += 1
                 else:
                     entries.append({**base, "predicate": predicate, "language": tag, "text": text})
+                    shown.add((iri, tight(text)))
     for k, a in enumerate(profile["abbreviation"], 1):
-        if a["concept"] not in display:
+        iri, text = a["concept"], a["text"]
+        if iri not in display:
             raise Invalid(f"abbreviation {k} names no concept in the matcher")
-        if refused(a["concept"], a["text"]):
+        # An abbreviation may repeat a label that entered, but bring back no other.
+        hidden = alike(text) in concealed.get(iri, ()) and (iri, tight(text)) not in shown
+        if hidden or alike(text) in excluded.get(iri, ()):
             raise Invalid(f"abbreviation {k} is a label of that concept that is excluded, or hidden without permission")
-        entries += [{**base, "predicate": "abbreviation", "language": profile["language"], "text": a["text"]}
-                    for base in display[a["concept"]]]
+        entries += [{**base, "predicate": "abbreviation", "language": profile["language"], "text": text}
+                    for base in display[iri]]
     if not entries:
         raise Invalid("no approved label is left to match; nothing was written")
     unique = {tuple(e[k] for k in ENTRY) for e in entries}
@@ -340,18 +400,37 @@ def build(profile_path, authority_path, matcher_path):
 
 # Matching.
 
+def well_formed(m, profile):
+    """Whether the matcher holds what build writes for this profile, and nothing else."""
+    home = {v["scheme"]: v for v in profile["vocabulary"]}
+
+    def entry(e):
+        if not (isinstance(e, dict) and set(e) == set(ENTRY) and all(isinstance(x, str) for x in e.values())):
+            return False
+        v = home.get(e["scheme"])
+        return (v is not None and e["scope"] == v["scope"] and e["predicate"] in PREDICATES
+                and (v["hidden"] or e["predicate"] != "hiddenLabel")
+                and (e["language"] + "-").startswith(profile["language"] + "-")
+                and IRI.fullmatch(e["concept"]) and e["text"] == one_line(e["text"]) and matchable(e["text"])
+                and e["display"] == one_line(e["display"]))
+    entries, counts = m.get("entries"), m.get("left_out")
+    return (set(m) == set(MATCHER) and isinstance(m["rdflib"], str)
+            and all(m[k] == profile[k] for k in ("version", "language", "approved_by"))
+            and m["vocabularies"] == vocabularies(profile)
+            and isinstance(counts, dict) and set(counts) == set(LEFT_OUT)
+            and all(type(n) is int and n >= 0 for n in counts.values())
+            and isinstance(entries, list) and bool(entries) and all(entry(e) for e in entries))
+
+
 def read_matcher(path, profile):
     _, m = extract.read_json(path, "matcher")
     if not isinstance(m, dict) or m.get("matcher") != MATCHER_VERSION or m.get("sha256") != sealed(m):
         raise Invalid("the matcher is not one that build wrote, or it has been edited; build the matcher again")
+    if any("\ud800" <= ch <= "\udfff" for value in tc.strings(m) for ch in value):
+        raise Invalid("the matcher holds text that is not valid Unicode; build the matcher again")
     if m.get("profile_sha256") != profile["sha256"]:
         raise Invalid(f"the matcher was built from another version of the profile; {REBUILD}")
-    entries = m.get("entries")
-    if not (isinstance(entries, list) and entries and all(
-            isinstance(e, dict) and set(e) == set(ENTRY) and all(isinstance(x, str) for x in e.values())
-            and e["predicate"] in PREDICATES for e in entries)) \
-            or [m.get(k) for k in ("version", "language", "approved_by", "vocabularies")] != [
-                profile["version"], profile["language"], profile["approved_by"], vocabularies(profile)]:
+    if not well_formed(m, profile):
         raise Invalid("the matcher does not have the shape that build writes; build the matcher again")
     for i, v in enumerate(profile["vocabulary"], 1):
         read_vocabulary(v, i)
@@ -359,17 +438,26 @@ def read_matcher(path, profile):
 
 
 def pipeline(matcher):
-    """spaCy's tokenizer with one phrase matcher that ignores case and one, for abbreviations, that does not."""
+    """A blank spaCy pipeline that splits text with words(), and two phrase matchers: one compares case-folded words,
+    the other, for abbreviations, the words as written."""
     try:
         import spacy
         from spacy.matcher import PhraseMatcher
+        from spacy.tokens import Doc
     except ImportError:
         raise Skipped("spaCy is not installed; it is optional") from None
-    try:
-        nlp = spacy.blank(matcher["language"])
-    except (ImportError, KeyError, ValueError, OSError):
-        raise Skipped("spaCy has no language data for the matcher's language") from None
-    pair = PhraseMatcher(nlp.vocab, attr="LOWER"), PhraseMatcher(nlp.vocab, attr="ORTH")
+    nlp = spacy.blank("xx")
+    nlp.max_length = sys.maxsize        # the limit protects trained components, and there are none
+
+    def tokenize(text):
+        spans = words(text)
+        doc = Doc(nlp.vocab, words=[text[a:b] for a, b in spans], spaces=[text[b:b + 1] == " " for _, b in spans])
+        for token in doc:
+            token.norm_ = token.text.casefold()
+        return doc
+
+    nlp.tokenizer = tokenize
+    pair = PhraseMatcher(nlp.vocab, attr="NORM"), PhraseMatcher(nlp.vocab, attr="ORTH")
     for n, e in enumerate(matcher["entries"]):
         pair[e["predicate"] == "abbreviation"].add(str(n), [nlp(e["text"])])
     return spacy.__version__, nlp, pair
@@ -439,9 +527,11 @@ def match(profile_path, matcher_path, sources_path, chosen, report_path):
         raise Invalid("the report path already exists; nothing is replaced")
     doc = extract.Text(source)
     parts, withheld_lines, names, runs, elsewhere = extract.screened(doc, source, sources)
-    # spaCy reads every label, so one that repeats restricted material is refused before it does.
+    # What spaCy is given is screened as it is given: on one line, with single spaces.
+    given = names + [(what, tc.spaced(name)) for what, name in names]
+    given_runs = runs | {tuple(tc.words(name)) for _, name in names} - {()}
     for value in {v for e in matcher["entries"] for v in e.values()}:
-        if tc.repeated(value, names, runs):
+        if tc.repeated(value, given, given_runs):
             raise Invalid("a label or name in the matcher repeats restricted material; ask the steward to exclude it; "
                           "nothing was written")
     skipped, to_review = extract.withheld_notes(source, sources, withheld_lines, elsewhere)
@@ -458,14 +548,14 @@ def match(profile_path, matcher_path, sources_path, chosen, report_path):
         found, quiet = {}, set()
         for first, last in parts:
             text, original, fell_back = extract.mapped(doc, first, last)
-            if len(text) > nlp.max_length:
-                to_review.append(f"lines {first}-{last} were not read: the block is longer than spaCy reads at once; "
-                                 "a person must check them")
+            line, places = one_space(text)   # a label may run over the end of a line
+            if tc.repeated(line, given, given_runs):
+                to_review.append(f"lines {first}-{last} were withheld before matching: read as one line, they repeat "
+                                 "restricted material; a person with access must check them")
                 continue
             if fell_back:
                 to_review.append(f"lines {first}-{last} were matched without NFC normalization: their NFC form cannot "
                                  "be mapped back to the original")
-            line, places = one_space(text)   # a label may run over the end of a line
             spacy_doc = nlp(line)
             quiet |= set(range(first, last + 1))
             for one in pair:

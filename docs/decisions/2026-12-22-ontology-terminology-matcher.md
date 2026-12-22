@@ -14,12 +14,13 @@ The owner approved spaCy for local extraction, and rdflib is already used by thi
 The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
 
 - **`ontology-discovery/scripts/terms.py` builds a matcher, then matches with it.** The matcher is a file a person can read. Each entry keeps the concept's IRI, scheme, scope, language and label kind, and the report repeats them for each match. The file carries the digest of the profile and of each vocabulary.
-- **Only approved labels enter.** A profile, signed by a person whom the authority roster lets approve, pins each vocabulary by digest. A concept that is deprecated, not yet accepted, or excluded stays out, and so does an excluded label. What stays out is decided from all the files together: a concept that any file marks as deprecated stays out of every vocabulary, an exclusion holds in every scheme, and an abbreviation cannot bring back an excluded label or a hidden one without permission. The matcher counts what was left out and does not name it.
+- **Only approved labels enter.** A profile, signed by a person whom the authority roster lets approve, pins each vocabulary by digest. A concept that is deprecated, not yet accepted, or excluded stays out, and so does an excluded label. What stays out is decided from all the files together: a concept that any file marks as deprecated stays out of every vocabulary, an exclusion holds in every scheme, and an abbreviation cannot bring back an excluded label or a hidden one without permission. A refusal compares labels without case, spacing or compatibility forms, which is broader than a match, so another spelling cannot bring a refused label back. The matcher counts what was left out and does not name it.
 - **A hidden label matches only with permission and is never a display name.** The report shows the document's own words and the preferred label.
 - **An abbreviation matches only in the case written.** Otherwise "IT" would match every "it".
 - **A match is a candidate.** A word that two concepts share gives both, listed for a person to decide. The tool never says that a passage means a concept or that two concepts are the same.
 - **Lines with no match are listed.** A matcher can only find terms it knows, so a person samples those lines for new ones.
 - **A changed vocabulary needs a new matcher.** Matching stops until someone with authority approves the change in the profile and the matcher is built again.
+- **Words do not depend on case or language.** spaCy's own splitting does: with it, "can't pay" does not match "CAN'T PAY". The tool splits text by one simple rule and uses spaCy's phrase matcher to find the labels, with case folding.
 - Reading the document follows `extract.py`: the same permissions, the same offsets, and spaCy never reads restricted lines.
 
 ## Consequences
@@ -28,6 +29,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - A label without a language tag is not matched, and the count shows it.
 - The vocabulary files must be in Turtle. A concept with a relative IRI is refused unless the file has an `@base`, because its identifier would depend on where the tool runs.
 - A hidden label that one vocabulary permits and another does not stays out.
+- The profile's own words, such as a scope, are shown as written, also when they repeat an excluded label.
 - The matcher's digest shows an edit. It does not prove who built the file.
 - An excluded label is written in the profile, so the profile itself may need restricted access.
 

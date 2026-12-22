@@ -62,14 +62,14 @@ ones. Each docstring holds its file formats, rules and exit codes.
    openpyxl is missing: say so, and set the two accounts side by side by hand.
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
 5. **Optionally, find the approved terms a document already uses.** When the project has SKOS vocabularies, copy
-   `templates/terms.toml` and have the person who approves the labels, by the authority roster, sign it. Build the matcher, then match one
-   permitted original:
+   `templates/terms.toml` and have the person who approves the labels, by the authority roster, sign it. Build the
+   matcher, then match one permitted original:
    `uv run --no-project --with rdflib python scripts/terms.py build --profile terms.toml --authority authority.toml --matcher <new-file>.json`
    `uv run --no-project --with spacy==3.8.21 python scripts/terms.py match --profile terms.toml --matcher <matcher>.json --sources sources.toml --source <id> --report <new-file>.json`
    When the tool refuses a matcher because something changed, ask the steward to approve the change in the profile,
    then build again. Exit 3 means rdflib or spaCy is missing: say so, and compare by hand.
-   Done when a person has settled each shared or overlapping match and has sampled `unmatched_lines` for new terms, or
-   both are in your summary.
+   Done when a person has sampled `unmatched_lines` for new terms and settled every `to_review` line, or you have
+   carried them into your summary.
 6. **Before proposing a new term, compare it with what exists.** Copy `templates/reuse.toml`. Search five kinds of
    place: this project and its releases, the owner's candidates, the sector's own sources, registries, and publishers'
    artifacts. The ontology skill's `references/external-ontologies.md` says where to look and how to read a licence.

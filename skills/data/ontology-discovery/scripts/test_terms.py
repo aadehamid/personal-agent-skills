@@ -196,9 +196,14 @@ class Build(unittest.TestCase):
         self.refused(p, "abbreviation 1 is a label")
         p.abbreviations = []
         self.assertIn("advance", {e["text"] for e in p.build()[2]["entries"]})      # shown as an alternative label too
+        for tag in ("en", "fr"):        # an excluded label that another file, or language, prefers
+            p = self.two(self.LOAN, f'l:a skos:prefLabel "advance"@{tag} .\n')
+            p.excluded = [{"concept": L + "a", "label": "advance", "reason": "restricted"}]
+            self.assertEqual({e["text"] for e in p.build()[2]["entries"]}, {"limit", "fee"}, tag)
 
     def test_a_retired_scheme_is_refused(self):
         self.refused(self.one(self.LOAN + "l:scheme owl:deprecated true .\n"), "deprecated")
+        self.refused(self.two(self.LOAN, "l:scheme owl:deprecated true .\n"), "deprecated")
 
     def test_an_exclusion_holds_in_every_scheme(self):
         second = self.LOAN.replace("l:scheme", "l:other").replace("loan", "credit")
@@ -218,6 +223,57 @@ class Build(unittest.TestCase):
             p.vocabularies[0]["sha256"] = te.sha(changed.encode())
             p.abbreviations = [{"text": text, "concept": L + "exposure"}]
             self.refused(p, "abbreviation 1 is a label")
+
+    def test_no_other_spelling_brings_back_a_refused_label(self):
+        """A refusal compares labels at least as broadly as a match does."""
+        for label, ways in (("risk - code", ("risk-code", "RISK -CODE", "risk- code")), ("m\u00b2", ("m2", "M\u00b2")),
+                            ("fee , schedule", ("fee, schedule",)), ("Ma\u00dfe", ("MASSE", "masse"))):
+            for text in ways:
+                body = self.LOAN.replace('"advance"@en', f'"advance"@en ; skos:%s "{label}"@en')
+                p = self.one(body % "hiddenLabel")
+                p.abbreviations = [{"text": text, "concept": L + "a"}]
+                self.refused(p, "abbreviation 1 is a label")
+                p = self.one(body % "altLabel" + f'l:a skos:altLabel "{text}"@en .\n')
+                p.excluded = [{"concept": L + "a", "label": label, "reason": "restricted"}]
+                code, out, m = p.build()
+                self.assertEqual({e["text"] for e in m["entries"]}, {"loan", "advance"}, (label, text, out))
+
+    def test_a_shown_label_lifts_no_other_spelling_of_a_hidden_one(self):
+        body = self.LOAN.replace('"advance"@en', '"m2"@en ; skos:hiddenLabel "m\u00b2"@en')
+        for text, code in (("m2", 0), ("M2", 0), ("m\u00b2", 2)):
+            p = self.one(body)
+            p.abbreviations = [{"text": text, "concept": L + "a"}]
+            self.assertEqual(p.build()[0], code, text)
+
+    def test_only_a_label_that_entered_lifts_a_hidden_one(self):
+        hidden = self.LOAN.replace('"advance"@en', '"advance"@en ; skos:hiddenLabel "lown"@en')
+        draft = 'l:a a skos:Concept ; skos:inScheme l:third ; skos:prefLabel "loan"@en ; skos:altLabel "lown"@en .\n'
+        for accepted, refused in (("", True), ('l:a dcterms:dateAccepted "2026-01-05"^^xsd:date .\n', False)):
+            p = self.two(hidden, hidden.replace("l:scheme", "l:other"))
+            p.vocabularies[1]["hidden"] = "permitted"
+            p.vocabulary("THREE", "three.ttl", PREFIXES + "@prefix l: <https://example.org/lending/> .\n" + draft
+                         + accepted + 'l:d a skos:Concept ; skos:inScheme l:third ; skos:prefLabel "bond"@en .\n',
+                         scheme=L + "third", scope="bonds")
+            m = p.build()[2]
+            self.assertEqual({e["predicate"] for e in m["entries"] if e["text"] == "lown"},
+                             set() if refused else {"altLabel"})
+            p.abbreviations = [{"text": "lown", "concept": L + "a"}]
+            self.assertEqual(p.build("again.json")[0], 2 if refused else 0)
+
+    def test_only_a_date_accepts_a_concept(self):
+        for value, kept in (('"2026-01-05"^^xsd:date', True), ('"2026-01-05Z"^^xsd:date', True),
+                            ('"2026-01-05T10:00:00.5+01:00"^^xsd:dateTime', True), ("false", False),
+                            ('"not-a-date"^^xsd:date', False), ('"2026-02-30"^^xsd:date', False), ('"yes"', False),
+                            ('"2026-01-05T10:00:00"^^xsd:date', False), ('"2026-01-05"^^xsd:date, "no"', False)):
+            p = self.one(self.LOAN + f"l:a dcterms:dateAccepted {value} .\n" + 'l:b a skos:Concept ; skos:inScheme '
+                         'l:scheme ; skos:prefLabel "limit"@en ; dcterms:dateAccepted "2026-01-05"^^xsd:date .\n',
+                         approval="each concept")
+            self.assertEqual("loan" in {e["text"] for e in p.build()[2]["entries"]}, kept, value)
+
+    def test_text_or_iris_that_are_not_valid_are_refused(self):
+        self.refused(self.one(self.LOAN.replace('"advance"', '"adv\\uD800"')), "not valid")
+        self.refused(self.one(self.LOAN + '<https://example.org/bad SECRET-MARKER> a skos:Concept ; '
+                              'skos:inScheme l:scheme ; skos:prefLabel "bad"@en .\n'), "not valid")
 
     def test_a_hidden_label_that_two_files_treat_differently_stays_out(self):
         hidden = 'l:a a skos:Concept ; skos:inScheme {} ; skos:prefLabel "loan"@en ; skos:hiddenLabel "lown"@en .\n'
@@ -248,7 +304,8 @@ class Build(unittest.TestCase):
         self.refused(self.one(self.LOAN + "<a> owl:deprecated true .\n"), "relative IRI")
         m = self.one("@base <https://example.org/base/> .\n" + concept.format("<a>")).build()[2]
         self.assertEqual(m["entries"][0]["concept"], "https://example.org/base/a")
-        self.assertEqual(self.one("<> a owl:Ontology .\n" + self.LOAN).build()[0], 0)      # says nothing of a concept
+        titled = self.one('<> a owl:Ontology ; skos:prefLabel "Lending terms"@en .\n' + self.LOAN)
+        self.assertEqual(titled.build()[0], 0)          # the file's own title says nothing of a concept
 
     def test_a_label_that_cannot_be_matched_is_counted(self):
         m = self.one('l:a a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "euro"@en ; '
@@ -369,12 +426,46 @@ class Match(unittest.TestCase):
         self.assertIn("items 1 and 2", overlaps[0])
 
     def test_what_could_not_be_read_as_usual_is_listed(self):
-        p = Project(self, "\u1112\u1161\u11ab exposure\n\n" + "exposure " * 112000 + "\n\nThe amount owed.\n")
+        p = Project(self, "\u1112\u1161\u11ab exposure\n\n" + "word " * 210000 + "exposure\n\nThe amount owed.\n")
         code, out, report = p.both()
-        self.assertEqual({tuple(i["lines"]) for i in report["items"]}, {(1, 1), (5, 5)})
+        self.assertEqual({tuple(i["lines"]) for i in report["items"]}, {(1, 1), (3, 3), (5, 5)})
         self.assertTrue(any(line.startswith("lines 1-1 were matched without NFC") for line in report["to_review"]))
-        self.assertTrue(any(line.startswith("lines 3-3 were not read") for line in report["to_review"]))
         self.assertEqual(report["unmatched_lines"], [])
+
+    def test_words_do_not_depend_on_case(self):
+        for label, text in (("can't pay", "CAN'T PAY"), ("vs. rate", "VS. RATE"), ("Ma\u00dfe", "MASSE"),
+                            ("Masse", "MA\u00dfE"), ("\u0130stanbul fee", "i\u0307stanbul FEE"), ("10km", "10KM")):
+            p = Project(self, f"One {text} two.\n")
+            p.vocabularies, p.abbreviations, p.excluded = [], [], []
+            p.vocabulary("ONE", "one.ttl", PREFIXES + f"<{L}a> a skos:Concept ; skos:inScheme <{L}s> ; "
+                         f'skos:prefLabel "{label}"@en .\n', scheme=L + "s", scope="x", approval="whole vocabulary")
+            self.assertEqual([i["text"] for i in p.both()[2]["items"]], [text], label)
+
+    def test_labels_equal_but_for_case_folding_are_both_given(self):
+        p = Project(self, "MASSE\n")
+        p.vocabularies, p.abbreviations, p.excluded = [], [], []
+        p.vocabulary("ONE", "one.ttl", PREFIXES + "".join(
+            f'<{L}{n}> a skos:Concept ; skos:inScheme <{L}s> ; skos:prefLabel "{label}"@en .\n'
+            for n, label in (("size", "Ma\u00dfe"), ("mass", "Masse"))), scheme=L + "s", scope="x",
+            approval="whole vocabulary")
+        code, out, report = p.both()
+        self.assertEqual([len(i["candidates"]) for i in report["items"]], [2], out)
+
+    def test_a_byte_order_mark_hides_nothing(self):
+        p = Project(self, "\ufeffexposure\nexposure\n")
+        report = p.both()[2]
+        self.assertEqual([(i["text"], i["chars"], i["bytes"]) for i in report["items"]],
+                         [("exposure", [1, 9], [3, 11]), ("exposure", [10, 18], [12, 20])])
+
+    def test_what_spacy_is_given_is_screened_as_it_is_given(self):
+        for memo, title in (("A plan\n!!!\n??? now.", "!!! ???"), ("A\nplan !!!\n??? now.", "!!!  ???")):
+            p = Project(self, memo + "\n\nThe exposure rose.\n")
+            p.source("P1", "private.md", "nothing alike\n", access="restricted", title=title)
+            p.build()
+            code, out, report = p.match(env={"SPY": str(p.dir / "spy.txt")})
+            self.assertNotIn("!!! ???", (p.dir / "spy.txt").read_text())
+            self.assertEqual([i["text"] for i in report["items"]], ["exposure"])
+            self.assertTrue(any(line.startswith("lines 1-3 were withheld before") for line in report["to_review"]), out)
 
     def test_the_whole_report_is_screened(self):
         p = Project(self)
@@ -407,7 +498,15 @@ class Match(unittest.TestCase):
         good = p.build()[2]
         for change in (lambda m: m.pop("vocabularies"), lambda m: m.update(entries=[]), lambda m: m.update(entries=[1]),
                        lambda m: m["entries"][0].pop("display"), lambda m: m["entries"][0].update(text=5),
-                       lambda m: m["entries"][0].update(predicate="label"), lambda m: m.update(language=None)):
+                       lambda m: m["entries"][0].update(predicate="label"), lambda m: m.update(language=None),
+                       lambda m: m.pop("rdflib"), lambda m: m.pop("left_out"), lambda m: m.update(more=1),
+                       lambda m: m["left_out"].update({"excluded labels": True}),
+                       lambda m: m["entries"][0].update(scheme=L + "none"), lambda m: m["entries"][0].update(scope="x"),
+                       lambda m: m["entries"][0].update(text=""), lambda m: m["entries"][0].update(language="fr"),
+                       lambda m: m["entries"][0].update(concept="no iri"),
+                       lambda m: m["entries"][0].update(display="a\ud800"),
+                       lambda m: m["entries"][0].update(scheme=C + "scheme", scope="natural hazards",
+                                                        predicate="hiddenLabel")):
             m = json.loads(json.dumps(good))
             change(m)
             p.file("matcher.json", json.dumps({**m, "sha256": terms.sealed(m)}))
@@ -469,11 +568,15 @@ class Match(unittest.TestCase):
 
     def test_a_label_that_repeats_another_sources_restricted_text_is_refused(self):
         p = Project(self)
-        p.source("P1", "private.md", "amount owed\n", access="restricted")
-        p.build()
-        code, out, report = p.match()
-        self.assertEqual((code, report), (2, None))
-        self.assertNotIn("amount owed", out)
+        for restricted in ({"text": "amount owed\n"}, {"text": "nothing alike\n", "title": "amount  owed"}):
+            p = Project(self)
+            p.source("P1", "private.md", restricted.pop("text"), access="restricted", **restricted)
+            p.build()
+            (p.dir / "spy.txt").write_text("")
+            code, out, report = p.match(env={"SPY": str(p.dir / "spy.txt")})
+            self.assertEqual((code, report), (2, None))
+            self.assertNotIn("amount owed", out)
+            self.assertEqual((p.dir / "spy.txt").read_text(), "")       # refused before spaCy reads a label
 
     def test_no_report_or_matcher_is_replaced(self):
         p = Project(self)
@@ -498,6 +601,18 @@ def admitted_rule(deprecated: bool, accepted: bool, needs_acceptance: bool, excl
 
 
 class Rules(unittest.TestCase):
+    def test_a_refusal_is_never_narrower_than_a_match(self):
+        """Texts whose words match, case-folded, are equal to a refusal; so are their tight forms."""
+        parts = ["a", "A", "\u00df", "SS", "-", " ", " - ", "\u00b2", "2", "\u0130", "i\u0307", "\ufb01", "fi", "."]
+        seen = {}
+        for n in (1, 2, 3):
+            for combo in itertools.product(parts, repeat=n):
+                text = terms.one_line("".join(combo))
+                seen.setdefault(tuple(text[a:b].casefold() for a, b in terms.words(text)), set()).add(text)
+        for texts in seen.values():
+            self.assertEqual(len({terms.tight(t) for t in texts}), 1, texts)
+            self.assertEqual(len({terms.alike(t) for t in texts}), 1, texts)
+
     def test_only_an_approved_concept_enters(self):
         for d, a, n, x in itertools.product((False, True), repeat=4):
             expected = ("deprecated concepts" if d else "concepts not approved" if n and not a else
