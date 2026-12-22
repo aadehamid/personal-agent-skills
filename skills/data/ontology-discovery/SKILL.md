@@ -91,7 +91,9 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
 7. **Show where each item belongs, when people classify it in more than one way.** Copy `templates/views.toml`. Compare
    the views that answer the project's questions: who does it, when, where, to what, and why. None has to be the main
    one. Give each thing one `[[item]]`, and each view its own `[[place]]` with quoted evidence. A domain, a module or a
-   release is a `[[boundary]]`, never a view. Write an `[[omission]]` for whatever a view does not cover.
+   release is a `[[boundary]]`, never a view. Write an `[[omission]]` for each item that has no place in a view, and for
+   scope that nobody covered. An item that others are filed under, such as a department, needs none: the report names
+   the views it is not in.
    When one word has several meanings, give each meaning its own item. Offer `grill-with-docs` for the workshop, and
    `wayfinder` when the decision needs another session. Run either only after an explicit yes, and without them write
    the same record by hand. Link the glossary entry and the decision, and leave the definition with its item. Then run
