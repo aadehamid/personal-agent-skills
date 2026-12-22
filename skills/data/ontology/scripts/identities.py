@@ -319,6 +319,10 @@ def read_part(p, w):
 
 # What the ledger says after each event.
 
+def role_of(e):
+    return {k: e[k] for k in ("role", "context", "from", "until") if k in e}
+
+
 class State:
     """The things as the applied events leave them. A merged thing keeps its own record and roles and points at the
     thing it went into, so leaving a merge out gives both back."""
@@ -415,7 +419,7 @@ class State:
         elif do == "role":
             if self.kinds[two[0]["kind"]]["names"] == "terms":
                 raise Invalid(f"{w} gives a term a role; only things that records describe have roles")
-            two[0]["roles"].append({k: e[k] for k in ("role", "context", "from", "until") if k in e})
+            two[0]["roles"].append(role_of(e))
         elif do in ("propose", "apart"):
             if self.pair(e["things"], self.apart):
                 raise Invalid(f"{w} is about two things that are already recorded as apart")
@@ -706,11 +710,9 @@ def build(book, earlier=None):
         open_pairs = [(a, b) for k, a in enumerate(ids) for b in ids[k + 1:] if not state.pair((a, b), state.apart)]
         if open_pairs:
             review.append(f"{', '.join(ids)} share a label; they stay separate things until a person has compared them")
-    for n, e in enumerate(book["events"], 1):
-        waiting = roles_to_place(book, state, outcomes, n) if e["do"] == "split" else []
-        if waiting:
-            review.append(f"{e['thing']} had roles before event {n} split it; record each one again on the part it "
-                          "belongs to: " + ", ".join(f"{r['role']} in {r['context']}" for r in waiting))
+    for n, roles in roles_to_place(book, state, outcomes).items():
+        review.append(f"{book['events'][n - 1]['thing']} had roles before event {n} split it; record each one again on "
+                      "the part it belongs to: " + ", ".join(f"{r['role']} in {r['context']}" for r in roles))
     for n, meanwhile in after_undo(book, outcomes).items():
         a, b = book["events"][n - 1]["thing"], book["events"][n - 1]["into"]
         review.append(f"event {outcomes[n - 1]['undone_by']} undid the merge of {a} into {b}; check whether what was "
@@ -734,25 +736,26 @@ def build(book, earlier=None):
     return {**report, "to_review": review}
 
 
-def roles_to_place(book, state, outcomes, n):
-    """The roles that a thing had when event n split it, and that nobody recorded again on what its parts are now. Two
-    people may have had the same role, so each one that is recorded again answers for one."""
-    e = book["events"][n - 1]
-    if outcomes[n - 1]["outcome"] != "applied":
-        return []
-    parts, waiting = {p["thing"] for p in e["into"]}, list(state.roles(e["thing"]))
-    for f, o in zip(book["events"][n:], outcomes[n:]):
-        if o["outcome"] != "applied" or f.get("thing") not in parts:
+def roles_to_place(book, state, outcomes):
+    """For each split, the roles that the thing had then and that still wait for the part they belong to. A role that
+    is recorded again on what a part became answers for one of them, the latest split first."""
+    lines, waiting = {}, {}   # by split: what its parts are or became, and the roles that wait
+    for n, (e, o) in enumerate(zip(book["events"], outcomes), 1):
+        if o["outcome"] != "applied":
             continue
-        if f["do"] == "role":
-            role = {k: f[k] for k in ("role", "context", "from", "until") if k in f}
-            if role in waiting:
-                waiting.remove(role)
-        elif f["do"] == "merge":
-            parts.add(f["into"])
-        elif f["do"] == "split":
-            parts |= {p["thing"] for p in f["into"]}
-    return waiting
+        for k in reversed(lines):
+            if e.get("thing") not in lines[k]:
+                continue
+            if e["do"] == "merge":
+                lines[k].add(e["into"])
+            elif e["do"] == "split":
+                lines[k] |= {p["thing"] for p in e["into"]}
+            elif e["do"] == "role" and role_of(e) in waiting[k]:
+                waiting[k].remove(role_of(e))
+                break
+        if e["do"] == "split":
+            lines[n], waiting[n] = {p["thing"] for p in e["into"]}, list(state.roles(e["thing"]))
+    return {n: roles for n, roles in waiting.items() if roles}
 
 
 def unsupported(book, state, outcomes):

@@ -527,6 +527,38 @@ class Undo(Base):
         self.book.event("undo", event=10)
         self.assertIn("belongs to: clerk in x", " ".join(self.things(1)[1]["to_review"]))
 
+    def test_a_role_can_be_given_to_a_part_of_a_part(self):
+        role = {"role": "clerk", "context": "x", "from": "2024-01-01"}
+        self.book.data["record"].append(self.book.record("web-1", "A.S."))
+        self.book.event("name", thing="p4", kind="person", label="A.S.", record="web-1")
+        self.book.event("role", thing="p1", **role)
+        self.book.merge("p4", "p1", decision="D3").merge(decision="D3")
+        for thing, parts in (("p1", {"p5": ["hr-1", "web-1"], "p6": ["crm-1"]}),
+                             ("p5", {"p7": ["hr-1"], "p8": ["web-1"]})):
+            self.book.event("split", thing=thing, impact=[], decision="D6", into=[
+                {"thing": t, "label": t, "records": r} for t, r in parts.items()])
+        self.assertIn("p1 had roles", " ".join(self.things(1)[1]["to_review"]))
+        self.book.event("role", thing="p8", **role)
+        self.assertNotIn("had roles", " ".join(self.things()[1]["to_review"]))
+
+    def test_a_role_that_is_split_off_twice_answers_for_the_latest_split(self):
+        """p1 and p3 were both clerk. p5 gets its role back, is split itself, and its part p7 gets it back."""
+        role = {"role": "clerk", "context": "x", "from": "2024-01-01"}
+        self.book.data["record"].append(self.book.record("web-1", "A.S."))
+        self.book.event("name", thing="p4", kind="person", label="A.S.", record="web-1")
+        self.book.merge("p4", "p1", decision="D3").event("role", thing="p1", **role)
+        self.book.event("role", thing="p3", **role).merge(decision="D3")
+        for thing, parts in (("p1", {"p5": ["hr-1", "web-1"], "p6": ["crm-1"]}),
+                             ("p5", {"p7": ["hr-1"], "p8": ["web-1"]})):
+            self.book.event("split", thing=thing, impact=[], decision="D6", into=[
+                {"thing": t, "label": t, "records": r} for t, r in parts.items()])
+            self.book.event("role", thing=min(parts), **role)
+            review = " ".join(self.things(1)[1]["to_review"])
+            self.assertIn("p1 had roles before event 10", review)
+            self.assertNotIn("p5 had roles", review)
+        self.book.event("role", thing="p6", **role)
+        self.assertNotIn("had roles", " ".join(self.things()[1]["to_review"]))
+
     def test_a_role_of_a_split_thing_can_be_given_to_what_a_part_became(self):
         role = {"role": "clerk", "context": "x", "from": "2024-01-01"}
         self.book.data["record"][1]["key"].pop()
