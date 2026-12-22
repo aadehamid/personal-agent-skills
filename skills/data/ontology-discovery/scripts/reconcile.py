@@ -261,7 +261,8 @@ def read_sealed(path, key, version):
     raw, data = extract.read_json(path, "previous report")
     body = raw[:-SEAL_LENGTH]
     seal = SEAL.fullmatch(raw[-SEAL_LENGTH:])
-    if not seal or hashlib.sha256(body).hexdigest().encode("ascii") != seal[1] or data.get(key) != version:
+    if not seal or hashlib.sha256(body).hexdigest().encode("ascii") != seal[1] or \
+            not isinstance(data, dict) or data.get(key) != version:
         raise Invalid("the previous report is not one this tool wrote, or it was changed since")
     return hashlib.sha256(raw).hexdigest(), data
 

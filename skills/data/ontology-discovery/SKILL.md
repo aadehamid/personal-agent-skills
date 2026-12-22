@@ -96,7 +96,8 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    `wayfinder` when the decision needs another session. Run either only after an explicit yes, and without them write
    the same record by hand. Link the glossary entry and the decision, and leave the definition with its item. Then run
    `uv run --no-project python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json`
-   In a later session, add `--previous <earlier-report>.json`, and keep the earlier report.
+   In a later session, add `--previous <earlier-report>.json`, and keep the earlier report. Each change since then
+   blocks the uses it touches until a person confirms it. Only then compare the next record with the new report.
    When a strict view has a second parent, show the steward both. Never drop one, relax the view or duplicate the item
    to get past it. Start formal modeling only for a use that is `ready to model`.
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.

@@ -321,6 +321,18 @@ class Evidence(Base):
         code, out, _ = p.check(name="second.json")
         self.assertEqual(code, 0, out)
 
+    def test_an_interview_alone_makes_no_use_ready(self):
+        spoken = [passage("W1", 1, WORKSHOP.splitlines()[0])]
+        for change in (lambda p: p.r["place"][0].update(basis=spoken),
+                       lambda p: p.r["item"][0].update(definition=spoken),
+                       lambda p: p.r["item"][2].update(definition=spoken)):
+            p = Project(self)
+            change(p)
+            report = self.reviewed(p)
+            self.assertEqual([u["state"] for u in report["uses"]], ["blocked", "ready to model"])
+        p.r["item"][2]["definition"] = spoken + [says(4)]   # and beside a document it takes nothing away
+        self.assertEqual(self.use(p.check(name="both.json")[2], "route")["state"], "ready to model")
+
     def test_a_restricted_workbook_leaves_a_check_for_a_person(self):
         p = Project(self)
         p.source("B1", "pay.xlsx", b"cells", kind="workbook", access="restricted")
@@ -378,6 +390,17 @@ class LeftOut(Base):
     def test_an_omission_cannot_contradict_a_place(self):
         self.refused(Project(self).omit(item="invoice-approval", view="by-process"), "omission table 1", "has a place")
 
+    def test_an_omission_cannot_contradict_a_parent(self):
+        p = Project(self).omit(what="Finance", item="finance", view="by-department")
+        self.refused(p, "omission table 1")
+
+    def test_a_parent_is_shown_with_the_views_it_is_not_in(self):
+        _, out, report = Project(self).check()
+        self.assertEqual({i["id"]: i["not_in"] for i in report["items"]}, {
+            "invoice-approval": [], "credit-approval": [], "finance": ["by-process"], "lending": ["by-process"],
+            "purchase-to-pay": ["by-department"], "origination": ["by-department"]})
+        self.assertIn("not in Process", out)
+
     def test_an_omission_names_an_item_and_a_view_or_neither(self):
         self.refused(Project(self).omit(item="invoice-approval"), "omission table 1", "both")
 
@@ -408,6 +431,17 @@ class Meanings(Base):
         p.r["term"][0]["exception"][0]["state"] = "settled"
         _, _, report = p.check()
         self.assertEqual({u["state"] for u in report["uses"]}, {"ready to model"})
+
+    def test_words_that_are_not_in_the_source_settle_nothing(self):
+        wrong = [passage("W1", 1, "Nobody said this.")]
+        p = Project(self).term(exception=[])
+        p.r["term"][0]["counterexample"][0]["basis"] = wrong
+        report = self.reviewed(p, "counterexample 1 of term table 1 has not been read")
+        self.assertEqual({u["state"] for u in report["uses"]}, {"blocked"})
+        p = Project(self).term()
+        p.r["term"][0]["exception"][0].update(state="settled", basis=wrong)
+        report = self.reviewed(p, "exception 1 of term table 1 is settled, and its evidence has not been read")
+        self.assertEqual([u["state"] for u in report["uses"]], ["blocked", "ready to model"])
 
     def test_two_meanings_cannot_name_one_item(self):
         p = Project(self).term()
@@ -505,55 +539,91 @@ class NextSession(Base):
         code, out, report = p.check(name="second.json", previous="first.json")
         self.assertEqual((code, report["to_review"]), (0, []), out)
 
-    def test_a_merge_is_listed(self):
+    def test_a_merge_is_listed_and_blocks_every_use(self):
         def merge(p):
             del p.r["term"]
             del p.r["item"][1]
             p.r["place"] = [q for q in p.r["place"] if q["item"] != "credit-approval"]
             p.r["use"].pop()
-        report = self.resume(merge, "item 2 of the previous report is not in this record",
-                             "the meanings that term 1 of the previous report kept apart")
+        report = self.resume(merge, "item 2 of the previous report is not in this record; a person must confirm it",
+                             "the use route is blocked: item 2 of the previous report is not in this record",
+                             "term 1 of the previous report is not in this record as it was")
         self.assertNotIn("credit-approval", json.dumps(report))
 
     def test_a_dropped_term_record_a_new_parent_and_a_dropped_omission_are_listed(self):
         def drop(p):
             del p.r["term"], p.r["omission"]
             p.r["place"][0] = place("invoice-approval", "by-department", "lending", 12)
-        self.resume(drop, "the meanings that term 1 of the previous report kept apart",
-                    "invoice-approval has other parents in by-department than in the previous report",
-                    "omission 1 of the previous report is not in this record",
-                    "open exception 1 of term 1 of the previous report")
+        self.resume(drop, "term 1 of the previous report is not in this record as it was",
+                    "invoice-approval changed since the previous report: place in by-department",
+                    "omission 1 of the previous report is not in this record as it was")
 
-    def test_an_agreement_since_then_is_listed(self):
-        self.resume(lambda p: p.term(), "term table 1 was open in the previous report and is agreed now")
+    def test_a_view_that_is_gone_is_not_named(self):
+        def drop(p):
+            p.r["view"].pop()
+            p.r["place"] = [q for q in p.r["place"] if q["view"] == "by-department"]
+            p.r["use"][1]["views"] = ["by-department"]
+        report = self.resume(drop, "view 2 of the previous report is not in this record",
+                             "invoice-approval changed since the previous report: a place in a view that is gone")
+        self.assertNotIn("by-process", json.dumps(report))
 
-    def test_a_quiet_change_that_would_free_a_use_is_listed(self):
-        def redefine(p):
-            p.r["item"][0]["definition"] = [says(12)]
+    def test_every_change_is_listed_and_blocks_the_uses_it_touches(self):
+        term, omission = "term 1 of the previous report", "omission 1 of the previous report"
 
-        def relax(p):
-            p.r["view"][0]["strict"] = False
+        def swap(p):
+            x = p.r["term"][0]["counterexample"][0]
+            x["fits"], x["fails"] = x["fails"], x["fits"]
 
-        def settle(p):
-            p.r["term"][0]["exception"][0]["state"] = "settled"
+        def within(*keys):
+            """The table that these keys lead to in the record."""
+            def table(p):
+                at = p.r
+                for k in keys:
+                    at = at[k]
+                return at
+            return table
 
-        def spare(p):
-            p.r["term"][0]["exception"][0]["affects"] = []
+        exception, first = within("term", 0, "exception", 0), within("place", 0)
+        both, route, none = {"route", "audit"}, {"route"}, set()
+        for name, change, words, touched in (
+                ("definition", lambda p: p.r["item"][0].update(definition=[says(12)]), "invoice-approval changed since "
+                 "the previous report: definition", route),
+                ("label", lambda p: p.r["item"][0].update(label="Paying"), "invoice-approval changed", route),
+                ("strict", lambda p: p.r["view"][0].update(strict=False), "by-department changed", route),
+                ("criterion", lambda p: p.r["view"][1].update(criterion="Why?"), "by-process changed", {"audit"}),
+                ("relation", lambda p: first(p).update(relation="is not done by"), "place in by-department", route),
+                ("fewer passages", lambda p: first(p)["basis"].pop(), "place in by-department", route),
+                ("another view", lambda p: p.r["place"][2].update(relation="follows"), "place in by-process", none),
+                ("settled", lambda p: exception(p).update(state="settled"), term, both),
+                ("spared", lambda p: exception(p).update(affects=[]), term, both),
+                ("exception's passage", lambda p: exception(p)["basis"].pop(), term, both),
+                ("context", lambda p: p.r["term"][0]["meaning"][0].update(context="lending"), term, both),
+                ("counterexample", swap, term, both),
+                ("agreed", lambda p: p.r["term"][0].update(state="open"), term, both),
+                ("trigger", lambda p: p.r["omission"][0].update(review_when="Never."), omission, {"audit"}),
+                ("omission's uses", lambda p: p.r["omission"][0].update(affects=[]), omission, {"audit"}),
+                ("boundary", lambda p: p.r["boundary"][0].update(holds=["lending"]), "books changed", none),
+                ("statement", lambda p: p.r["use"][0].update(statement="Pay."), "route changed", route),
+                ("narrowed", lambda p: p.r["use"][0].update(views=["by-process"]), "route changed", route)):
+            with self.subTest(change=name):
+                p = Project(self).term().omit(affects=["audit"])
+                first(p)["basis"].append(says(4))
+                exception(p)["basis"].append(says(12))
+                p.r["boundary"] = [{"id": "books", "kind": "domain", "label": "Books", "holds": ["finance"]}]
+                p.check(name="first.json")
+                change(p)
+                report = self.reviewed(p, words, name="second.json", previous="first.json")
+                blocked = {u["id"] for u in report["uses"] if any("previous report" in w for w in u["blocked_by"])}
+                self.assertEqual(blocked, touched)
 
-        def exclude(p):
-            p.r["omission"][0]["affects"] = ["audit"]
-
-        def narrow(p):
-            p.r["use"][0]["views"] = ["by-process"]
-
-        for change, words in ((redefine, "invoice-approval has another label or definition than"),
-                              (relax, "view 1 of the previous report is not in this record as it was"),
-                              (settle, "open exception 1 of term 1 of the previous report is not open here"),
-                              (spare, "open exception 1 of term 1 of the previous report is not open here"),
-                              (exclude, "omission 1 of the previous report is not in this record as it was"),
-                              (narrow, "use 1 of the previous report is not in this record as it was")):
-            with self.subTest(change=change.__name__):
-                self.resume(change, words)
+    def test_a_settled_exception_frees_its_use_once_a_person_has_confirmed_it(self):
+        p = Project(self).term()
+        p.check(name="first.json")
+        p.r["term"][0]["exception"][0]["state"] = "settled"
+        report = self.reviewed(p, "a person must confirm it", name="second.json", previous="first.json")
+        self.assertEqual(self.use(report, "route")["state"], "blocked")
+        _, out, report = p.check(name="third.json", previous="second.json")
+        self.assertEqual(self.use(report, "route")["state"], "ready to model", out)
 
     def test_a_changed_earlier_report_is_refused(self):
         p = Project(self)
@@ -565,6 +635,11 @@ class NextSession(Base):
         self.assertIn("previous report", out)
         path.write_bytes(reconcile.sealed({"views": "ontology-views/2"}))   # sound, but no report of this tool's
         self.assertIn("previous report", p.check(name="second.json", previous="first.json")[1])
+        for body in ({"views": "ontology-views-report/1"}, {"views": "ontology-views-report/1", "items": 3}, ["views"]):
+            path.write_bytes(reconcile.sealed(body))
+            code, out, _ = p.check(name="second.json", previous="first.json")
+            self.assertEqual((code, out.count("\n")), (2, 1), out)
+            self.assertIn("previous report", out)
 
 
 class Input(Base):
