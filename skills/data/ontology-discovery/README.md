@@ -24,9 +24,11 @@ An optional fifth tool, `scripts/reuse.py`, checks whether a new term is needed.
 
 An optional sixth tool, `scripts/terms.py`, finds the approved terms a document already uses. From SKOS vocabularies and a profile signed by a person whom the authority roster lets approve, it builds a matcher file. Each entry keeps the concept's identifier, scheme, scope, language and label kind. Deprecated, unaccepted and excluded concepts and labels never enter, nor do hidden labels without permission; the file only counts them. Matching uses spaCy's phrase matcher, with no model or network. It follows `extract.py`'s permissions, offsets and guarantee that spaCy never reads restricted lines. A word that two concepts share gives both, and overlaps between different concepts are listed. A match with a hidden label shows the preferred label. Lines without a match are listed, so a person can look there for new terms. When a vocabulary, the profile or the tool itself changes, the old matcher is refused until it is built again.
 
+An optional seventh tool, `scripts/views.py`, shows where one item belongs when people classify it in several ways, such as by department and by process. The record gives each thing one entry and each view its own places, with quoted evidence for each. In a strict view a second parent is rejected: both stay in the report and the tool picks neither. Domains, modules and releases are listed apart from the views. An item without a place needs an omission with a reason and what brings it back. Two meanings of one word are two items, joined by a record that links the glossary and the decision. The report says for each use whether the evidence is ready to model, and if not, why. A later run lists what changed since an earlier report, so nothing is merged or settled unseen. A record that rests on restricted evidence is refused.
+
 An interview transcript is a source too, with its speaker, attribution, date and scope. A claim that rests only on interviews is flagged as needing an authoritative source. The tool never approves a claim; its disposition stays with the claim's owner.
 
-The skill's entry, `scripts/check_request.py`, runs the same request checks as ontology-engineering's coordinator, so a request gets the same route either way. `trace_claim.py` and `reuse.py` need only Python 3.11 or later. `extract.py` and matching with `terms.py` also need spaCy 3.8.21, building a matcher needs rdflib, and `workbook.py` and `reconcile.py` need openpyxl 3.1.5 with et-xmlfile 2.0.0, each fetched by uv on the command line. None of the tools reads the network while it runs.
+The skill's entry, `scripts/check_request.py`, runs the same request checks as ontology-engineering's coordinator, so a request gets the same route either way. `trace_claim.py`, `reuse.py` and `views.py` need only Python 3.11 or later. `extract.py` and matching with `terms.py` also need spaCy 3.8.21, building a matcher needs rdflib, and `workbook.py` and `reconcile.py` need openpyxl 3.1.5 with et-xmlfile 2.0.0, each fetched by uv on the command line. None of the tools reads the network while it runs.
 
 This README is for people. Agents read `SKILL.md`.
 
@@ -47,6 +49,8 @@ This README is for people. Agents read `SKILL.md`.
 | `scripts/test_terms.py` | the check script | Tests through the command line, with network calls refused: a word two concepts share, hidden, restricted, deprecated and draft labels, abbreviations, terms across line breaks, lines without a match, changed vocabularies, and the skips without rdflib or spaCy; plus every combination of the admission rule (CrossHair). |
 | `scripts/reuse.py` | the agent | Compares a term with existing ones and checks an expert's ruling. Its docstring gives the command line, the question's format, the rules and the exit codes. |
 | `scripts/test_reuse.py` | the check script | Tests through the command line: shared labels with other scopes, unread sources, searches that were not run or cannot be read, registry leads, licences, conflicts, rulings that lack authority or whose evidence changed, and restricted evidence; plus every combination of the correspondence rule (CrossHair). |
+| `scripts/views.py` | the agent | Shows each item's place in every view, what is left out and what each use can rely on. Its docstring gives the command line, the record's format, the rules and the exit codes. |
+| `scripts/test_views.py` | the check script | Tests through the command line: one item in two views, second parents, loops, boundaries, evidence that is not in its source, omissions, two meanings of one word, changes since an earlier report, and restricted evidence; plus every combination of the standing rule (CrossHair). |
 | `scripts/check_request.py` | the agent | Checks a request before discovery starts without the coordinator: the same route, allowed actions and stops as ontology-engineering's `route.py`. |
 | `scripts/request.py` | `check_request.py` | A byte-identical copy of ontology-engineering's `request.py`, which holds the request formats, rules and exit codes. The repository's `scripts/test_shared_request.py` keeps it equal to the master. |
 | `scripts/test_check_request.py` | the check script | A real discovery request through this entry and through the coordinator: the same route, a traced claim, and no change to the evidence. |
@@ -57,6 +61,7 @@ This README is for people. Agents read `SKILL.md`.
 | `templates/identifiers.toml` | the agent and the person who knows both sources | The list to copy for `reconcile.py`: which clause and which cell belong together, and what the clause states. |
 | `templates/terms.toml` | the agent and the steward who approves the labels | The profile to copy for `terms.py`: the vocabularies, abbreviations and exclusions. |
 | `templates/reuse.toml` | the agent and the expert who rules | The question to copy for `reuse.py`: the term, the searches, the alternatives, a conflict and a link to the ruling. |
+| `templates/views.toml` | the agent and the steward | The record to copy for `views.py`: items, views, places, a boundary, a term with two meanings, an omission and a use. |
 | `SOURCES.md` | maintainers | The decisions, specifications and tools the skill relies on, and how to check for updates. |
 | `README.md` | you | This page. |
 
@@ -74,6 +79,8 @@ The rule for what a proposed correspondence is worth is a pure function as well.
 
 The rule that lets a vocabulary concept into a matcher is a pure function too. CrossHair confirms `test_terms.admitted_rule` over all paths, and a test checks all 16 combinations of its facts.
 
+The rule for what an item's place in a view is worth is a pure function as well. CrossHair confirms `test_views.standing_rule` over all paths for up to four parents, and a test checks every combination of its facts for up to three.
+
 The leak rule works on words, which CrossHair does not settle. A test therefore enumerates every text of up to four words and every passage of one to four words from a five-token vocabulary, with windows of two and three words. That is 1,218,360 cases. Each result is compared with a word map written by hand, which shows that case and trailing punctuation do not hide a word. These are bounded checks, not a general proof.
 
 ## Status
@@ -84,6 +91,7 @@ The leak rule works on words, which CrossHair does not settle. A test therefore 
 - **Shows a clause and a cell together** when a person has joined them, with every disagreement visible.
 - **Finds approved vocabulary terms** in one permitted original, as candidates for review.
 - **Compares a term with existing ones** and records an expert's ruling, or says why the decision is still open.
+- **Shows one item in several classifications**, with what is left out and what each use can rely on.
 - **Open items:**
   - Documents must be text files. A PDF or a scan needs an extracted text copy, recorded as a compiled copy. Its words must then match an original the tool can read in full, so today such a copy is unresolved unless the original is text too.
   - A compiled copy must match its original word for word. A converter that changes markup (Markdown to plain text, for example) fails that comparison.
@@ -93,4 +101,5 @@ The leak rule works on words, which CrossHair does not settle. A test therefore 
   - Workbooks: .xlsx only, and not Excel's separate "Strict Open XML" kind, which is refused; one sheet and one header row per run, at most 100,000 rows and 32 MiB unpacked. A formula's value is the one saved in the file. Comments, hyperlinks and cell colors are not read, and hidden rows and columns are read like any other.
   - Terms: vocabularies in Turtle only, one document per run. A plural or another inflection matches only when the vocabulary lists it. A label without a language tag is not matched, and SKOS-XL labels are not read. Signs must be the same, so a curly apostrophe does not match a straight one, and a word divided at the end of a line does not match the whole word. Ignoring case also joins some spellings: ß matches ss, and the single character ﬁ in text from a PDF matches fi, except in an abbreviation. A word is a run of letters, digits and underscores, so `loan` does not match inside `loan_code`. Any other sign is a word of its own, and so is each East Asian wide character. In a script written without spaces, such as Thai, only a whole run matches.
   - Reuse: one term per question. A definition must be saved as a text file to be cited, and a text copy is checked against its original, which must be readable text too. So a definition in a workbook or a PDF cannot be verified here: record it as `unread`, and have a person compare it. Labels count as the same when their words are the same, ignoring case; a plural or a synonym is not flagged. The tool cannot tell whether a scope comparison is right, only whether someone made it.
+  - Views: the tool checks that quoted words are in their source, not that they support the place. What a boundary holds cites no evidence. Evidence in a workbook's cells cannot be cited.
   - Local extraction: patterns are phrases only, one source per run. A sentence ends at spaCy's sentencizer punctuation, a blank line or a heading, so a list item without a full stop runs into the next line. A block longer than spaCy reads at once (1,000,000 characters) is not read; the report lists its lines for a person to check. Trained spaCy components, other local models and a comparison of routes are not part of this tool.

@@ -1,14 +1,14 @@
 ---
 name: ontology-discovery
 description: >-
-  Discovery for an ontology from documents and interviews: record each source with its permission, version and
-  identity, then trace a proposed claim, its exception and any contrary evidence to the exact passages they
-  cite, in a review packet that keeps original wording apart from inference and withholds restricted evidence.
-  Use when new ontology work starts from a document or an expert interview; when someone asks what a source
-  says about a term or rule; when terms, claims and exceptions should be found in a document with local spaCy
-  rules; when someone asks which approved vocabulary terms a document uses; when a workbook's cells are
-  evidence and must keep their types and units; when a document and a workbook may disagree; when a new term is
-  proposed and existing terms must be compared first (map, import, reject or a justified gap); or when a claim's
+  Discovery for an ontology from documents and interviews: record each source with its permission and version,
+  then trace a proposed claim, its exception and any contrary evidence to the exact passages they cite, in a
+  review packet that keeps original wording apart from inference and withholds restricted evidence. Use when new
+  ontology work starts from a document or an expert interview; when someone asks what a source says about a term
+  or rule; when terms, claims and exceptions should be found with local spaCy rules; when someone asks which
+  approved vocabulary terms a document uses; when a workbook's cells are evidence, or may disagree with a
+  document; when a new term is proposed and existing terms must be compared first; when one item belongs in
+  several classifications (by department, by process), or one word has several meanings; or when a claim's
   evidence needs a check before review. Not for formal modeling, validation or release (the ontology and
   ontology-validation skills); it never approves a claim.
 ---
@@ -19,8 +19,8 @@ You propose; people decide. You read sources the owner permits, propose a claim 
 word you quote from them. `scripts/trace_claim.py` opens every cited passage and writes the review packet.
 `scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules. `scripts/workbook.py`
 reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` puts a clause beside a cell,
-`scripts/terms.py` finds approved vocabulary terms in a document, and `scripts/reuse.py` compares a term with existing
-ones. Each docstring holds its file formats, rules and exit codes.
+`scripts/terms.py` finds approved vocabulary terms in a document, `scripts/reuse.py` compares a term with existing
+ones, and `scripts/views.py` shows where one item belongs in several classifications. Each docstring holds its file formats, rules and exit codes.
 
 ## The steps
 
@@ -42,7 +42,7 @@ ones. Each docstring holds its file formats, rules and exit codes.
    on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
    against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
    place in the original file. Check the offsets with `--replay <report> --sources sources.toml`. Exit 3 means
-   spaCy or its language data is missing: say so, and continue by hand from step 7. When the report says a person
+   spaCy or its language data is missing: say so, and continue by hand from step 8. When the report says a person
    with access must check the candidates, say so before anyone shares them.
    Done when the report exists and replays with exit 0, or exit 3 is reported.
 3. **Read a workbook, when one is evidence.** Copy `templates/workbook-profile.toml`, fill in the sheet, its key
@@ -88,7 +88,19 @@ ones. Each docstring holds its file formats, rules and exit codes.
    A rejection settles one alternative, not the question: keep that report and ask again about the rest.
    Done when a map, an import or a gap is `recorded`, or you have reported that the question is still open or blocked;
    and, either way, every `to_review` line is settled by a person or carried into your summary.
-7. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
+7. **Show where each item belongs, when people classify it in more than one way.** Copy `templates/views.toml`. Compare
+   the views that answer the project's questions: who does it, when, where, to what, and why. None has to be the main
+   one. Give each thing one `[[item]]`, and each view its own `[[place]]` with quoted evidence. A domain, a module or a
+   release is a `[[boundary]]`, never a view. Write an `[[omission]]` for whatever a view does not cover.
+   When one word has several meanings, give each meaning its own item. Offer `grill-with-docs` for the workshop, and
+   `wayfinder` when the decision needs another session. Run either only after an explicit yes, and without them write
+   the same record by hand. Link the glossary entry and the decision, and leave the definition with its item. Then run
+   `uv run --no-project python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json`
+   In a later session, add `--previous <earlier-report>.json`, and keep the earlier report.
+   When a strict view has a second parent, show the steward both. Never drop one, relax the view or duplicate the item
+   to get past it. Start formal modeling only for a use that is `ready to model`.
+   Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
+8. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
    relies on, give the lines and copy the words exactly. Put what you conclude beyond those words in `inference`.
    Record the exception the source states, if it states one, with its own passages, and each passage that
    contradicts the claim under `contrary` with a note. Cite the original document; cite a compiled copy only when
@@ -96,17 +108,17 @@ ones. Each docstring holds its file formats, rules and exit codes.
    Start from the draft claim when step 2 wrote one, and put it in your own words.
    Done when every quotation is copied from the lines you cite, and nothing in the claim's own words repeats a
    restricted passage, title or path.
-8. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
+9. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
    the caller and run it only after an explicit yes; it adds no action. Without it, write the transcript by hand,
    from `templates/interview-record.md` in ontology-engineering. Record the transcript as an `interview` source
    with the speaker, the attribution the speaker agreed to (named or withheld), the date and the scope. Link the
    claim to its glossary entry and decision record.
    Done when the transcript is recorded as a source and the claim names both links.
-9. **Trace the claim.**
+10. **Trace the claim.**
    `uv run --no-project python scripts/trace_claim.py --sources sources.toml --claim claim.toml --report <new-file>.json`
    Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read its ERROR line, correct the
    record or the claim, and run again with a new report path.
-10. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
+11. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
    quotation with its locator, the inference, the exception, each unresolved or rejected passage with its reason,
    the number withheld, and every `to_review` line.
    If the record holds restricted material, say that a person with access must confirm the claim's own wording
@@ -137,6 +149,8 @@ ones. Each docstring holds its file formats, rules and exit codes.
 - **Unread is not absent.** A source you could not open, or a search you could not run, rules out a gap and stays on the
   list to review, even when another ruling is recorded. Never report it as "nothing found", and never write a ruling
   the expert did not give.
+- **One thing, one entry.** Two views of an item are two places, not two items. Two items that share a label stay two
+  until their steward decides. Never write that they are the same to make a report pass.
 - **An interview is evidence, never approval.** A claim that rests only on interviews needs an authoritative
   source before anyone accepts it. Keep the speaker's words, your interpretation and contrary evidence apart, and
   leave a disagreement open for its owner.

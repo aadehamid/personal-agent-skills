@@ -1,0 +1,39 @@
+# Showing one item in several classifications
+
+Status: Decided  
+Date: 2026-12-22  
+Answers: [2026-12-22-ontology-classification-views-answers.md](2026-12-22-ontology-classification-views-answers.md)
+
+## Context
+
+People file the same thing in different ways. A finance team looks for invoice approval under a department, and an operations team under a process. Three mistakes follow. One view wins and the other is lost. The item is entered twice and becomes two things. Or it gets two parents in a hierarchy that allows one.
+
+On 19 December the owner approved the agent's recommendations to compare several views, to keep every supported classification with its evidence, to keep competing definitions, and to judge readiness for each scope. The answers file quotes them.
+
+## Decision
+
+The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
+
+- **`ontology-discovery/scripts/views.py` reads one record in which each thing has one entry.** Its places, meanings and uses point to that entry. The format has no field for saying that two items are the same, so a merge cannot be recorded here by accident.
+- **A view has one criterion.** Each place in it gives the parent, the relation and quoted evidence, opened by the claim tracer's rules. A domain, a module or a release is a different kind of entry. It lists what it holds, and the tool refuses it as a view or a parent.
+- **A strict view rejects a second parent.** Both parents stay in the report, and the tool picks neither. In a view that is not strict, several parents wait for the steward's review. The ontology skill's taxonomy check, which wants exactly one parent, is unchanged.
+- **What is missing must be explained.** An item without a place in a view needs an omission with a reason and what brings it back. An exclusion on purpose is only shown. Scope that nobody covered is listed for review and blocks the uses it affects.
+- **Readiness is judged for each use, never for the whole.** A use is blocked by a place that does not stand, a definition that was not read, an open or unlinked term record, a shared label, an open exception or uncovered scope. Other uses can go ahead. Ready to model is not permission to release.
+- **Two meanings of one word are two items.** The term record links the glossary entry and the decision, and adds the workshop's counterexamples and exceptions. The definition stays with the item, and a decision record that repeats it is listed.
+- **A later session is compared with the earlier report.** An item, a meaning, a place, an open exception or an omission that is gone or changed is listed, so nothing is merged or settled between sessions unseen.
+- **A record that rests on restricted evidence is refused.** The other tools show such evidence as a count. Here an item's label and its place would tell what the evidence says, so the author leaves it out or records it for an audience that may read it.
+- The rule for what a place is worth is a pure function, confirmed with CrossHair. A test also covers every combination of its facts.
+
+## Consequences
+
+- The tool checks that quoted words are in their source. A person judges whether they support the place, whether two items are truly different, and whether a decision record says what the term record claims.
+- A department or a process step is an item too, so it needs a definition or a reason for having none. A use that relies on it waits until its definition was read.
+- What a boundary holds is the author's word: it cites no evidence.
+- A workshop or a decision over several sessions can use `grill-with-docs` and `wayfinder`. The record works the same when it is written by hand.
+
+## Alternatives considered
+
+- **One main hierarchy with tags.** It makes one team's view the real one and hides the evidence for the others.
+- **Allow several parents everywhere.** The hierarchy could no longer be loaded by consumers that expect one parent, and a different relation could pass as a parent.
+- **Write SKOS files directly.** Two schemes could hold the views, but not the evidence, the omissions, the open exceptions or the readiness of each use. Formal construction comes later, with the ontology skill.
+- **One completeness score.** It would hide the one unresolved definition that changes an answer.

@@ -1,0 +1,647 @@
+"""Tests for views.py: one item in several classifications, what is left out, and what each use can rely on.
+
+Run: uv run --no-project python -m unittest test_views
+"""
+import itertools
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+import reconcile  # noqa: E402
+import test_trace_claim as tt  # noqa: E402
+import views  # noqa: E402
+from test_reuse import passage, toml  # noqa: E402
+
+HANDBOOK = """# Handbook
+Invoice approval: a manager accepts that an invoice may be paid.
+Credit approval: a lender accepts the risk of a new loan.
+Finance: the department that keeps the accounts.
+Lending: the department that grants loans.
+Purchase to pay: the steps from an order to its payment.
+Loan origination: the steps from an application to a loan.
+Finance approves every invoice.
+Lending approves every loan.
+An invoice is approved in purchase to pay.
+A loan is approved in loan origination.
+An invoice under ten dollars is paid without approval.
+"""
+LINES = HANDBOOK.splitlines()
+WORKSHOP = """Paying a supplier is an invoice approval and never a credit approval.
+Nobody could say who approves an invoice for a loan fee.
+"""
+GLOSSARY = "# Glossary\n\n## Approval\n\nIt has two meanings.\n"
+DECISION = "# What approval means\n\nOpen. The definitions are in the handbook.\n"
+
+
+def says(line):
+    """A passage that quotes one whole line of the handbook."""
+    return passage("H1", line, LINES[line - 1])
+
+
+def item(iid, label, line, **changes):
+    return {"id": iid, "label": label, "definition": [says(line)], **changes}
+
+
+def place(iid, view, under, line, relation="is done by"):
+    return {"item": iid, "view": view, "under": under, "relation": relation, "basis": [says(line)]}
+
+
+class Project(tt.Project):
+    """A handbook, a workshop and a record in which two approvals each have a department and a process."""
+
+    def __init__(self, case):
+        super().__init__(case)
+        self.source("H1", "handbook.md", HANDBOOK)
+        self.source("W1", "workshop.txt", WORKSHOP, kind="interview", speaker="the finance lead", attribution="named",
+                    date="2026-12-20", scope="approvals")
+        self.file("GLOSSARY.md", GLOSSARY)
+        self.file("decisions/approval.md", DECISION)
+        self.r = {
+            "views": "ontology-views/1", "id": "V1", "question": "Where does each approval belong?",
+            "item": [item("invoice-approval", "Invoice approval", 2), item("credit-approval", "Credit approval", 3),
+                     item("finance", "Finance", 4), item("lending", "Lending", 5),
+                     item("purchase-to-pay", "Purchase to pay", 6), item("origination", "Loan origination", 7)],
+            "view": [{"id": "by-department", "label": "Department", "criterion": "Who does the work?", "strict": True},
+                     {"id": "by-process", "label": "Process", "criterion": "When is it done?", "strict": True}],
+            "place": [place("invoice-approval", "by-department", "finance", 8),
+                      place("credit-approval", "by-department", "lending", 9),
+                      place("invoice-approval", "by-process", "purchase-to-pay", 10, "is a step of"),
+                      place("credit-approval", "by-process", "origination", 11, "is a step of")],
+            "use": [{"id": "route", "statement": "Send each invoice to the people who approve it.",
+                     "needs": ["invoice-approval"], "views": ["by-department"]},
+                    {"id": "audit", "statement": "Show when each loan was approved.",
+                     "needs": ["credit-approval"], "views": ["by-process"]}],
+        }
+
+    def term(self, **changes):
+        """The workshop's record of the two meanings of approval."""
+        self.r["term"] = [{
+            "label": "approval", "state": "agreed", "glossary": "GLOSSARY.md#approval",
+            "decision": "decisions/approval.md#what-approval-means",
+            "meaning": [{"item": "invoice-approval", "context": "accounts payable"},
+                        {"item": "credit-approval", "context": "retail lending"}],
+            "counterexample": [{"statement": "Paying a supplier.", "fits": "invoice-approval",
+                                "fails": "credit-approval",
+                                "basis": [passage("W1", 1, WORKSHOP.splitlines()[0])]}],
+            "exception": [{"statement": "Who approves an invoice for a loan fee?", "state": "open",
+                           "affects": ["route"], "basis": [passage("W1", 2, WORKSHOP.splitlines()[1])]}], **changes}]
+        return self
+
+    def omit(self, **changes):
+        self.r.setdefault("omission", []).append({
+            "what": "Invoices under ten dollars", "kind": "excluded", "reason": "They are paid without approval.",
+            "review_when": "The limit changes.", "affects": [], **changes})
+        return self
+
+    def check(self, name="report.json", previous=None):
+        args = ["--sources", self.write_sources(), "--record", self.file("views.toml", toml(self.r)),
+                "--report", self.dir / name]
+        if previous:
+            args += ["--previous", self.dir / previous]
+        r = subprocess.run([sys.executable, str(HERE / "views.py"), *map(str, args)], capture_output=True, text=True)
+        path = self.dir / name
+        if r.returncode == 2:
+            self.case.assertFalse(path.exists(), r.stderr)
+            return 2, r.stderr, None
+        self.case.assertEqual((r.returncode in (0, 1), r.stderr), (True, ""))   # a crash exits with 1 too
+        return r.returncode, r.stdout, json.loads(path.read_text(encoding="utf-8"))
+
+
+class Base(unittest.TestCase):
+    def reviewed(self, p, *lines, **how):
+        """The record gives a report whose review list has a line holding each of these."""
+        code, out, report = p.check(**how)
+        self.assertEqual(code, 1, out)
+        for words in lines:
+            self.assertTrue(any(words in line for line in report["to_review"]), (words, report["to_review"]))
+        return report
+
+    def refused(self, p, *words):
+        code, out, _ = p.check()
+        self.assertEqual(code, 2, out)
+        for w in words:
+            self.assertIn(w, out)
+        return out
+
+    def entry(self, report, iid):
+        return next(i for i in report["items"] if i["id"] == iid)
+
+    def use(self, report, uid):
+        return next(u for u in report["uses"] if u["id"] == uid)
+
+
+class OneItemInTwoViews(Base):
+    """An item keeps one identity, and each view says where it belongs by its own criterion."""
+
+    def test_an_item_is_found_by_department_and_by_process(self):
+        code, out, report = Project(self).check()
+        self.assertEqual((code, report["to_review"]), (0, []), out)
+        self.assertEqual([i["id"] for i in report["items"]].count("invoice-approval"), 1)
+        places = self.entry(report, "invoice-approval")["places"]
+        self.assertEqual([(p["view"], p["path"], p["standing"]) for p in places],
+                         [("by-department", ["finance"], "stands"), ("by-process", ["purchase-to-pay"], "stands")])
+        self.assertEqual(places[0]["parents"][0]["relation"], "is done by")
+        self.assertEqual(places[0]["parents"][0]["basis"][0]["original_wording"], LINES[7])
+        self.assertIn("Department: Finance", out)
+        self.assertIn("Process: Purchase to pay", out)
+
+    def test_a_path_goes_up_to_the_top(self):
+        p = Project(self)
+        p.r["item"].append(item("company", "Company", 1, definition=[passage("H1", 1, "Handbook")]))
+        p.r["place"].append(place("finance", "by-department", "company", 8, "is part of"))
+        _, out, report = p.check()
+        self.assertEqual(self.entry(report, "invoice-approval")["places"][0]["path"], ["company", "finance"])
+        self.assertIn("Department: Company > Finance", out)
+
+    def test_an_id_names_one_thing(self):
+        p = Project(self)
+        p.r["item"].append(item("invoice-approval", "Another", 3))
+        self.refused(p, "id")
+        p = Project(self)
+        p.r["view"][0]["id"] = "finance"
+        self.refused(p, "id")
+
+    def test_two_items_with_one_label_are_kept_apart_and_listed(self):
+        p = Project(self)
+        p.r["item"][1]["label"] = "invoice Approval"
+        report = self.reviewed(p, "invoice-approval, credit-approval share a label")
+        self.assertEqual(len(report["items"]), 6)
+        self.assertEqual({u["state"] for u in report["uses"]}, {"blocked"})
+
+    def test_an_equivalence_cannot_be_written(self):
+        p = Project(self)
+        p.r["item"][0]["same_as"] = "credit-approval"
+        self.refused(p, "item table 1 has a field this tool does not know")
+
+
+class Boundaries(Base):
+    """A domain, a module and a release say what they hold. None is a view, and none gives an item a parent."""
+
+    def boundaries(self, p):
+        p.r["boundary"] = [
+            {"id": "payables", "kind": "domain", "label": "Payables", "holds": ["invoice-approval"]},
+            {"id": "core", "kind": "module", "label": "Core module", "holds": ["invoice-approval", "credit-approval"]},
+            {"id": "r1", "kind": "release", "label": "Release 1", "holds": ["credit-approval"]}]
+        return p
+
+    def test_boundaries_are_shown_apart_from_the_views(self):
+        code, out, report = self.boundaries(Project(self)).check()
+        self.assertEqual(code, 0, out)
+        entry = self.entry(report, "invoice-approval")
+        self.assertEqual(entry["held_by"], {"domain": ["payables"], "module": ["core"], "release": []})
+        self.assertEqual([p["view"] for p in entry["places"]], ["by-department", "by-process"])
+
+    def test_a_boundary_is_neither_a_view_nor_a_parent(self):
+        for field, value in (("view", "core"), ("under", "payables")):
+            with self.subTest(field=field):
+                p = self.boundaries(Project(self))
+                p.r["place"][0][field] = value
+                self.refused(p, f"place table 1 {field}", "a module" if value == "core" else "a domain")
+
+    def test_an_item_may_share_its_label_with_a_boundary_only_visibly(self):
+        p = self.boundaries(Project(self))
+        p.r["boundary"][0]["label"] = "Finance"
+        report = self.reviewed(p, "finance, payables share a label")
+        self.assertEqual({u["state"] for u in report["uses"]}, {"ready to model"})
+
+
+class SecondParent(Base):
+    """A strict view gives each item one parent. The tool rejects a second and picks neither."""
+
+    def second(self, p, strict=True):
+        p.r["view"][0]["strict"] = strict
+        p.r["place"].append(place("invoice-approval", "by-department", "lending", 12, "is waived by"))
+        return p
+
+    def test_a_second_parent_in_a_strict_view_is_rejected_and_both_stay_visible(self):
+        p = self.second(Project(self))
+        report = self.reviewed(p, "invoice-approval has 2 parents in the strict view by-department (finance, lending)")
+        self.assertIn("Department: Finance or Lending (rejected)", p.check(name="again.json")[1])
+        dept, process = self.entry(report, "invoice-approval")["places"]
+        self.assertEqual((dept["standing"], [q["under"] for q in dept["parents"]]),
+                         ("rejected", ["finance", "lending"]))
+        self.assertEqual(process["standing"], "stands")
+        self.assertEqual(self.use(report, "route")["state"], "blocked")
+        self.assertEqual(self.use(report, "audit")["state"], "ready to model")
+
+    def test_a_rejected_place_blocks_only_the_uses_of_its_view(self):
+        p = self.second(Project(self))
+        p.r["use"][1]["needs"] = ["invoice-approval"]
+        self.assertEqual([u["state"] for u in p.check()[2]["uses"]], ["blocked", "ready to model"])
+
+    def test_every_parent_of_a_place_needs_evidence(self):
+        p = self.second(Project(self), strict=False)
+        p.r["place"][4]["basis"] = [passage("H1", 12, "Words that are not there.")]
+        _, _, report = p.check()
+        self.assertEqual(self.entry(report, "invoice-approval")["places"][0]["standing"], "unverified")
+
+    def test_an_item_below_a_loop_is_not_in_it(self):
+        p = Project(self)
+        p.r["view"][0]["strict"] = False
+        p.r["place"] += [place(a, "by-department", b, 12) for a, b in (("finance", "lending"), ("lending", "finance"))]
+        _, _, report = p.check()
+        self.assertEqual({e["id"]: e["places"][0]["standing"] for e in report["items"][:4]},
+                         {"invoice-approval": "stands", "credit-approval": "stands", "finance": "rejected",
+                          "lending": "rejected"})
+        self.assertEqual(self.use(report, "route")["state"], "blocked")
+
+    def test_a_second_parent_in_an_open_view_waits_for_review(self):
+        report = self.reviewed(self.second(Project(self), strict=False), "has 2 parents in the view by-department")
+        self.assertEqual(self.entry(report, "invoice-approval")["places"][0]["standing"], "for review")
+        self.assertEqual(self.use(report, "route")["state"], "blocked")
+
+    def test_a_second_parent_higher_up_blocks_what_lies_below(self):
+        p = Project(self)
+        p.r["place"] += [place("finance", "by-department", u, 12) for u in ("lending", "origination")]
+        report = self.reviewed(p, "finance has 2 parents")
+        self.assertEqual(self.entry(report, "invoice-approval")["places"][0]["standing"], "stands")
+        self.assertEqual(self.use(report, "route")["state"], "blocked")
+
+    def test_an_item_above_itself_is_rejected(self):
+        for chain in (["finance"], ["invoice-approval"], ["lending", "finance"]):
+            with self.subTest(chain=chain):
+                p = Project(self)
+                p.r["view"][0]["strict"] = False
+                p.r["place"] += [place(a, "by-department", b, 12) for a, b in zip(["finance"] + chain, chain)]
+                report = self.reviewed(p, "above itself")
+                self.assertEqual(self.entry(report, "finance")["places"][0]["standing"], "rejected")
+                self.assertEqual(self.use(report, "route")["state"], "blocked")
+
+    def test_the_same_place_twice_is_refused(self):
+        p = Project(self)
+        p.r["place"].append(dict(p.r["place"][0], relation="belongs to"))
+        self.refused(p, "place table 5")
+
+
+class Evidence(Base):
+    """A place or a definition counts only when its words are in its source."""
+
+    def test_words_that_are_not_in_the_source_leave_the_place_unverified(self):
+        p = Project(self)
+        p.r["place"][0]["basis"][0]["quote"] = "Lending approves every invoice."
+        report = self.reviewed(p, "place table 1: passage 1 is mismatch")
+        self.assertEqual(self.entry(report, "invoice-approval")["places"][0]["standing"], "unverified")
+        self.assertEqual(self.use(report, "route")["state"], "blocked")
+
+    def test_a_changed_source_blocks_every_use_that_rests_on_it(self):
+        p = Project(self)
+        p.file("handbook.md", HANDBOOK + "New.\n")
+        report = self.reviewed(p, "item table 1: passage 1 is unresolved")
+        self.assertEqual({u["state"] for u in report["uses"]}, {"blocked"})
+
+    def test_an_item_without_a_definition_says_why_and_blocks_its_uses(self):
+        for iid, n in (("invoice-approval", 0), ("finance", 2)):
+            with self.subTest(item=iid):
+                p = Project(self)
+                del p.r["item"][n]["definition"]
+                p.r["item"][n]["undefined"] = "Two teams disagree."
+                report = self.reviewed(p, f"{iid} has no definition: Two teams disagree.")
+                self.assertIn(iid, " ".join(self.use(report, "route")["blocked_by"]))
+                self.assertEqual(self.use(report, "audit")["state"], "ready to model")
+
+    def test_an_item_gives_a_definition_or_the_reason_for_none(self):
+        for changes in ({"undefined": "x"}, {}):
+            p = Project(self)
+            p.r["item"][0].update(changes)
+            if not changes:
+                del p.r["item"][0]["definition"]
+            self.refused(p, "item table 1 must give either")
+
+    def test_evidence_from_interviews_alone_is_marked(self):
+        p = Project(self)
+        p.r["place"][0]["basis"] = [passage("W1", 1, "Paying a supplier is an invoice approval")]
+        self.reviewed(p, "place table 1 rests only on interviews")
+        p.r["place"][0]["basis"].append(says(8))
+        code, out, _ = p.check(name="second.json")
+        self.assertEqual(code, 0, out)
+
+    def test_a_restricted_workbook_leaves_a_check_for_a_person(self):
+        p = Project(self)
+        p.source("B1", "pay.xlsx", b"cells", kind="workbook", access="restricted")
+        self.reviewed(p, "restricted workbook")
+
+    def test_restricted_evidence_is_refused_without_naming_it(self):
+        for restrict in ({"access": "restricted"}, {"restricted_lines": [[2, 2]]}):
+            with self.subTest(restrict=restrict):
+                p = Project(self)
+                p.source("R1", "secret.md", "# Secret merger\nThe Falcon desk approves every large invoice.\n",
+                         **restrict)
+                p.r["place"][0]["basis"] = [passage("R1", 2, "The Falcon desk approves every large invoice.")]
+                out = self.refused(p, "place table 1", "restricted")
+                self.assertNotIn("Falcon", out)
+                self.assertNotIn("secret", out)
+
+    def test_the_records_own_words_may_not_repeat_restricted_material(self):
+        p = Project(self)
+        p.source("R1", "secret.md", "The Falcon desk\n", access="restricted")
+        p.r["question"] = "What does the Falcon desk do?"
+        self.assertNotIn("Falcon", self.refused(p, "restricted"))
+
+
+class LeftOut(Base):
+    """What a view does not cover is said, with the reason and what brings it back."""
+
+    def test_a_missing_place_must_be_explained(self):
+        p = Project(self)
+        del p.r["place"][3]
+        report = self.reviewed(p, "credit-approval has no place in by-process, and no omission says why")
+        self.assertEqual(self.use(report, "audit")["state"], "blocked")
+        self.assertEqual(self.use(report, "route")["state"], "ready to model")
+
+    def test_an_explained_gap_is_shown_and_still_blocks_the_use_that_needs_it(self):
+        p = Project(self)
+        del p.r["place"][3]
+        p.omit(what="When a loan is approved", kind="uncovered", reason="Nobody from lending was asked.",
+               review_when="Lending joins.", item="credit-approval", view="by-process")
+        report = self.reviewed(p, "not covered: When a loan is approved: Nobody from lending was asked. "
+                                  "Review when: Lending joins.")
+        self.assertFalse(any("credit-approval has no place in by-process, and" in x for x in report["to_review"]))
+        self.assertEqual(self.use(report, "audit")["state"], "blocked")
+
+    def test_an_exclusion_is_shown_and_needs_no_review(self):
+        code, out, report = Project(self).omit(affects=["route"]).check()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(report["omissions"][0]["review_when"], "The limit changes.")
+        self.assertEqual(self.use(report, "route")["leaves_out"], ["Invoices under ten dollars"])
+        self.assertIn("The limit changes.", out)
+
+    def test_uncovered_scope_blocks_only_the_uses_it_affects(self):
+        report = self.reviewed(Project(self).omit(kind="uncovered", affects=["route"]), "not covered")
+        self.assertEqual([u["state"] for u in report["uses"]], ["blocked", "ready to model"])
+
+    def test_an_omission_cannot_contradict_a_place(self):
+        self.refused(Project(self).omit(item="invoice-approval", view="by-process"), "omission table 1", "has a place")
+
+    def test_an_omission_names_an_item_and_a_view_or_neither(self):
+        self.refused(Project(self).omit(item="invoice-approval"), "omission table 1", "both")
+
+
+class Meanings(Base):
+    """Two meanings of one word stay two items, traced to their views, their glossary entry and their decision."""
+
+    def test_a_workshop_keeps_two_meanings_a_counterexample_and_an_open_exception(self):
+        report = self.reviewed(Project(self).term(),
+                               "exception 1 of term table 1 is open: Who approves an invoice for a loan fee?",
+                               "the use route is blocked: exception 1 of term table 1 is open")
+        self.assertFalse(any("rests only on interviews" in line for line in report["to_review"]))
+        term = report["terms"][0]
+        self.assertEqual([(m["item"], m["context"], m["views"]) for m in term["meanings"]],
+                         [("invoice-approval", "accounts payable", ["by-department", "by-process"]),
+                          ("credit-approval", "retail lending", ["by-department", "by-process"])])
+        self.assertEqual((term["glossary"], term["decision"]),
+                         ("GLOSSARY.md#approval", "decisions/approval.md#what-approval-means"))
+        self.assertEqual(term["counterexamples"][0]["basis"][0]["interview"]["speaker"], "the finance lead")
+        self.assertEqual([u["state"] for u in report["uses"]], ["blocked", "ready to model"])
+
+    def test_an_open_term_blocks_every_use_of_either_meaning(self):
+        report = self.reviewed(Project(self).term(state="open"), "term table 1 is open")
+        self.assertEqual({u["state"] for u in report["uses"]}, {"blocked"})
+
+    def test_a_settled_exception_blocks_nothing(self):
+        p = Project(self).term()
+        p.r["term"][0]["exception"][0]["state"] = "settled"
+        _, _, report = p.check()
+        self.assertEqual({u["state"] for u in report["uses"]}, {"ready to model"})
+
+    def test_two_meanings_cannot_name_one_item(self):
+        p = Project(self).term()
+        p.r["term"][0]["meaning"][1]["item"] = "invoice-approval"
+        self.refused(p, "term table 1", "two meanings name one item")
+        p = Project(self).term(counterexample=[], exception=[])
+        p.r["term"][0]["meaning"].pop()
+        self.refused(p, "term table 1 must give at least two meanings")
+
+    def test_a_counterexample_fits_one_meaning_and_not_another(self):
+        for fits in ("credit-approval", "finance"):
+            with self.subTest(fits=fits):
+                p = Project(self).term()
+                p.r["term"][0]["counterexample"][0]["fits"] = fits
+                self.refused(p, "counterexample 1: fits and fails must be two different meanings")
+
+    def test_a_term_blocks_only_the_uses_of_its_meanings(self):
+        p = Project(self)
+        p.r["item"].append(item("sign-off", "Sign-off", 12))
+        p.r["place"] += [place("sign-off", v, "finance", 8) for v in ("by-department", "by-process")]
+        p.term(state="open", exception=[], counterexample=[],
+               meaning=[{"item": i, "context": "c"} for i in ("credit-approval", "sign-off")])
+        report = self.reviewed(p, "term table 1 is open: its meanings stay apart", "the use audit is blocked")
+        self.assertEqual([u["state"] for u in report["uses"]], ["ready to model", "blocked"])
+
+    def test_a_record_of_two_items_does_not_tell_a_third_apart(self):
+        p = Project(self).term()
+        for i in (0, 1, 5):
+            p.r["item"][i]["label"] = "Approval"
+        report = self.reviewed(p, "invoice-approval, credit-approval, origination share a label")
+        self.assertEqual(self.use(report, "audit")["state"], "blocked")
+
+    def test_a_link_into_restricted_material_does_not_resolve(self):
+        p = Project(self).term()
+        p.source("R1", "decisions/approval.md", DECISION, access="restricted")
+        p.r["term"][0]["decision"] = "decisions/approval.md"
+        p.r["question"] = "Where?"
+        code, out, _ = p.check()
+        self.assertEqual(code, 1, out)   # the link itself is not shown, so nothing repeats the restricted path
+        self.assertIn("its decision link does not resolve", out)
+        self.assertNotIn("decisions/approval.md", out)
+
+    def test_one_label_with_a_term_record_is_settled_by_that_record(self):
+        p = Project(self).term()
+        for i in (0, 1):
+            p.r["item"][i]["label"] = "Approval"
+        report = self.reviewed(p, "exception 1")
+        self.assertFalse(any("share a label" in line for line in report["to_review"]))
+        self.assertEqual(self.use(report, "audit")["state"], "ready to model")
+
+    def test_agreement_needs_a_counterexample_and_a_readable_decision(self):
+        p = Project(self).term()
+        del p.r["term"][0]["counterexample"]
+        self.reviewed(p, "no counterexample shows the meanings apart")
+        for key in ("glossary", "decision"):
+            with self.subTest(link=key):
+                p = Project(self).term(**{key: "missing.md"})
+                report = self.reviewed(p, f"its {key} link does not resolve")
+                self.assertIsNone(report["terms"][0][key])
+                self.assertEqual(self.use(report, "audit")["state"], "blocked")
+
+    def test_a_decision_that_copies_the_definition_is_listed(self):
+        p = Project(self).term()
+        p.file("decisions/approval.md", DECISION + "\n" + LINES[1] + "\n")
+        self.reviewed(p, "its decision record repeats a definition")
+        p.r["term"][0]["decision"] = "handbook.md"   # the source of the definition is no copy of it
+        report = self.reviewed(p, "exception 1", name="source.json")
+        self.assertFalse(any("repeats" in line for line in report["to_review"]))
+        p.term()
+        p.file("GLOSSARY.md", GLOSSARY + LINES[1] + "\n")
+        p.file("decisions/approval.md", DECISION)
+        report = self.reviewed(p, "exception 1", name="second.json")
+        self.assertFalse(any("repeats" in line for line in report["to_review"]))
+
+    def test_a_meaning_without_a_view_is_listed(self):
+        p = Project(self)
+        p.r["item"].append(item("sign-off", "Sign-off", 12))
+        p.term(meaning=[{"item": "invoice-approval", "context": "payables"}, {"item": "sign-off", "context": "tests"}],
+               counterexample=[], exception=[])
+        self.reviewed(p, "sign-off is a meaning of term table 1 and has no place in any view")
+
+
+class NextSession(Base):
+    """A later record is compared with an earlier report, so nothing is merged or dropped between sessions unseen."""
+
+    def resume(self, change, *lines):
+        p = Project(self).term(state="open").omit()
+        p.check(name="first.json")
+        change(p)
+        return self.reviewed(p, *lines, name="second.json", previous="first.json")
+
+    def test_nothing_changed_adds_nothing(self):
+        p = Project(self).omit()
+        p.check(name="first.json")
+        code, out, report = p.check(name="second.json", previous="first.json")
+        self.assertEqual((code, report["to_review"]), (0, []), out)
+
+    def test_a_merge_is_listed(self):
+        def merge(p):
+            del p.r["term"]
+            del p.r["item"][1]
+            p.r["place"] = [q for q in p.r["place"] if q["item"] != "credit-approval"]
+            p.r["use"].pop()
+        report = self.resume(merge, "item 2 of the previous report is not in this record",
+                             "the meanings that term 1 of the previous report kept apart")
+        self.assertNotIn("credit-approval", json.dumps(report))
+
+    def test_a_dropped_term_record_a_new_parent_and_a_dropped_omission_are_listed(self):
+        def drop(p):
+            del p.r["term"], p.r["omission"]
+            p.r["place"][0] = place("invoice-approval", "by-department", "lending", 12)
+        self.resume(drop, "the meanings that term 1 of the previous report kept apart",
+                    "invoice-approval has other parents in by-department than in the previous report",
+                    "omission 1 of the previous report is not in this record",
+                    "open exception 1 of term 1 of the previous report")
+
+    def test_an_agreement_since_then_is_listed(self):
+        self.resume(lambda p: p.term(), "term table 1 was open in the previous report and is agreed now")
+
+    def test_a_quiet_change_that_would_free_a_use_is_listed(self):
+        def redefine(p):
+            p.r["item"][0]["definition"] = [says(12)]
+
+        def relax(p):
+            p.r["view"][0]["strict"] = False
+
+        def settle(p):
+            p.r["term"][0]["exception"][0]["state"] = "settled"
+
+        def spare(p):
+            p.r["term"][0]["exception"][0]["affects"] = []
+
+        def exclude(p):
+            p.r["omission"][0]["affects"] = ["audit"]
+
+        def narrow(p):
+            p.r["use"][0]["views"] = ["by-process"]
+
+        for change, words in ((redefine, "invoice-approval has another label or definition than"),
+                              (relax, "view 1 of the previous report is not in this record as it was"),
+                              (settle, "open exception 1 of term 1 of the previous report is not open here"),
+                              (spare, "open exception 1 of term 1 of the previous report is not open here"),
+                              (exclude, "omission 1 of the previous report is not in this record as it was"),
+                              (narrow, "use 1 of the previous report is not in this record as it was")):
+            with self.subTest(change=change.__name__):
+                self.resume(change, words)
+
+    def test_a_changed_earlier_report_is_refused(self):
+        p = Project(self)
+        p.check(name="first.json")
+        path = p.dir / "first.json"
+        path.write_text(path.read_text().replace("Finance", "Money"))
+        code, out, _ = p.check(name="second.json", previous="first.json")
+        self.assertEqual(code, 2)
+        self.assertIn("previous report", out)
+        path.write_bytes(reconcile.sealed({"views": "ontology-views/2"}))   # sound, but no report of this tool's
+        self.assertIn("previous report", p.check(name="second.json", previous="first.json")[1])
+
+
+class Input(Base):
+    def test_a_report_too_large_to_read_again_is_not_written(self):
+        p = Project(self)
+        with mock.patch("extract.REPORT_LIMIT", 100), self.assertRaisesRegex(views.Invalid, "nothing was written"):
+            views.run(p.write_sources(), p.file("views.toml", toml(p.r)), p.dir / "report.json")
+        self.assertFalse((p.dir / "report.json").exists())
+
+    def test_references_must_exist(self):
+        cases = [(("place", 0, "item"), "place table 1 item"), (("place", 0, "under"), "place table 1 under"),
+                 (("use", 0, "needs"), "use table 1 needs"), (("use", 0, "views"), "use table 1 views")]
+        for (table, n, field), words in cases:
+            with self.subTest(field=field):
+                p = Project(self)
+                p.r[table][n][field] = ["nobody"] if table == "use" else "nobody"
+                self.assertNotIn("nobody", self.refused(p, words))
+
+    def test_values_of_another_type_are_refused(self):
+        paths = [("views",), ("id",), ("question",), ("item", 0, "label"), ("item", 0, "definition"),
+                 ("view", 0, "strict"), ("view", 0, "criterion"), ("place", 0, "relation"), ("place", 0, "view"),
+                 ("use", 0, "needs"), ("term", 0, "state"), ("term", 0, "meaning"), ("term", 0, "exception"),
+                 ("omission", 0, "affects"), ("omission", 0, "kind"), ("boundary", 0, "holds"), ("boundary", 0, "kind")]
+        for path, value in itertools.product(paths, (7, [], [7], [[]], {"a": 1}, "")):
+            with self.subTest(path=path, value=value):
+                p = Project(self).term().omit()
+                p.r["boundary"] = [{"id": "core", "kind": "module", "label": "Core", "holds": ["finance"]}]
+                at = p.r
+                for step in path[:-1]:
+                    at = at[step]
+                if value == [] and path[-1] in ("affects", "exception"):
+                    continue
+                at[path[-1]] = value
+                self.assertNotIn("Traceback", self.refused(p, "ERROR"))
+
+    def test_an_existing_report_is_kept(self):
+        p = Project(self)
+        p.file("report.json", "keep me")
+        r = subprocess.run([sys.executable, str(HERE / "views.py"), "--sources", str(p.write_sources()), "--record",
+                            str(p.file("views.toml", toml(p.r))), "--report", str(p.dir / "report.json")],
+                           capture_output=True, text=True)
+        self.assertEqual((r.returncode, (p.dir / "report.json").read_text()), (2, "keep me"))
+
+    def test_the_template_is_a_valid_record(self):
+        import tomllib
+        record = tomllib.loads((HERE.parent / "templates" / "views.toml").read_text(encoding="utf-8"))
+        p = Project(self)
+        p.sources.clear()
+        p.source("H1", "handbook.md", "Handbook\n" + "Text.\n" * 20)
+        p.source("I1", "workshop.txt", "Workshop\n" * 20, kind="interview", speaker="the lead", attribution="named",
+                 date="2026-12-20", scope="approvals")
+        p.r = record
+        code, out, _ = p.check()
+        self.assertEqual(code, 1, out)
+
+
+# The standing of a place, over every combination of its facts.
+
+def standing_rule(read: bool, circular: bool, strict: bool, parents: int) -> str:
+    """A place stands only with evidence that was read, no loop and one parent. A strict view rejects a second.
+
+    pre: 1 <= parents <= 4
+    post: (__return__ == "stands") == (read and not circular and parents == 1)
+    post: (__return__ == "rejected") == (circular or (strict and parents > 1))
+    post: __return__ != "for review" or (read and not strict and parents > 1)
+    """
+    return views.standing(read, circular, strict, parents)
+
+
+class Rules(unittest.TestCase):
+    def test_every_combination_has_the_standing_expected(self):
+        yes_no = (False, True)
+        for read, circular, strict, parents in itertools.product(yes_no, yes_no, yes_no, (1, 2, 3)):
+            expected = ("rejected" if circular or (strict and parents > 1) else "unverified" if not read
+                        else "stands" if parents == 1 else "for review")
+            self.assertEqual(standing_rule(read, circular, strict, parents), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
