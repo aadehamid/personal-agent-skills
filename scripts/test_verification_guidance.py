@@ -1,7 +1,7 @@
 """Test the navigation a reader gets in a standalone copy of way-of-working.
 
-The interface here is the skill metadata, relative links, section anchors and
-evaluation inputs. Only a separate reading exercise tests an agent's choices.
+Check metadata, direct Markdown links, playbook heading anchors and evaluation
+inputs. Only a separate reading exercise tests an agent's choices.
 
 Run the suite from the repository root with the same dependencies as check.sh.
 uv run --no-project --with markdown-it-py==4.4.0 --with pyyaml==6.0.5 python scripts/test_verification_guidance.py
@@ -12,7 +12,7 @@ import posixpath
 import shutil
 import tempfile
 import unittest
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from markdown_it import MarkdownIt
 import yaml
@@ -28,13 +28,17 @@ CASES = REPO / "scripts/fixtures/way-of-working/verification.json"
 
 # Published destinations. The surrounding prose and link labels can change.
 ROUTES = {
-    "SKILL.md": {f"{METHOD}#choose-a-method", f"{METHOD}#record-evidence"},
-    "references/before-push.md": {f"{METHOD}#test-the-control", f"{METHOD}#check-correspondence"},
-    "references/changing.md": {f"{METHOD}#maintain-coverage", f"{METHOD}#record-evidence"},
+    "SKILL.md": {f"{METHOD}#choose-a-method", f"{METHOD}#record-evidence",
+                 "references/before-push.md#before-every-push"},
+    "references/before-push.md": {f"{METHOD}#test-the-control", f"{METHOD}#check-correspondence",
+                                  "references/before-push.md#before-every-push"},
+    "references/changing.md": {f"{METHOD}#maintain-coverage", f"{METHOD}#record-evidence",
+                               "references/before-push.md#before-every-push"},
     "references/tools.md": {f"{METHOD}#choose-a-pstack-workflow", f"{METHOD}#check-retries-locks-and-progress"},
     "references/fast-path.md": {"references/before-push.md#before-every-push",
-                                "references/changing.md#what-the-body-says"},
-    GUARDS: {f"{METHOD}#choose-a-method"},
+                                "references/changing.md#what-the-body-says",
+                                "references/changing.md#watching-a-pull-request"},
+    GUARDS: {f"{METHOD}#choose-a-method", f"{METHOD}#choose-a-pstack-workflow"},
     METHOD: {f"{METHOD}#record-evidence", f"{METHOD}#choose-a-pstack-workflow",
              f"{GUARDS}#symbolic-checks-for-pure-python-crosshair",
              f"{GUARDS}#formal-verification-skills-pstack-optional",
@@ -77,43 +81,73 @@ class VerificationGuide(unittest.TestCase):
         original = page.read_text(encoding="utf-8")
         for href in ("", "#", METHOD + "#", "https:", "https:../outside.md", METHOD + "?bad",
                      "references/Formal-Verification.md", "/SKILL.md", "../SKILL.md",
-                     "//outside.example/doc", "ftp://outside.example/doc", "%2Fguide.md", "..%2Fguide.md"):
+                     "//outside.example/doc", "ftp://outside.example/doc", "%2Fguide.md",
+                     METHOD + "/", METHOD + "/#choose-a-method", METHOD + "/.",
+                     "SKILL.md/../" + METHOD, "references/missing/../formal-verification.md",
+                     "references//formal-verification.md", "references%2Fformal-verification.md"):
             with self.subTest(href=href):
                 page.write_text(original + f"\n\n[probe]({href})\n", encoding="utf-8")
                 with self.assertRaisesRegex(AssertionError, "invalid link|missing file"):
                     self.check_navigation(root)
 
-    def destination(self, name, href, files):
-        """Check local file and heading links. External sources need a host."""
-        url = urlsplit(href)
+    def test_nested_links_use_real_directories(self):
+        root = self.stage()
+        page = root / "scripts/fixtures/README.md"
+        original = page.read_text(encoding="utf-8")
+        for href in ("../../SKILL.md", "..%2F..%2FSKILL.md", "missing.md"):
+            with self.subTest(href=href):
+                page.write_text(original + f"\n\n[probe]({href})\n", encoding="utf-8")
+                if href == "../../SKILL.md":
+                    self.check_navigation(root)
+                else:
+                    with self.assertRaisesRegex(AssertionError, "invalid link|missing file"):
+                        self.check_navigation(root)
+
+    def test_workflow_selector_names_every_entry_point(self):
+        tokens = MarkdownIt().parse((SKILL / METHOD).read_text(encoding="utf-8"))
+        choices = set()
+        in_selector = False
+        for i, token in enumerate(tokens):
+            if token.type == "heading_open" and token.tag == "h2":
+                in_selector = slug(tokens[i + 1].content) == "choose-a-pstack-workflow"
+            elif in_selector:
+                choices.update(child.content for child in token.children or () if child.type == "code_inline")
+        required = {"create-verification-skill", "maintain-verification-skill", "statechart",
+                    "create-formal-verification-skill", "maintain-formal-verification-skill"}
+        self.assertFalse(required - choices, f"missing pstack workflows: {required - choices}")
+
+    def destination(self, name, href, targets):
+        """Match the rendered link to a known package path, without repairing it."""
         problem = f"{name} has an invalid link: {href!r}"
-        if url.scheme == "https":
-            self.assertTrue(url.hostname, problem)
+        if href.startswith("https://"):
+            self.assertTrue(urlsplit(href).hostname, problem)
             return None
-        path = unquote(url.path, errors="strict")
-        self.assertFalse(url.scheme or url.netloc or path.startswith("/"), problem)
-        self.assertTrue(href and not href.endswith("#") and "?" not in href.partition("#")[0], problem)
-        # Compare spellings before the host filesystem can fold case.
-        target = posixpath.normpath(posixpath.join(posixpath.dirname(name), path)) if path else name
-        self.assertIn(target, files, f"{name} links outside the copy or to a missing file: {href}")
-        return target + ("#" + unquote(url.fragment, errors="strict") if url.fragment else "")
+        path, mark, fragment = href.partition("#")
+        self.assertTrue(href and not href.endswith("#"), problem)
+        self.assertIn(path, targets, f"{problem} (indirect path or missing file)")
+        return targets[path] + mark + unquote(fragment, errors="strict")
 
     def check_navigation(self, root):
         parser = MarkdownIt().enable("table")
-        pages = [*root.glob("*.md"), *(root / "references").glob("*.md")]
-        files = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+        files = [f for f in shipped(SKILL) if (root / f).is_file()]
         links = {}
         headings = {}
-        for page in pages:
-            name = page.relative_to(root).as_posix()
-            tokens = parser.parse(page.read_text(encoding="utf-8"))
+        for name in files:
+            if not name.endswith(".md"):
+                continue
+            # Build direct relative links from the inventory. Decoding or
+            # normalizing an input path can make a broken link look valid.
+            folder = posixpath.dirname(name) or "."
+            targets = {quote(posixpath.relpath(f, folder)): f for f in files}
+            targets[""] = name  # Fragment on the current page.
+            tokens = parser.parse((root / name).read_text(encoding="utf-8"))
             headings[name] = {slug(tokens[i + 1].content) for i, t in enumerate(tokens) if t.type == "heading_open"}
             links[name] = set()
             for token in tokens:
                 for child in token.children or ():
                     if child.type != "link_open":
                         continue
-                    link = self.destination(name, child.attrGet("href"), files)
+                    link = self.destination(name, child.attrGet("href"), targets)
                     if link is not None:
                         links[name].add(link)
         for name, expected in ROUTES.items():
@@ -133,7 +167,7 @@ class VerificationGuide(unittest.TestCase):
     def test_broken_reference(self):
         root = self.stage()
         (root / METHOD).unlink()
-        with self.assertRaisesRegex(AssertionError, "missing file.*formal-verification"):
+        with self.assertRaisesRegex(AssertionError, "formal-verification.*missing file"):
             self.check_navigation(root)
 
     def test_missing_anchor(self):

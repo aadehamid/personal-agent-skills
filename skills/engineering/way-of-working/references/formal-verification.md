@@ -41,23 +41,32 @@ gap, test correspondence or run a separately approved comparison.
 
 ## Choose a pstack workflow
 
-Choose by the result you need. [Check permission and support](tools.md#pstack-optional)
-before using any workflow.
+[Check permission and support](tools.md#pstack-optional) first. If automatic
+invocation is disabled, ask the user to invoke the selected skill. Do not
+run it yourself. Choose by the artifact you need to create or maintain.
+A change can affect both a formal model and the real workflow.
 
-- Choose `create-verification-skill` when a real workflow lacks a repeatable
-  check. Exercise it end to end. For an export, open the file in its consumer
-  and compare rows and types with an independent example.
-- Choose `maintain-verification-skill` when behavior changes. Run the changed
-  workflow and inspect the delivered result before updating its feature map.
-- Choose `create-formal-verification-skill` when a costly failure such as a
-  race escapes ordinary tests and lacks a formal check. Require exact coverage
-  and a negative control. Keep the [formal check](guardrails.md#formal-verification-skills-pstack-optional)
-  alongside the real workflow tests.
+- **New formal check.** Use `create-formal-verification-skill` to create a
+  project-local verification skill for a costly failure that ordinary tests
+  miss, such as a race. Require exact files and symbols, runnable commands,
+  bounds, a deliberate break and restoration, and an already-landed
+  default-branch sync commit.
+- **Existing formal check.** [Update and run it in the branch](#maintain-coverage).
+  Use `maintain-formal-verification-skill` in a separate verification-only
+  change after an external merge, an edit that skipped verification or a
+  refactor landing. Reconcile the actual landed diff before advancing the pointer.
+- **Explain a result.** Use `statechart` for supported TLA+/TLC traces or
+  Lean 4 proof structure. Retain the raw result and an accessible explanation
+  in text. A diagram cannot discharge an unchecked obligation.
+- **New behavioral check.** Use `create-verification-skill` when a real
+  workflow lacks a repeatable check. Exercise it end to end. For an export,
+  open the file in its consumer and compare rows and types with an independent example.
+- **Existing behavioral check.** Use `maintain-verification-skill` when the
+  workflow covered by a behavioral check changes. Exercise the changed workflow
+  and inspect its output before updating the feature map.
 
-If automatic invocation is disabled, **ask the user to invoke the chosen
-skill**. Do not run it yourself. If pstack is unavailable, still run the local
-verification skill, `scripts/check.sh` and required heavier checks. Report the
-missing support and any unmet obligation.
+Follow the [local gate and fallback rules](guardrails.md#formal-verification-skills-pstack-optional)
+even when pstack is unavailable. Report missing support and any unmet obligation.
 
 ## Test the control
 
@@ -158,7 +167,8 @@ change to bounds and its effect on prior claims.
 Update and run the project-local check in the branch. Keep the sync pointer
 on the last verified default-branch commit. After a merge, including a squash
 or rebase, compare that pointer with what actually landed. Follow the
-[verification-only maintenance workflow](guardrails.md#formal-verification-skills-pstack-optional).
+[workflow for an existing formal check](#choose-a-pstack-workflow)
+in a separate verification-only change when required.
 Advance only after confirming alignment and rerunning the checks. Never
 predict a branch's future commit. Assign an owner and next action to each gap.
 

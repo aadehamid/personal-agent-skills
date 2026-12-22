@@ -103,20 +103,11 @@ Wire recurring checks into `scripts/check.sh`.
 [Choose a method](formal-verification.md#choose-a-method) for costly failures
 that ordinary tests rarely reach, including concurrency, retries, state
 machines, parsing, conservation and boundary invariants. Use the original
-pstack workflows alongside the project's solvers and tests when present,
-authorized and supported. [Check invocation restrictions](tools.md#pstack-optional)
-first. If user invocation is required, request it.
-
-- `create-formal-verification-skill` creates a project-local check. Require
-  exact files and symbols, runnable commands, bounds, a deliberate break
-  and restoration, and an already-landed default-branch sync commit.
-- Use `maintain-formal-verification-skill` in a separate verification-only
-  change after external merges, edits that skipped verification or a refactor
-  landing. [Maintain coverage](formal-verification.md#maintain-coverage)
-  explains the in-branch run, drift, bug triage and when to advance the pointer.
-- Use `statechart` for supported TLA+/TLC traces or Lean 4 proof structure.
-  Keep the raw result and an accessible text explanation. A diagram cannot
-  discharge a proof obligation.
+[pstack workflows](formal-verification.md#choose-a-pstack-workflow) alongside
+the project's solvers and tests when present, authorized and supported.
+[Check invocation restrictions](tools.md#pstack-optional) first. If user
+invocation is required, request it. [Maintain coverage](formal-verification.md#maintain-coverage)
+explains the in-branch run, drift, bug triage and when to advance the pointer.
 
 Review generated files before committing. Put fast verification commands in
 `scripts/check.sh` so CI and the hook run them. Document heavier checks

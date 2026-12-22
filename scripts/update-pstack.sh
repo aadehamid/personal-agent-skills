@@ -136,7 +136,7 @@ if [ -e "$alias_dir/SKILL.md" ]; then
     [ -e "$u" ] || continue
     [ -L "$u" ] && continue
     copy="$(dirname "$(dirname "$u")")"
-    name="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("name",""))' "$copy/.cursor-plugin/plugin.json" 2>/dev/null || true)"
+    name="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1],encoding="utf-8")).get("name",""))' "$copy/.cursor-plugin/plugin.json" 2>/dev/null || true)"
     [ "$name" = pstack ] || continue
     ver="$(basename "$copy")"
     run mkdir -p "$backup"

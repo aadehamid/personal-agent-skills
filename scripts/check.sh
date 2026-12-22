@@ -132,8 +132,9 @@ suites=(
   skills/engineering/consistency-graph/scripts/test_start.py
 )
 # No config file and no PYTEST_ADDOPTS: either could leave tests out without failing.
+# These suites and their subprocesses exchange UTF-8 documents and terminal output.
 run_pytest() {
-  PYTEST_ADDOPTS= uv run --no-project --with pytest==9.2.0 --with pytest-xdist==3.8.0 \
+  PYTHONUTF8=1 PYTEST_ADDOPTS= uv run --no-project --with pytest==9.2.0 --with pytest-xdist==3.8.0 \
     --with markdown-it-py==4.4.0 --with pyyaml==6.0.5 python -m pytest \
     -c /dev/null --rootdir . -q -p no:cacheprovider "$@"
 }
@@ -192,7 +193,7 @@ import re
 import sys
 from rdflib import Graph
 
-listed = set(re.findall(r"`evals/fixtures/v1/([^`/]+\.ttl)`", pathlib.Path("../../../README.md").read_text()))
+listed = set(re.findall(r"`evals/fixtures/v1/([^`/]+\.ttl)`", pathlib.Path("../../../README.md").read_text(encoding="utf-8")))
 if not listed:
     sys.exit("FAIL: the ontology-visualization README lists no fixtures under evals/fixtures/v1/.")
 missing = sorted(listed - {p.name for p in pathlib.Path(".").glob("*.ttl")})

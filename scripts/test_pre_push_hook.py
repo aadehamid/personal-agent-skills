@@ -26,7 +26,7 @@ def run(stdin, check_status=0):
             f.write(f"#!/usr/bin/env bash\necho CHECKS RAN\nexit {check_status}\n")
         os.chmod(check, 0o755)
         p = subprocess.run(["bash", hook, "origin", "git@example:repo.git"], input=stdin, cwd=repo, env=env,
-                           capture_output=True, text=True)
+                           capture_output=True, encoding="utf-8")
         return p.returncode, p.stdout
 
 
