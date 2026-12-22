@@ -20,16 +20,20 @@ PROFILE (ontology-terms/1, templates/terms.toml) says which labels may be matche
 
 build writes MATCHER (ontology-terms-matcher/1). Each entry keeps the concept's IRI, scheme, scope, language, label
 predicate (prefLabel, altLabel, hiddenLabel or abbreviation), the text to match and the display name, which is always
-the preferred label. A concept that any of the vocabularies marks owl:deprecated (with anything but false), or that is
-not approved or excluded, never enters. Nor does an excluded label, a hidden one without permission, or one without a
-letter or digit. The file only counts them. The same input and rdflib give the same bytes.
+the preferred label. What may not enter is decided from all the files together, whichever file or abbreviation brings
+it. A concept stays out when any file marks it owl:deprecated (with anything but the boolean false), when it is
+excluded, and in a vocabulary where it is not approved. So does an excluded label, one without a letter or digit, and
+one that a vocabulary without permission hides, unless a file also gives it as a preferred or alternative label. The
+matcher only counts them. A concept needs a full IRI: a relative one is refused unless the file has an @base. The same
+input and rdflib give the same bytes.
 
 match checks first that the profile and every vocabulary are the ones the matcher was built from. After any change,
 someone with authority updates the profile, and the matcher must be built again. It reads the document as extract.py
 does: the same permissions, blocks, NFC form and offsets, and the same guarantee that spaCy never reads restricted
 lines. A label matches as words, ignoring case and line breaks; an abbreviation only in the case written, so that IT
 is not "it". The report (ontology-terms-report/1) gives:
-  items            each matched text with its place in the original file and every concept it may name. A text that
+  items            each matched text with its place in the original file and every concept it may name, with the kind
+                   and language of each label that matched (an abbreviation has the profile's language). A text that
                    may name several is listed for review, and so are matches that overlap: nothing is merged.
   unmatched_lines  the lines read in which nothing matched, for a person to sample for new terms.
 A match with a hidden label shows the document's own words and the preferred label, and says hiddenLabel.
@@ -40,11 +44,14 @@ Exit codes: 0 written, with nothing to settle beyond the candidates; 1 written, 
 2 invalid input, a changed vocabulary or an existing output: nothing is written; 3 rdflib (build: nothing is written)
 or spaCy (match: a report saying so is written) is missing.
 """
+import contextlib
 import hashlib
 import json
+import logging
 import os
 import sys
 import unicodedata
+import warnings
 
 import extract
 import reuse
@@ -162,39 +169,92 @@ def read_vocabulary(entry, i):
 
 # Building.
 
+RELATIVE = "x-relative:"    # the base given to the parser, so that a relative IRI can be recognised
+
+
+@contextlib.contextmanager
+def quiet(rdflib):
+    """rdflib without its warnings, which quote the file, and with each value as it is written."""
+    disabled, normalize = logging.root.manager.disable, rdflib.NORMALIZE_LITERALS
+    logging.disable(logging.CRITICAL)
+    rdflib.NORMALIZE_LITERALS = False       # or a malformed boolean is read as false
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            yield
+    finally:
+        rdflib.NORMALIZE_LITERALS = normalize
+        logging.disable(disabled)
+
+
 def concepts(raw, entry, i, language):
-    """rdflib's version; each concept of the scheme, with whether it is deprecated or accepted and its labels by
-    predicate; and how many members of the scheme are not concepts."""
+    """What one vocabulary says. found: each concept of the scheme, with whether it is accepted, its labels and how many
+    are in another language. others: the scheme's members that are not concepts. And, from every statement in the file,
+    also about concepts of other schemes: retired, the IRIs it marks as deprecated; shown and hidden, for each IRI its
+    folded labels in any language."""
     try:
         import rdflib
-        from rdflib.namespace import DCTERMS, OWL, RDF, SKOS
+        from rdflib.namespace import DCTERMS, OWL, RDF, SKOS, XSD
     except ImportError:
         raise Skipped("rdflib is not installed") from None
-    graph = rdflib.Graph()
-    try:
-        graph.parse(data=raw, format="turtle")
-    except Exception:   # the parser raises many types, and its message quotes the file
-        raise Invalid(f"vocabulary {i} is not valid Turtle") from None
-    scheme = rdflib.URIRef(entry["scheme"])
-    members = set(graph.subjects(SKOS.inScheme, scheme)) | set(graph.subjects(SKOS.topConceptOf, scheme))
-    members |= set(graph.objects(scheme, SKOS.hasTopConcept))
-    out = {}
-    for c in sorted(m for m in members if isinstance(m, rdflib.URIRef) and (m, RDF.type, SKOS.Concept) in graph):
-        labels, elsewhere = [], 0
-        for predicate in PREDICATES[:3]:
-            for label in graph.objects(c, SKOS[predicate]):
-                tag = (getattr(label, "language", None) or "").lower()
+    with quiet(rdflib):
+        graph = rdflib.Graph()
+        try:
+            graph.parse(data=raw, format="turtle", publicID=RELATIVE + "//base/")
+        except Exception:   # the parser raises many types, and its message quotes the file
+            raise Invalid(f"vocabulary {i} is not valid Turtle") from None
+        scheme = rdflib.URIRef(entry["scheme"])
+        members = set(graph.subjects(SKOS.inScheme, scheme)) | set(graph.subjects(SKOS.topConceptOf, scheme))
+        members |= set(graph.objects(scheme, SKOS.hasTopConcept))
+        typed = set(graph.subjects(RDF.type, SKOS.Concept))
+        retired = {c for c, mark in graph.subject_objects(OWL.deprecated)
+                   if not (isinstance(mark, rdflib.Literal) and mark.datatype == XSD.boolean
+                           and str(mark) in ("false", "0"))}
+        labels = {predicate: list(graph.subject_objects(SKOS[predicate])) for predicate in PREDICATES[:3]}
+        named = {c for pairs in labels.values() for c, _ in pairs}
+        if any(str(c).startswith(RELATIVE) for c in members | typed | retired | named):
+            raise Invalid(f"vocabulary {i} gives a concept a relative IRI; write it in full or add @base to the file")
+        if scheme in retired:
+            raise Invalid(f"vocabulary {i} marks its own scheme as deprecated")
+        found = {str(c): {"accepted": (c, DCTERMS.dateAccepted, None) in graph, "labels": set(), "elsewhere": 0}
+                 for c in members & typed if isinstance(c, rdflib.URIRef)}
+        shown, hidden = {}, {}
+        for predicate, pairs in labels.items():
+            for c, label in pairs:
+                text, tag = one_line(str(label)), (getattr(label, "language", None) or "").lower()
+                (hidden if predicate == "hiddenLabel" else shown).setdefault(str(c), set()).add(tc.folded(text))
+                if str(c) not in found:
+                    continue
                 if tag == language or tag.startswith(language + "-"):
-                    labels.append((predicate, tag, one_line(str(label))))
+                    found[str(c)]["labels"].add((predicate, tag, text))
                 else:
-                    elsewhere += 1
-        out[str(c)] = {"deprecated": any(not isinstance(o, rdflib.Literal) or o.toPython() is not False
-                                         for o in graph.objects(c, OWL.deprecated)),
-                       "accepted": (c, DCTERMS.dateAccepted, None) in graph,
-                       "labels": sorted(set(labels)), "elsewhere": elsewhere}
-    if not out:
+                    found[str(c)]["elsewhere"] += 1
+    if not found:
         raise Invalid(f"vocabulary {i} holds no concept in its scheme")
-    return rdflib.__version__, out, len(members) - len(out)
+    return {"rdflib": rdflib.__version__, "found": {iri: found[iri] for iri in sorted(found)},
+            "others": len(members) - len(found), "retired": {str(c) for c in retired}, "shown": shown, "hidden": hidden}
+
+
+def refusals(profile, read):
+    """What no vocabulary or abbreviation may bring in, decided from all the files together: the concepts left out
+    whole, and for each concept the folded labels that are excluded and those that are hidden without permission."""
+    whole, excluded, concealed = set(), {}, {}
+    for k, e in enumerate(profile["exclude"], 1):
+        iri, folded = e["concept"], e["label"] and tc.folded(e["label"])
+        labels = {(p, tc.folded(t)) for r in read if iri in r["found"] for p, _, t in r["found"][iri]["labels"]}
+        if not any(iri in r["found"] for r in read) or folded and folded not in {t for _, t in labels}:
+            raise Invalid(f"exclude {k} names no concept or label in the vocabularies")
+        if folded is None or ("prefLabel", folded) in labels:
+            whole.add(iri)
+        else:
+            excluded.setdefault(iri, set()).add(folded)
+    for v, r in zip(profile["vocabulary"], read):
+        for iri, texts in () if v["hidden"] else r["hidden"].items():
+            concealed.setdefault(iri, set()).update(texts)
+    for r in read:      # a text that is also a preferred or alternative label is no secret
+        for iri in concealed.keys() & r["shown"].keys():
+            concealed[iri] -= r["shown"][iri]
+    return whole, excluded, concealed
 
 
 def preferred(labels, language, i):
@@ -211,25 +271,24 @@ def vocabularies(profile):
 
 def compiled(profile):
     """The matcher for a profile."""
-    entries, left_out, display, version = [], dict.fromkeys(LEFT_OUT, 0), {}, None
-    used, shut = set(), {}
+    entries, left_out, display = [], dict.fromkeys(LEFT_OUT, 0), {}
     read = [concepts(read_vocabulary(v, i), v, i, profile["language"]) for i, v in enumerate(profile["vocabulary"], 1)]
-    retired = {iri for _, found, _ in read for iri, c in found.items() if c["deprecated"]}
-    for i, (v, (version, found, others)) in enumerate(zip(profile["vocabulary"], read), 1):
-        left_out["members of a scheme that are not concepts"] += others
-        for iri, c in found.items():
-            whole, barred = False, set()
-            for k, e in enumerate(profile["exclude"]):
-                if e["concept"] != iri:
-                    continue
-                folded = e["label"] and tc.folded(e["label"])
-                hits = [p for p, _, t in c["labels"] if folded in (None, tc.folded(t))]
-                if folded is None or hits:
-                    used.add(k)
-                whole = whole or folded is None or "prefLabel" in hits
-                barred.add(folded)
-            shut.setdefault(iri, set()).update(barred)
-            why = admitted(iri in retired, c["accepted"], v["approval"] == "each concept", whole)
+    retired = set().union(*(r["retired"] for r in read))
+    whole, excluded, concealed = refusals(profile, read)
+
+    def refused(iri, text):
+        """Why a label of the concept may not be matched, whichever file or abbreviation gives it."""
+        folded = tc.folded(text)
+        if folded in excluded.get(iri, ()):
+            return "excluded labels"
+        if folded in concealed.get(iri, ()):
+            return "hidden labels not permitted"
+        return None if matchable(text) else "labels that cannot be matched"
+
+    for i, (v, r) in enumerate(zip(profile["vocabulary"], read), 1):
+        left_out["members of a scheme that are not concepts"] += r["others"]
+        for iri, c in r["found"].items():
+            why = admitted(iri in retired, c["accepted"], v["approval"] == "each concept", iri in whole)
             if why:
                 left_out[why] += 1
                 continue
@@ -240,30 +299,26 @@ def compiled(profile):
                 continue
             base = {"concept": iri, "scheme": v["scheme"], "scope": v["scope"], "display": name}
             display.setdefault(iri, []).append(base)
-            for predicate, tag, text in c["labels"]:
-                if tc.folded(text) in barred:
-                    left_out["excluded labels"] += 1
-                elif predicate == "hiddenLabel" and not v["hidden"]:
-                    left_out["hidden labels not permitted"] += 1
-                elif not matchable(text):
-                    left_out["labels that cannot be matched"] += 1
+            for predicate, tag, text in sorted(c["labels"]):
+                why = refused(iri, text)
+                if predicate == "hiddenLabel" and not v["hidden"]:      # also when it is a shown label too
+                    why = "hidden labels not permitted"
+                if why:
+                    left_out[why] += 1
                 else:
                     entries.append({**base, "predicate": predicate, "language": tag, "text": text})
-    for k in range(len(profile["exclude"])):
-        if k not in used:
-            raise Invalid(f"exclude {k + 1} names no concept or label in the vocabularies")
     for k, a in enumerate(profile["abbreviation"], 1):
         if a["concept"] not in display:
             raise Invalid(f"abbreviation {k} names no concept in the matcher")
-        if tc.folded(a["text"]) in shut[a["concept"]]:
-            raise Invalid(f"abbreviation {k} is a label the profile excludes for that concept")
+        if refused(a["concept"], a["text"]):
+            raise Invalid(f"abbreviation {k} is a label of that concept that is excluded, or hidden without permission")
         entries += [{**base, "predicate": "abbreviation", "language": profile["language"], "text": a["text"]}
                     for base in display[a["concept"]]]
     if not entries:
         raise Invalid("no approved label is left to match; nothing was written")
     unique = {tuple(e[k] for k in ENTRY) for e in entries}
     matcher = {"matcher": MATCHER_VERSION, "version": profile["version"], "language": profile["language"],
-               "approved_by": profile["approved_by"], "rdflib": version, "profile_sha256": profile["sha256"],
+               "approved_by": profile["approved_by"], "rdflib": read[0]["rdflib"], "profile_sha256": profile["sha256"],
                "vocabularies": vocabularies(profile),
                "left_out": left_out, "entries": [dict(zip(ENTRY, e)) for e in sorted(unique)]}
     return {**matcher, "sha256": sealed(matcher)}
@@ -321,13 +376,18 @@ def pipeline(matcher):
 
 
 def candidates(entries):
-    """One candidate for each concept in each scheme, with every predicate that matched."""
+    """One candidate for each concept in each scheme, with the kind and language of every label that matched."""
     out = {}
     for e in entries:
         key = e["concept"], e["scheme"]
-        c = out.setdefault(key, {k: e[k] for k in ("concept", "scheme", "scope", "display")} | {"predicates": set()})
-        c["predicates"].add(e["predicate"])
-    return [{**c, "predicates": sorted(c["predicates"], key=PREDICATES.index)} for _, c in sorted(out.items())]
+        c = out.setdefault(key, {k: e[k] for k in ("concept", "scheme", "scope", "display")} | {"matched_as": set()})
+        c["matched_as"].add((PREDICATES.index(e["predicate"]), e["language"]))
+    return [{**c, "matched_as": [{"predicate": PREDICATES[p], "language": tag} for p, tag in sorted(c["matched_as"])]}
+            for _, c in sorted(out.items())]
+
+
+def kinds(candidate):
+    return ", ".join(dict.fromkeys(m["predicate"] for m in candidate["matched_as"]))
 
 
 def line_runs(numbers):
@@ -363,7 +423,7 @@ def console(report):
     if report["matching"] == "skipped":
         lines.append("matching was SKIPPED")
     for i in report["items"]:
-        named = "; ".join(f"{c['display']} [{c['scope']}] by {', '.join(c['predicates'])}" for c in i["candidates"])
+        named = "; ".join(f"{c['display']} [{c['scope']}] by {kinds(c)}" for c in i["candidates"])
         lines.append(f"{i['n']}. lines {i['lines'][0]}-{i['lines'][1]} \"{i['text']}\": {named}")
     lines += [f"SKIPPED {line}" for line in report["skipped"]]
     lines += [f"TO REVIEW {line}" for line in report["to_review"]] + [NOTE]

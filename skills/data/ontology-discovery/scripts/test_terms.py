@@ -114,7 +114,7 @@ class Project(te.Project):
 
 
 def found(report):
-    return {(i["text"], c["concept"].split("example.org/")[1], tuple(c["predicates"]))
+    return {(i["text"], c["concept"].split("example.org/")[1], tuple(m["predicate"] for m in c["matched_as"]))
             for i in report["items"] for c in i["candidates"]}
 
 
@@ -177,6 +177,78 @@ class Build(unittest.TestCase):
         code, out, m = p.build()
         self.assertEqual({e["text"] for e in m["entries"]}, {"limit", "fee"}, out)
         self.assertEqual(m["left_out"]["deprecated concepts"], 2)
+
+    def two(self, first, second, **extra):
+        """A project with two vocabularies that share the lending namespace, and nothing else."""
+        p = self.one(first + 'l:b a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "limit"@en .\n', **extra)
+        p.vocabulary("TWO", "two.ttl", PREFIXES + "@prefix l: <https://example.org/lending/> .\n" + second
+                     + 'l:c a skos:Concept ; skos:inScheme l:other ; skos:prefLabel "fee"@en .\n',
+                     scheme=L + "other", scope="fees", approval="whole vocabulary")
+        return p
+
+    LOAN = 'l:a a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "loan"@en ; skos:altLabel "advance"@en .\n'
+
+    def test_a_statement_about_a_concept_counts_in_any_file_without_membership(self):
+        code, out, m = self.two(self.LOAN, "l:a owl:deprecated true .\n").build()
+        self.assertEqual({e["text"] for e in m["entries"]}, {"limit", "fee"}, out)
+        p = self.two(self.LOAN, 'l:a skos:hiddenLabel "advance"@en, "lown"@en .\n', hidden="permitted")
+        p.abbreviations = [{"text": "lown", "concept": L + "a"}]
+        self.refused(p, "abbreviation 1 is a label")
+        p.abbreviations = []
+        self.assertIn("advance", {e["text"] for e in p.build()[2]["entries"]})      # shown as an alternative label too
+
+    def test_a_retired_scheme_is_refused(self):
+        self.refused(self.one(self.LOAN + "l:scheme owl:deprecated true .\n"), "deprecated")
+
+    def test_an_exclusion_holds_in_every_scheme(self):
+        second = self.LOAN.replace("l:scheme", "l:other").replace("loan", "credit")
+        others = {"limit", "fee"}
+        for label, left in (("loan", others), ("credit", others), ("advance", others | {"loan", "credit"})):
+            p = self.two(self.LOAN, second)
+            p.excluded = [{"concept": L + "a", "label": label, "reason": "restricted"}]
+            code, out, m = p.build()
+            self.assertEqual({e["text"] for e in m["entries"]}, left, out)
+
+    def test_an_abbreviation_is_no_way_around_a_hidden_label(self):
+        for text in ("expozure", "EXPOZURE", "expozition"):     # the last is hidden in another language
+            p = Project(self)
+            del p.vocabularies[0]["hidden"]
+            changed = LENDING.replace('"expozure"@en', '"expozure"@en, "expozition"@fr')
+            p.file("lending.ttl", changed)
+            p.vocabularies[0]["sha256"] = te.sha(changed.encode())
+            p.abbreviations = [{"text": text, "concept": L + "exposure"}]
+            self.refused(p, "abbreviation 1 is a label")
+
+    def test_a_hidden_label_that_two_files_treat_differently_stays_out(self):
+        hidden = 'l:a a skos:Concept ; skos:inScheme {} ; skos:prefLabel "loan"@en ; skos:hiddenLabel "lown"@en .\n'
+        m = self.two(hidden.format("l:scheme"), hidden.format("l:other"), hidden="permitted").build()[2]
+        self.assertNotIn("lown", json.dumps(m))
+        self.assertEqual(m["left_out"]["hidden labels not permitted"], 2)
+
+    def test_a_shown_label_that_is_also_hidden_is_matched_as_shown(self):
+        body = self.LOAN.replace(" .\n", ' ; skos:hiddenLabel "Loan"@en .\n')
+        for extra, kinds in (({}, {"prefLabel"}), ({"hidden": "permitted"}, {"prefLabel", "hiddenLabel"})):
+            m = self.one(body, **extra).build()[2]
+            self.assertEqual({e["predicate"] for e in m["entries"] if e["text"].lower() == "loan"}, kinds)
+
+    def test_a_malformed_value_keeps_the_concept_out_and_is_not_repeated(self):
+        for mark in ('"SECRET-MARKER"^^xsd:boolean', '"SECRET-MARKER"^^xsd:date', '"FALSE "^^xsd:boolean', '"false"'):
+            p = self.one(f'l:a a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "loan"@en ; '
+                         f'owl:deprecated {mark} ; dcterms:dateAccepted "SECRET-MARKER"^^xsd:date .\n'
+                         'l:b a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "limit"@en .\n')
+            code, out, m = p.build()
+            self.assertEqual({e["text"] for e in m["entries"]}, {"limit"}, mark)
+            self.assertNotIn("SECRET", out)
+            self.assertEqual(len(out.splitlines()), 2, out)
+
+    def test_a_relative_iri_for_a_concept_is_refused(self):
+        concept = '{} a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "loan"@en .\n'
+        for iri in ("<a>", "<../a>", "<//host/a>", "<#a>", "<>"):
+            self.refused(self.one(concept.format(iri)), "relative IRI")
+        self.refused(self.one(self.LOAN + "<a> owl:deprecated true .\n"), "relative IRI")
+        m = self.one("@base <https://example.org/base/> .\n" + concept.format("<a>")).build()[2]
+        self.assertEqual(m["entries"][0]["concept"], "https://example.org/base/a")
+        self.assertEqual(self.one("<> a owl:Ontology .\n" + self.LOAN).build()[0], 0)      # says nothing of a concept
 
     def test_a_label_that_cannot_be_matched_is_counted(self):
         m = self.one('l:a a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "euro"@en ; '
@@ -274,7 +346,15 @@ class Match(unittest.TestCase):
     def test_a_hidden_label_is_never_a_display_term(self):
         report = Project(self).both()[2]
         item = next(i for i in report["items"] if i["text"] == "expozure")
-        self.assertEqual([(c["display"], c["predicates"]) for c in item["candidates"]], [("exposure", ["hiddenLabel"])])
+        self.assertEqual([(c["display"], c["matched_as"]) for c in item["candidates"]],
+                         [("exposure", [{"predicate": "hiddenLabel", "language": "en"}])])
+
+    def test_a_candidate_says_which_kind_and_language_of_label_matched(self):
+        report = Project(self, "The amount outstanding, the amount owed and PD.\n").both()[2]
+        self.assertEqual([(i["text"], i["candidates"][0]["matched_as"]) for i in report["items"]], [
+            ("amount outstanding", [{"predicate": "altLabel", "language": "en-gb"}]),
+            ("amount owed", [{"predicate": "altLabel", "language": "en"}]),
+            ("PD", [{"predicate": "abbreviation", "language": "en"}])])
 
     def test_overlapping_terms_with_different_concepts_are_listed(self):
         p = Project(self, "The probability of default exposure is high.\n")
