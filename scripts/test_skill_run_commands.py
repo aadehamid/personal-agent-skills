@@ -1,6 +1,6 @@
 """Check that every Python command the data skills give runs through uv without the calling project.
 
-The one form is `uv run --no-project [--with <package>]... python <script or -m/-c>`; uv's `-q`, `--with=` and
+The one form is `uv run --no-project [--python <version>] [--with <package>]... python <script or -m/-c>`; uv's `-q`, `--with=` and
 `--` spellings, options in any order and backslash-continued lines count as the same form. Each line is split
 into shell commands at backticks and, outside quotes, at ; | & && || ( ), and each command is judged by its words
 as the shell reads them, so interpreter flags do not matter. An interpreter word fails only where it runs
@@ -107,13 +107,13 @@ def runs_a_script(words, i):
 
 def uv_options(words, i):
     """uv's own options after `uv run` at words[i], as (options, index of the program): the options stop at
-    the first word that is not one, and --with or -w takes its value with it."""
+    the first word that is not one, and --with/-w and --python/-p take their values with them."""
     options, i = [], i + 2
     while i < len(words) and words[i].startswith("-"):
         if words[i] == "--":
             i += 1
             break
-        if words[i] in ("--with", "-w"):
+        if words[i] in ("--with", "-w", "--python", "-p"):
             options.append(words[i] + "=" + (words[i + 1] if i + 1 < len(words) else ""))
             i += 2
         else:
@@ -241,6 +241,9 @@ class RunCommands(unittest.TestCase):
 
     def test_each_allowed_spelling_passes(self):
         for text in ("uv run --no-project --with=rdflib python x.py",
+                     'uv run --no-project --python ">=3.11" --with rdflib python x.py',
+                     'uv run --no-project --python=">=3.11" python x.py',
+                     "uv run -p 3.12 --no-project python x.py",
                      "uv run --no-project -q python x.py",
                      "uv run --quiet --no-project python x.py",
                      "uv run --with rdflib --no-project python x.py",
@@ -291,6 +294,10 @@ class RunCommands(unittest.TestCase):
                            "python without `uv run --no-project` before it"),
                           ("uv run --no-project --with rdflib|python x.py",
                            "python without `uv run --no-project` before it"),
+                          ("uv run --python --no-project python x.py", "uv run without --no-project"),
+                          ("uv run -p --no-project python x.py", "uv run without --no-project"),
+                          ("uv run --no-project --python 3.12 python3 x.py", "python3 instead of python"),
+                          ('uv run --no-project --python=">=3.11" python3 x.py', "python3 instead of python"),
                           ("uv run --with --no-project python x.py", "uv run without --no-project"),
                           ("uv run --with --no-project python x.py",
                            "python without `uv run --no-project` before it"),

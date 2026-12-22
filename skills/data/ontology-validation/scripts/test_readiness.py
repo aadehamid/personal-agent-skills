@@ -2,7 +2,7 @@
 and an authorization.
 
 Run from this folder:
-  uv run --no-project --python '>=3.11' --with rdflib python -m unittest test_readiness
+  uv run --no-project --python=">=3.11" --with rdflib python -m unittest test_readiness
 
 Each case writes a tiny synthetic candidate, three answer contracts and a readiness profile to a temporary folder,
 runs check_answer.py for real evidence, then runs check_readiness.py through its public entry point. The candidate

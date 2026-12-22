@@ -1,7 +1,7 @@
 """A real discovery request through the specialist's entry and through the coordinator: check the request, then
 trace a claim to the pinned document.
 
-Run: uv run --no-project python -m unittest test_check_request
+Run: uv run --no-project --python=">=3.11" python -m unittest test_check_request
 """
 import hashlib
 import json

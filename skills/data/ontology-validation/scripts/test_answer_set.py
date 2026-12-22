@@ -2,7 +2,7 @@
 multiplicity, order and named-graph scope.
 
 Run from this folder:
-  uv run --no-project --with rdflib python -m unittest test_answer_set
+  uv run --no-project --python=">=3.11" --with rdflib python -m unittest test_answer_set
 
 Each case writes a candidate, a query and an answer-set contract to a temporary folder and runs the public entry
 point, as test_check_answer.py does for exact-answer contracts. The candidates are tiny and synthetic: two items,

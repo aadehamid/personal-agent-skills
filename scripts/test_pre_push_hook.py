@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -79,6 +80,16 @@ shorter_reply = ['(words: int) -> bool', 'pre: words >= 0', 'post: __return__ ==
 stale_up_to_three = ['(n: int) -> bool', 'post: __return__']
 """
 
+    @classmethod
+    def setUpClass(cls):
+        # Select once, before installing the stub or stripping the environment.
+        # The suite normally already runs under the gate's Python.
+        cls.python = sys.executable
+        if sys.version_info < (3, 11):
+            cls.python = subprocess.check_output(
+                ["uv", "python", "find", "--offline", "--no-project", ">=3.11"], text=True
+            ).strip()
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -99,9 +110,10 @@ stale_up_to_three = ['(n: int) -> bool', 'post: __return__']
         stub.write_text("""#!/bin/sh
 case "$*" in
   "run pytest "*) echo START >> "$TRACE"; exit 0 ;;
-  "run --no-project --python >=3.11 python scripts/check_contracts.py")
+  "run --no-project python scripts/check_contracts.py")
+    [ "$UV_PYTHON" = ">=3.11" ] || exit 98
     echo DRIVER >> "$TRACE"
-    exec "$REAL_UV" "$@" ;;
+    exec "$DRIVER_PYTHON" scripts/check_contracts.py ;;
   *" crosshair check "*" --report_all grade.shorter_reply")
     echo FIRST >> "$TRACE"
     printf '%s' "$REPORT"
@@ -121,8 +133,7 @@ esac
     def check_gate(self, report, calls, code=0, warning=""):
         self.trace.write_text("")
         env = hook_env()
-        # Use uv only to select the interpreter. Every verifier call hits the stub.
-        env.update(REAL_UV=shutil.which("uv"), UV_PYTHON_DOWNLOADS="never", UV_OFFLINE="1",
+        env.update(DRIVER_PYTHON=self.python,
                    PATH=str(self.root) + os.pathsep + env["PATH"], REPORT=report,
                    WARNING=warning, CODE=str(code), TRACE=str(self.trace))
         p = subprocess.run(["bash", "scripts/check.sh"], cwd=self.root, env=env,
@@ -130,6 +141,7 @@ esac
         self.assertEqual(self.trace.read_text().split(), ["START", "DRIVER", *calls], p)
         self.assertEqual(p.returncode, 1, p)
         self.assertNotIn("Unexpected uv call", p.stderr)
+        return p.stderr
 
     def test_only_a_successful_confirmation_reaches_the_next_check(self):
         a, b = self.line(4), self.line(5)
@@ -147,7 +159,10 @@ esac
             ("timeout", b.replace("Confirmed over all paths.", "Not confirmed."), 0, ""),
             ("partial timeout", a + b.replace("Confirmed over all paths.", "Not confirmed."), 0, ""),
             ("warning", ok, 0, "unsupported operation\n"),
-            ("counterexample", a + b.replace("info: Confirmed over all paths.", "error: false when calling shorter_reply(1)"), 1, ""),
+            ("incomplete refutation", a + b.replace("info: Confirmed over all paths.",
+                                                   "error: false when calling shorter_reply(1)"), 1, ""),
+            ("counterexample", a + b.replace("info: Confirmed over all paths.",
+                                             "error: false when calling shorter_reply(1) (which returns False)"), 1, ""),
             ("failure", ok, 1, ""),
             ("execution error", ok, 2, ""),
             ("signal", ok, "signal", ""),
@@ -158,7 +173,9 @@ esac
             ("malformed", a + "wrong: info: Confirmed over all paths.\n", 0, ""),
         ):
             with self.subTest(case=name):
-                self.check_gate(stream, ["FIRST"], code, warning)
+                error = self.check_gate(stream, ["FIRST"], code, warning)
+                reason = "counterexample" if name == "counterexample" else "unclear"
+                self.assertIn(f"({reason}):", error)
         self.check_gate(ok, ["FIRST", "NEXT"])
         self.check_gate(b + a, ["FIRST", "NEXT"])
         self.check_gate(ok.replace("\n", "\r\n"), ["FIRST", "NEXT"])
@@ -188,7 +205,7 @@ esac
     def test_inherited_shell_startup_cannot_run_in_the_fixture(self):
         startup = self.root / "startup"
         startup.write_text('echo STARTUP >> "$TRACE"\nPATH=/usr/bin:/bin\n')
-        with patch.dict(os.environ, {"BASH_ENV": str(startup), "ENV": str(startup)}):
+        with patch.dict(os.environ, {"BASH_ENV": str(startup), "ENV": str(startup), "UV_PYTHON": "invalid"}):
             self.check_gate(self.line(4) + self.line(5), ["FIRST", "NEXT"])
 
 

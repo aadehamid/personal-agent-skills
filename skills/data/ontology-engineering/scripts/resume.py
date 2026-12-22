@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Resume an ontology project from its portable record, without the original conversation or a memory store.
 
-    uv run --no-project python resume.py PROJECT.toml [--report REPORT.json] [--summary SUMMARY.json] [--memory SUMMARY.json]
+    uv run --no-project --python=">=3.11" python resume.py PROJECT.toml [--report REPORT.json] [--summary SUMMARY.json] [--memory SUMMARY.json]
 
 The record (contract ontology-project/1, templates/project.toml) links to the project's authoritative files
 by relative path and sha256, and records its decisions, approvals, checks and next action. resume.py hashes

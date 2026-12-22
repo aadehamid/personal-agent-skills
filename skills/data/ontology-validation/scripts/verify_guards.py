@@ -2,7 +2,7 @@
 
 Run from this folder with CrossHair and rdflib installed, as scripts/check.sh does:
 
-    uv run --no-project --python '>=3.11' --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py
+    uv run --no-project --python=">=3.11" --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py
 
 Each guard below is a check in readiness.py or check_readiness.py that keeps a use from reading as ready on evidence
 that should not count. For each one, the script copies this skill and the ontology skill beside it (which

@@ -222,3 +222,11 @@ coverage_pair = [
     'pre: 0 <= n <= 3',
     'post: __return__ == (n == 2 and a != b and ((a == x and b == y) or (a == y and b == x)))',
 ]
+
+['skills/data/ontology-to-lpg/scripts/test_replay.py']
+verdict_rule = [
+    '(pinned: bool, answered: bool, broken: bool, unaccepted: bool, unnamed: bool) -> str',
+    'post: (_ == "pass") == (pinned and answered and not (broken or unaccepted or unnamed))',
+    'post: (_ == "blocked") == (not pinned and answered and not (broken or unaccepted or unnamed))',
+    'post: _ in ("pass", "blocked", "fail")',
+]

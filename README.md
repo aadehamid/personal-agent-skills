@@ -81,8 +81,10 @@ Category names are short and lowercase: `writing`, `coding`, `data`, `engineerin
 ## Check CrossHair coverage
 
 From the repository root, run
-`uv run --no-project --python '>=3.11' python scripts/check_contracts.py`.
-The hook and CI run it through `scripts/check.sh`.
+`uv run --no-project --python=">=3.11" python scripts/check_contracts.py`.
+The hook and CI run it through `scripts/check.sh`. The checks outside
+a uv project use Python 3.11 or later for `tomllib`. If you set `UV_PYTHON`,
+choose a compatible interpreter.
 Each function needs its own reviewed entry in [the inventory](scripts/crosshair.toml).
 The [readiness inventory](skills/data/ontology-validation/scripts/readiness-contracts.toml)
 travels with the skill. Its paths start in that skill's scripts folder.
@@ -105,6 +107,9 @@ or expression produced it. The check covers the declared properties and
 analyzed paths. It cannot establish that the specifications are sufficient.
 
 ## Stage portable ontology skills
+
+Use Python 3.11 or later for the ontology tools. If uv picks an older
+interpreter, set `UV_PYTHON` to a compatible version for the session.
 
 Use the reviewed source commit to copy the ontology skills into a release. The default selection is ontology, RDF store, ontology-to-LPG and ontology visualization, with ontology-validation, which two of them need. Repeat `--skill` to select a different set from the supported skills. Selecting ontology-change also stages ontology and ontology-to-LPG, and selecting ontology-to-LPG also stages ontology, because their documents link into those skills' references. RDF store and ontology-to-LPG also bring ontology-validation, whose answer checker their scripts import.
 

@@ -23,10 +23,13 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
 `scripts/terms.py` finds approved vocabulary terms in a document, `scripts/reuse.py` compares a term with existing
 ones, and `scripts/views.py` shows where one item belongs in several classifications. Each docstring holds its file formats, rules and exit codes.
 
+Use Python 3.11 or later for the TOML files. If uv picks an older interpreter,
+set `UV_PYTHON` to a compatible version for this session.
+
 ## The steps
 
 0. **When you start without the coordinator, check the request first.** Run
-   `uv run --no-project python scripts/check_request.py request.toml --authority authority.toml --tools tools.toml`
+   `uv run --no-project --python=">=3.11" python scripts/check_request.py request.toml --authority authority.toml --tools tools.toml`
    with the request, authority roster and tools profile from ontology-engineering's templates. New work allows
    reading, extracting and drafting; any other kind of request goes back to ontology-engineering's `route.py`.
    Done when it exits 0, or you have reported each STOP line to the owner and stopped.

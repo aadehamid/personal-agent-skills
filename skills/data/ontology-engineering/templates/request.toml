@@ -1,5 +1,5 @@
 # A request to route (contract ontology-request/1). Copy it, fill it in, and run
-#   uv run --no-project python scripts/route.py request.toml --authority authority.toml --tools tools.toml
+#   uv run --no-project --python=">=3.11" python scripts/route.py request.toml --authority authority.toml --tools tools.toml
 # A specialist that can start directly (the check_request.py of ontology-validation or ontology-discovery) takes
 # the same file and gives a request it serves the same answer. Ids are letters, digits, '_' and '-'; text is one line.
 request = 'ontology-request/1'

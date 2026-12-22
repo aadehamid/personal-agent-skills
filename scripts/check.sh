@@ -49,10 +49,14 @@ export PYTHONDONTWRITEBYTECODE=1
 echo "== knowledge-ingest CLI =="
 (cd skills/research/knowledge-ingest/cli && uv run pytest -q -p no:cacheprovider)
 
+# The no-project checks use tomllib. Keep an explicit interpreter request
+# (for example, a CI matrix) and give older hosts a compatible default.
+export UV_PYTHON="${UV_PYTHON:->=3.11}"
+
 echo "== CrossHair contracts =="
-uv run --no-project --python '>=3.11' python scripts/check_contracts.py
+uv run --no-project python scripts/check_contracts.py
 echo "== ontology-validation readiness proof and its guards =="
-(cd skills/data/ontology-validation/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project --python '>=3.11' \
+(cd skills/data/ontology-validation/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project \
   --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py)
 echo
 echo "== project-discovery validate =="
@@ -94,7 +98,7 @@ suites=(
 # No config file and no PYTEST_ADDOPTS: either could leave tests out without failing.
 # These suites and their subprocesses exchange UTF-8 documents and terminal output.
 run_pytest() {
-  PYTHONUTF8=1 PYTEST_ADDOPTS= uv run --no-project --python '>=3.11' --with pytest==9.2.0 --with pytest-xdist==3.8.0 \
+  PYTHONUTF8=1 PYTEST_ADDOPTS= uv run --no-project --with pytest==9.2.0 --with pytest-xdist==3.8.0 \
     --with markdown-it-py==4.4.0 --with pyyaml==6.0.5 python -m pytest \
     -c /dev/null --rootdir . -q -p no:cacheprovider "$@"
 }
@@ -131,7 +135,7 @@ echo "== ontology-discovery skill scripts =="
 # Reconciliation uses both.
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_OPENPYXL=1 REQUIRE_SPACY=1 uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 --with spacy==3.8.21 python -m unittest -q test_reconcile)
 echo "== ontology-validation skill scripts =="
-(cd skills/data/ontology-validation/scripts && uv run --no-project --python '>=3.11' --with rdflib python -m unittest -q test_check_answer test_answer_set test_readiness test_check_request)
+(cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python -m unittest -q test_check_answer test_answer_set test_readiness test_check_request)
 
 echo
 echo "== ontology-to-lpg skill scripts =="
@@ -142,8 +146,6 @@ uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling=
 # load_verify.Timed wraps every statement in neo4j.Query, and the fakes must read that as the driver does.
 (cd skills/data/ontology-to-lpg/scripts && uv run --no-project --with rdflib --with pyshacl --with neo4j --with mcp-neo4j-data-modeling==0.8.2 python3 -m unittest -q test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection test_replay)
 uv run --no-project --with rdflib --with pyshacl --with neo4j --with mcp-neo4j-data-modeling==0.8.2 python3 scripts/test_lpg_output_privacy.py -q
-echo "== ontology-to-lpg use result =="
-check_contract skills/data/ontology-to-lpg/scripts test_replay.verdict_rule --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   (cd skills/data/ontology-to-lpg/docker && LPG_RUN=/tmp/lpg-run NEO4J_PASSWORD=check \
     docker compose --profile neo4j --profile fuseki config -q) && echo "  ok  ontology-to-lpg docker/compose.yaml parses"

@@ -17,10 +17,13 @@ You check a candidate. You never edit it and never approve a release: a pass is 
 decide, not a decision. `scripts/check_answer.py` checks each contract; `scripts/check_readiness.py` weighs those
 results for each intended use. Each docstring holds its file formats, its rules and its exit codes.
 
+Use Python 3.11 or later for the TOML files. If uv picks an older interpreter,
+set `UV_PYTHON` to a compatible version for this session.
+
 ## The steps
 
 0. **When you start without the coordinator, check the request first.** Run
-   `uv run --no-project python scripts/check_request.py request.toml --authority authority.toml --tools tools.toml`
+   `uv run --no-project --python=">=3.11" python scripts/check_request.py request.toml --authority authority.toml --tools tools.toml`
    with the request, authority roster and tools profile from ontology-engineering's templates. It runs the
    coordinator's own checks: a review allows only reading and testing, and any other kind of request goes back to
    ontology-engineering's `route.py`.
@@ -41,7 +44,7 @@ results for each intended use. Each docstring holds its file formats, its rules 
    (paths from this skill's folder; `references/regression.md` in the ontology skill gives the inventory format).
    Done when the runner's exit code and its coverage line are recorded.
 4. **Run the exact check.**
-   `uv run --no-project --with rdflib python scripts/check_answer.py --contract <contract.toml> [--contract ...] --report <report.json> <candidate>...`
+   `uv run --no-project --python=">=3.11" --with rdflib python scripts/check_answer.py --contract <contract.toml> [--contract ...] --report <report.json> <candidate>...`
    Done when the run ended with exit 0, 1 or 3 and the report file exists. Exit 2 is an input you must fix: read
    its ERROR line, correct the contract, query or path, and run again.
 5. **Report each contract's verdict.** Give PASS, FAIL or BLOCKED, the diagnostic, the expected and observed terms
@@ -52,7 +55,7 @@ results for each intended use. Each docstring holds its file formats, its rules 
    and list, for each intended use, its critical, held-out and noncritical contracts, as the people accountable
    for that use agree them; freeze it before step 4. Add exceptions or an authorization only from records their
    owners wrote (`templates/readiness-exceptions.toml`, `templates/readiness-authorization.toml`). Then run
-   `uv run --no-project --with rdflib python scripts/check_readiness.py --profile <readiness.toml> --evidence <report.json> [--exceptions <file>] [--authorization <file>] --report <readiness-report.json> <candidate>...`
+   `uv run --no-project --python=">=3.11" --with rdflib python scripts/check_readiness.py --profile <readiness.toml> --evidence <report.json> [--exceptions <file>] [--authorization <file>] --report <readiness-report.json> <candidate>...`
    with the same candidate files as step 4.
    Done when the run ended with exit 0 or 1, and you have given each use its status with the reasons, every check
    that is not a pass, and every exception or authorization the script did not apply, with why.

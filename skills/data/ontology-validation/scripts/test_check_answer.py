@@ -1,7 +1,7 @@
 """Tests for check_answer.py, the exact-answer check, beside the ontology skill's presence runner.
 
 Run from this folder:
-  uv run --no-project --with rdflib python -m unittest test_check_answer
+  uv run --no-project --python=">=3.11" --with rdflib python -m unittest test_check_answer
 
 Each case writes a candidate, a query and an answer contract to a temporary folder, runs the public entry point
 (main, and once the script itself), and asserts the exit code, the verdict, the diagnostic and the typed terms the

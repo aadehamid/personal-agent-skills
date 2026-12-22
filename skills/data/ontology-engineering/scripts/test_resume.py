@@ -1,6 +1,6 @@
 """Tests for resume.py: recover a project's baseline, next action and open decisions from its portable record.
 
-Run from this folder: uv run --no-project python -m unittest -q test_resume
+Run from this folder: uv run --no-project --python=">=3.11" python -m unittest -q test_resume
 """
 import contextlib
 import hashlib

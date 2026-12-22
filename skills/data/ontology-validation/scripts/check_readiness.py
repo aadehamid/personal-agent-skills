@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report the readiness of each intended use of a candidate, from answer-check evidence on its exact digests.
 
-Run: uv run --no-project --with rdflib python check_readiness.py --profile <readiness.toml>
+Run: uv run --no-project --python=">=3.11" --with rdflib python check_readiness.py --profile <readiness.toml>
      --evidence <report.json> [--evidence ...] [--exceptions <exceptions.toml>] [--authorization <authorization.toml>]
      [--as-of YYYY-MM-DD] [--report <readiness-report.json>] <candidate>...
 
