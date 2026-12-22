@@ -22,7 +22,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - **Rounding happens once, at the end, by a declared rule with a reason.** The record holds the exact number too.
 - **Every run reproduces the approved figures at their own cutoffs.** At least one approved set is required.
 - **An earlier calculation is current, superseded or stale.** It is stale when its basis changed at its own cutoff. It is superseded when it was right and later entries change it.
-- **A calculation is identified by what it used,** and not by the time or the files. A new export that changes none of its entries leaves it current.
+- **A calculation is identified by what it used,** and not by the time or the files. That includes each entry's record and recorded time, and each value with its datatype. A new export that changes none of its entries leaves it current.
 
 ## Consequences
 

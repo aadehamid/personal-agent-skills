@@ -9,12 +9,14 @@ import contextlib
 from fractions import Fraction
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
 
+import rdflib
 import measure
 from replay import BadInput
 from test_replay import Date, Node, Rows
@@ -156,7 +158,10 @@ class Calculation(Case):
         self.assertEqual(north["entries"], [B + "d1-1", B + "d2-1"])
         self.assertEqual(
             record["basis"]["lines"][B + "d1-1"]["inputs"],
-            {"cost": {"value": "120.00", "unit": U + "EUR"}, "weight": {"value": "100", "unit": U + "KiloGM"}},
+            {
+                "cost": {"value": f'"120.00"^^<{XSD}decimal>', "unit": f"<{U}EUR>"},
+                "weight": {"value": f'"100"^^<{XSD}integer>', "unit": f"<{U}KiloGM>"},
+            },
         )
         self.assertEqual(record["basis"]["formula"], FORMULA)
         self.assertEqual(record["basis"]["rounding"]["reason"], "The report shows cents.")
@@ -190,6 +195,29 @@ class Calculation(Case):
             self.deliveries(*DELIVERIES, *later[::order])
             self.assertEqual(self.figures(self.run_at(MAY))[NORTH], "1.03")
             self.assertEqual(self.figures(self.run_at(times[0]))[NORTH], "0.97")
+
+    def test_the_end_of_a_day_is_the_start_of_the_next(self):
+        logging.disable(logging.WARNING)  # rdflib cannot read the hour 24, and logs a traceback
+        self.addCleanup(logging.disable, logging.NOTSET)
+        self.deliveries(*DELIVERIES, CREDIT.replace("2026-04-10T08:00:00Z", "2026-04-10T24:00:00Z"))
+        self.assertEqual(self.figures(self.run_at("2026-04-10T23:59:59.9Z"))[NORTH], "1.23")
+        for cutoff in ("2026-04-11T00:00:00Z", "2026-04-10T24:00:00.0Z"):
+            self.assertEqual(self.figures(self.run_at(cutoff))[NORTH], "1.03")
+
+    def test_an_approved_time_or_date_is_read_as_it_is_written(self):
+        self.write(
+            "lines.rq", LINES.replace("  BIND(SUBSTR(STR(?day), 1, 7) AS ?month)\n", "").replace("?day", "?month")
+        )
+        for kind, written, other in (
+            ("dateTime", "2026-03-04T08:00:00.123456789Z", "2026-03-04T08:00:00.123456Z"),
+            ("date", "2026-03-04+05:00", "2026-03-04"),
+        ):
+            self.raw["approved"][0]["rows"] = [[NORTH[0], f'"{written}"^^<{XSD}{kind}>', "1.20"]]
+            for day, right in ((written, True), (other, False)):
+                with self.subTest(day=day):
+                    self.deliveries(DELIVERIES[0].replace('"2026-03-04"^^xsd:date', f'"{day}"^^xsd:{kind}'))
+                    self.assertEqual(self.run_at()["passed"], right)
+        self.assertTrue(rdflib.NORMALIZE_LITERALS)  # the setting is as it was
 
     def test_an_old_tie_that_a_later_entry_settled_does_no_harm(self):
         tie = [entry(f"d1-{i}", "d1", "north", f"{i}.00", "100", recorded="2026-04-02T08:00:00Z") for i in (7, 8)]
@@ -390,6 +418,12 @@ class Trust(Case):
         self.write("bakery.ttl", ONTOLOGY.replace(f'"{FORMULA}"', "b:theFormula"))
         self.raw["formula"]["text"] = B + "theFormula"
         self.untrusted("the ontology's formula must be a text")
+        self.write("bakery.ttl", ONTOLOGY.replace(f'"{FORMULA}"', "120"))
+        self.raw["formula"]["text"] = "120"
+        self.untrusted("the ontology's formula must be a text")
+        self.write("bakery.ttl", ONTOLOGY.replace(f'"{FORMULA}"', f'"{FORMULA}"@en'))
+        self.raw["formula"]["text"] = FORMULA
+        self.assertTrue(self.run_at()["passed"])
 
     def test_entries_whose_order_in_time_is_not_known(self):
         plain = entry("d9-1", "d9", "north", "1.00", "1")
@@ -402,6 +436,9 @@ class Trust(Case):
             ),
             (plain.replace("08:00:00Z", "08:00:00"), "exactly one record and one recorded time"),
             (plain.replace(" .\n", ' ; b:recordedAt "2026-03-06T08:00:00Z"^^xsd:dateTime .\n'), "exactly one record"),
+            (plain.replace("08:00:00Z", "08:00:00.\u0661Z"), "exactly one record and one recorded time"),
+            (plain.replace("08:00:00Z", "24:00:00.5Z"), "exactly one record and one recorded time"),
+            (plain.replace("08:00:00Z", "24:00:01Z"), "exactly one record and one recorded time"),
             (plain.replace("08:00:00Z", "08:00:00+00:60"), "exactly one record and one recorded time"),
             (plain.replace("08:00:00Z", "08:00:00+15:00"), "exactly one record and one recorded time"),
             (plain.replace("xsd:dateTime", "xsd:string"), "exactly one record and one recorded time"),
@@ -430,7 +467,11 @@ class Trust(Case):
         self.deliveries(*DELIVERIES, "b:north b:address [ b:street 1 ] .\n")
         self.assertTrue(self.run_at()["passed"])
         self.deliveries(*DELIVERIES, entry("d9-1", "d9", "north", "1.00", "1").replace("b:d9-1 a", "[] a"))
-        self.untrusted("an entry is a blank node")
+        self.untrusted("an entry or its record is a blank node")
+        self.deliveries(*DELIVERIES, entry("d9-1", "d9", "north", "1.00", "1").replace("b:d9 ;", "[ b:number 9 ] ;"))
+        self.untrusted("an entry or its record is a blank node")
+        self.deliveries(*DELIVERIES, entry("d9-1", "d9", "north", "1.00", "1").replace("b:north", "[ b:number 9 ]"))
+        self.untrusted("a figure is about a blank node")
 
     def test_a_line_that_must_not_count(self):
         self.write("counted.rq", COUNTED.replace("}", "; b:bakery b:north }"))
@@ -446,6 +487,9 @@ class Trust(Case):
             '"1e999"^^xsd:double',
             '"1e39"^^xsd:float',
             '"1e2"^^xsd:decimal',
+            '"\u0661\u0662\u0660"^^xsd:integer',
+            '"1.2e\u0662"^^xsd:double',
+            '"\u00a0120"^^xsd:integer',
         ):
             with self.subTest(value=value):
                 self.deliveries(*DELIVERIES, entry("d9-1", "d9", "north", value, "1"))
@@ -532,7 +576,13 @@ class Previous(Case):
         self.assertEqual((old["standing"], old["figures"], old["entries"]["new"]), ("superseded", [], [B + "d1-2"]))
 
     def test_an_edited_recorded_time_or_record_makes_it_stale(self):
-        for change in (("2026-03-05T08", "2026-03-06T08"), ("b:delivery b:d1", "b:delivery b:d7")):
+        for change in (
+            ("2026-03-05T08", "2026-03-06T08"),
+            ("b:delivery b:d1", "b:delivery b:d7"),
+            ("b:delivery b:d1", f'b:delivery "{B}d1"'),
+            ("b:weight 100", 'b:weight "100"^^xsd:decimal'),
+            ("unit:KiloGM", f'"{U}KiloGM"'),
+        ):
             with self.subTest(change=change):
                 self.deliveries(DELIVERIES[0].replace(*change), *DELIVERIES[1:])
                 old = self.judged()

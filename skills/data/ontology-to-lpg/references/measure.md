@@ -57,7 +57,7 @@ A changed source file does not make a calculation stale by itself. What counts i
 - It cannot tell whether `computes` says what the approved text says. The approved figures test that.
 - It does not derive the measure's unit from the units of its inputs. An input without `unit_from` has the unit that you state, and nothing checks it.
 - An entry that was edited in place is noticed only when it changes an approved figure or a calculation passed with `--previous`.
-- Every entry needs an IRI, and all recorded times must be of one kind: dates, or times with a zone.
+- An entry, its record and what a figure is about cannot be blank nodes, because a later run could not recognize them. All recorded times must be of one kind: dates without a zone, or times with one.
 - It reads the sources as one graph, without named graphs or inference, and it holds them in memory.
 - A record holds a digest of itself, which shows an accidental edit. The digest is no signature.
 - A graph has fewer datatypes than RDF. A date and a text stay apart, but a month of type `xsd:gYearMonth` is a text there.

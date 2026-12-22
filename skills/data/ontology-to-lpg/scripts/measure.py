@@ -58,7 +58,7 @@ Exit 0 when the run passes, 1 when it does not or when the calculation cannot be
 """
 import ast
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from fractions import Fraction
 import hashlib
 import json
@@ -68,7 +68,8 @@ import re
 import sys
 import warnings
 
-from rdflib import Graph, Literal, URIRef
+import rdflib
+from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import XSD
 
 import build
@@ -83,7 +84,8 @@ FIELDS = {"measure": str, "id": str, "owner": str, "definition": list, "formula"
           "inputs": dict, "approved": list}
 OPTIONAL = {"joined": list, "conversions": list, "rounding": dict, "cypher": str}
 MODES = ("half-even", "half-up", "down")
-NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d{1,3})?")
+NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d{1,3})?", re.ASCII)
+SPACE = " \t\r\n"   # the white space that a datatype allows around a value
 NUMERIC = {XSD.decimal, XSD.double, XSD.float, XSD.integer, XSD.int, XSD.long, XSD.short, XSD.byte,
            XSD.nonNegativeInteger, XSD.positiveInteger, XSD.nonPositiveInteger, XSD.negativeInteger,
            XSD.unsignedInt, XSD.unsignedLong, XSD.unsignedShort, XSD.unsignedByte}
@@ -139,7 +141,9 @@ def number_in(text, what):
     return Fraction(parts[0]) / Fraction(parts[-1]) if len(parts) == 2 else Fraction(parts[0])
 
 
-TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)")
+DATE = re.compile(r"\d{4}-\d\d-\d\d", re.ASCII)
+TIME = re.compile(r"(\d{4}-\d\d-\d\dT)(\d\d:\d\d:\d\d)(\.\d+)?"
+                  r"(Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)", re.ASCII)
 
 
 def moment(text):
@@ -147,16 +151,19 @@ def moment(text):
     found = TIME.fullmatch(text)
     try:
         if found:
-            return "time", (datetime.fromisoformat(found[1] + found[3]), Fraction("0" + (found[2] or "")))
-        return ("date", (datetime.fromisoformat(text), 0)) if re.fullmatch(r"\d{4}-\d\d-\d\d", text) else None
-    except ValueError:
+            day, clock, part, zone = found[1], found[2], Fraction("0" + (found[3] or "")), found[4]
+            if clock == "24:00:00" and not part:   # the end of a day is the start of the next one
+                return "time", (datetime.fromisoformat(day + "00:00:00" + zone) + timedelta(days=1), part)
+            return "time", (datetime.fromisoformat(day + clock + zone), part)
+        return ("date", (datetime.fromisoformat(text), 0)) if DATE.fullmatch(text) else None
+    except (ValueError, OverflowError):
         return None
 
 
 def recorded_time(term):
     if not isinstance(term, Literal) or term.datatype not in (XSD.date, XSD.dateTime, XSD.dateTimeStamp):
         return None
-    found = moment(str(term).strip())
+    found = moment(str(term).strip(SPACE))
     return found if found and (found[0] == "date") == (term.datatype == XSD.date) else None
 
 
@@ -284,14 +291,17 @@ class Measure(replay.Files):
     def read_approved(self, raw):
         raw = table(raw, {"cutoff": str, "basis": str, "rows": list}, {}, "approved")
         cutoff_in(raw["cutoff"], "an approved cutoff")
-        rows = {}
+        rows, normal = {}, rdflib.NORMALIZE_LITERALS
         for row in raw["rows"]:
             if not isinstance(row, list) or len(row) != len(self.grain) + 1 or not all(isinstance(v, str) for v in row):
                 raise BadInput("an approved row holds a term for each variable of grain, and then the figure, as texts")
             try:
+                rdflib.NORMALIZE_LITERALS = False   # the terms as they were written, as in the sources
                 key = tuple(name_of(self.ca.read_expected(v)) for v in row[:-1])
             except self.ca.Invalid:
                 raise BadInput("an approved row has a term that is not in N-Triples syntax") from None
+            finally:
+                rdflib.NORMALIZE_LITERALS = normal
             if key in rows:
                 raise BadInput("two approved rows are about the same thing")
             rows[key] = number_in(row[-1], "an approved figure")
@@ -304,7 +314,8 @@ class Measure(replay.Files):
             held = list(self.meaning.objects(URIRef(self.raw["id"]), URIRef(wanted)))
             if len(held) != 1:
                 raise Untrusted(f"the ontology holds {len(held)} values for the measure's {what}, and not one")
-            if not isinstance(held[0], Literal if what == "formula" else URIRef):
+            text = isinstance(held[0], Literal) and held[0].datatype in (None, XSD.string)
+            if not (text if what == "formula" else isinstance(held[0], URIRef)):
                 raise Untrusted(f"the ontology's {what} must be {'a text' if what == 'formula' else 'an IRI'}")
             if str(held[0]) != given:
                 raise Untrusted(f"the ontology's {what} is not the one that the measure file implements")
@@ -329,6 +340,8 @@ def name_of(term):
         return Literal(str(term), lang=term.language.lower()).n3()
     if term.datatype in (None, XSD.string):
         return Literal(str(term)).n3()
+    if term.datatype in NUMERIC and not NUMBER.fullmatch(str(term).strip(SPACE)):
+        return term.n3()
     if term.datatype in NUMERIC | {XSD.boolean} | replay.TIMES - {XSD.duration}:
         return Literal(str(replay.loose(term)), datatype=term.datatype, normalize=False).n3()
     return Literal(str(term), datatype=term.datatype, normalize=False).n3()
@@ -337,8 +350,8 @@ def name_of(term):
 def stored_name(term):
     """The name of a term of the grain in a graph, which has fewer datatypes: numbers, booleans, times and text."""
     if isinstance(term, Literal) and not term.language and not term.ill_typed:
-        if term.datatype in NUMERIC and NUMBER.fullmatch(str(term).strip()):
-            return f"number {Fraction(str(term).strip())}"
+        if term.datatype in NUMERIC and NUMBER.fullmatch(str(term).strip(SPACE)):
+            return f"number {Fraction(str(term).strip(SPACE))}"
         if term.datatype == XSD.dateTimeStamp:
             return name_of(Literal(str(term), datatype=XSD.dateTime, normalize=False))
         if term.datatype not in replay.TIMES | {XSD.boolean}:
@@ -359,20 +372,20 @@ def known_at(measure, cutoff):
         belongs = [(v, record) for v in measure.versions for record in facts.objects(entry, URIRef(v["of"]))]
         times = list(facts.objects(entry, URIRef(belongs[0][0]["recorded"]))) if len(belongs) == 1 else []
         time = recorded_time(times[0]) if len(times) == 1 else None
-        if not isinstance(entry, URIRef):
-            raise Untrusted("an entry is a blank node, so a record of the calculation cannot name it")
+        if isinstance(entry, BNode) or any(isinstance(record, BNode) for _, record in belongs):
+            raise Untrusted("an entry or its record is a blank node, which a later run cannot recognize")
         if not time:
             raise Untrusted("an entry does not have exactly one record and one recorded time that is valid")
         if time[0] != form:
             raise BadInput("the cutoff and the recorded times must both be dates, or both be times with a zone")
         version, record = belongs[0]
-        records[version["of"], record].append((time[1], entry, str(times[0])))
+        records[version["of"], record].append((time[1], entry, times[0].n3()))
     for (_, record), found in records.items():
         known = [time for time, _, _ in found if time <= at]
         last = [(entry, text) for time, entry, text in found if known and time == max(known)]
         if len(last) > 1:
             raise Untrusted("the last two entries of one record have the same recorded time, so neither is the last")
-        stand.update({entry: {"entry": str(entry), "record": str(record), "recorded": text} for entry, text in last})
+        stand.update({entry: {"entry": str(entry), "record": record.n3(), "recorded": text} for entry, text in last})
         out.update(entry for _, entry, _ in found if entry not in stand)
     graph = Graph()
     for statement in facts:
@@ -382,7 +395,7 @@ def known_at(measure, cutoff):
 
 
 def number_of(term):
-    text, wide = str(term).strip(), isinstance(term, Literal) and term.datatype in LARGEST
+    text, wide = str(term).strip(SPACE), isinstance(term, Literal) and term.datatype in LARGEST
     if (not isinstance(term, Literal) or term.datatype not in NUMERIC or term.ill_typed or not NUMBER.fullmatch(text)
             or (abs(Fraction(text)) > LARGEST[term.datatype] if wide else "e" in text.lower())):
         raise Untrusted("an input is not a finite number that is valid for its datatype")
@@ -400,6 +413,8 @@ def read_lines(measure, cutoff):
             raise Untrusted(f"a line has no {missing[0]}")
         if any(at[name] not in stand for name in (measure.entry, *measure.joined)):
             raise Untrusted("a line rests on something that is no entry with a record and a recorded time")
+        if any(isinstance(at[g], BNode) for g in measure.grain):
+            raise Untrusted("a figure is about a blank node, which a later run cannot recognize")
         entry = str(at[measure.entry])
         if entry in lines:
             raise Untrusted("an entry is on more than one line, so a join or a second value counts it twice")
@@ -407,11 +422,12 @@ def read_lines(measure, cutoff):
                                "joined": {j: stand[at[j]] for j in measure.joined}, "inputs": {}, "converted": {},
                                "terms": [at[g] for g in measure.grain]}
         for name, given in measure.inputs.items():
-            unit = str(at[given["unit_from"]]) if "unit_from" in given else given["unit"]
+            unit_term = at[given["unit_from"]] if "unit_from" in given else URIRef(given["unit"])
+            unit = str(unit_term)
             factor = Fraction(1) if unit == given["unit"] else measure.conversions.get((unit, given["unit"]))
             if factor is None:
                 raise Untrusted(f"an entry gives {name} in a unit that no conversion covers")
-            line["inputs"][name] = {"value": str(at[name]), "unit": unit}
+            line["inputs"][name] = {"value": at[name].n3(), "unit": unit_term.n3()}
             line["converted"][name] = number_of(at[name]) * factor
     must = measure.ca.select_rows(graph, measure.counted, [measure.entry])
     must = {str(row[0]) for row in must}
