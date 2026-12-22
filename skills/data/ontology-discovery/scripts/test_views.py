@@ -952,6 +952,15 @@ class Phrases(Base):
         self.assertNotIn("secured", out)
         self.assertFalse((p.dir / "second.json").exists())
 
+    def test_a_person_with_access_must_check_when_another_source_is_restricted(self):
+        for restrict in ({"access": "restricted"}, {"restricted_lines": [[1, 1]]},
+                         {"kind": "interview", "speaker": "Morgan Carter", "attribution": "withheld",
+                          "date": "2026-12-20", "scope": "large invoices"}):
+            with self.subTest(restrict=restrict):
+                p = self.candidates(self.project())
+                p.source("R1", "secret.md", "The Falcon desk approves every large invoice.\n", **restrict)
+                self.reviewed(p, "a person with access must check the candidates", candidates="candidates.json")
+
     def test_a_phrase_across_two_blocks_is_refused(self):
         p = self.candidates(self.project())
         a, b = LOAN.index("policy"), LOAN.index("A secured") + 1

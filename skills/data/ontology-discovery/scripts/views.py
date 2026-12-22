@@ -503,7 +503,7 @@ def read_terms(path, sources):
 
 
 def show_phrases(r, path, sources):
-    """The report's entry for the terms of a document, and what the steward must decide about them."""
+    """The report's entry for the terms of a document, and what a person must check or decide about them."""
     source, extraction, terms = read_terms(path, sources)
     groups, end = [], -1
     for n, t in enumerate(terms, 1):
@@ -514,6 +514,9 @@ def show_phrases(r, path, sources):
         end = max(end, t["chars"][1])
     notes = [f"pattern {p} stands for no item in the record"
              for p in dict.fromkeys(p for t in terms for p in t["patterns"] if p not in r["phrases"])]
+    elsewhere = extract.screened(extract.Text(source), source, sources)[-1]
+    if elsewhere:   # as in extract.py's own report
+        notes.append(extract.SCREEN_NOTE)
     overlaps = [g for g in groups if len(g) > 1 or len(g[0]["items"]) > 1]
     for g in overlaps:
         said = "; ".join(f"{t['n']} \"{tc.spaced(t['text'])}\" ({', '.join(t['items']) or 'no item'})" for t in g)
