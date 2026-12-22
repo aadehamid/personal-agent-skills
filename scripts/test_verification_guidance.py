@@ -31,6 +31,7 @@ ROUTES = {
     "SKILL.md": {f"{METHOD}#choose-a-method", f"{METHOD}#record-evidence",
                  "references/before-push.md#before-every-push"},
     "references/before-push.md": {f"{METHOD}#test-the-control", f"{METHOD}#check-correspondence",
+                                  "references/changing.md#rules-that-save-review-rounds",
                                   "references/before-push.md#before-every-push"},
     "references/changing.md": {f"{METHOD}#maintain-coverage", f"{METHOD}#record-evidence",
                                "references/before-push.md#before-every-push"},
@@ -79,7 +80,8 @@ class VerificationGuide(unittest.TestCase):
         self.check_navigation(root)
         page = root / "SKILL.md"
         original = page.read_text(encoding="utf-8")
-        for href in ("", "#", METHOD + "#", "https:", "https:../outside.md", METHOD + "?bad",
+        for href in ("", "#", METHOD + "#", "https:", "https:../outside.md", "https://",
+                     "https:///outside.md", METHOD + "?bad",
                      "references/Formal-Verification.md", "/SKILL.md", "../SKILL.md",
                      "//outside.example/doc", "ftp://outside.example/doc", "%2Fguide.md",
                      METHOD + "/", METHOD + "/#choose-a-method", METHOD + "/.",
