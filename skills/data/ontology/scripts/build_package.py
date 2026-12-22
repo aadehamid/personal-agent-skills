@@ -52,7 +52,7 @@ import sys
 import tempfile
 
 import yaml
-from rdflib import Graph, Literal, Namespace, URIRef
+from rdflib import BNode, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import DCTERMS, OWL, RDF, XSD
 
 import check_changelogs
@@ -153,13 +153,28 @@ def read_answers(path):
     return answers
 
 
+PARSED_NODE = re.compile(r"n([0-9a-f]{32})b(\d+)")
+
+
 def parse(base, paths):
-    g = Graph()
-    for p in paths:
+    """The files as one graph. rdflib names a blank node by a random part for each file and a number in reading order;
+    the random part is replaced by the file's place in the list, so that every build writes the same bytes."""
+    g, order = Graph(), {}
+    for n, p in enumerate(paths):
         try:
             g.parse(os.path.join(base, p), format="turtle")
         except Exception as exc:  # a missing file or an rdflib parser error
             raise Refusal(f"cannot read {p}: {exc}")
+        for m in (PARSED_NODE.fullmatch(t) for t in g.all_nodes() if isinstance(t, BNode)):
+            if m:
+                order.setdefault(m[1], n)
+
+    def fixed(term):
+        m = PARSED_NODE.fullmatch(term) if isinstance(term, BNode) else None
+        return BNode(f"n{order[m[1]]:032x}b{m[2]}") if m else term
+    for triple in [t for t in g if any(isinstance(x, BNode) for x in t)]:
+        g.remove(triple)
+        g.add(tuple(map(fixed, triple)))
     return g
 
 
@@ -296,13 +311,16 @@ def problems(releases, module, version, files):
     return found
 
 
-def write(answers, releases):
+def write(answers, releases, files=None, last_look=None):
+    """Write the package, or the files already built from these answers, and return what its checks find.
+
+    last_look is called when the checks find nothing; the package stays only when it returns."""
     a = answers
     final = os.path.join(releases, a["module"], a["version"])
     if os.path.exists(final):
         raise Refusal(f"{a['module']} {a['version']} is already released at {final}; a released package never "
                       "changes, so cut a new version (release.md, rule 10)")
-    files = build(a, releases)
+    files = build(a, releases) if files is None else files
     module_dir = os.path.dirname(final)
     made_module_dir = not os.path.isdir(module_dir)
     os.makedirs(module_dir, exist_ok=True)
@@ -316,6 +334,8 @@ def write(answers, releases):
         # it stays only when both checks pass, and any failure or exception removes it.
         os.rename(staging, final)
         found = problems(releases, a["module"], a["version"], files)
+        if last_look and not found:
+            last_look()
         kept = not found
         return found
     finally:

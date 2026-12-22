@@ -99,6 +99,10 @@ echo "== ontology identity links =="
 check_contract skills/data/ontology/scripts test_identities.link_rule
 echo "== ontology conclusions =="
 check_contract skills/data/ontology/scripts test_conclusions.answer_rule
+echo "== ontology release gate =="
+for rule in approval_rule issue_rule; do
+  check_contract skills/data/ontology/scripts "test_release_gate.$rule" --with rdflib --with pyyaml --with pyshacl
+done
 echo "== ontology release date width =="
 check_contract skills/data/ontology/scripts test_yaml_inputs.wrong_width_release_date \
   --with rdflib --with pyyaml --with pyshacl
