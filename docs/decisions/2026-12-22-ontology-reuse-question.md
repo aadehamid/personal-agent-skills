@@ -15,12 +15,13 @@ The owner decided earlier that discovery compares definitions, scope, licensing 
 
 The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
 
-- **`ontology-discovery/scripts/reuse.py` checks one question about one term.** The question file lists the term, each place searched and each existing term found. Every definition and licence is a passage in a recorded source, opened at its lines by the claim tracer's rules, so the version comes from the source that was read.
+- **`ontology-discovery/scripts/reuse.py` checks one question about one term.** The question file lists the term, each place searched and each existing term found. Every definition, licence, search result and research answer is a passage in a recorded source, opened at its lines by the claim tracer's rules, so the version comes from the source that was read.
 - **A person compares meanings; the tool checks what the comparison rests on.** An exact match stands only when both definitions were read, the scopes are the same and the two are the same kind of thing. The report shows that two labels are the same, and gives it no weight.
-- **A registry's listing is a lead.** It is never ground for a ruling until its publisher's own copy is read.
-- **Unread is blocked, not absent.** A source nobody could read, a search that was not run, or one with no saved record of what it returned blocks a gap, and it blocks the decision while nobody has ruled. A person may still map to a term that was read; the report then lists what was not.
+- **A registry's listing is a lead.** It is never ground for a ruling until its publisher's own copy is read. The tool works this out from the searches that found the term; the author does not state it.
+- **Unread is blocked, not absent.** A source nobody could read, a search that was not run, or one whose result cannot be read rules out a gap. A person may still map to a term that was read; the report then lists what was not.
 - **A shared label with another meaning needs a conflict record.** It links a local record of the open decision and the research it waits for. A ruling waits until that research is done.
-- **Only an authorized expert's ruling settles the question.** The authority roster must let the person approve. Who ruled and when come from a recorded transcript that names its speaker, and the words must give the ruling in a fixed form, such as "R1 map 1 3f2a9c1b", so that words about one thing cannot support another. The last part is a code from the report they were shown, the start of the question's digest. A change to the question, an alternative, a cited source's version, or a saved search or research record means that they must rule again.
+- **The report offers the rulings, and the expert picks one.** It lists each possible ruling as a line, such as "R1 map 1" and a digest, with what that ruling still lacks. The expert answers in writing: that line, then their reasons. The answer is a source of its own, with the expert as its named speaker, and the authority roster must let them approve. The first line must match exactly, so words about one thing cannot support another.
+- **The digest covers all the evidence.** It is made from the question, everything the report shows and the content of each cited source. A new version, a changed search result, or a source that becomes readable changes the digest, and the expert must rule again.
 - **Reuse needs a licence that was read** and that allows the use. The project's own terms are exempt, and the report asks a person to check that the wording is the project's own.
 - **Restricted evidence leaves a number.** An alternative whose definition is restricted shows its number and nothing else, and no ruling can rest on it.
 - The rule for what a proposed correspondence is worth is a pure function, confirmed with CrossHair. A test also covers every combination of its facts.
@@ -28,9 +29,10 @@ The design below is the agent's, made under a standing delegation from the owner
 ## Consequences
 
 - The tool cannot tell whether a person's scope comparison is right. When two scopes are called the same but written differently, the report asks for a check.
-- Any edit to the question or its research after a ruling, even a spelling fix, needs a new ruling. The record of the decision itself may change, because the ruling is written up there.
-- The tool finds the ruling's fixed form in the quoted words. It does not read the sentence around them, so a person checks that nothing there takes the ruling back.
-- Two harmless uses of one word in different fields also need a short conflict record.
+- Any edit to the question or its evidence after a ruling, even a spelling fix, needs a new ruling. The record of the decision itself may change, because the ruling is written up there.
+- The tool cannot tell whether the numbers a search found fit the words it returned, or who really wrote the ruling. The report shows the words, and a person checks both.
+- An expert who rules in a meeting must confirm it in writing, because the line has a 64-character digest to copy.
+- Two harmless uses of one word in different fields also need a short conflict record. So does an alternative whose evidence is withheld, whatever its label.
 - One term per question. A definition in a workbook or a PDF needs a text copy before it can be cited.
 - A recorded ruling mints nothing. The ontology skill's change and mapping steps still apply.
 
@@ -39,3 +41,4 @@ The design below is the agent's, made under a standing delegation from the owner
 - **Score how alike two terms are.** A score invites people to treat a high number as identity, and it cannot see scope.
 - **Let the tool search registries.** It would need the network and would turn a listing into evidence.
 - **Accept a ruling without its words.** Nobody could later tell a real ruling from an assumed one.
+- **Find the ruling inside an interview transcript.** This was built first. A question could be read as an answer, a second ruling could be missed, and a short code tied the words to only part of the evidence.

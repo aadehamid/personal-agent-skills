@@ -1,5 +1,6 @@
 # One question about reusing an existing term (contract ontology-reuse/1). Copy it beside the sources record and
-# replace the examples. Every definition and licence is a passage in a recorded source: its lines and exact words. Run
+# replace the examples. Every definition, licence, search result and research answer is a passage in a recorded source:
+# its lines and exact words. Run
 #   uv run --no-project python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json
 # The docstring of scripts/reuse.py explains each field and what a ruling needs.
 reuse = 'ontology-reuse/1'
@@ -18,21 +19,25 @@ lines = [2, 2]
 quote = 'the amount a borrower owes the bank today'
 
 # One per place searched: local (this project and its releases), owner (candidates from the term's owner), industry
-# (the sector's own sources), registry, publisher (artifacts read at their publisher). found = [] means no hits. record
-# links a local file of what the search returned. When a search could not run, replace both with not_run = 'the reason'.
+# (the sector's own sources), registry, publisher (artifacts read at their publisher). found = [] means no hits.
+# Save what the search returned as a source, and quote the words that show it, such as '0 results'. When a search could
+# not run, replace found and the result with not_run = 'the reason'.
 [[search]]
 where = 'industry'
 name = 'Risk Board vocabulary'
 date = '2026-12-19'
 query = 'exposure'
-record = 'searches/risk-board-exposure.txt'
 found = [1]
+
+[[search.result]]
+source = 'S1'
+lines = [1, 1]
+quote = '1 result for exposure'
 
 [[alternative]]
 id = 1                      # keep this number from one run to the next
 label = 'Exposure'
 kind = 'concept'
-from = 'industry'           # where the definition below was copied from; a registry's listing is only a lead
 publisher = 'Risk Board'
 scope = 'all lending'
 scope_is = 'wider'          # beside the term's scope: same, narrower, wider, overlaps, different or unknown
@@ -60,15 +65,14 @@ decision = 'decisions/exposure.md'
 
 [[conflict.research]]
 question = 'Does the board publish a term for retail lending alone?'
-state = 'open'              # open or done; a done one links its record, in a file of its own: record = '...'
+state = 'done'              # open or done; only a done one cites its answer
 
-# Add the ruling only after an authorized expert gave it, in the one-line form the report shows.
+[[conflict.research.answer]]
+source = 'N2'
+lines = [3, 3]
+quote = 'The board publishes no term for retail lending alone.'
+
+# Add this only after an authorized expert ruled. Record their answer as an interview source of its own, with the expert
+# as its named speaker. Its first line is one of the lines the report offers, and the lines after it say why.
 # [ruling]
-# outcome = 'map'           # map, import, reject or gap; a gap names no alternative
-# alternative = 1
-# rationale = 'The board covers our scope and more.'
-# [[ruling.words]]
 # source = 'I1'
-# lines = [1, 1]
-# quote = 'R1 map 1 3f2a9c1b'   # the id, the outcome, the number and the report's code, as the expert gave them; the
-#                               # source is an interview whose named speaker may grant approve in the authority roster

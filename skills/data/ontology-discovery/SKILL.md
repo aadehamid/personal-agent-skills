@@ -63,18 +63,19 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
 5. **Before proposing a new term, compare it with what exists.** Copy `templates/reuse.toml`. Search five kinds of
    place: this project and its releases, the owner's candidates, the sector's own sources, registries, and publishers'
    artifacts. The ontology skill's `references/external-ontologies.md` says where to look and how to read a licence.
-   Save what each search returned and link it; record one you could not run as `not_run`. Save each definition and licence you read as a source, compare
-   scope and meaning, and run
+   Save what each search returned as a source and quote the words that show it; record one you could not run as
+   `not_run`. Save each definition and licence you read as a source, compare scope and meaning, and run
    `uv run --no-project python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json`
    When definitions disagree, record the conflict: offer `wayfinder` for the open decision and `grill-with-docs` to put
    the alternatives to the expert, and run either only after an explicit yes. Without them, or when you may not publish
    to a tracker, keep a local record and link it. Start research agents only with permission.
-   Give the expert the report. Ask them to rule in the one-line form it shows, such as "R1 map 1 3f2a9c1b": the
-   question's id, the outcome, the alternative's number and the report's code. Record their words as an `interview` source that names them as the authority roster does,
-   add `[ruling]`, and run again with `--authority authority.toml` and a new report path.
+   Give the expert the report. It lists each ruling they could give and what that ruling still lacks. Ask them to answer
+   in writing: the line they choose, copied from the report, then their reasons. Save their answer, and nothing else, as
+   an `interview` source that names them as the authority roster does. Add `[ruling]`, and run again with
+   `--authority authority.toml` and a new report path. When anything in the evidence changes, ask them to rule again.
    A rejection settles one alternative, not the question: keep that report and ask again about the rest.
-   Done when a map, an import or a gap is `recorded`, or you have reported that the question is still open or blocked,
-   with every reason.
+   Done when a map, an import or a gap is `recorded`, or you have reported that the question is still open or blocked;
+   and, either way, every `to_review` line is settled by a person or carried into your summary.
 6. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
    relies on, give the lines and copy the words exactly. Put what you conclude beyond those words in `inference`.
    Record the exception the source states, if it states one, with its own passages, and each passage that
@@ -121,8 +122,9 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
   not an approval, and `not compared` or `no value` is not an agreement.
 - **A shared label is not a shared meaning.** Call a match exact only when the definitions were read, the scopes are the
   same and the two are the same kind of thing. A registry's listing is a lead: read the publisher's own copy.
-- **Unread is not absent.** A source you could not open, or a search you could not run, blocks the decision. Never
-  report it as "nothing found", and never write a ruling the expert did not give.
+- **Unread is not absent.** A source you could not open, or a search you could not run, rules out a gap and stays on the
+  list to review, even when another ruling is recorded. Never report it as "nothing found", and never write a ruling
+  the expert did not give.
 - **An interview is evidence, never approval.** A claim that rests only on interviews needs an authoritative
   source before anyone accepts it. Keep the speaker's words, your interpretation and contrary evidence apart, and
   leave a disagreement open for its owner.
