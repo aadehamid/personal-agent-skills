@@ -2,9 +2,9 @@
 """Build a matcher from approved vocabulary labels, and find candidate concepts in one permitted document with it.
 Nothing here says that two things are the same, and nothing is approved.
 
-    uv run --no-project --with rdflib python terms.py build --profile TERMS.toml \\
+    uv run --no-project --python=">=3.11" --with rdflib python terms.py build --profile TERMS.toml \\
         --authority AUTHORITY.toml --matcher MATCHER.json
-    uv run --no-project --with spacy==3.8.21 python terms.py match --profile TERMS.toml --matcher MATCHER.json \\
+    uv run --no-project --python=">=3.11" --with spacy==3.8.21 python terms.py match --profile TERMS.toml --matcher MATCHER.json \\
         --sources SOURCES.toml --source ID --report REPORT.json
 
 PROFILE (ontology-terms/1, templates/terms.toml) says which labels may be matched:

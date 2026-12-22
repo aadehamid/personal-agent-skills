@@ -12,6 +12,9 @@ Scope: from design rules to a verified, repeatable graph. Building the ontology 
 
 Target: this skill loads Neo4j with n10s. For another property graph, only these parts apply: steps 1 to 4; `references/design-rules.md` except rule 5 (the SHORTEN rename); `references/inputs.md`; `references/pipeline.md`, rules 1, 2 and 4 to 7 (rule 3 guards the n10s round trip, though the step 3 scripts still apply its refusals); `references/running.md`, rule 2 for ROBOT; of the rules under "Rules that apply at every step", the master-copy rule, the rule-gap rule, and the pin rule for the ROBOT checksum and the manifest; and the `rdf-store` round trips, run with `run_projection.py --only project,jena,databricks` and configured as `references/run-config.md` says for those three steps. Then load the files step 4 checked with that graph's own loader (step 5). In the repository, CI runs the file checks of steps 2 to 4 and `build.py manifest --verify`, and the manifest and `inferred.nt` are committed from the same run. Every other step, rule, script and reference in this skill is for Neo4j, including `references/running.md` rule 3's report, `build.py check-report` and step 7's passing report.
 
+Use Python 3.11 or later for the TOML files. If uv picks an older interpreter,
+set `UV_PYTHON` to a compatible version for this session.
+
 ## First, find where the projection stands
 
 1. Read the project's projection policy (`references/design-rules.md`, "Where the Rule 4 choice is recorded"), configuration, manifest and last report, if they exist.
@@ -20,7 +23,7 @@ Target: this skill loads Neo4j with n10s. For another property graph, only these
 
 ## The steps
 
-Before you work on a step, read the reference it names. The scripts run with `uv run --no-project --with rdflib python <script>` (add `--with pyshacl` for `validate_data.py`, `--with neo4j` for `load_verify.py`).
+Before you work on a step, read the reference it names. The scripts run with `uv run --no-project --python=">=3.11" --with rdflib python <script>` (add `--with pyshacl` for `validate_data.py`, `--with neo4j` for `load_verify.py`).
 
 1. **Design rules.** Read `references/design-rules.md`. Apply it before the ontology's first release.
    Done when: a recorded place (the projection policy, `references/design-rules.md`, "Where the Rule 4 choice is recorded") holds the Rule 4 option (4a or 4b) and its reason; for the library example, the template configuration's `rule4_reason` is that record. If no module is released yet, stop here: apply the design rules in the ontology build, and return at step 2 after the first release.
@@ -79,6 +82,6 @@ Copy from `templates/`: `projection-config.json` (the configuration), `run-confi
 - `run_projection.py`: one run configuration drives every step, store and check, and the rebuild from a store with its two comparisons (`references/run-config.md`);
 - `model_review.py`: reviews a loaded graph against the anti-patterns of Neo4j's `neo4j-modeling-skill` that a projection keeps (`references/add-ons.md`, "Reviewing the loaded graph");
 - `triplestore.py`: add-on J, loads the same files into a SPARQL 1.1 store and checks per-graph and per-predicate counts, and with `--projection-report` the three-way counts against the n10s export (the no-loss round trip itself is the `rdf-store` skill);
-- `test_projection.py`, `test_engine_gate.py`, `test_modeling.py`, `test_explore.py`, `test_release_record.py`, `test_run_projection.py` and `test_replay.py`: the tests of all of them (the parts that need no database or store), run by the repository's check script, once without the neo4j driver and once with it (`--with neo4j`, the driver the scripts run with; the fakes then read `neo4j.Query` objects) (`uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python -m unittest test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection test_replay`; the pinned package is what `test_modeling` checks the data-model validator against).
+- `test_projection.py`, `test_engine_gate.py`, `test_modeling.py`, `test_explore.py`, `test_release_record.py`, `test_run_projection.py` and `test_replay.py`: the tests of all of them (the parts that need no database or store), run by the repository's check script, once without the neo4j driver and once with it (`--with neo4j`, the driver the scripts run with; the fakes then read `neo4j.Query` objects) (`uv run --no-project --python=">=3.11" --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python -m unittest test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection test_replay`; the pinned package is what `test_modeling` checks the data-model validator against).
 
 Exit codes: 2 means bad input for every script. `check_projection_rules.py`, `validate_data.py` and `build.py` exit 0 on a pass and 1 with one line per failure. `load_verify.py` prints a quoted JSON summary and every constraint n10s did not compile, then exits 0 and writes the report only when every check passed, and 1 otherwise; `replay.py` exits 1 when a use fails and 3 when a use is only blocked; `build.py check-report` passing means steps 5 and 6 are done.

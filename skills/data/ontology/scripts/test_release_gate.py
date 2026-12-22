@@ -1,7 +1,7 @@
 """Tests for release_gate.py: what blocks a candidate, which decisions count, and what may be issued.
 
 Run from this folder:
-  uv run --no-project --with rdflib --with pyyaml --with pyshacl python -m unittest test_release_gate
+  uv run --no-project --python=">=3.11" --with rdflib --with pyyaml --with pyshacl python -m unittest test_release_gate
 
 The model check runs when TLA2TOOLS names tla2tools.jar 1.7.4 and java is installed (JAVA names another java); without
 it, it is skipped, which is not a pass. With REQUIRE_TLC=1, as CI sets it, a missing TLA2TOOLS fails the check instead.

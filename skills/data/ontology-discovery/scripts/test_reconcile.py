@@ -1,7 +1,7 @@
 """Tests for reconcile.py: a document's clause beside a workbook's cell, joined by reviewed identifiers.
 
 Run from this folder. With openpyxl (the pinned version in ../SOURCES.md):
-    uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python -m unittest test_reconcile
+    uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python -m unittest test_reconcile
 Without it, the tests that need it skip and the rest run; REQUIRE_OPENPYXL=1 turns that skip into a failure.
 """
 import datetime

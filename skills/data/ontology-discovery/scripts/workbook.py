@@ -1,6 +1,6 @@
 """Read one sheet of a permitted workbook (.xlsx) as typed evidence, each value with its cell, and approve nothing.
 
-  uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python workbook.py --sources sources.toml \\
+  uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python workbook.py --sources sources.toml \\
       --profile workbook-profile.toml --report cells.json
 
 The sources record (contract ontology-sources/1, see trace_claim.py) holds the workbook as kind 'workbook', with its

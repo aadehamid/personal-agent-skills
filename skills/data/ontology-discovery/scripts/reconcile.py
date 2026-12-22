@@ -2,7 +2,7 @@
 """Put a document's clause beside a workbook's cell, joined by identifiers a person reviewed, and show where they
 disagree. Neither account is changed, preferred or approved.
 
-    uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python reconcile.py --sources SOURCES.toml \\
+    uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python reconcile.py --sources SOURCES.toml \\
         --extraction CANDIDATES.json --profile PROFILE.toml --identifiers IDENTIFIERS.toml --report RECONCILED.json \\
         [--previous EARLIER.json]
 

@@ -1,6 +1,6 @@
 # What a ledger of evidence supports on a date (contract ontology-conclusions/1). Copy it, replace the example with the
 # project's own entries, and run
-#   uv run --no-project python scripts/conclusions.py --ledger conclusions.toml --report <new-file>.json
+#   uv run --no-project --python=">=3.11" python scripts/conclusions.py --ledger conclusions.toml --report <new-file>.json
 # Entries are only added. To take one back, add a withdrawal. Nothing here approves anything.
 #
 # The example: a policy and an audit guide both say that a large loan needs two approvals. The policy is withdrawn in

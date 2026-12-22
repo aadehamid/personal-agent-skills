@@ -1,6 +1,6 @@
 """Tests for trace_claim.py: trace one proposed claim to the passages it cites, for a reviewer.
 
-Run: uv run --no-project python -m unittest test_trace_claim
+Run: uv run --no-project --python=">=3.11" python -m unittest test_trace_claim
 """
 import hashlib
 import itertools

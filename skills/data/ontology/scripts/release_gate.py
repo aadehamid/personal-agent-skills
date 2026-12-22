@@ -2,7 +2,7 @@
 """Step 10: show whether one release candidate may be issued, and issue it only as it was approved
 (references/release.md, "The release gate").
 
-Run (uv run --no-project --with rdflib --with pyyaml --with pyshacl python release_gate.py ...):
+Run (uv run --no-project --python=">=3.11" --with rdflib --with pyyaml --with pyshacl python release_gate.py ...):
   release_gate.py check <gate.toml> --releases <dir> [--as-of YYYY-MM-DD] [--report <new.json>]
       run the construction checks on the candidate, read the question results and the decisions, and say what is
       missing; the "binds" digest it prints is what each decision must name

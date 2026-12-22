@@ -1,7 +1,7 @@
 """Tests for workbook.py: reading one sheet of a permitted workbook as typed, located evidence.
 
 Run from this folder. With openpyxl (the pinned version in ../SOURCES.md):
-    uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python -m unittest test_workbook
+    uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python -m unittest test_workbook
 Without it, the tests that need it skip and the rest run; REQUIRE_OPENPYXL=1 turns that skip into a failure.
 """
 import datetime

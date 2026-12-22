@@ -29,6 +29,17 @@ REPO = Path(__file__).resolve().parent.parent
 SKILLS = ("ontology", "ontology-change", "ontology-discovery", "ontology-engineering", "ontology-validation", "rdf-store", "ontology-to-lpg", "ontology-visualization")
 TEXT = {".md", ".py", ".sh", ".yaml", ".yml", ".ttl", ".html", ".json", ".toml", ".txt"}
 
+# These commands need tomllib directly or through a sibling module. Staged
+# skills run without the Home check script's UV_PYTHON default.
+TOML_MODULES = """check_request check_answer check_readiness verify_guards answer_set readiness
+                  compare_routes resume route trace_claim extract workbook reconcile terms reuse
+                  views qualifiers identities conclusions release_gate deliver replay""".split()
+TOML_SCRIPTS = {name + ".py" for name in TOML_MODULES}
+TOML_TESTS = {"test_" + name for name in TOML_MODULES}
+# tokens() keeps quotes when prose on an HTML line prevents shell parsing.
+TOML_PYTHON = {flag + "=" + version for flag in ("--python", "-p")
+               for version in (">=3.11", '">=3.11"', "'>=3.11'")}
+
 # Where one shell command ends and another starts, on one line: ; | & && || ( ) $( outside quotes, and a
 # backtick anywhere, since a backtick also opens and closes inline code in Markdown.
 BOUNDARY = re.compile(r"&&|\|\||[;|&()]")
@@ -136,6 +147,9 @@ def judge(words, line_of):
             judged.update(range(program + 1, len(words)))   # the program's own arguments
             if INTERPRETER.fullmatch(name):
                 judged.add(program)
+                if any(Path(arg).name in TOML_SCRIPTS or arg in TOML_TESTS for arg in words[program + 1:]):
+                    if TOML_PYTHON.isdisjoint(options):
+                        uv.append((line_of(i), 'TOML command needs --python=">=3.11"'))
                 if name != "python":
                     python.append((line_of(program), f"{name} instead of python"))
                 elif "--no-project" not in options:
@@ -212,6 +226,15 @@ class RunCommands(unittest.TestCase):
             text = page_text(text) if p.suffix == ".html" else text
             report += [f"{p.relative_to(REPO)}:{n}: {why}" for n, why in problems(text)]
         self.assertEqual(report, [], "\n" + "\n".join(report))
+
+    def test_standalone_toml_commands_select_python_with_tomllib(self):
+        for tail in ("scripts/replay.py uses.toml", "compare_routes.py", "-m unittest test_views test_terms"):
+            command = "uv run --no-project --with rdflib "
+            self.assertEqual(problems(command + "python " + tail), [(1, 'TOML command needs --python=">=3.11"')])
+            self.assertEqual(problems(command + '--python=">=3.11" python ' + tail), [])
+        html = """Run the contract's <code>uv run --no-project --python="&gt;=3.11" python replay.py x</code>."""
+        self.assertEqual(problems(page_text(html)), [])
+        self.assertTrue(problems(page_text(html.replace(' --python="&gt;=3.11"', ''))))
 
     def test_the_one_form_passes(self):
         for line in ("uv run --no-project --with rdflib python scripts/check_taxonomy.py x.ttl",

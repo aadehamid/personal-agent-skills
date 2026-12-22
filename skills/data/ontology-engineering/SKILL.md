@@ -54,7 +54,7 @@ Billable work runs only against a **ledger** the cost owner created first (`scri
    localities its data may go to, the actions route.py allowed, the bar) and each candidate route, and
    `templates/metering.toml` with every attempt each route made at held-out tasks from two unrelated domains,
    from simulated meters or runs the cost owner authorized. Run
-   `uv run --no-project python scripts/compare_routes.py routes.toml --metering metering.toml`
+   `uv run --no-project --python=">=3.11" python scripts/compare_routes.py routes.toml --metering metering.toml`
    Done when it names the selected route, or every route is EXCLUDED with its reason and you have stopped.
 2. **Have the cost owner set the limits.** The cost owner runs `budget.py LEDGER init` with the limit, the
    allowed localities, the elapsed time, the delegation limit and the attempts per step. Without a ledger, no

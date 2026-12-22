@@ -1,6 +1,6 @@
 # Which vocabulary labels may be matched in a document (contract ontology-terms/1). Copy it beside the vocabulary files,
 # replace the examples, and have the person who approves the labels sign below. Then build the matcher:
-#   uv run --no-project --with rdflib python scripts/terms.py build --profile terms.toml \
+#   uv run --no-project --python=">=3.11" --with rdflib python scripts/terms.py build --profile terms.toml \
 #     --authority authority.toml --matcher matcher.json
 # After a change to a value here or to a vocabulary file, build it again under a new name.
 terms = 'ontology-terms/1'

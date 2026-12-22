@@ -12,6 +12,9 @@ Scope: RDF files into a store and back out. Building the ontology belongs to the
 
 The script is `scripts/rdfstore.py`; run it with `uv run --no-project --with pyoxigraph python scripts/rdfstore.py <command>` (add `--with databricks-sql-connector` for Databricks). Its docstring lists every command and option; it refuses an option a command does not take, before touching any file or store.
 
+Use Python 3.11 or later for the TOML files. If uv picks an older interpreter,
+set `UV_PYTHON` to a compatible version for this session.
+
 ## The steps
 
 1. **Name the graphs.** Read `references/no-loss.md`, "Graphs".

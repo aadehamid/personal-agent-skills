@@ -2,7 +2,7 @@
 """Show each item once, with its place in every view, what is left out, and what each use can rely on. Nothing here
 approves a model, merges two items or picks a parent.
 
-    uv run --no-project python views.py --sources SOURCES.toml --record VIEWS.toml --report REPORT.json
+    uv run --no-project --python=">=3.11" python views.py --sources SOURCES.toml --record VIEWS.toml --report REPORT.json
         [--previous EARLIER.json] [--candidates CANDIDATES.json]
 
 SOURCES is the sources record of trace_claim.py. Every piece of evidence is a passage in one of its sources, opened

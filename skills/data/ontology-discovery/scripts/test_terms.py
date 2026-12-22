@@ -1,6 +1,6 @@
 """Tests for terms.py: build a matcher from approved SKOS labels, and find candidate concepts in a permitted document.
 
-Run: uv run --no-project --with spacy==3.8.21 --with rdflib python -m unittest test_terms
+Run: uv run --no-project --python=">=3.11" --with spacy==3.8.21 --with rdflib python -m unittest test_terms
 Without spaCy or rdflib, the tests that need them skip; REQUIRE_SPACY=1 and REQUIRE_RDFLIB=1 turn a skip into a failure.
 """
 import importlib.util

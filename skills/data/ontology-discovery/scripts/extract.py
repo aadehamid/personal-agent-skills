@@ -2,9 +2,9 @@
 """Find candidate terms, claims and exceptions in one permitted document with spaCy's blank pipeline and approved
 rules, keeping each one's place in the original file. Nothing here establishes a fact or approves anything.
 
-    uv run --no-project --with spacy==3.8.21 python extract.py --sources SOURCES.toml --patterns PATTERNS.toml \\
+    uv run --no-project --python=">=3.11" --with spacy==3.8.21 python extract.py --sources SOURCES.toml --patterns PATTERNS.toml \\
         --source ID --report CANDIDATES.json [--draft-claim CLAIM.toml]
-    uv run --no-project python extract.py --replay CANDIDATES.json --sources SOURCES.toml
+    uv run --no-project --python=">=3.11" python extract.py --replay CANDIDATES.json --sources SOURCES.toml
 
 SOURCES is the record trace_claim.py reads (ontology-sources/1). The chosen source must be a permitted original
 whose file is the version recorded and is UTF-8 text throughout. PATTERNS (ontology-patterns/1,

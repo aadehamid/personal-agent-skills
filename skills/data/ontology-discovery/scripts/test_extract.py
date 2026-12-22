@@ -1,7 +1,7 @@
 """Tests for extract.py: local extraction with spaCy's blank pipeline and rules, and its replay.
 
 Run from this folder. With spaCy (the pinned version in ../SOURCES.md):
-    uv run --no-project --with spacy==3.8.21 python -m unittest test_extract
+    uv run --no-project --python=">=3.11" --with spacy==3.8.21 python -m unittest test_extract
 Without it, the tests that need spaCy skip and the rest run; REQUIRE_SPACY=1 turns that skip into a failure.
 """
 import hashlib

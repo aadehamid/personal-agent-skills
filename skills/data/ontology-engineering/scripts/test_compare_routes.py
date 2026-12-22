@@ -1,6 +1,6 @@
 """Tests for compare_routes.py: choose the route a task may use, from controlled metering on held-out tasks.
 
-Run: uv run --no-project python -m unittest test_compare_routes
+Run: uv run --no-project --python=">=3.11" python -m unittest test_compare_routes
 """
 import contextlib
 import io

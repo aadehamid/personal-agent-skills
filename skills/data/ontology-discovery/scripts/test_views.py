@@ -1,6 +1,6 @@
 """Tests for views.py: one item in several classifications, what is left out, and what each use can rely on.
 
-Run: uv run --no-project python -m unittest test_views
+Run: uv run --no-project --python=">=3.11" python -m unittest test_views
 """
 import importlib.util
 import itertools

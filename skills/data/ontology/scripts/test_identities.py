@@ -1,6 +1,6 @@
 """Tests for identities.py through its command line, and for its rule for links over every combination.
 
-Run: uv run --no-project python -m unittest test_identities
+Run: uv run --no-project --python=">=3.11" python -m unittest test_identities
 """
 import copy
 import datetime

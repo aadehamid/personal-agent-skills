@@ -1,7 +1,7 @@
 """Tests for qualifiers.py through its command line, and for its pure rules. It needs no spaCy: the candidate reports
 here are written by hand in the form extract.py gives, and one test makes a real one when spaCy is installed.
 
-Run from this folder: uv run --no-project python -m unittest test_qualifiers
+Run from this folder: uv run --no-project --python=">=3.11" python -m unittest test_qualifiers
 """
 import datetime
 import json
