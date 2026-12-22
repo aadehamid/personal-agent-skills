@@ -32,7 +32,7 @@ When a playbook reaches a pull request (Opening a PR, Babysit, Shipping, Autopil
 - the merge rule: merge on the PR reviewer's verdict for the current head, as the repository defines it;
 - stacking: one branch per concern, stacked on another branch only when the item builds on that unmerged branch, as night-run's loop says, within any limit the repository sets. This replaces poteto-mode's preference for five narrow stacked PRs.
 
-A pstack PASS or FAIL verifier may run as extra evidence for the PR body. The repository's PR reviewer gives the merge verdict. Keep poteto-mode's bottom-up landing and its patch-id re-check of old verdicts, since both fit inside the merge rule.
+Keep poteto-mode's bottom-up landing. A pstack PASS or FAIL verifier may supply extra evidence for the PR body. Use poteto-mode's patch-id comparison only to assess that evidence and retain its original revision. A match cannot carry required checks or either review to a new head (way-of-working's `references/changing.md`, “Watching a pull request”). The repository's PR reviewer gives the merge verdict.
 
 ## night-run owns unattended work
 

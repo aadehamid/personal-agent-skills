@@ -2,7 +2,7 @@
 
 Start here before the first commit and again before committing **any fix**. This includes fixes from an independent review, an automated gate or a PR review, on either path.
 
-**Before rebasing**, [wait for the PR reviewer](changing.md#watching-a-pull-request) if the branch has an open PR. Address any HOLD first. Inspect the new base and confirm that item 6 allows the required review. If no round is available, stop before rebasing and ask the owner how to proceed.
+**Before rebasing**, [wait for the PR reviewer](changing.md#watching-a-pull-request) if the branch has an open PR. Fix HOLD findings on the branch first. If a finding requires the new base, finish that fix on the rebased branch before review. Inspect the new base and confirm that item 6 allows the required review. If no round is available, stop before rebasing and ask the owner how to proceed.
 
 [Verify each conflict resolution](#verify-a-conflict-resolution) before recording it, including before `git rebase --continue`. On the rebased head, [compare the old and new ranges and check the base](changing.md#rules-that-save-review-rounds). Repeat this checklist even after a clean rebase. Have the independent reviewer check the whole branch against its new base.
 
@@ -108,8 +108,8 @@ Treat a resolution as an edit, even if Git reused or staged it automatically.
 Read the resolved files, check the intended behavior on the new base and
 apply the [pre-commit checks](#before-every-push). Restore any deliberate
 break before staging the result, recording it with `git rerere`, committing
-or running any `--continue` command. Check what is staged as well as the
-working files. A clean marker search says nothing about the behavior.
+or running any `--continue` command. Check that the staged resolution
+matches the one you verified. A clean working file can hide a bad staged copy.
 If Git already cached a wrong resolution, correct the cache and test a retry.
 
 ## Prove a new check fails

@@ -1,4 +1,4 @@
-"""Test the navigation a reader gets in a standalone copy of way-of-working.
+"""Test verification links in way-of-working and its night-run companion.
 
 Check metadata, direct Markdown links, playbook heading anchors and evaluation
 inputs. Only a separate reading exercise tests an agent's choices.
@@ -22,6 +22,7 @@ from test_skill_file_tables import REPO, shipped, unlisted
 
 
 SKILL = REPO / "skills/engineering/way-of-working"
+NIGHT_RUN = SKILL.parent / "night-run"
 METHOD = "references/formal-verification.md"
 GUARDS = "references/guardrails.md"
 CASES = REPO / "scripts/fixtures/way-of-working/verification.json"
@@ -33,6 +34,7 @@ ROUTES = {
     "references/before-push.md": {f"{METHOD}#test-the-control", f"{METHOD}#check-correspondence",
                                   "references/changing.md#watching-a-pull-request",
                                   "references/changing.md#rules-that-save-review-rounds",
+                                  "references/before-push.md#verify-a-conflict-resolution",
                                   "references/before-push.md#before-every-push"},
     "references/changing.md": {f"{METHOD}#maintain-coverage", f"{METHOD}#record-evidence",
                                "references/before-push.md#verify-a-conflict-resolution",
@@ -48,14 +50,22 @@ ROUTES = {
              "references/tools.md#pstack-optional"},
 }
 
+REPLAY = "references/loop.md#rebase-a-branch"
+RESOLUTION = "references/loop.md#verify-a-conflict-resolution"
+NIGHT_ROUTES = {
+    "SKILL.md": {"references/loop.md", "references/hazards.md"},
+    "references/loop.md": {REPLAY, RESOLUTION},
+    "references/hazards.md": {REPLAY, RESOLUTION},
+}
+
 
 class VerificationGuide(unittest.TestCase):
-    def stage(self):
+    def stage(self, skill=SKILL):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name).resolve() / "standalone skill"
-        for name in shipped(SKILL):
-            source = SKILL / name
+        for name in shipped(skill):
+            source = skill / name
             self.assertEqual(source.resolve(), source, name)
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -131,9 +141,9 @@ class VerificationGuide(unittest.TestCase):
         self.assertIn(path, targets, f"{problem} (indirect path or missing file)")
         return targets[path] + mark + unquote(fragment, errors="strict")
 
-    def check_navigation(self, root):
+    def check_navigation(self, root, skill=SKILL, routes=ROUTES):
         parser = MarkdownIt().enable("table")
-        files = [f for f in shipped(SKILL) if (root / f).is_file()]
+        files = [f for f in shipped(skill) if (root / f).is_file()]
         links = {}
         headings = {}
         for name in files:
@@ -154,7 +164,7 @@ class VerificationGuide(unittest.TestCase):
                     link = self.destination(name, child.attrGet("href"), targets)
                     if link is not None:
                         links[name].add(link)
-        for name, expected in ROUTES.items():
+        for name, expected in routes.items():
             self.assertIn(name, links)
             self.assertFalse(expected - links[name], f"{name} lacks routes to {expected - links[name]}")
         for name, destinations in links.items():
@@ -164,9 +174,10 @@ class VerificationGuide(unittest.TestCase):
                     self.assertIn(fragment, headings.get(target, set()), f"{name} links to missing anchor {link}")
 
     def test_navigation_in_checkout_and_standalone_copy(self):
-        for root in (SKILL, self.stage()):
-            with self.subTest(root=root):
-                self.check_navigation(root)
+        for skill, routes in ((SKILL, ROUTES), (NIGHT_RUN, NIGHT_ROUTES)):
+            for root in (skill, self.stage(skill)):
+                with self.subTest(skill=skill.name, root=root):
+                    self.check_navigation(root, skill, routes)
 
     def test_broken_reference(self):
         root = self.stage()
