@@ -369,7 +369,7 @@ class Files:
             raise BadInput(f"{name} changed while it was read; run this again when nothing writes to it")
         return data
 
-    def parse(self, names):
+    def parse(self, names, blank_nodes=False):
         graph, normal = Graph(), rdflib.NORMALIZE_LITERALS
         for name in names:
             if not name.endswith((".ttl", ".nt")):
@@ -383,7 +383,7 @@ class Files:
                 raise BadInput(f"cannot parse {name}: {type(exc).__name__}") from None
             finally:
                 rdflib.NORMALIZE_LITERALS = normal
-        if any(isinstance(t, BNode) for s in graph for t in s):
+        if not blank_nodes and any(isinstance(t, BNode) for s in graph for t in s):
             raise BadInput("the release has a blank node, which a projection cannot name (design-rules.md, rule 3)")
         return graph
 

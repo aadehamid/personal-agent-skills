@@ -48,7 +48,7 @@ exactly the figures of the chosen cutoff, with their unit; and when, with --prev
 --record writes the calculation: each figure, exact and rounded, with every entry, value and unit behind it, and an
 identifier. A graph that stores the identifier beside the figure lets --env find a figure that is right by chance.
 The record is readable by its owner only, replaces no file, and is refused inside a Git working tree. What is printed,
-errors included, holds no figure and no term.
+errors included, names files, variables and cutoffs, and holds no figure and no term of the data.
 
 Not covered: whether computes says what the approved text says (the approved figures test it), whether the unit follows
 from the units of the inputs, named graphs, and entries whose source was edited without a new entry, unless that
@@ -87,6 +87,7 @@ NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d{1,3})?")
 NUMERIC = {XSD.decimal, XSD.double, XSD.float, XSD.integer, XSD.int, XSD.long, XSD.short, XSD.byte,
            XSD.nonNegativeInteger, XSD.positiveInteger, XSD.nonPositiveInteger, XSD.negativeInteger,
            XSD.unsignedInt, XSD.unsignedLong, XSD.unsignedShort, XSD.unsignedByte}
+LARGEST = {XSD.double: Fraction(sys.float_info.max), XSD.float: Fraction((2 - Fraction(1, 2 ** 23)) * 2 ** 127)}
 FOLDS = {"sum": sum, "min": min, "max": max, "count": lambda values: Fraction(len(values))}
 # What each part of a calculation's basis is called when it changed.
 PARTS = {"measure": "the measure", "formula": "the approved formula", "unit": "the unit", "computes": "the arithmetic",
@@ -138,23 +139,30 @@ def number_in(text, what):
     return Fraction(parts[0]) / Fraction(parts[-1]) if len(parts) == 2 else Fraction(parts[0])
 
 
+TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)")
+
+
 def moment(text):
-    """A cutoff or a recorded time as (kind, value), or None. Only two of one kind compare."""
-    if re.fullmatch(r"\d{4}-\d\d-\d\d", text):
-        form = "date"
-    elif re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)", text):
-        form = "time"
-    else:
-        return None
+    """A cutoff or a recorded time as (kind, value), or None. Only two of one kind compare. No decimal is dropped."""
+    found = TIME.fullmatch(text)
     try:
-        return form, datetime.fromisoformat(text)
+        if found:
+            return "time", (datetime.fromisoformat(found[1] + found[3]), Fraction("0" + (found[2] or "")))
+        return ("date", (datetime.fromisoformat(text), 0)) if re.fullmatch(r"\d{4}-\d\d-\d\d", text) else None
     except ValueError:
         return None
 
 
+def recorded_time(term):
+    if not isinstance(term, Literal) or term.datatype not in (XSD.date, XSD.dateTime, XSD.dateTimeStamp):
+        return None
+    found = moment(str(term).strip())
+    return found if found and (found[0] == "date") == (term.datatype == XSD.date) else None
+
+
 def cutoff_in(text, what):
     if not isinstance(text, str) or not (found := moment(text)):
-        raise BadInput(f"{what} must be a date, or a time with its zone and at most six decimals")
+        raise BadInput(f"{what} must be a date, or a time with its zone")
     return found
 
 
@@ -242,8 +250,8 @@ class Measure(replay.Files):
         self.counted, self.counted_sha = self.query(raw["counted"], [self.entry])
         if "cypher" in raw:
             self.cypher = replay.without_comments(self.read(raw["cypher"]).decode("utf-8"))
-        self.meaning = self.parse(texts(raw["definition"], "definition"))
-        self.facts = self.parse([s["file"] for s in self.sources])
+        self.meaning = self.parse(texts(raw["definition"], "definition"), blank_nodes=True)
+        self.facts = self.parse([s["file"] for s in self.sources], blank_nodes=True)
         self.approved = [self.read_approved(a) for a in raw["approved"]]
         if len({a["cutoff"] for a in self.approved}) != len(self.approved):
             raise BadInput("two approved sets of figures have one cutoff")
@@ -296,6 +304,8 @@ class Measure(replay.Files):
             held = list(self.meaning.objects(URIRef(self.raw["id"]), URIRef(wanted)))
             if len(held) != 1:
                 raise Untrusted(f"the ontology holds {len(held)} values for the measure's {what}, and not one")
+            if not isinstance(held[0], Literal if what == "formula" else URIRef):
+                raise Untrusted(f"the ontology's {what} must be {'a text' if what == 'formula' else 'an IRI'}")
             if str(held[0]) != given:
                 raise Untrusted(f"the ontology's {what} is not the one that the measure file implements")
 
@@ -312,8 +322,28 @@ def parts_of(node):
 
 
 def name_of(term):
-    """A term of the grain as text, alike for the source, the approved figures and the graph."""
-    return replay.loose(term).n3()
+    """A term of the grain as text. Two spellings of one number are one name, and two datatypes are two."""
+    if not isinstance(term, Literal) or term.ill_typed:
+        return term.n3()
+    if term.language:
+        return Literal(str(term), lang=term.language.lower()).n3()
+    if term.datatype in (None, XSD.string):
+        return Literal(str(term)).n3()
+    if term.datatype in NUMERIC | {XSD.boolean} | replay.TIMES - {XSD.duration}:
+        return Literal(str(replay.loose(term)), datatype=term.datatype, normalize=False).n3()
+    return Literal(str(term), datatype=term.datatype, normalize=False).n3()
+
+
+def stored_name(term):
+    """The name of a term of the grain in a graph, which has fewer datatypes: numbers, booleans, times and text."""
+    if isinstance(term, Literal) and not term.language and not term.ill_typed:
+        if term.datatype in NUMERIC and NUMBER.fullmatch(str(term).strip()):
+            return f"number {Fraction(str(term).strip())}"
+        if term.datatype == XSD.dateTimeStamp:
+            return name_of(Literal(str(term), datatype=XSD.dateTime, normalize=False))
+        if term.datatype not in replay.TIMES | {XSD.boolean}:
+            return Literal(str(term)).n3()
+    return name_of(term)
 
 
 # ---- the calculation ---------------------------------------------------------------------
@@ -321,27 +351,29 @@ def name_of(term):
 def known_at(measure, cutoff):
     """The sources as they were known at the cutoff, and the entries that stand then: the last one of each record."""
     form, at = cutoff_in(cutoff, "the cutoff")
-    facts, out, stand = measure.facts, set(), set()
-    for version in measure.versions:
-        of, recorded = URIRef(version["of"]), URIRef(version["recorded"])
-        records = defaultdict(list)
-        for entry in set(facts.subjects(of)) | set(facts.subjects(recorded)):
-            record, times = list(facts.objects(entry, of)), list(facts.objects(entry, recorded))
-            time = moment(str(times[0])) if len(times) == 1 else None
-            if len(record) != 1 or not time:
-                raise Untrusted("an entry does not have exactly one record and one recorded time that can be read")
-            if time[0] != form:
-                raise BadInput("the cutoff and the recorded times must both be dates, or both be times with a zone")
-            records[record[0]].append((time[1], entry))
-        if not records:
-            raise Untrusted("the sources have no entry with the properties in versions")
-        for entries in records.values():
-            known = [(t, e) for t, e in entries if t <= at]
-            last = [e for t, e in known if t == max(known)[0]]
-            if len(last) > 1:
-                raise Untrusted("two entries of one record have the same recorded time, so neither is the last")
-            stand.update(last)
-            out.update(e for _, e in entries if e not in last)
+    facts, records, out, stand = measure.facts, defaultdict(list), set(), {}
+    entries = {e for v in measure.versions for name in v.values() for e in facts.subjects(URIRef(name))}
+    if not entries:
+        raise Untrusted("the sources have no entry with the properties in versions")
+    for entry in entries:   # two versions can share a recorded property, so an entry is found by its record
+        belongs = [(v, record) for v in measure.versions for record in facts.objects(entry, URIRef(v["of"]))]
+        times = list(facts.objects(entry, URIRef(belongs[0][0]["recorded"]))) if len(belongs) == 1 else []
+        time = recorded_time(times[0]) if len(times) == 1 else None
+        if not isinstance(entry, URIRef):
+            raise Untrusted("an entry is a blank node, so a record of the calculation cannot name it")
+        if not time:
+            raise Untrusted("an entry does not have exactly one record and one recorded time that is valid")
+        if time[0] != form:
+            raise BadInput("the cutoff and the recorded times must both be dates, or both be times with a zone")
+        version, record = belongs[0]
+        records[version["of"], record].append((time[1], entry, str(times[0])))
+    for (_, record), found in records.items():
+        known = [time for time, _, _ in found if time <= at]
+        last = [(entry, text) for time, entry, text in found if known and time == max(known)]
+        if len(last) > 1:
+            raise Untrusted("the last two entries of one record have the same recorded time, so neither is the last")
+        stand.update({entry: {"entry": str(entry), "record": str(record), "recorded": text} for entry, text in last})
+        out.update(entry for _, entry, _ in found if entry not in stand)
     graph = Graph()
     for statement in facts:
         if statement[0] not in out and statement[2] not in out:
@@ -350,9 +382,11 @@ def known_at(measure, cutoff):
 
 
 def number_of(term):
-    if not isinstance(term, Literal) or term.datatype not in NUMERIC or not NUMBER.fullmatch(str(term).strip()):
-        raise Untrusted("an input is not a finite number")
-    return Fraction(str(term).strip())
+    text, wide = str(term).strip(), isinstance(term, Literal) and term.datatype in LARGEST
+    if (not isinstance(term, Literal) or term.datatype not in NUMERIC or term.ill_typed or not NUMBER.fullmatch(text)
+            or (abs(Fraction(text)) > LARGEST[term.datatype] if wide else "e" in text.lower())):
+        raise Untrusted("an input is not a finite number that is valid for its datatype")
+    return Fraction(text)
 
 
 def read_lines(measure, cutoff):
@@ -369,8 +403,9 @@ def read_lines(measure, cutoff):
         entry = str(at[measure.entry])
         if entry in lines:
             raise Untrusted("an entry is on more than one line, so a join or a second value counts it twice")
-        line = lines[entry] = {"grain": [name_of(at[g]) for g in measure.grain],
-                               "joined": {j: str(at[j]) for j in measure.joined}, "inputs": {}, "converted": {}}
+        line = lines[entry] = {"grain": [name_of(at[g]) for g in measure.grain], **stand[at[measure.entry]],
+                               "joined": {j: stand[at[j]] for j in measure.joined}, "inputs": {}, "converted": {},
+                               "terms": [at[g] for g in measure.grain]}
         for name, given in measure.inputs.items():
             unit = str(at[given["unit_from"]]) if "unit_from" in given else given["unit"]
             factor = Fraction(1) if unit == given["unit"] else measure.conversions.get((unit, given["unit"]))
@@ -388,18 +423,25 @@ def read_lines(measure, cutoff):
 
 def calculate(measure, cutoff):
     """The figures at a cutoff, each with its lines, and the basis that identifies the calculation."""
-    lines, groups, figures = read_lines(measure, cutoff), defaultdict(list), {}
+    lines, groups, names, figures = read_lines(measure, cutoff), defaultdict(list), {}, {}
     for entry in sorted(lines):
         groups[tuple(lines[entry]["grain"])].append(entry)
+        names[tuple(lines[entry]["grain"])] = lines[entry]["terms"]
     for key in sorted(groups):
         try:
             exact = Fraction(measure.compute([lines[e]["converted"] for e in groups[key]]))
         except ZeroDivisionError:
             raise Untrusted("the formula divides by zero for one of the figures") from None
-        figures[key] = {"exact": exact, "figure": round_off(exact, measure.rounding), "entries": groups[key]}
-    basis = {**measure.state, "lines": {e: {k: v for k, v in line.items() if k != "converted"}
+        figures[key] = {"exact": exact, "figure": round_off(exact, measure.rounding), "entries": groups[key],
+                        "stored": tuple(stored_name(t) for t in names[key])}
+    basis = {**measure.state, "lines": {e: {k: v for k, v in line.items() if k not in ("converted", "terms")}
                                         for e, line in sorted(lines.items())}}
     return {"cutoff": cutoff, "calculation": identifier(basis), "basis": basis, "figures": figures, "lines": lines}
+
+
+def seal(record):
+    """The digest of a record without its own digest, which shows an edit made by accident."""
+    return identifier({k: v for k, v in record.items() if k != "sha256"})
 
 
 def identifier(basis):
@@ -419,18 +461,19 @@ def text_of(figure, rounding):
 
 # ---- comparisons -------------------------------------------------------------------------
 
+def difference(wanted, held, places):
+    """How a figure differs from the one that is wanted: a list with one word, or none."""
+    if held == wanted:
+        return []
+    near = places is not None and abs(held - wanted) <= Fraction(1, 10 ** places)
+    return ["rounded-differently" if near else "another-figure"]
+
+
 def differences(wanted, held, places):
-    """Where two sets of figures differ, and how. wanted and held map a grain to a number."""
-    found = {}
-    for key in sorted(wanted.keys() | held.keys()):
-        if key not in held:
-            found[key] = "missing"
-        elif key not in wanted:
-            found[key] = "unexpected"
-        elif held[key] != wanted[key]:
-            near = places is not None and abs(held[key] - wanted[key]) <= Fraction(1, 10 ** places)
-            found[key] = "rounded-differently" if near else "another-figure"
-    return found
+    """Where two sets of figures differ, and how. Each maps a grain to a number."""
+    return {**{key: ["missing"] for key in wanted.keys() - held.keys()},
+            **{key: ["unexpected"] for key in held.keys() - wanted.keys()},
+            **{key: difference(wanted[key], held[key], places) for key in wanted.keys() & held.keys()}}
 
 
 def in_graph(measure, session, result):
@@ -443,27 +486,32 @@ def in_graph(measure, session, result):
         rows = [{name: record[name] for name in columns} for record in answer]
     except replay.server_error() as exc:
         raise NoAnswer(f"Neo4j refused or stopped the query: {exc.code}") from None
-    held, found = {}, {}
+    wanted, found = {f["stored"]: (key, f["figure"]) for key, f in result["figures"].items()}, defaultdict(list)
+    if len(wanted) != len(result["figures"]):
+        raise NoAnswer("the graph cannot tell two of the figures apart, because it has fewer datatypes")
+    seen, places = set(), measure.rounding["places"] if measure.rounding else None
     for row in rows:
         terms = {name: replay.native_term(value) for name, value in row.items()}
         if any(terms[g] is None for g in measure.grain):
             raise NoAnswer("the graph has a figure that is about nothing")
-        key = tuple(name_of(terms[g]) for g in measure.grain)
-        value = terms["value"]
-        if key in held:
-            found[key] = "more-than-one-figure"
-        elif not isinstance(value, Literal) or value.datatype not in NUMERIC or not NUMBER.fullmatch(str(value)):
-            found[key] = "no-number"
-        elif str(terms["unit"]) != measure.unit["is"]:
-            found[key] = "another-unit"
-        elif "calculation" in columns and str(terms["calculation"]) != result["calculation"]:
-            found[key] = "another-calculation"
-        held[key] = Fraction(str(value)) if key not in found else None
-    wanted = {key: f["figure"] for key, f in result["figures"].items()}
-    places = measure.rounding["places"] if measure.rounding else None
-    rest = differences({k: v for k, v in wanted.items() if k not in found},
-                       {k: v for k, v in held.items() if k not in found}, places)
-    return {**rest, **found}
+        stored, value = tuple(stored_name(terms[g]) for g in measure.grain), terms["value"]
+        key, figure = wanted.get(stored, (tuple(name_of(terms[g]) for g in measure.grain), None))
+        if key in seen:
+            found[key].append("more-than-one-figure")
+        seen.add(key)
+        if figure is None:
+            found[key].append("unexpected")
+        if not isinstance(value, Literal) or value.datatype not in NUMERIC or not NUMBER.fullmatch(str(value)):
+            found[key].append("no-number")
+        elif figure is not None:
+            found[key] += difference(figure, Fraction(str(value)), places)
+        if terms["unit"] is None or str(terms["unit"]) != measure.unit["is"]:
+            found[key].append("another-unit")
+        if "calculation" in columns and str(terms["calculation"]) != result["calculation"]:
+            found[key].append("another-calculation")
+    for key in result["figures"].keys() - seen:
+        found[key].append("missing")
+    return found
 
 
 def read_previous(path):
@@ -476,7 +524,7 @@ def read_previous(path):
     if not isinstance(old, dict) or old.get("record") != RECORD or not isinstance(old.get("basis"), dict) \
             or not isinstance(old.get("figures"), list) or not moment(str(old.get("cutoff"))):
         raise BadInput(f"the previous record is no {RECORD}")
-    if identifier(old["basis"]) != old.get("calculation"):
+    if seal(old) != old.get("sha256") or identifier(old["basis"]) != old.get("calculation"):
         raise BadInput("the previous record was changed after it was written")
     return old
 
@@ -498,9 +546,16 @@ def judge_previous(measure, old, result):
     was = {tuple(f["grain"]): f["figure"] for f in old["figures"]}
     now = {key: text_of(f["figure"], measure.rounding) for key, f in result["figures"].items()}
     return {"calculation": old["calculation"], "cutoff": old["cutoff"], "changed": changed,
+            "entries": changed_lines(old["basis"].get("lines") or {}, result["basis"]["lines"]),
             "standing": standing(not changed, old["calculation"] == result["calculation"]),
             "figures": [{"grain": list(k), "was": was.get(k), "is": now.get(k)}
                         for k in sorted(was.keys() | now.keys()) if was.get(k) != now.get(k)]}
+
+
+def changed_lines(was, now):
+    """The entries behind the figures that came, went or changed, whether or not a figure shows it."""
+    return {"no_longer_used": sorted(was.keys() - now.keys()), "new": sorted(now.keys() - was.keys()),
+            "changed": sorted(e for e in was.keys() & now.keys() if was[e] != now[e])}
 
 
 def stated(measure, result):
@@ -543,20 +598,22 @@ def run(measure, cutoff, previous=None, session=None):
     record["passed"] = (not any(a["differences"] for a in approved)
                         and record.get("previous", {}).get("standing", "current") == "current"
                         and record.get("graph", {"differences": []}) == {"differences": []})
+    record["sha256"] = seal(record)
     return record
 
 
 def listed(found):
-    return [{"grain": list(key), "difference": how} for key, how in found.items()]
+    return [{"grain": list(key), "how": sorted(set(how))} for key, how in sorted(found.items()) if how]
 
 
 # ---- the command -------------------------------------------------------------------------
 
 def tell(record):
     def line(name, differences):
-        kinds = sorted({d["difference"] for d in differences})
-        print(f"{q('FAIL' if differences else 'PASS')} {q(name)}" + (
-            f" {q(len(differences))} {q('of the figures differ: ' + ', '.join(kinds))}" if differences else ""))
+        print(f"{q('FAIL' if differences else 'PASS')} {q(name)}")
+        if differences:
+            kinds = ", ".join(sorted({how for d in differences for how in d["how"]}))
+            print(f"  {q(len(differences))} of the figures differ: {q(kinds)}")
     print(f"calculation {q(record['calculation'])} at {q(record['cutoff'])}: {q(len(record['figures']))} figures from "
           f"{q(len(record['basis']['lines']))} entries")
     for entry in record["approved"]:
@@ -569,9 +626,14 @@ def tell(record):
     if "previous" in record:
         old = record["previous"]
         print(f"{q('PASS' if old['standing'] == 'current' else 'FAIL')} {q('the previous calculation is')} "
-              f"{q(old['standing'])}" + (f" {q('changed: ' + ', '.join(old['changed']))}" if old["changed"] else ""))
-        if old["figures"]:
-            print(f"  {q(len(old['figures']))} figures have another value now")
+              f"{q(old['standing'])}")
+        if old["changed"]:
+            print(f"  changed: {q(', '.join(old['changed']))}")
+        if old["standing"] != "current":
+            entries = old["entries"]
+            print(f"  {q(len(old['figures']))} figures have another value now. Of the entries used, "
+                  f"{q(len(entries['new']))} are new, {q(len(entries['changed']))} changed and "
+                  f"{q(len(entries['no_longer_used']))} are no longer used")
 
 
 def main(argv):

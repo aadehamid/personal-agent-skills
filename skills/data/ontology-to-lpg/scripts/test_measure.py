@@ -17,9 +17,10 @@ from unittest import mock
 
 import measure
 from replay import BadInput
-from test_replay import Node, Rows
+from test_replay import Date, Node, Rows
 
 B, U = "https://id.example.org/bakery/", "http://qudt.org/vocab/unit/"
+XSD = "http://www.w3.org/2001/XMLSchema#"
 PREFIXES = f"""@prefix b: <{B}> .
 @prefix unit: <{U}> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -179,6 +180,35 @@ class Calculation(Case):
         figures = self.figures(self.run_at(MAY))
         self.assertEqual(figures, {NORTH: "1.20", SOUTH: "1.00", (NORTH[0], '"2026-02"'): "1.30"})
 
+    def test_times_are_compared_with_every_decimal(self):
+        times = "2026-04-10T08:00:00.1234567Z", "2026-04-10T08:00:00.1234568Z"
+        for order in (1, -1):
+            later = [
+                entry(f"d1-{i}", "d1", "north", cost, "100", recorded=t)
+                for i, cost, t in zip((8, 9), ("80.00", "90.00"), times)
+            ]
+            self.deliveries(*DELIVERIES, *later[::order])
+            self.assertEqual(self.figures(self.run_at(MAY))[NORTH], "1.03")
+            self.assertEqual(self.figures(self.run_at(times[0]))[NORTH], "0.97")
+
+    def test_an_old_tie_that_a_later_entry_settled_does_no_harm(self):
+        tie = [entry(f"d1-{i}", "d1", "north", f"{i}.00", "100", recorded="2026-04-02T08:00:00Z") for i in (7, 8)]
+        self.deliveries(*DELIVERIES, *tie, CREDIT)
+        self.assertEqual(self.figures(self.run_at(MAY))[NORTH], "1.03")
+        self.untrusted("the last two entries", "2026-04-05T00:00:00Z")
+
+    def test_a_date_and_a_text_are_two_grains(self):
+        self.write(
+            "lines.rq", LINES.replace("  BIND(SUBSTR(STR(?day), 1, 7) AS ?month)\n", "").replace("?day", "?month")
+        )
+        other = entry("d9-1", "d9", "north", "7.00", "1").replace("^^xsd:date ", " ")
+        self.deliveries(DELIVERIES[0], other)
+        date = '"2026-03-04"^^<http://www.w3.org/2001/XMLSchema#date>'
+        self.assertEqual(self.figures(self.run_at()), {(NORTH[0], date): "1.20", (NORTH[0], '"2026-03-04"'): "7.00"})
+        self.deliveries(*(d.replace('"2026-03-04"^^xsd:date', n) for d, n in zip(DELIVERIES, ("2.0", "2.00", "2.0"))))
+        two = '"2"^^<http://www.w3.org/2001/XMLSchema#decimal>'  # two spellings of one number are one grain
+        self.assertEqual(self.figures(self.run_at()), {(NORTH[0], two): "1.23", (SOUTH[0], two): "1.00"})
+
     def test_a_filter_sees_only_what_was_known(self):
         """An entry that was corrected out of the filter must not come back in its older version."""
         since = 'FILTER(?day >= "2026-03-01"^^<http://www.w3.org/2001/XMLSchema#date>)'
@@ -308,7 +338,15 @@ class Joins(Case):
         self.assertEqual(self.figures(self.run_at(APRIL)), {NORTH: "0.62", SOUTH: "0.50"})
         record = self.run_at(MAY)
         self.assertEqual(self.figures(record), {NORTH: "0.74", SOUTH: "0.60"})
-        self.assertEqual(record["basis"]["lines"][B + "d1-1"]["joined"], {"rate": B + "r2"})
+        self.assertEqual(record["basis"]["lines"][B + "d1-1"]["joined"]["rate"]["entry"], B + "r2")
+
+    def test_two_kinds_of_entry_can_share_the_recorded_property(self):
+        self.raw["versions"][0]["recorded"] = B + "recordedAt"
+        self.deliveries(*DELIVERIES, self.rate("r1", "0.5"), self.rate("r2", "0.6", recorded="2026-04-20T12:00:00Z"))
+        self.assertEqual(self.figures(self.run_at(MAY)), {NORTH: "0.74", SOUTH: "0.60"})
+        both = self.rate("r1", "0.5").replace("b:rateOf b:march", "b:rateOf b:march ; b:delivery b:d1")
+        self.deliveries(*DELIVERIES, both)
+        self.untrusted("exactly one record")
 
     def test_a_join_that_multiplies_a_line_is_found(self):
         self.rates(self.rate("r1", "0.5"), self.rate("r9", "0.5", of="march-again"))
@@ -347,6 +385,11 @@ class Trust(Case):
             with self.subTest(text=text):
                 self.write("bakery.ttl", ONTOLOGY.replace(*change))
                 self.untrusted(text)
+        self.write("bakery.ttl", ONTOLOGY.replace("unit:EUR-PER-KiloGM", f'"{U}EUR-PER-KiloGM"'))
+        self.untrusted("the ontology's unit must be an IRI")
+        self.write("bakery.ttl", ONTOLOGY.replace(f'"{FORMULA}"', "b:theFormula"))
+        self.raw["formula"]["text"] = B + "theFormula"
+        self.untrusted("the ontology's formula must be a text")
 
     def test_entries_whose_order_in_time_is_not_known(self):
         plain = entry("d9-1", "d9", "north", "1.00", "1")
@@ -358,7 +401,11 @@ class Trust(Case):
                 "exactly one record and one recorded time",
             ),
             (plain.replace("08:00:00Z", "08:00:00"), "exactly one record and one recorded time"),
-            (plain.replace("08:00:00Z", "08:00:00.1234567Z"), "exactly one record and one recorded time"),
+            (plain.replace(" .\n", ' ; b:recordedAt "2026-03-06T08:00:00Z"^^xsd:dateTime .\n'), "exactly one record"),
+            (plain.replace("08:00:00Z", "08:00:00+00:60"), "exactly one record and one recorded time"),
+            (plain.replace("08:00:00Z", "08:00:00+15:00"), "exactly one record and one recorded time"),
+            (plain.replace("xsd:dateTime", "xsd:string"), "exactly one record and one recorded time"),
+            (plain.replace("xsd:dateTime", "xsd:date"), "exactly one record and one recorded time"),
         ):
             with self.subTest(text=text, bad=bad):
                 self.deliveries(*DELIVERIES, bad)
@@ -378,17 +425,35 @@ class Trust(Case):
         self.deliveries(*DELIVERIES, entry("d9-1", "d9", "north", "1.00, 2.00", "1"))
         self.untrusted("more than one line")
 
+    def test_blank_nodes_are_fine_except_as_entries(self):
+        self.write("bakery.ttl", ONTOLOGY + "b:Bakery b:restrictedBy [ b:onProperty b:formula ] .\n")
+        self.deliveries(*DELIVERIES, "b:north b:address [ b:street 1 ] .\n")
+        self.assertTrue(self.run_at()["passed"])
+        self.deliveries(*DELIVERIES, entry("d9-1", "d9", "north", "1.00", "1").replace("b:d9-1 a", "[] a"))
+        self.untrusted("an entry is a blank node")
+
     def test_a_line_that_must_not_count(self):
         self.write("counted.rq", COUNTED.replace("}", "; b:bakery b:north }"))
         self.untrusted("1 lines are of entries that must not")
 
     def test_values_that_are_no_number_and_a_zero_divisor(self):
-        for value in ('"12"', '"INF"^^xsd:double', '"twelve"^^xsd:decimal', "b:north"):
+        for value in (
+            '"12"',
+            '"INF"^^xsd:double',
+            '"twelve"^^xsd:decimal',
+            "b:north",
+            '"-5"^^xsd:nonNegativeInteger',
+            '"1e999"^^xsd:double',
+            '"1e39"^^xsd:float',
+            '"1e2"^^xsd:decimal',
+        ):
             with self.subTest(value=value):
                 self.deliveries(*DELIVERIES, entry("d9-1", "d9", "north", value, "1"))
                 self.untrusted("not a finite number")
         self.deliveries(*DELIVERIES, entry("d9-1", "d9", "west", "1.00", "0"))
         self.untrusted("divides by zero")
+        self.deliveries(*DELIVERIES[:2], entry("d3-1", "d3", "south", '"7e1"^^xsd:double', '"70"^^xsd:float'))
+        self.assertTrue(self.run_at()["passed"])
 
     def test_a_query_that_would_do_the_arithmetic_itself_is_refused(self):
         for lines, text in (
@@ -422,14 +487,14 @@ class Approved(Case):
         record = self.run_at()
         self.assertFalse(record["passed"])
         self.assertEqual(
-            {tuple(d["grain"]): d["difference"] for d in record["approved"][0]["differences"]},
-            {NORTH: "rounded-differently", SOUTH: "unexpected", (f"<{B}west>", '"2026-03"'): "missing"},
+            {tuple(d["grain"]): d["how"] for d in record["approved"][0]["differences"]},
+            {NORTH: ["rounded-differently"], SOUTH: ["unexpected"], (f"<{B}west>", '"2026-03"'): ["missing"]},
         )
 
     def test_a_correction_written_over_the_original_close_fails_the_run(self):
         self.deliveries(entry("d1-1", "d1", "north", "90.00", "100"), *DELIVERIES[1:])
         record = self.run_at(MAY)
-        self.assertEqual([d["difference"] for d in record["approved"][0]["differences"]], ["another-figure"])
+        self.assertEqual([d["how"] for d in record["approved"][0]["differences"]], [["another-figure"]])
         self.assertFalse(record["passed"])
 
     def test_the_corrected_figure_can_be_approved_beside_the_original(self):
@@ -459,6 +524,20 @@ class Previous(Case):
         old = self.judged()
         self.assertEqual((old["standing"], old["changed"]), ("superseded", []))
         self.assertEqual(old["figures"], [{"grain": list(NORTH), "was": "1.23", "is": "1.03"}])
+        self.assertEqual(old["entries"], {"no_longer_used": [B + "d1-1"], "new": [B + "d1-2"], "changed": []})
+
+    def test_a_later_entry_that_rounds_to_the_same_figure_is_named(self):
+        self.deliveries(*DELIVERIES, CREDIT.replace("90.00", "120.01"))
+        old = self.judged()
+        self.assertEqual((old["standing"], old["figures"], old["entries"]["new"]), ("superseded", [], [B + "d1-2"]))
+
+    def test_an_edited_recorded_time_or_record_makes_it_stale(self):
+        for change in (("2026-03-05T08", "2026-03-06T08"), ("b:delivery b:d1", "b:delivery b:d7")):
+            with self.subTest(change=change):
+                self.deliveries(DELIVERIES[0].replace(*change), *DELIVERIES[1:])
+                old = self.judged()
+                self.assertEqual((old["standing"], old["changed"]), ("stale", ["the source entries"]))
+                self.assertEqual(old["entries"]["changed"], [B + "d1-1"])
 
     def test_a_changed_basis_makes_it_stale(self):
         def unit_of_the_source():
@@ -515,6 +594,9 @@ class Previous(Case):
         other["calculation"] = measure.identifier(other["basis"])
         edited = json.loads(json.dumps(self.first))
         edited["basis"]["lines"][B + "d1-1"]["inputs"]["cost"]["value"] = "1"
+        edited["sha256"] = measure.seal(edited)
+        converted = json.loads(json.dumps(self.first))
+        converted["converted"][B + "d1-1"]["cost"] = "1"
         for record, cutoff, text in (
             (other, MAY, "of another measure"),
             (self.first, "2026-03-31T00:00:00Z", "not before it"),
@@ -524,6 +606,7 @@ class Previous(Case):
             self.assertIn(text, str(caught.exception))
         for content, text in (
             (json.dumps(edited), "changed after it was written"),
+            (json.dumps(converted), "changed after it was written"),
             ("[]", "is no derived"),
             ("{", "is not JSON"),
         ):
@@ -559,7 +642,7 @@ class InGraph(Case):
         graph = record["graph"]
         self.assertEqual(record["passed"], graph == {"differences": []})
         return (
-            {tuple(d["grain"]): d["difference"] for d in graph["differences"]}
+            {tuple(d["grain"]): " ".join(d["how"]) for d in graph["differences"]}
             if "differences" in graph
             else graph["no_answer"]
         )
@@ -594,6 +677,41 @@ class InGraph(Case):
             ),
             {(NORTH[0], '"2026-02"'): "unexpected"},
         )
+
+    def test_every_difference_of_a_figure_is_named(self):
+        columns = ("bakery", "month", "value", "unit", "calculation")
+        south = (NODE["south"], "2026-03", 1.0, self.UNIT, self.run_at()["calculation"])
+        rows = (NODE["north"], "2026-03", 9.9, "EUR", "old"), (NODE["north"], "2026-02", None, "EUR", "old")
+        self.assertEqual(
+            self.found(south, *rows, columns=columns),
+            {
+                NORTH: "another-calculation another-figure another-unit",
+                (NORTH[0], '"2026-02"'): "another-calculation another-unit no-number unexpected",
+            },
+        )
+
+    def test_the_grain_keeps_its_datatype_as_far_as_the_graph_can(self):
+        def grain(day):
+            self.write(
+                "lines.rq", LINES.replace("  BIND(SUBSTR(STR(?day), 1, 7) AS ?month)\n", "").replace("?day", "?month")
+            )
+            self.deliveries(entry("d1-1", "d1", "north", "123", "100").replace('"2026-03-04"^^xsd:date', day))
+            self.raw["approved"][0]["rows"] = [[NORTH[0], day.replace("xsd:", "<" + XSD) + ">", "1.23"]]
+
+        grain('"2026-03-04"^^xsd:date')
+        self.assertEqual(self.found((NODE["north"], Date("2026-03-04"), 1.23, self.UNIT)), {})
+        self.assertEqual(
+            sorted(self.found((NODE["north"], "2026-03-04", 1.23, self.UNIT)).values()), ["missing", "unexpected"]
+        )
+        grain('"2026-03"^^xsd:gYearMonth')
+        self.assertEqual(self.found((NODE["north"], "2026-03", 1.23, self.UNIT)), {})
+        grain('"7.50"^^xsd:decimal')
+        self.assertEqual(self.found((NODE["north"], 7.5, 1.23, self.UNIT)), {})
+        grain('"2026-03"^^xsd:gYearMonth')
+        with (self.dir / "deliveries.ttl").open("a") as f:
+            f.write(entry("d2-1", "d2", "north", "123", "100").replace('"2026-03-04"^^xsd:date', '"2026-03"'))
+        self.raw["approved"][0]["rows"].append([*NORTH, "1.23"])
+        self.assertIn("cannot tell two", self.found((NODE["north"], "2026-03", 1.23, self.UNIT)))
 
     def test_a_figure_that_is_stale_after_a_credit(self):
         self.deliveries(*DELIVERIES, CREDIT)

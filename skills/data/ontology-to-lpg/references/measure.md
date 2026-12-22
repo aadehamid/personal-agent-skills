@@ -27,8 +27,8 @@ An old close stays what it was. A credit recorded on 10 April changes the figure
 No figure is given when one of these is true:
 
 - The ontology has no formula or unit for the measure, has two, or has another one than the measure file.
-- An entry has no record or no recorded time, or two entries of one record have the same time.
-- A line has no value for a variable, or a value that is not a finite number.
+- An entry has no record or no valid recorded time, or the last two entries of a record have the same time.
+- A line has no value for a variable, or a number that is not finite or not valid for its datatype.
 - An entry is on two lines. A join that finds two matches counts the entry twice.
 - An entry that must count has no line. A join that finds no match drops the entry.
 - A unit has no declared conversion.
@@ -46,9 +46,9 @@ Pass an earlier record with `--previous`. The result is one of three:
 |---|---|---|
 | current | Nothing that it used has changed | Keep the figure |
 | superseded | It is right for its own cutoff, and entries recorded since then change it | Keep it as the answer of that day, and use the new one from now on |
-| stale | Its formula, unit, query, conversion, rounding or source entries are no longer those it used | Withdraw it. The output names what changed |
+| stale | At its own cutoff, its formula, unit, query, conversion, rounding or source entries are no longer those it used | Withdraw it. The output names what changed |
 
-The new record lists each figure that changed, before and after. Have the owner approve the corrected figures, and add them to the measure file as a further `approved` set.
+The new record lists each figure that changed, before and after, and the entries that came, went or changed. An entry can change without changing a rounded figure. Have the owner approve the corrected figures, and add them to the measure file as a further `approved` set.
 
 A changed source file does not make a calculation stale by itself. What counts is whether an entry that the calculation used has changed.
 
@@ -57,5 +57,8 @@ A changed source file does not make a calculation stale by itself. What counts i
 - It cannot tell whether `computes` says what the approved text says. The approved figures test that.
 - It does not derive the measure's unit from the units of its inputs. An input without `unit_from` has the unit that you state, and nothing checks it.
 - An entry that was edited in place is noticed only when it changes an approved figure or a calculation passed with `--previous`.
+- Every entry needs an IRI, and all recorded times must be of one kind: dates, or times with a zone.
 - It reads the sources as one graph, without named graphs or inference, and it holds them in memory.
-- A record is protected against accidental edits by its identifier. The identifier is no signature.
+- A record holds a digest of itself, which shows an accidental edit. The digest is no signature.
+- A graph has fewer datatypes than RDF. A date and a text stay apart, but a month of type `xsd:gYearMonth` is a text there.
+- What is printed names your files. Give a file a name that tells nothing about the data.
