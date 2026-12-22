@@ -4,7 +4,8 @@
 #       --candidates candidates.json --report qualifiers.json
 # A phrase matches as whole words, ignoring case. {date} stands for a date and {amount} for a number with its unit.
 # A longer phrase counts instead of a shorter one inside it, so 'must not' is one cue, not 'must' and 'not'.
-# A phrase in two lists has two readings, and a person decides each time.
+# A phrase in two lists is listed twice. A person confirms every limit that the tool finds.
+# When no date or amount can be read beside a phrase, its other words still count: 'effective upon approval'.
 cues = 'ontology-cues/1'
 language = 'en'
 approved_by = 'the credit policy steward'
@@ -12,12 +13,10 @@ negation = ['not', 'no', 'never', 'none', 'neither', 'nor', 'without', 'cannot']
 condition = ['if', 'when', 'where', 'provided that', 'as long as', 'only', 'subject to', 'until', 'before', 'after']
 exception = ['unless', 'except', 'except for', 'other than', 'with the exception of', 'does not apply', 'is exempt',
              'are exempt', 'notwithstanding']
-# Words that join two parts of a sentence. After one, only a person can say whether a condition still goes on.
-joining = ['and', 'or', 'but', 'then', 'while', 'whereas']
-# Words that stand for a date, or an amount, without giving it. They also count in the place of {date} and {amount}.
+# Words that stand for a date without giving it.
 vague_date = ['today', 'immediately', 'next month', 'next year', 'end of the year', 'in due course', 'further notice',
               'TBD', 'to be decided', 'pending approval']
-# The parts of an amount. A number without a unit is listed for review. A number word that is not here is not seen.
+# The parts of an amount. A number without a unit counts only beside a threshold word. A number word that is not here is not seen.
 number_words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'twelve', 'fifteen',
                 'twenty', 'thirty', 'fifty', 'hundred', 'thousand', 'million', 'billion']
 units = ['dollars', 'dollar', 'USD', 'EUR', 'percent', 'approval', 'approvals', 'days', 'day', 'months', 'years']

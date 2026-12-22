@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Find what limits each claim in one permitted document: conditions, exceptions, negation, force, amounts and dates,
-each with its place in the original file. Nothing here decides what a sentence means or approves anything.
+"""Find what may limit each claim in one permitted document: conditions, exceptions, negation, force, amounts and dates,
+each with its place in the original file. It finds approved words. It settles nothing: a person confirms every limit.
 
     uv run --no-project python qualifiers.py --sources SOURCES.toml --cues CUES.toml --source ID --report NEW.json \\
         [--candidates CANDIDATES.json] [--claim CLAIM.toml]
@@ -8,50 +8,38 @@ each with its place in the original file. Nothing here decides what a sentence m
 
 SOURCES is the record trace_claim.py reads. CUES (ontology-cues/1, templates/cues.toml) holds the approved words, by
 what they do. Give at least one of
-  --candidates  a report of extract.py: each claim candidate in it is read
+  --candidates  a report of extract.py: each sentence that a claim candidate in it touches is read whole
   --claim       a claim for trace_claim.py: each sentence that a passage quoted from this source touches is read whole,
                 also for the claim's exception, and what limits it and is missing from the claim's own words is listed
 The tool needs no spaCy. Restricted lines, and lines that repeat restricted material, are not read, as in extract.py.
 
-For each claim the report gives its text and place, the headings above it, and its qualifiers:
+For each claim the report gives its text and place, the headings above it, and the approved words in it (qualifiers):
   modality    obligation, no obligation, prohibition, permission or recommendation
   negation    a word such as "not" that no longer cue explains
-  condition, exception   with the words from the cue to the end of its clause
-  threshold   above, at least, below or at most, with the amount as written; nothing is converted
-  amount      any other amount with a unit, such as "two approvals": it is no limit, but another number is another claim
+  condition, exception   with the rest of its sentence, because the words do not show where it ends
+  threshold   above, at least, below or at most, with the amount beside it; nothing is converted
+  amount      any other amount with a unit, such as "two approvals"
   date        its role (effective from, effective until, recorded, available) and the day, when it names just one
-A cue inside a longer one is listed under it (inside) and does not count again.
+  vague date  a time that names no day, such as "next month"
+A cue whose date or amount cannot be read is listed without one. A cue inside a longer one is listed under it (inside).
+settled_by says who can answer. A trained parser may propose what a negation, a condition or an exception reaches; a
+person confirms it. Only a person can say the rest.
 
-It also gives a reading of each claim:
-  unresolved          something below is not settled
-  qualified           it holds under the conditions, exceptions, amounts or dates listed
-  no limit found      no cue for a limit occurs, only its force if it gives one. This does not show that the claim
-                      holds without conditions
-What stays unresolved, and who can settle it:
-  a trained parser, or a person   what a "not" negates; where a condition or exception ends when a comma or a joining
-                                  word such as "and" follows it, and which statement it limits when the sentence makes
-                                  several or joins words outside it
-  a person                        a date with two readings (03/04/2026), no year or no day; a date with no role; an
-                                  amount with no unit, or that is not one plain number; a date or an amount that a cue
-                                  announces and the tool cannot read, or that may go on beside it ("500 to 1,000
-                                  dollars"); effective dates that give no one period; a cue with two readings; a
-                                  condition or exception in another sentence of the same section, or a limit in a
-                                  heading above the claim; a quotation that fits several places
-The end and the reach of a condition or exception are settled only in a plain sentence: "if X, Y" or "Y if X", with no
-other comma, bracket, dash or joining word that could part it. A date may stand in front.
-A sentence that is itself a claim and gives a condition or exception with nothing in it to limit, such as "This does not
-apply to a city", may limit the other claims of its section, and they say so. So may a "not" or a threshold in a
-sentence with no force, such as "This is not for retail customers".
-This tool runs no parser and says so in each report. Limits in a section with no claim, and effective dates outside
-every claim, are listed once: a person says which claims they limit. When withheld text stands next to a claim, the
-report says so without its place, because it may hold a limit.
+The report also lists each sentence and heading that holds such words, in a claim or not (sentences). It stands beside
+a claim when it is a heading above the claim, or in the same section, or in the text under one of those headings or
+before the first one. Every cue counts as a limit, except the force of an obligation, a permission or a recommendation.
+The reading of a claim is
+  to confirm          it holds a limit, or states two different forces
+  limits beside it    it holds none, and something beside it does
+  no limit found      neither does. This does not show that the claim holds without conditions
+When text of the document was withheld the report says so, because it may hold a limit.
 
---compare says how two claims differ, such as a rule and its later version, from two reports (or one, twice), and with
---on whether the dates in each cover a day (the days named are included). It first checks both against the files. It
-refuses a report when what may be read of the source has changed since, and says when the two reports used different
-cues. It compares what limits each claim from outside its sentence as well. It never says that two claims mean the same.
+--compare shows two claims, such as a rule and its later version, from two reports (or one, twice): what limits each,
+what stands beside each, and what differs. With --on it says whether the dates found in each cover a day (the days named
+are included). It first checks both against the files. It refuses a report when what may be read of the source has
+changed since, and says when the two reports used different cues. It never says that two claims mean the same.
 
-Exit codes: 0 done, nothing to settle; 1 done, and to_review (or the comparison) lists what to settle; 2 invalid input
+Exit codes: 0 done, nothing to confirm; 1 done, and to_review (or the comparison) lists what to confirm; 2 invalid input
 or an existing report: nothing is written. An error names a field and a position, never a value from the inputs.
 """
 import datetime
@@ -71,15 +59,12 @@ PLAIN = ("negation", "condition", "exception", "vague_date")
 GROUPS = {"modality": ("obligation", "no_obligation", "prohibition", "permission", "recommendation"),
           "threshold": ("above", "at_least", "below", "at_most"),
           "date": ("effective_from", "effective_until", "recorded", "available")}
-PERSON, PARSER = "a person", "a trained parser, or a person"
-NOTE = ("Each entry is a candidate for review. No cue does not show that a claim holds without conditions. No parser "
-        "was run: what a negation, a condition or an exception reaches is settled by a person where the words alone "
-        "do not show it.")
+PERSON, PARSER = "a person", "a person; a trained parser may propose an answer"
+NOTE = ("Each entry is a candidate for review, and a person confirms every limit: what it limits, and where it ends. "
+        "No cue does not show that a claim holds without conditions. No parser was run.")
 SENTENCE_END = re.compile(r"[.!?\u2026]+[\"'\u2019\u201d)\]]*(?=\s)")
-DASH = r"[-~/\u2010-\u2015\u2212]"
-NUMERAL = re.compile(r"\d+(?:[.,]\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d+)?")
-LIMITS = ("condition", "exception", "threshold", "date", "vague_date")
-NEARBY = ("negation", "threshold")   # in a sentence with no force, these may say what the claims beside it cover
+COUNTED = ("condition", "exception", "negation")   # these reach further than their own words
+FORCE = ("obligation", "permission", "recommendation")
 
 
 # The rules, as pure functions.
@@ -100,27 +85,22 @@ def days(first, second, year, digits):
     return out
 
 
-def reading(unresolved, limits):
-    """What may be said of a claim with this many unresolved points and this many limits."""
-    return "unresolved" if unresolved else "qualified" if limits else "no limit found"
-
-
-def clash(starts, ends):
-    """Whether these effective dates give no one period."""
-    return len(starts) > 1 or len(ends) > 1 or bool(starts and ends and starts[0] > ends[0])
+def reading(own, beside):
+    """What may be said of a claim that holds this many limits, with this many sentences beside it that hold one."""
+    return "to confirm" if own else "limits beside it" if beside else "no limit found"
 
 
 def coverage(starts, ends, day, unsure):
-    """Whether the effective dates in a claim cover a day."""
-    if unsure or clash(starts, ends):
-        return "unresolved"
+    """Whether the effective dates found in a claim cover a day."""
+    if unsure or len(starts) > 1 or len(ends) > 1 or (starts and ends and starts[0] > ends[0]):
+        return "cannot be said"
     if not starts and not ends:
-        return "no dates given"
+        return "no dates found"
     if starts and day < starts[0]:
         return "not started"
     if ends and day > ends[0]:
         return "ended"
-    return "covered"
+    return "inside the dates found"
 
 
 # Reading the cues.
@@ -144,7 +124,7 @@ def either(phrases):
 def read_cues(path):
     data = tc.read_toml(path, "cues file")
     tc.fields(data, "the cues file", ("cues", "language", "approved_by", *PLAIN, *GROUPS, "number_words", "units",
-                                      "months", "joining"))
+                                      "months"))
     if data["cues"] != CUES_VERSION:
         raise Invalid(f"the cues file must say cues = \"{CUES_VERSION}\"")
     if not isinstance(data["language"], str) or not ex.LANGUAGE.fullmatch(data["language"]):
@@ -163,10 +143,8 @@ def read_cues(path):
     names = [n.casefold() for m in months for n in m]
     if len(set(names)) != len(names) or not all(months):
         raise Invalid("the cues file's months must each have a name, and no name twice")
-    numbers, units, joining = (phrase_list(data[k], f"the cues file's {k}")
-                               for k in ("number_words", "units", "joining"))
-    out["phrases"] = [p for g in (*groups.values(), *months, numbers, units, joining) for p in g]
-    out["joining"] = re.compile(rf"(?<!\w)(?:{either(joining)})(?!\w)", re.IGNORECASE)
+    numbers, units = (phrase_list(data[k], f"the cues file's {k}") for k in ("number_words", "units"))
+    out["phrases"] = [p for g in (*groups.values(), *months, numbers, units) for p in g]
     unit = rf"[%€£$]|(?:{either(units)})\b"
     out["month"] = {re.sub(r"\s+", " ", n.casefold()): i for i, m in enumerate(months, 1) for n in m}
     month = f"(?:{either([n for m in months for n in m])})"
@@ -185,30 +163,26 @@ def read_cues(path):
     out["unit"] = re.compile(rf"[$€£%]|\b(?:{either(units)})\b", re.IGNORECASE)
     amount = (rf"(?:(?:[$€£]|(?:{either(units)})\b)\s?)?[-+\u2212]?(?:[$€£]\s?)?{number}"
               rf"(?:[\s-]?(?:{number}|%|(?:{either(units)})\b))*")
-    # In the place of a value, a cue may also announce a vague word ("effective immediately") or a unit alone.
-    vague = either(groups["vague_date", None])
-    out["number"] = re.compile(rf"\d|\b(?:{either(numbers)})\b", re.IGNORECASE)
     out["matchers"] = [("date", None, matcher("{date}", date(written), amount)),
                        ("amount", None, matcher("{amount}", date(written), amount))]
-    # A value that a cue announces and that neither pattern reads, so that it is listed and not lost.
-    strange = r"(?>[^\s,;]{0,40}\d(?:[^\s,;]{0,40}[^\s,;.!?)\"'])?)"
-    looks = r"(?=[^\s,;]{0,40}(?:\d[^\s\d,;.%$€£)]|[^\s\d,;.%$€£(]\d|\d\.\d))"
-    out["unread"] = []
+    out["alone"] = []   # the words of a cue without its value, so that one that cannot be read is listed and not lost
     for (kind, means), phrases in groups.items():
         for p in phrases:
             if ("{date}" in p) != (kind == "date") or ("{amount}" in p and kind != "threshold") or \
                     p.count("{date}") + p.count("{amount}") > 1:
                 raise Invalid(f"the cues file's {kind}: every date phrase holds one {{date}}, only a threshold phrase "
                               "may hold {amount}, and only once")
-            out["matchers"].append((kind, means, matcher(p, rf"(?:{date(month)}|{vague})",
-                                                         rf"(?:{amount}|{vague}|{unit})")))
+            out["matchers"].append((kind, means, matcher(p, date(month), amount)))
             if "{" in p:
-                out["unread"].append((kind, means, matcher(p, rf"{looks}{strange}(?!\s?(?:{unit}))", strange)))
+                words = max((w.strip() for w in re.split(r"\{(?:date|amount)\}", p)), key=len)
+                if not words:
+                    raise Invalid(f"the cues file's {kind}: a phrase needs words beside {{date}} or {{amount}}")
+                out["alone"].append((kind, means, matcher(words, "", "")))
     return out
 
 
 def matcher(phrase, date, amount):
-    """The pattern for one phrase. The groups named slot and all hold the date or amount, and the whole match."""
+    """The pattern for one phrase. Its group named slot holds the date or amount."""
     date = date.replace(r"([./-])", r"(?P<sep>[./-])").replace(r"\1", r"(?P=sep)")
     parts = [re.escape(p).replace(r"\ ", r"\s+") for p in re.split(r"\{(?:date|amount)\}", phrase)]
     slot = date if "{date}" in phrase else amount
@@ -245,21 +219,21 @@ def day_of(value, cues):
 
 def cues_in(text, cues):
     """The cues in one stretch of text, as dicts with start and end. A cue inside a longer one goes under it; cues over
-    the same words, or that overlap in part, each stay and say so."""
+    the same words, or that overlap in part, each stay."""
     found = []
     for kind, means, pattern in cues["matchers"]:
         for m in pattern.finditer(text):
-            slot = m.group("slot") if "slot" in pattern.groupindex else None
-            if kind == "amount" and not cues["unit"].search(slot):
+            value = m.group("slot") if "slot" in pattern.groupindex else None
+            if kind == "amount" and not cues["unit"].search(value):
                 continue   # a number alone may count anything, such as a chapter
-            found.append({"kind": kind, "means": means, "start": m.start(), "end": m.end(), "slot": slot, "inside": [],
-                          "unresolved": []})
-    for kind, means, pattern in cues["unread"]:
-        for m in pattern.finditer(text):
-            if not any(c["kind"] == kind and c["slot"] and c["start"] < m.end() and m.start() < c["end"]
-                       for c in found):
-                found.append({"kind": kind, "means": means, "start": m.start(), "end": m.end(), "slot": None,
-                              "inside": [], "unresolved": [], "unread": m.group("slot")})
+            found.append({"kind": kind, "means": means, "start": m.start(), "end": m.end(), "value": value,
+                          "inside": []})
+    read = list(found)
+    for kind, means, pattern in cues["alone"]:
+        found += [{"kind": kind, "means": means, "start": m.start(), "end": m.end(), "value": None, "inside": []}
+                  for m in pattern.finditer(text)
+                  if not any((c["kind"], c["means"]) == (kind, means) and c["start"] < m.end() and m.start() < c["end"]
+                             for c in read)]
     # A date with a role says more than the same date alone.
     roles = {(c["start"], c["end"]) for c in found if c["means"]}
     found = [c for c in found if c["kind"] != "date" or c["means"] or (c["start"], c["end"]) not in roles]
@@ -268,100 +242,14 @@ def cues_in(text, cues):
     for c in found:
         outer = next((t for t in top if t["start"] <= c["start"] and c["end"] <= t["end"]
                       and (t["start"], t["end"]) != (c["start"], c["end"])), None)
-        if outer:
-            if c["kind"] != "amount":
-                outer["inside"].append(text[c["start"]:c["end"]])
-            continue
-        for t in top:
-            if c["start"] < t["end"] and c["kind"] != "amount":
-                same = (t["start"], t["end"]) == (c["start"], c["end"])
-                for one in (t, c):
-                    one["unresolved"].append(("a cue with two readings" if same else "two cues that overlap", PERSON))
-        top.append(c)
+        if outer is None:
+            top.append(c)
+        elif c["kind"] != "amount":
+            outer["inside"].append(text[c["start"]:c["end"]])
     for c in top:
-        settle(c, cues)
-        more = goes_on(text, c, {t["start"] for t in top}, cues["number"]) if c.get("slot") else None
-        if more:
-            what = "date" if c["kind"] == "date" else "amount"
-            c["unresolved"].append((f"what stands beside it may belong to the {what}: {tc.spaced(more)}", PERSON))
+        if c["kind"] == "date":
+            c["day"], c["why"] = day_of(c["value"], cues) if c["value"] else (None, "no date could be read beside it")
     return top
-
-
-def goes_on(text, c, starts, number):
-    """What stands beside a date or an amount and may belong to it, such as the other half of a range, or None: what a
-    dash joins to it, or a number one word away. Words in front count only when no word of the cue stands between."""
-    before, after = text[:c["start"]], text[c["end"]:]
-    dash = re.search(rf"\S+\s*{DASH}\s*\Z", before) or re.match(rf"\s*{DASH}\s*\S+", after)
-    if dash:
-        return dash[0]
-    before = before if text.startswith(c["slot"], c["start"]) else ""
-    m, n = re.search(r"(\S+)\s+\w+\s+\Z", before), re.match(r"\s+(\w+\s+[^\s\w]?(\S+))", after)
-    if m and number.search(m[1]):
-        return m[0]
-    return n[1] if n and number.match(n[2]) and c["end"] + n.start(1) not in starts else None
-
-
-def settle(c, cues):
-    """Read the slot of a cue, and list what the cue alone leaves open."""
-    if c.get("unread"):
-        c["day" if c["kind"] == "date" else "amount"] = None
-        what = "a date" if c["kind"] == "date" else "an amount"
-        c["unresolved"].append((f"{what} that cannot be read: {c['unread']}", PERSON))
-    elif c["kind"] == "date":
-        c["day"], why = day_of(c["slot"], cues)
-        if why:
-            c["unresolved"].append((f"a date: {why}", PERSON))
-        if c["means"] is None:
-            c["unresolved"].append(("a date whose role no cue gives", PERSON))
-    elif c["kind"] == "vague_date":
-        c["unresolved"].append(("a time that names no day", PERSON))
-    elif c["kind"] in ("threshold", "amount"):
-        c["amount"] = c["slot"] and tc.spaced(c["slot"])
-        if c["amount"] is None:
-            c["unresolved"].append(("a limit without its amount", PERSON))
-        elif not cues["number"].search(c["amount"]):
-            c["unresolved"].append(("an amount without a number", PERSON))
-        elif len(written := re.findall(r"\d[\d.,]*", c["amount"])) > 1 or not all(
-                map(NUMERAL.fullmatch, written)) or any(cues["number"].match(c["amount"], m.end())
-                                                        for m in re.finditer(r"(?<=\w)-", c["amount"])):
-            c["unresolved"].append(("an amount that is not one plain number", PERSON))
-        elif not cues["unit"].search(c["amount"]):
-            c["unresolved"].append(("an amount without a unit", PERSON))
-    elif c["kind"] == "negation":
-        c["unresolved"].append(("what the negation reaches", PARSER))
-
-
-def clauses(text, found, joining):
-    """Give each condition and exception in one sentence its words, and say when its end or its reach is unclear. Both
-    are clear only in a plain sentence: "if X, Y" or "Y if X", with nothing else that could part it. alone: nothing with
-    a cue for force is left in the sentence that it, or an effective date, could limit."""
-    forces = [c for c in found if c["kind"] == "modality"]
-    limits = [c for c in found if c["kind"] in ("condition", "exception")]
-    opening = {c["start"] for c in limits}   # a comma before one ends nothing
-    joins = [m.start() for m in joining.finditer(text)
-             if not any(o["start"] <= m.start() < o["end"] for o in found)]
-    parts = [m.start() for m in re.finditer(r"[,;:()\[\]\u2013\u2014]|(?<=\s)-|--", text)
-             if not any(o["start"] <= m.start() < o["end"] for o in found)
-             and m.end() + len(text[m.end():]) - len(text[m.end():].lstrip()) not in opening]
-    # What may stand in front of a plain sentence: a date, as in "From 1 May 2026, the clerk must sign if X".
-    first = {o["end"] for o in found if o["kind"] == "date" and not re.search(r"\w", text[:o["start"]])}
-    for c in limits:
-        breaks = [b for b in parts if b >= c["end"]]
-        leading = not re.search(r"\w", text[:c["start"]])
-        c["to"] = breaks[0] if leading and breaks else len(text)
-        others = [o for o in limits if o is not c and c["end"] <= o["start"] < c["to"]]
-        if (len(breaks) != 1 if leading else breaks or any(j >= c["end"] for j in joins)) or others:
-            c["unresolved"].append((f"where the {c['kind']} ends", PARSER))
-    for c in limits:
-        reached = [f for f in forces if not c["start"] <= f["start"] < c["to"]]
-        c["alone"] = not reached
-        if len(reached) > 1 or any(b < c["start"] and b not in first and b not in {o["to"] for o in limits}
-                                   for b in parts) or any(
-                not any(o["start"] <= j < o["to"] for o in limits) for j in joins):
-            c["unresolved"].append((f"which statement the {c['kind']} limits", PARSER))
-    for c in found:
-        if c["kind"] in ("date", *NEARBY):
-            c["alone"] = not forces
 
 
 def sentences(text, found):
@@ -376,17 +264,18 @@ def sentences(text, found):
     return [(a, b) for a, b in out if text[a:b].strip()]
 
 
-def limits_in(text, cues):
-    """The cues in a text of one or more sentences, each clause within its own sentence."""
-    found = cues_in(text, cues)
-    for a, b in sentences(text, found):
-        own = [c for c in found if a <= c["start"] < b]
-        for c in own:
-            c.update(start=c["start"] - a, end=c["end"] - a)
-        clauses(text[a:b], own, cues["joining"])
-        for c in own:
-            c.update({k: c[k] + a for k in ("start", "end", "to") if k in c})
-    return found
+def entry_of(c, text):
+    """What a report says of one cue in a text, but for its place. rest: the text from a cue that reaches further than
+    its own words."""
+    return {"kind": c["kind"], "means": c["means"] and c["means"].replace("_", " "), "value": c["value"],
+            **{k: c[k] for k in ("day", "why") if k in c}, "inside": c["inside"],
+            **({"rest": tc.spaced(text[c["start"]:])} if c["kind"] in COUNTED else {}),
+            "settled_by": PARSER if c["kind"] in COUNTED else PERSON}
+
+
+def limiting(qualifiers):
+    """The cues that may limit a claim: all but its plain force."""
+    return [q for q in qualifiers if q["means"] not in FORCE]
 
 
 # Reading the document.
@@ -430,38 +319,32 @@ class Page:
     def read(self, a, b):
         """The qualifiers of the text from a to b, which lies in one part."""
         text, starts, ends = ex.normalize(self.doc.text[a:b])
-        out = []
-        for c in limits_in(text, self.cues):
-            entry = {"kind": c["kind"], "means": c["means"] and c["means"].replace("_", " "),
-                     **self.place(a + starts[c["start"]], a + ends[c["end"] - 1])}
-            entry.update({k: c[k] for k in ("day", "amount") if k in c})
-            if "to" in c:
-                entry["clause"] = self.place(*ex.trim(self.doc, a + starts[c["start"]], a + ends[c["to"] - 1]))
-            entry.update(inside=c["inside"], **({"alone": c["alone"]} if "alone" in c else {}))
-            entry["unresolved"] = [{"what": what, "settled_by": who} for what, who in c["unresolved"]]
-            out.append(entry)
-        return out
+        return [{**entry_of(c, text), **self.place(a + starts[c["start"]], a + ends[c["end"] - 1])}
+                for c in cues_in(text, self.cues)]
 
-    def outside(self, claims):
-        """The limits that may reach beyond their own sentence, each with that sentence: in a heading, in a sentence
-        that is no claim, or in a claim (claimed) with nothing in it to limit."""
+    def sentences(self):
+        """Each sentence that may be read and holds a limit, with the heading of its section, or its own line when it is
+        a heading, or None before the first heading."""
         out = []
         for first, last in self.parts:
             text, original, _ = ex.mapped(self.doc, first, last)
-            heading = bool(ex.HEADING.match(self.doc.line(first)))
+            section = first if ex.HEADING.match(self.doc.line(first)) else (self.above[first] or [None])[-1]
             for s in sentences(text, cues_in(text, self.cues)):
                 a, b = ex.trim(self.doc, *original(*s))
-                claimed = any(a < y and x < b for x, y in claims)
-                for q in self.read(a, b):
-                    if claimed and not heading and not q.get("alone"):
-                        continue
-                    if q["kind"] in ("condition", "exception") or (
-                            heading and q["kind"] in (*LIMITS, "negation", "amount")) or (
-                            q["kind"] in NEARBY and q["alone"]) or (
-                            q["kind"] == "date" and (q["means"] or "").startswith("effective")):
-                        out.append({**q, "sentence": self.place(a, b), "heading": heading, "claimed": claimed,
-                                    "section": first if heading else (self.above[first] or [None])[-1]})
+                qualifiers = self.read(a, b)
+                if limiting(qualifiers):
+                    out.append({**self.place(a, b), "section": section, "qualifiers": qualifiers})
         return out
+
+
+def beside(entry, found):
+    """The sentences with a limit that stand beside a claim, and may limit it by where they stand."""
+    return [s for s in found if (s["section"] is None or s["section"] in entry["sections"])
+            and not touches(s, entry["chars"])]
+
+
+def touches(sentence, span):
+    return sentence["chars"][0] < span[1] and span[0] < sentence["chars"][1]
 
 
 def quoted(page, passage):
@@ -473,39 +356,24 @@ def quoted(page, passage):
     text = page.doc.text[start:page.doc.ends[b - 1]]
     pattern = r"\s+".join(re.escape(w) for w in passage["quote"].split())
     at = [(start + m.start(), start + m.end()) for m in re.finditer(pattern, text) if tc.whole(text, *m.span())]
-    return list(dict.fromkeys(tuple(page.around(*x)) for x in at if page.part_of(*x)))
+    return [page.around(*x) for x in at if page.part_of(*x)]
 
 
 # Comparing.
 
 def aspects(qualifiers):
-    """What limits a claim, by aspect, in a form that can be compared."""
+    """What the cues say, by aspect, in a form that can be compared."""
     out = {}
     for q in qualifiers:
-        kind, value = q["kind"], q["text"]
+        kind, value = q["kind"].replace("_", " "), q["value"] or q["text"]
         if kind == "modality":
             value = q["means"]
         elif kind == "threshold":
-            value = f"{q['means']} {q['amount'] or 'an amount that is not given'}"
-        elif kind == "amount":
-            value = q["amount"]
+            value = f"{q['means']} {q['value'] or 'an amount that was not read'}"
         elif kind == "date":
             kind, value = f"date, {q['means'] or 'role not known'}", q["day"] or q["text"]
-        elif "clause" in q:
-            value = q["clause"]["text"]
-        if "sentence" in q and kind in (*NEARBY, "amount"):   # outside the claim, the cue alone does not say of what
-            value = q["sentence"]["text"]
-        out.setdefault(kind.replace("_", " "), set()).add(tc.spaced(value).casefold())
+        out.setdefault(kind, set()).add(tc.spaced(q.get("rest") or value).casefold())
     return out
-
-
-def effective(qualifiers):
-    """The days on which a claim starts and ends, None for a date that names no day."""
-    return tuple([q["day"] for q in qualifiers if q["kind"] == "date" and q["means"] == f"effective {w}"]
-                 for w in ("from", "until"))
-
-
-COUNTED = ("condition", "exception", "negation")
 
 
 def left_out(quotes, statement, exception):
@@ -522,7 +390,7 @@ def left_out(quotes, statement, exception):
     for n, qualifiers in quotes:
         for q in qualifiers:
             if q["kind"] in COUNTED:
-                counted[q["kind"]].append(f"in claim {n}: {q['kind']}: \"{tc.spaced(q.get('clause', q)['text'])}\"")
+                counted[q["kind"]].append(f"in claim {n}: {q['kind']}: \"{q['rest']}\"")
         for aspect, values in sorted(aspects(qualifiers).items()):
             if aspect not in COUNTED:
                 out += [f"the claim's own words leave out what its source says in claim {n}: {aspect}: \"{v}\""
@@ -558,18 +426,15 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path):
         if seal is None:
             to_review.append("extraction was skipped in the candidates report, so no claim was read from it; write a "
                              "claim by hand and give it with --claim")
-        then = ex.read_json(candidates_path, "candidates report")[1]["source"].get("read_sha256")
-        if then is None:
-            to_review.append("the candidates report does not say what could be read then; run extract.py again if the "
-                             "restrictions changed")
-        elif then != page.read_sha256:
-            raise Invalid("what may be read of the source has changed since the candidates report; run extract.py "
-                          "again")
+        if ex.read_json(candidates_path, "candidates report")[1]["source"].get("read_sha256") != page.read_sha256:
+            raise Invalid("what may be read of the source has changed since the candidates report, or an earlier "
+                          "extract.py wrote it; run extract.py again")
         if ex.check_items(found, sha256, items, sources)[0]:
             raise Invalid("the candidates report does not replay against the source; run extract.py again")
         for i in items:
             if i["label"] == "claim":
-                spans.setdefault(tuple(i["chars"]), []).append(f"candidate {i['n']}")
+                for at in page.around(*i["chars"]):   # a candidate may stop before the end of its sentence
+                    spans.setdefault(at, []).append(f"candidate {i['n']}")
         origin["candidates"] = seal
     claim, quotes = None, []
     if claim_path:
@@ -594,50 +459,32 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path):
         if not any(p["source"] == chosen for _, p in passages):
             raise Invalid("the claim quotes nothing from this source")
         origin["claim"] = claim["id"]
-    above = {}
-    for span in spans:
-        first = page.part_of(*span)[0]
-        above[span] = page.above[first] + ([first] if ex.HEADING.match(page.doc.line(first)) else [])
-
-    def limits(q, span):
-        """Whether this limit outside the claim may limit it by where it stands."""
-        a, b = q["sentence"]["chars"]
-        return not (q["kind"] == "date" and not q["heading"]) and not (a < span[1] and span[0] < b) and (
-            q["section"] in above[span] if q["heading"] else q["section"] == (above[span] or [None])[-1])
-
-    outside = [q for q in page.outside(list(spans)) if q["kind"] == "date" or any(limits(q, span) for span in spans)
-               or not (q["claimed"] or q["kind"] in NEARBY and not q["heading"])]
-    entries = []
+    limits, entries = page.sentences(), []
     for n, (span, names) in enumerate(sorted(spans.items()), 1):
-        near = [k for k, q in enumerate(outside, 1) if limits(q, span)]
-        qualifiers = page.read(*span)
-        open_points = [(q["text"], u) for q in qualifiers for u in q["unresolved"]]
-        forces = {q["means"] for q in qualifiers if q["kind"] == "modality"}
-        if len(forces) > 1:
-            open_points.append((", ".join(sorted(forces)), {"what": "which of these the claim states",
-                                                            "settled_by": PARSER}))
-        starts, ends = effective(qualifiers)
-        if clash([d for d in starts if d], [d for d in ends if d]):
-            open_points.append((", ".join(d for d in starts + ends if d), {
-                "what": "which period the effective dates give", "settled_by": PERSON}))
-        open_points += [(outside[k - 1]["text"], {
-            "what": f"whether this {outside[k - 1]['kind']} outside the claim (outside {k}) limits it",
-            "settled_by": PERSON}) for k in near]
-        entries.append({"n": n, "from": names, **page.place(*span), "headings": [
-            page.doc.line(h).strip() for h in above[span]], "qualifiers": qualifiers, "near": near,
-            "reading": reading(len(open_points), sum(q["kind"] in LIMITS for q in qualifiers)),
-            "unresolved": [{"cue": cue, **u} for cue, u in open_points]})
-    for e in entries:
-        to_review += [f"claim {e['n']}: \"{tc.spaced(u['cue'])}\": {u['what']}; settled by {u['settled_by']}"
-                      for u in e["unresolved"]]
-    tied = {k for e in entries for k in e["near"]}
-    to_review += [f"outside {k}: \"{tc.spaced(q['text'])}\" (lines {q['lines'][0]}-{q['lines'][1]}), "
-                  f"{(q['means'] or q['kind']).replace('_', ' ')}, stands apart from the claims; a person says "
-                  "which ones it limits" for k, q in enumerate(outside, 1) if k not in tied]
+        first = page.part_of(*span)[0]
+        sections = page.above[first] + ([first] if ex.HEADING.match(page.doc.line(first)) else [])
+        entry = {"n": n, "from": names, **page.place(*span), "sections": sections,
+                 "headings": [page.doc.line(h).strip() for h in sections], "qualifiers": page.read(*span)}
+        own = limiting(entry["qualifiers"]) or len(forces(entry)) > 1
+        entry["reading"] = reading(bool(own), len(beside(entry, limits)))
+        entries.append(entry)
     # Never where: the place of withheld text stays out of the report.
-    if any(n in page.hidden for a, b in spans for n in (page.part_of(a, b)[0] - 1, page.part_of(a, b)[1] + 1)):
-        to_review.append("withheld text stands next to a claim that was read, and may limit it; a person with access "
-                         "must check")
+    if page.hidden:
+        to_review.append("text of this document was withheld, and may limit a claim; a person with access must check")
+    notes = list(to_review)
+    for e in entries:
+        near = beside(e, limits)
+        if e["reading"] == "to confirm":
+            to_review.append(f"claim {e['n']}: a person confirms " + "; ".join(
+                [said(q) for q in limiting(e["qualifiers"])]
+                + (["which it states: " + ", ".join(sorted(forces(e)))] if len(forces(e)) > 1 else [])))
+        if near:
+            to_review.append(f"claim {e['n']}: a person says whether what stands beside it limits it: "
+                             + some(near, "line {}", "sentence"))
+    for s in limits:
+        if not any(touches(s, span) for span in spans):
+            to_review.append(f"line {s['lines'][0]}, in no claim that was read: \"{tc.spaced(s['text'])}\"; a person "
+                             "says which claims it limits")
     if claim:
         number = {tuple(e["chars"]): e["n"] for e in entries}
         exception = claim["exception"] if any(what != "basis" for what, _ in quotes) else None
@@ -650,19 +497,37 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path):
               "source": {"id": source["id"], "title": source["title"], "version": source["version"],
                          "sha256": page.doc.sha256, "read_sha256": page.read_sha256},
               "cues": {k: cues[k] for k in ("file", "sha256", "approved_by", "language")}, "origin": origin,
-              "parser": "none was run", "note": NOTE, "skipped": skipped, "claims": entries, "outside": outside,
-              "to_review": list(dict.fromkeys(to_review))}
+              "parser": "none was run", "note": NOTE, "skipped": skipped, "claims": entries, "sentences": limits,
+              "notes": notes, "to_review": list(dict.fromkeys(to_review))}
     report["digest"] = digest(report)
     return report, page
+
+
+def forces(entry):
+    return {q["means"] for q in entry["qualifiers"] if q["kind"] == "modality"}
+
+
+def some(found, form, what):
+    """The first lines of some sentences, and how many more there are."""
+    more = len(found) - 5
+    return ", ".join(form.format(s["lines"][0]) for s in found[:5]) + (
+        f" and {ex.plural(more, f'more {what}', f'more {what}s')}" if more > 0 else "")
 
 
 def own_words(text, cues):
     """The cues in a claim's own wording, which has no place in the document."""
     text = unicodedata.normalize("NFC", text)
-    return [{"kind": c["kind"], "means": c["means"] and c["means"].replace("_", " "), "day": c.get("day"),
-             "text": text[c["start"]:c["end"]], "amount": c.get("amount"),
-             **({"clause": {"text": text[c["start"]:c["to"]]}} if "to" in c else {})}
-            for c in limits_in(text, cues)]
+    return [{**entry_of(c, text), "text": text[c["start"]:c["end"]]} for c in cues_in(text, cues)]
+
+
+def said(q):
+    """One cue in a line of text."""
+    out = q["kind"].replace("_", " ") + (f", {q['means']}" if q["means"] else "")
+    out += f": \"{tc.spaced(q.get('rest') or q['text'])}\""
+    if q["kind"] == "date":
+        out += f" = {q['day']}" if q["day"] else f" ({q['why']})"
+        return out + ("" if q["means"] else " (no cue gives its role)")
+    return out + (" (no amount could be read beside it)" if q["kind"] == "threshold" and not q["value"] else "")
 
 
 def console(report):
@@ -671,10 +536,7 @@ def console(report):
              + ex.plural(len(report["claims"]), "claim", "claims") + f" read. {NOTE}"]
     for e in report["claims"]:
         lines.append(f"{e['n']}. {e['reading'].upper()} lines {e['lines'][0]}-{e['lines'][1]}: \"{e['text']}\"")
-        for q in e["qualifiers"]:
-            more = q.get("day") or q.get("amount") or (f"\"{q['clause']['text']}\"" if "clause" in q else "")
-            lines.append(f"   {q['kind'].replace('_', ' ')}{', ' + q['means'] if q['means'] else ''}: "
-                         f"\"{q['text']}\"{' = ' + more if more else ''}")
+        lines += [f"   {said(q)}" for q in e["qualifiers"]]
     lines += [f"SKIPPED {line}" for line in report["skipped"]]
     lines += [f"TO REVIEW {line}" for line in report["to_review"]]
     return "".join(tc.visible(line) + "\n" for line in lines)
@@ -709,13 +571,7 @@ def one_claim(path, number, sources, which):
         raise Invalid(f"the {which} report does not replay against its source; run the tool again")
     if Page(source, sources).read_sha256 != report["source"].get("read_sha256"):
         raise Invalid(f"what may be read of the source has changed since the {which} report; run the tool again")
-    apart = [k for k, q in enumerate(report["outside"], 1) if q["kind"] == "date"
-             and (q["means"] or "").startswith("effective")
-             and not (q["chars"][0] < entry["chars"][1] and entry["chars"][0] < q["chars"][1])]
-    limits, dates = aspects(entry["qualifiers"]), bool(apart)
-    limits.update({f"{kind}, outside the claim": v for kind, v in aspects(
-        report["outside"][k - 1] for k in sorted({*entry["near"], *apart})).items()})
-    return entry, dates, report["cues"]["sha256"], limits
+    return entry, report
 
 
 def compare(args):
@@ -727,31 +583,60 @@ def compare(args):
     sources = tc.read_sources(args.sources)
     first, second = (one_claim(args.compare[i], args.compare[i + 1], sources, w)
                      for i, w in ((0, "first"), (2, "second")))
-    lines, code = [], 0
-    for name, (entry, *_) in (("FIRST", first), ("SECOND", second)):
+    lines, code, found, outside = [], 0, [], []
+    for name, (entry, report) in (("FIRST", first), ("SECOND", second)):
+        near = beside(entry, report["sentences"])
+        known = {tuple(s["chars"]) for s in near}
+        rest = [s for s in report["sentences"] if tuple(s["chars"]) not in known and not touches(s, entry["chars"])]
+        # An effective date may stand anywhere in the document, such as in a section of its own.
+        dated = [s for s in rest if any(any(d) for d in effective(s["qualifiers"]))]
+        apart = len(rest) - len(dated)
         lines.append(f"{name} {entry['reading'].upper()}: \"{entry['text']}\"")
-        lines += [f"   unresolved: \"{tc.spaced(u['cue'])}\": {u['what']}; settled by {u['settled_by']}"
-                  for u in entry["unresolved"]]
-        code |= bool(entry["unresolved"])
-    if first[2] != second[2]:
+        lines += [f"   {said(q)}" for q in entry["qualifiers"]]
+        lines += [f"   beside it: \"{tc.spaced(s['text'])}\"" for s in near]
+        lines += [f"   elsewhere, with an effective date: \"{tc.spaced(s['text'])}\"" for s in dated]
+        lines += [f"   note: {n}" for n in (*report["skipped"], *report["notes"])]
+        if apart > 0:
+            lines.append(f"   its document holds {ex.plural(apart, 'more sentence', 'more sentences')} with a limit; "
+                         "the report lists them")
+        code |= entry["reading"] != "no limit found" or bool(rest or report["notes"])
+        # Two claims of one document may stand beside each other, which is no difference between them.
+        other = [e for e, r in (first, second) if r["source"]["id"] == report["source"]["id"]]
+        found.append({**aspects(entry["qualifiers"]), "beside the claim": {
+            tc.spaced(s["text"]).casefold() for s in (*near, *dated)
+            if not any(touches(s, e["chars"]) for e in other)}})
+        outside.append(any(any(d) for s in (*near, *dated) for d in effective(s["qualifiers"])))
+    if first[1]["cues"]["sha256"] != second[1]["cues"]["sha256"]:
         code = 1
         lines.append("The two reports used different cues files, so a difference, or none, may come from the cues.")
-    a, b = first[3], second[3]
+    (a, b), same = found, True
     for aspect in sorted({*a, *b}):
-        if a.get(aspect) != b.get(aspect):
-            code = 1
+        if (a.get(aspect) or set()) != (b.get(aspect) or set()):
+            code, same = 1, False
             lines.append(f"DIFFERS {aspect}: first {listed(a.get(aspect))}; second {listed(b.get(aspect))}")
-    if a == b:
-        lines.append("No difference was found in what the cues show. This does not show that the two mean the same.")
+    if same and tc.spaced(first[0]["text"]).casefold() != tc.spaced(second[0]["text"]).casefold():
+        code = 1
+        lines.append("DIFFERS words: the cues show no difference, but the two sentences are worded differently; a "
+                     "person compares them.")
+    elif same:
+        lines.append("No difference was found. This does not show that the two mean the same.")
     if args.on:
-        for name, (entry, dates, *_) in (("FIRST", first), ("SECOND", second)):
+        for name, (entry, _), apart in zip(("FIRST", "SECOND"), (first, second), outside):
             starts, ends = effective(entry["qualifiers"])
-            unsure = any(d["unresolved"] for d in entry["qualifiers"] if d["kind"] in ("date", "vague_date"))
+            dates = [q for q in entry["qualifiers"] if q["kind"] in ("date", "vague_date")]
+            unsure = any(not q.get("day") or not q["means"] for q in dates) or (
+                len({tuple(q["chars"]) for q in dates}) < len(dates))   # one date in two lists has two roles
             state = coverage(starts, ends, args.on, unsure)
-            code |= state != "covered" or dates
-            lines.append(f"{name} on {args.on}, by its own dates: {state}" + (
-                "; an effective date outside the claim may change this, and a person decides" if dates else ""))
+            code = 1
+            lines.append(f"{name} on {args.on}, by the dates found in it: {state}; a person confirms" + (
+                ", with the effective date outside the claim" if apart else ""))
     return code, "".join(tc.visible(line) + "\n" for line in lines)
+
+
+def effective(qualifiers):
+    """The days on which a claim starts and ends, by the dates found in it."""
+    return tuple([q["day"] for q in qualifiers if q["kind"] == "date" and q["means"] == f"effective {w}"]
+                 for w in ("from", "until"))
 
 
 def listed(values):

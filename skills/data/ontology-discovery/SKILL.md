@@ -120,10 +120,11 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    `uv run --no-project python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source <id> --claim claim.toml --report <new-file>.json`
    and add `--candidates <candidates>.json` to read every claim that step 2 found. The tool reads the whole sentence
    around each quotation. When it says that your words leave something out, put it back: a condition, an exception, an
-   amount or a date belongs in the statement, or in `[exception]`. Never settle an `unresolved` point yourself; take it
-   to the person it names. For two versions of a rule, run it with `--compare` and show each line that differs.
+   amount or a date belongs in the statement, or in `[exception]`. The tool settles no limit, and neither do you:
+   take each one, and what stands beside the claim, to a person. For two versions of a rule, run it with `--compare`
+   and show each line that differs.
    Done when the report exists, no `leave out` line remains without a person's reason, and every other `to_review` line
-   is settled by a person or carried into your summary.
+   is confirmed by a person or carried into your summary.
 10. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
    the caller and run it only after an explicit yes; it adds no action. Without it, write the transcript by hand,
    from `templates/interview-record.md` in ontology-engineering. Record the transcript as an `interview` source

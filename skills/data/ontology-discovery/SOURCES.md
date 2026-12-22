@@ -41,7 +41,7 @@ This file lists what the ontology-discovery skill draws on: what the skill took 
 ## 7. The owner's decisions on qualifiers
 
 - **What it is:** `docs/decisions/2026-12-22-ontology-claim-qualifiers.md` in this repository.
-- **What the skill took:** keep every qualifier that can change an answer; keep effective time, recorded time and the day evidence became available apart; leave an unclear reach or date unresolved; name what needs a trained parser.
+- **What the skill took:** keep every qualifier that can change an answer; keep effective time, recorded time and the day evidence became available apart; leave what a limit reaches, and an unclear date, to a person; name where a trained parser could help.
 - **How to check for an update:** read `docs/decisions/README.md` for a later record that changes how discovery treats qualifiers.
 
 ## 8. Tools

@@ -37,7 +37,7 @@ not a fact, and no match does not show the source lacks a term or makes no claim
 --draft-claim writes the first claim candidate, with any exception inside its sentence, as an ontology-claim/1
 file with disposition "open", for trace_claim.py to check. --replay checks a report against the files: each
 item's offsets must give its text in the version the report names, in lines that extraction would still read with
-the sources record as it is now. It needs no spaCy.
+the sources record as it is now, and nothing else may have been restricted or opened since. It needs no spaCy.
 
 Lines are counted as trace_claim.py counts them: a line ends at LF, CRLF or a lone CR. An error names the field and
 the position, never a value, name or path from the inputs or the command line.
@@ -46,7 +46,7 @@ Exit codes: 0 the report is written with nothing for the reviewer to settle beyo
 written and lists what to settle (to_review); 2 invalid input or an existing output: nothing is written
 (if the system refuses to remove a file the run created, the error says that it was left);
 3 spaCy or its language data is missing: a report saying extraction was skipped is written, with the manual route.
-Replay: 0 every item replays, 1 some do not, 2 invalid input.
+Replay: 0 every item replays, 1 some do not, or what may be read has changed since; 2 invalid input.
 """
 import bisect
 import hashlib
@@ -625,7 +625,13 @@ def replay(report_path, sources_path):
     """Check every item of a report against the file it names. Returns (exit code, lines to print)."""
     sources = tc.read_sources(sources_path)
     source, sha256, items, _ = read_candidates(report_path, sources)
-    return check_items(source, sha256, items, sources)
+    code, lines = check_items(source, sha256, items, sources)
+    then = read_json(report_path, "report")[1]["source"].get("read_sha256")   # an older report does not say
+    if code == 0 and then is not None:
+        doc = Text(source)
+        if then != read_sha256(doc, screened(doc, source, sources)[0]):
+            return 1, ["FAILED what may be read of the source has changed since the report; run extract.py again"]
+    return code, lines
 
 
 def check_items(source, sha256, items, sources):
