@@ -173,13 +173,16 @@ def found_in(quote, passage):
     q, t = spaced(quote), spaced(passage)
     start = t.find(q)
     while start != -1:
-        end = start + len(q)
-        opens = start == 0 or t[start - 1].isspace() or (t[start - 1] in OPEN_OK and not joins(t, start - 1))
-        closes = end == len(t) or t[end].isspace() or (t[end] in CLOSE_OK and not joins(t, end))
-        if opens and closes:
+        if whole(t, start, start + len(q)):
             return True
         start = t.find(q, start + 1)
     return False
+
+
+def whole(t, start, end):
+    """Whether the stretch of t from start to end starts and ends on word boundaries."""
+    opens = start == 0 or t[start - 1].isspace() or (t[start - 1] in OPEN_OK and not joins(t, start - 1))
+    return opens and (end == len(t) or t[end].isspace() or (t[end] in CLOSE_OK and not joins(t, end)))
 
 
 # Reading inputs.

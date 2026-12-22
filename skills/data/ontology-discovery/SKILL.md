@@ -1,23 +1,24 @@
 ---
 name: ontology-discovery
 description: >-
-  Discovery for an ontology from documents and interviews: record each source with its permission and version,
-  then trace a proposed claim, its exception and any contrary evidence to the exact passages they cite, in a
-  review packet that keeps original wording apart from inference and withholds restricted evidence. Use when new
-  ontology work starts from a document or an expert interview; when someone asks what a source says about a term
-  or rule; when terms, claims and exceptions should be found with local spaCy rules; when someone asks which
-  approved vocabulary terms a document uses; when a workbook's cells are evidence, or may disagree with a
-  document; when a new term is proposed and existing terms must be compared first; when one item belongs in
-  several classifications (by department, by process), or one word has several meanings; or when a claim's
-  evidence needs a check before review. Not for formal modeling, validation or release (the ontology and
-  ontology-validation skills); it never approves a claim.
+  Discovery for an ontology from documents and interviews: record each source with its permission and
+  version, then trace a proposed claim, its exception and any contrary evidence to the exact passages they
+  cite, in a review packet that withholds restricted evidence. Use when new ontology work starts from a
+  document or an expert interview; when someone asks what a source says about a term or rule; when terms,
+  claims and exceptions should be found with local spaCy rules; when a rule's conditions, exceptions,
+  amounts or dates must not get lost; when someone asks which approved vocabulary terms a document uses;
+  when a workbook's cells are evidence, or may disagree with a document; when a new term is proposed and
+  existing terms must be compared first; when one item belongs in several classifications, or one word has
+  several meanings; or when a claim's evidence needs a check before review. Not for formal modeling,
+  validation or release (the ontology and ontology-validation skills); it never approves a claim.
 ---
 
 # Ontology discovery
 
 You propose; people decide. You read sources the owner permits, propose a claim in your own words, and prove each
 word you quote from them. `scripts/trace_claim.py` opens every cited passage and writes the review packet.
-`scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules. `scripts/workbook.py`
+`scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules. `scripts/qualifiers.py`
+lists what limits each claim. `scripts/workbook.py`
 reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` puts a clause beside a cell,
 `scripts/terms.py` finds approved vocabulary terms in a document, `scripts/reuse.py` compares a term with existing
 ones, and `scripts/views.py` shows where one item belongs in several classifications. Each docstring holds its file formats, rules and exit codes.
@@ -114,17 +115,27 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    Start from the draft claim when step 2 wrote one, and put it in your own words.
    Done when every quotation is copied from the lines you cite, and nothing in the claim's own words repeats a
    restricted passage, title or path.
-9. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
+9. **Check what limits the claim.** Copy `templates/cues.toml`, replace the examples with the words this kind of
+   document uses, and have the person who approves them sign it. Run
+   `uv run --no-project python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source <id> --claim claim.toml --report <new-file>.json`
+   and add `--candidates <candidates>.json` to read every claim that step 2 found. The tool reads the whole sentence
+   around each quotation. When it says that your words leave something out, put it back: a condition, an exception, an
+   amount or a date belongs in the statement, or in `[exception]`. The tool settles no limit, and neither do you:
+   take each one, and what stands beside the claim, to a person. For two versions of a rule, run it with `--compare`
+   and show each line that differs.
+   Done when the report exists, no `leave out` line remains without a person's reason, and every other `to_review` line
+   is confirmed by a person or carried into your summary.
+10. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
    the caller and run it only after an explicit yes; it adds no action. Without it, write the transcript by hand,
    from `templates/interview-record.md` in ontology-engineering. Record the transcript as an `interview` source
    with the speaker, the attribution the speaker agreed to (named or withheld), the date and the scope. Link the
    claim to its glossary entry and decision record.
    Done when the transcript is recorded as a source and the claim names both links.
-10. **Trace the claim.**
+11. **Trace the claim.**
    `uv run --no-project python scripts/trace_claim.py --sources sources.toml --claim claim.toml --report <new-file>.json`
    Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read its ERROR line, correct the
    record or the claim, and run again with a new report path.
-11. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
+12. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
    quotation with its locator, the inference, the exception, each unresolved or rejected passage with its reason,
    the number withheld, and every `to_review` line.
    If the record holds restricted material, say that a person with access must confirm the claim's own wording
@@ -160,6 +171,8 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
 - **An interview is evidence, never approval.** A claim that rests only on interviews needs an authoritative
   source before anyone accepts it. Keep the speaker's words, your interpretation and contrary evidence apart, and
   leave a disagreement open for its owner.
+- **A limit is part of the claim.** "Needs two approvals if it is large" never becomes "needs two approvals". No cue
+  found does not mean no condition, and a date that can be read two ways has no reading until a person gives one.
 - **A match is a candidate, not a fact.** A pattern match, or its absence, establishes nothing. List every
   ambiguous match for the steward, and never merge two readings of one passage.
 - **A hidden label is for matching only.** Show the preferred label. When one word names two concepts, show both.
