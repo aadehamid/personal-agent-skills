@@ -443,6 +443,11 @@ class Meanings(Base):
         report = self.reviewed(p, "exception 1 of term table 1 is settled, and its evidence has not been read")
         self.assertEqual([u["state"] for u in report["uses"]], ["blocked", "ready to model"])
 
+    def test_an_agreed_term_without_a_counterexample_blocks_its_uses(self):
+        report = self.reviewed(Project(self).term(counterexample=[], exception=[]),
+                               "the use route is blocked: term table 1 has no counterexample")
+        self.assertEqual({u["state"] for u in report["uses"]}, {"blocked"})
+
     def test_two_meanings_cannot_name_one_item(self):
         p = Project(self).term()
         p.r["term"][0]["meaning"][1]["item"] = "invoice-approval"
@@ -539,14 +544,14 @@ class NextSession(Base):
         code, out, report = p.check(name="second.json", previous="first.json")
         self.assertEqual((code, report["to_review"]), (0, []), out)
 
-    def test_a_merge_is_listed_and_blocks_every_use(self):
+    def test_a_merge_is_listed_and_blocks_the_uses_of_both(self):
         def merge(p):
             del p.r["term"]
             del p.r["item"][1]
             p.r["place"] = [q for q in p.r["place"] if q["item"] != "credit-approval"]
             p.r["use"].pop()
         report = self.resume(merge, "item 2 of the previous report is not in this record; a person must confirm it",
-                             "the use route is blocked: item 2 of the previous report is not in this record",
+                             "the use route is blocked: term 1 of the previous report is not in this record as it was",
                              "term 1 of the previous report is not in this record as it was")
         self.assertNotIn("credit-approval", json.dumps(report))
 
@@ -555,7 +560,7 @@ class NextSession(Base):
             del p.r["term"], p.r["omission"]
             p.r["place"][0] = place("invoice-approval", "by-department", "lending", 12)
         self.resume(drop, "term 1 of the previous report is not in this record as it was",
-                    "invoice-approval changed since the previous report: place in by-department",
+                    "invoice-approval's place in by-department is not as it was in the previous report",
                     "omission 1 of the previous report is not in this record as it was")
 
     def test_a_view_that_is_gone_is_not_named(self):
@@ -564,11 +569,11 @@ class NextSession(Base):
             p.r["place"] = [q for q in p.r["place"] if q["view"] == "by-department"]
             p.r["use"][1]["views"] = ["by-department"]
         report = self.resume(drop, "view 2 of the previous report is not in this record",
-                             "invoice-approval changed since the previous report: a place in a view that is gone")
+                             "the use route is blocked")
         self.assertNotIn("by-process", json.dumps(report))
 
     def test_every_change_is_listed_and_blocks_the_uses_it_touches(self):
-        term, omission = "term 1 of the previous report", "omission 1 of the previous report"
+        term, omission = "term 1 of the previous report", "omission table 1 is not in the previous report"
 
         def swap(p):
             x = p.r["term"][0]["counterexample"][0]
@@ -585,28 +590,48 @@ class NextSession(Base):
 
         exception, first = within("term", 0, "exception", 0), within("place", 0)
         both, route, none = {"route", "audit"}, {"route"}, set()
+        def meaning(p):
+            p.r["item"].append(item("loan-fee", "Loan fee", 12))
+            p.r["term"][0]["meaning"].append({"item": "loan-fee", "context": "fees"})
+            p.r["omission"] += [{**p.r["omission"][0], "what": "fee", "kind": "excluded", "item": "loan-fee", "view": v,
+                                 "affects": []} for v in ("by-department", "by-process")]
+
+        place_a, place_b = "invoice-approval's place in by-department", "invoice-approval's place in by-process"
         for name, change, words, touched in (
-                ("definition", lambda p: p.r["item"][0].update(definition=[says(12)]), "invoice-approval changed since "
-                 "the previous report: definition", route),
-                ("label", lambda p: p.r["item"][0].update(label="Paying"), "invoice-approval changed", route),
-                ("strict", lambda p: p.r["view"][0].update(strict=False), "by-department changed", route),
-                ("criterion", lambda p: p.r["view"][1].update(criterion="Why?"), "by-process changed", {"audit"}),
-                ("relation", lambda p: first(p).update(relation="is not done by"), "place in by-department", route),
-                ("fewer passages", lambda p: first(p)["basis"].pop(), "place in by-department", route),
-                ("another view", lambda p: p.r["place"][2].update(relation="follows"), "place in by-process", none),
+                ("definition", lambda p: p.r["item"][0].update(definition=[says(12)]), "the item invoice-approval",
+                 route),
+                ("label", lambda p: p.r["item"][0].update(label="Paying"), "the item invoice-approval", route),
+                ("needs", lambda p: p.r["use"][0].update(needs=["lending"]), "the use route", route),
+                ("strict", lambda p: p.r["view"][0].update(strict=False), "the view by-department", route),
+                ("criterion", lambda p: p.r["view"][1].update(criterion="Why?"), "the view by-process", {"audit"}),
+                ("relation", lambda p: first(p).update(relation="is not done by"), place_a, route),
+                ("fewer passages", lambda p: first(p)["basis"].pop(), place_a, route),
+                ("another view", lambda p: p.r["place"][2].update(relation="follows"), place_b, none),
                 ("settled", lambda p: exception(p).update(state="settled"), term, both),
                 ("spared", lambda p: exception(p).update(affects=[]), term, both),
                 ("exception's passage", lambda p: exception(p)["basis"].pop(), term, both),
                 ("context", lambda p: p.r["term"][0]["meaning"][0].update(context="lending"), term, both),
                 ("counterexample", swap, term, both),
-                ("agreed", lambda p: p.r["term"][0].update(state="open"), term, both),
+                ("reopened", lambda p: p.r["term"][0].update(state="open"), term, both),
+                ("another meaning", meaning, "term table 1 is not in the previous report as it is here", both),
+                ("another term", lambda p: p.r["term"].append({**p.r["term"][0], "exception": []}),
+                 "term table 2 is not in the previous report as it is here", both),
                 ("trigger", lambda p: p.r["omission"][0].update(review_when="Never."), omission, {"audit"}),
-                ("omission's uses", lambda p: p.r["omission"][0].update(affects=[]), omission, {"audit"}),
-                ("boundary", lambda p: p.r["boundary"][0].update(holds=["lending"]), "books changed", none),
-                ("statement", lambda p: p.r["use"][0].update(statement="Pay."), "route changed", route),
-                ("narrowed", lambda p: p.r["use"][0].update(views=["by-process"]), "route changed", route)):
+                ("omission's uses", lambda p: p.r["omission"][0].update(affects=["route"]), omission, both),
+                ("another omission", lambda p: p.omit(affects=["route"]), "omission table 3 is not in the previous",
+                 route),
+                ("one of two alike", lambda p: p.r["omission"].pop(), "omission 2 of the previous", {"audit"}),
+                ("no place", lambda p: p.r["place"].pop(0), place_a + " was in the previous report and is gone", route),
+                ("boundary", lambda p: p.r["boundary"][0].update(holds=["lending"]), "the boundary books", none),
+                ("statement", lambda p: p.r["use"][0].update(statement="Pay."), "the use route", route),
+                ("narrowed", lambda p: p.r["use"][0].update(views=["by-process"]), "the use route", route),
+                ("a parent above", lambda p: p.r["place"].append(place("finance", "by-department", "lending", 12)),
+                 "finance's place in by-department is not in the previous report", route),
+                ("question", lambda p: p.r.update(question="What may go?"), "the record question is not as it was",
+                 none),
+                ("record", lambda p: p.r.update(id="V2"), "the record id is not as it was", none)):
             with self.subTest(change=name):
-                p = Project(self).term().omit(affects=["audit"])
+                p = Project(self).term().omit(affects=["audit"]).omit(affects=["audit"])
                 first(p)["basis"].append(says(4))
                 exception(p)["basis"].append(says(12))
                 p.r["boundary"] = [{"id": "books", "kind": "domain", "label": "Books", "holds": ["finance"]}]
@@ -615,6 +640,69 @@ class NextSession(Base):
                 report = self.reviewed(p, words, name="second.json", previous="first.json")
                 blocked = {u["id"] for u in report["uses"] if any("previous report" in w for w in u["blocked_by"])}
                 self.assertEqual(blocked, touched)
+
+    def test_an_item_that_no_use_rests_on_blocks_none_when_it_goes(self):
+        p = Project(self)
+        p.r["item"].append(item("fee", "Loan fee", 12))
+        for view in ("by-department", "by-process"):
+            p.omit(what="The loan fee", item="fee", view=view)
+        p.check(name="first.json")
+        del p.r["omission"], p.r["item"][-1]
+        report = self.reviewed(p, "item 7 of the previous report is not in this record", name="second.json",
+                               previous="first.json")
+        self.assertEqual({u["state"] for u in report["uses"]}, {"ready to model"})
+
+    def test_one_of_two_items_with_one_label_that_goes_blocks_the_uses_of_the_other(self):
+        p = Project(self)
+        p.r["item"][1]["label"] = "Invoice approval"
+        p.check(name="first.json")
+        del p.r["item"][1], p.r["use"][1], p.r["place"][3], p.r["place"][1]
+        for i in ("lending", "origination"):
+            for view in ("by-department", "by-process"):
+                p.omit(what=i, item=i, view=view)
+        report = self.reviewed(p, "item 2 of the previous report", name="second.json", previous="first.json")
+        self.assertEqual(self.use(report, "route")["state"], "blocked")
+
+    def test_what_is_only_new_blocks_nothing(self):
+        p = Project(self)
+        p.check(name="first.json")
+        p.r["item"].append(item("fee", "Loan fee", 12))
+        p.r["place"] += [place("fee", v, "lending", 9) for v in ("by-department", "by-process")]
+        p.r["use"].append({"id": "fees", "statement": "Find fees.", "needs": ["fee"], "views": ["by-department"]})
+        code, out, report = p.check(name="second.json", previous="first.json")
+        self.assertEqual((code, report["to_review"]), (0, []), out)
+
+    def test_a_change_blocks_what_rested_on_it_before_and_what_rests_on_it_now(self):
+        """The place of Finance is below one use before, and below the other use after."""
+        p = Project(self)
+        p.r["item"].append(item("company", "Company", 12))
+        p.r["place"].append(place("finance", "by-department", "company", 12))
+        p.r["use"][1]["views"] = ["by-department"]
+        p.omit(what="The company", item="company", view="by-process")
+        p.check(name="first.json")
+        p.r["place"][0]["under"], p.r["place"][1]["under"] = "lending", "finance"
+        p.r["place"][-1]["relation"] = "belongs to"
+        report = self.reviewed(p, "finance's place in by-department is not as it was", name="second.json",
+                               previous="first.json")
+        note = "finance's place in by-department is not as it was in the previous report"
+        self.assertEqual([note in u["blocked_by"] for u in report["uses"]], [True, True])
+
+    def test_an_exception_or_an_omission_reaches_a_use_that_does_not_need_its_items(self):
+        p = Project(self).term(exception=[])
+        p.r["use"].append({"id": "pay", "statement": "Show who pays.", "needs": ["finance"],
+                           "views": ["by-department"]})
+        p.check(name="first.json")
+        p.term()
+        p.r["term"][0]["exception"][0].update(affects=["pay"], state="settled")
+        report = self.reviewed(p, "the use pay is blocked: term table 1 is not in the previous report as it is here",
+                               name="second.json", previous="first.json")
+        p.r["place"].pop(0)
+        p.omit(what="Invoices", item="invoice-approval", view="by-department")
+        p.check(name="third.json")
+        p.r["omission"][0]["reason"] = "Another reason."
+        report = self.reviewed(p, "the use route is blocked: omission table 1 is not in the previous report as it is",
+                               name="fourth.json", previous="third.json")
+        self.assertFalse(any("omission" in w for w in self.use(report, "audit")["blocked_by"]))
 
     def test_a_settled_exception_frees_its_use_once_a_person_has_confirmed_it(self):
         p = Project(self).term()
@@ -635,7 +723,11 @@ class NextSession(Base):
         self.assertIn("previous report", out)
         path.write_bytes(reconcile.sealed({"views": "ontology-views/2"}))   # sound, but no report of this tool's
         self.assertIn("previous report", p.check(name="second.json", previous="first.json")[1])
-        for body in ({"views": "ontology-views-report/1"}, {"views": "ontology-views-report/1", "items": 3}, ["views"]):
+        report = p.check(name="again.json")[2]
+        del report["digest"]
+        for body in ({"views": "ontology-views-report/1"}, {**report, "items": 3}, ["views"],
+                     *({**report, k: {}} for k in ("items", "by_view", "boundaries", "terms", "omissions", "uses")),
+                     {**report, "record": None}, {**report, "items": [{**report["items"][0], "id": ["a"]}]}):
             path.write_bytes(reconcile.sealed(body))
             code, out, _ = p.check(name="second.json", previous="first.json")
             self.assertEqual((code, out.count("\n")), (2, 1), out)

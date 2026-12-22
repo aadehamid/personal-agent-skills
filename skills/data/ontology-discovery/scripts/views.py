@@ -37,18 +37,20 @@ An item's place in a view has one standing:
   stands      otherwise.
 A use is ready to model when each item it needs is in each of its views, and this holds for that item and all above it
 there: its place stands; its definition was read, and not only in an interview; each term record with it as a meaning is
-agreed, has links that resolve and counterexamples whose words were found; and it shares its label with no other item,
-unless a term record tells them apart. An exception that affects the use must be settled, with evidence whose words were
-found, and no uncovered omission may affect it. Otherwise the use is blocked, and the report says why. Ready is a
-judgment about evidence, never permission to release.
+agreed, has links that resolve and a counterexample, and the words of each were found; and it shares its label with no
+other item, unless a term record tells them apart. An exception that affects the use must be settled, with evidence
+whose words were found, and no uncovered omission may affect it. Otherwise the use is blocked, and the report says why.
+Ready is a judgment about evidence, never permission to release.
 
 An item that nothing is filed under needs an omission for each view it has no place in. A parent, such as a department,
 does not: it belongs to its own view, and the report lists the views it is not in (not_in).
 
---previous names an earlier report of this tool, which is not changed. Whatever it recorded and this record does not, or
-not in the same way, is listed: by its id when this record has it too, and otherwise by its position there, because its
-words may be restricted now. Such a change blocks each use it touches. Once a person has confirmed the changes, compare
-the next record with this report.
+--previous names an earlier report of this tool, which is not changed. Every difference between the two is listed,
+except an item, view, boundary or use that is only new. What this record does not have is named by its position in the
+earlier report, because its words may be restricted now. A difference blocks each use that rests on it in either report.
+A use rests on the items it needs, all above them, any item that shares a label with one of these, and the terms and
+omissions about them or about the use. Once a person has confirmed the changes, compare the next record with this
+report.
 
 A record that rests on restricted evidence is refused, and so is a report that would repeat restricted material, by
 trace_claim.py's rules and limits. An error names the field and the position, never a value from the inputs.
@@ -390,16 +392,21 @@ def place_notes(r, entries, loops):
     return notes
 
 
-def readiness(r, use, entries, terms, shared):
-    """Why the use cannot be modelled yet, nothing when it can; and the items it rests on, each with its view."""
+def rests_on(report):
+    """What each use rests on: the items it needs and all above them, each with its view."""
+    up = {}
+    for i in report["items"]:
+        for p in i["places"]:
+            up.setdefault(p["view"], {})[i["id"]] = [q["under"] for q in p["parents"]]
+    return {u["id"]: {(i, view) for view in u["views"] for need in u["needs"]
+                      for i in {need} | above(up.get(view, {}), need)} for u in report["uses"]}
+
+
+def readiness(r, use, reached, entries, terms, shared):
+    """Why the use cannot be modelled yet; nothing when it can. reached: what it rests on."""
     by_id = {e["id"]: e for e in entries}
-    why, reached = [], set()
-    for view in use["views"]:
-        for iid in use["needs"]:
-            if iid not in r["there"][view]:
-                why.append(f"{iid} has no place in {view}")
-            reached |= {(i, view) for i in {iid} | above(r["up"][view], iid)}
     chain = {i for i, _ in reached}
+    why = [f"{i} has no place in {view}" for view in use["views"] for i in use["needs"] if i not in r["there"][view]]
     why += [f"{i}'s place in {p['view']} is {p['standing']}" for i in chain for p in by_id[i]["places"]
             if (i, p["view"]) in reached and p["standing"] != "stands"]
     why += [f"the definition of {i} has not been read, or only in an interview" for i in chain
@@ -410,6 +417,7 @@ def readiness(r, use, entries, terms, shared):
         if chain & {m["item"] for m in t["meanings"]}:
             why += [f"term table {n} is open"] * (t["state"] == "open")
             why += [f"term table {n} has a link that does not resolve"] * (None in (t["glossary"], t["decision"]))
+            why += [f"term table {n} has no counterexample"] * (not t["counterexamples"])
             why += [f"counterexample {k} of term table {n} has not been read" for k, x in
                     enumerate(t["counterexamples"], 1) if not verified(x["basis"])]
         why += [f"exception {k} of term table {n} is " + ("open" if x["state"] == "open" else "settled, and its "
@@ -417,57 +425,72 @@ def readiness(r, use, entries, terms, shared):
                 if use["id"] in x["affects"] and (x["state"] == "open" or not verified(x["basis"]))]
     why += [f"omission table {n} is not covered" for n, o in enumerate(r["omissions"], 1)
             if o["kind"] == "uncovered" and use["id"] in o["affects"]]
-    return sorted(set(why)), reached
+    return sorted(set(why))
 
 
 # An earlier report.
 
-def recorded(report):
-    """What a report records, without what the tool worked out: its entries by id, and its terms and omissions."""
-    def only(entry, *keys):
-        return {k: entry[k] for k in keys}
+def facts(report):
+    """Each thing a report records: {(kind, id or position): (the thing, the uses that rest on it)}."""
+    if any(type(report[k]) is not list for k in ("items", "by_view", "boundaries", "terms", "omissions", "uses")):
+        raise TypeError
+    reached, label = rests_on(report), {i["id"]: tuple(label_words(i["label"])) for i in report["items"]}
 
-    return ({"item": {i["id"]: {**only(i, "label", "definition", "undefined"), **{
-                f"place in {p['view']}": sorted(p["parents"], key=lambda q: q["under"]) for p in i["places"]}}
-                for i in report["items"]},
-             "view": {v["id"]: only(v, "label", "criterion", "strict") for v in report["by_view"]},
-             "boundary": {b["id"]: only(b, "kind", "label", "holds") for b in report["boundaries"]},
-             "use": {u["id"]: only(u, "statement", "needs", "views") for u in report["uses"]}},
-            [{**t, "meanings": [only(m, "item", "context") for m in t["meanings"]]} for t in report["terms"]],
-            report["omissions"])
+    def uses(items, view=None):
+        return {u for u, on in reached.items() if any(i in items and view in (None, v) for i, v in on)}
+
+    out = {("record", k): (report["record"][k], set()) for k in ("id", "question")}
+    for i in report["items"]:
+        # What sets items with one label apart can change on either side, so a use of one rests on the others too.
+        alike = uses({x for x in label if label[x] == label[i["id"]]})
+        out["item", i["id"]] = [i[k] for k in ("label", "definition", "undefined")], alike
+        for p in i["places"]:
+            out["place", (i["id"], p["view"])] = (sorted(p["parents"], key=lambda q: q["under"]),
+                                                  uses({i["id"]}, p["view"]))
+    for v in report["by_view"]:
+        out["view", v["id"]] = v, {u for u, on in reached.items() if v["id"] in {w for _, w in on}}
+    for b in report["boundaries"]:
+        out["boundary", b["id"]] = b, set()
+    for u in report["uses"]:
+        out["use", u["id"]] = [u[k] for k in ("statement", "needs", "views")], {u["id"]}
+    for n, t in enumerate(report["terms"], 1):
+        affected = {u for x in t["exceptions"] for u in x["affects"]}
+        meanings = [(m["item"], m["context"]) for m in t["meanings"]]
+        out["term", n] = {**t, "meanings": meanings}, uses({m["item"] for m in t["meanings"]}) | affected
+    for n, o in enumerate(report["omissions"], 1):
+        out["omission", n] = o, uses({o["item"]}, o["view"]) | set(o["affects"])
+    return out
 
 
-def since(before, report, reached):
-    """Each change since the earlier report, with the uses it touches. reached: what each use rests on."""
-    (old, old_terms, old_omissions), (new, new_terms, new_omissions) = recorded(before), recorded(report)
-
-    def touching(items=(), view=None, uses=()):
-        return {u for u, on in reached.items() if u in uses or any(i in items and view in (None, v) for i, v in on)}
-
-    out = []
-    for kind, entries in old.items():
-        for n, (key, was) in enumerate(entries.items(), 1):
-            now = new[kind].get(key)
-            if now is None:   # an item that is gone may have been merged into any other
-                out.append((f"{kind} {n} of the previous report is not in this record",
-                            set(reached) if kind == "item" else set()))
-                continue
-            for field in dict.fromkeys([*was, *now]):
-                if was.get(field) != now.get(field):
-                    view = field.removeprefix("place in ") if field.startswith("place in ") else None
-                    touched = {"item": touching([key], view), "use": {key}, "boundary": set(),
-                               "view": {u for u, on in reached.items() if key in {v for _, v in on}}}[kind]
-                    named = field if view is None or view in new["view"] else "a place in a view that is gone"
-                    out.append((f"{key} changed since the previous report: {named}", touched))
-    for n, t in enumerate(old_terms, 1):
-        if t not in new_terms:
-            out.append((f"term {n} of the previous report is not in this record as it was",
-                        touching([m["item"] for m in t["meanings"]],
-                                 uses=[u for x in t["exceptions"] for u in x["affects"]])))
-    for n, o in enumerate(old_omissions, 1):
-        if o not in new_omissions:
-            out.append((f"omission {n} of the previous report is not in this record as it was",
-                        touching([o["item"]], o["view"], o["affects"])))
+def since(before, report):
+    """Each difference between the earlier report and this one, with the uses that rest on it in either."""
+    old, new = facts(before), facts(report)
+    out, number = [], {}
+    # Terms and omissions have no id, so each is matched with one that is the same.
+    for kind in ("term", "omission"):
+        left = [n for k, n in new if k == kind]
+        for key in [key for key in old if key[0] == kind]:
+            same = next((n for n in left if new[kind, n][0] == old[key][0]), None)
+            if same is None:
+                out.append((f"{kind} {key[1]} of the previous report is not in this record as it was", old[key][1]))
+            else:
+                left.remove(same)
+        out += [(f"{kind} table {n} is not in the previous report as it is here", new[kind, n][1]) for n in left]
+    for (kind, key), (was, touched) in old.items():
+        if kind in ("term", "omission"):
+            continue
+        number[kind] = number.get(kind, 0) + 1
+        name = f"{key[0]}'s place in {key[1]}" if kind == "place" else f"the {kind} {key}"
+        if (kind, key) in new:
+            if was != new[kind, key][0]:
+                out.append((f"{name} is not as it was in the previous report", touched | new[kind, key][1]))
+        elif kind != "place":
+            out.append((f"{kind} {number[kind]} of the previous report is not in this record", touched))
+        elif ("item", key[0]) in new and ("view", key[1]) in new:   # else the line for the item or the view says it
+            out.append((f"{name} was in the previous report and is gone", touched))
+    out += [(f"{key[0]}'s place in {key[1]} is not in the previous report", touched)
+            for (kind, key), (_, touched) in new.items()
+            if kind == "place" and (kind, key) not in old and ("item", key[0]) in old]
     return out
 
 
@@ -482,21 +505,19 @@ def examine(sources_path, record_path, previous_path=None):
     entries, loops = show_items(r, evidence)
     terms = show_terms(r, evidence)
     shared = shared_labels(r)
-    why, reached = {}, {}
-    for u in r["uses"]:
-        why[u["id"]], reached[u["id"]] = readiness(r, u, entries, terms, shared)
     report = {"views": REPORT_VERSION, "record": {"id": r["id"], "question": r["question"]},
               **({"previous": {"sha256": earlier}} if earlier else {}),
               "by_view": [{"id": view, **v} for view, v in r["views"].items()], "items": entries,
               "boundaries": r["boundaries"], "terms": terms, "omissions": r["omissions"], "uses": r["uses"]}
-    changes = []
+    reached, changes = rests_on(report), []
+    why = {u["id"]: readiness(r, u, reached[u["id"]], entries, terms, shared) for u in r["uses"]}
     if before:
         try:
-            changes = since(before, report, reached)
+            changes = since(before, report)
         except (AttributeError, KeyError, TypeError):   # sealed, and still not in the form this tool writes
             raise Invalid("the previous report is not one this tool wrote") from None
     for note, touched in changes:
-        for u in touched:
+        for u in touched & set(why):   # the use may be gone too
             why[u].append(note)
     for u in r["uses"]:
         u.update(state=BLOCKED if why[u["id"]] else READY, blocked_by=why[u["id"]],
