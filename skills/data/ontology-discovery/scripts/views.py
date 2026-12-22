@@ -48,9 +48,10 @@ does not: it belongs to its own view, and the report lists the views it is not i
 --previous names an earlier report of this tool, which is not changed. Every difference between the two is listed,
 except an item, view, boundary or use that is only new. What this record does not have is named by its position in the
 earlier report, because its words may be restricted now. A difference blocks each use that rests on it in either report.
-A use rests on the items it needs, all above them, any item that shares a label with one of these, and the terms and
-omissions about them or about the use. Once a person has confirmed the changes, compare the next record with this
-report.
+A use rests on the items it needs and all above them, with their places in its views; on the label and definition of any
+other item that shares a label with one of these; on each term with one of these as a meaning; and on each exception and
+omission that affects it or concerns one of these in its views. Once a person has confirmed the changes, compare the
+next record with this report.
 
 A record that rests on restricted evidence is refused, and so is a report that would repeat restricted material, by
 trace_claim.py's rules and limits. An error names the field and the position, never a value from the inputs.
@@ -268,12 +269,17 @@ def path(up, iid):
 
 # What to review.
 
+def same_label(label):
+    """What two labels have in common when they count as the same."""
+    return tuple(label_words(label)) or label
+
+
 def shared_labels(r):
     """The items and boundaries that share a label, group by group, and whether two items in the group are told apart by
     no term record that covers them all."""
     groups = {}
     for iid, i in [*r["items"].items(), *((b["id"], b) for b in r["boundaries"])]:
-        groups.setdefault(tuple(label_words(i["label"])) or i["label"], []).append(iid)
+        groups.setdefault(same_label(i["label"]), []).append(iid)
     told = [{m["item"] for m in t["meanings"]} for t in r["terms"]]
     out = []
     for ids in groups.values():
@@ -434,7 +440,7 @@ def facts(report):
     """Each thing a report records: {(kind, id or position): (the thing, the uses that rest on it)}."""
     if any(type(report[k]) is not list for k in ("items", "by_view", "boundaries", "terms", "omissions", "uses")):
         raise TypeError
-    reached, label = rests_on(report), {i["id"]: tuple(label_words(i["label"])) for i in report["items"]}
+    reached, label = rests_on(report), {i["id"]: same_label(i["label"]) for i in report["items"]}
 
     def uses(items, view=None):
         return {u for u, on in reached.items() if any(i in items and view in (None, v) for i, v in on)}
@@ -444,9 +450,9 @@ def facts(report):
         # What sets items with one label apart can change on either side, so a use of one rests on the others too.
         alike = uses({x for x in label if label[x] == label[i["id"]]})
         out["item", i["id"]] = [i[k] for k in ("label", "definition", "undefined")], alike
-        for p in i["places"]:
-            out["place", (i["id"], p["view"])] = (sorted(p["parents"], key=lambda q: q["under"]),
-                                                  uses({i["id"]}, p["view"]))
+        parents = {p["view"]: sorted(p["parents"], key=lambda q: q["under"]) for p in i["places"]}
+        for view in [v["id"] for v in report["by_view"] if v["id"] not in i["not_in"]]:
+            out["place", (i["id"], view)] = parents.get(view), uses({i["id"]}, view)   # None at the top of the view
     for v in report["by_view"]:
         out["view", v["id"]] = v, {u for u, on in reached.items() if v["id"] in {w for _, w in on}}
     for b in report["boundaries"]:

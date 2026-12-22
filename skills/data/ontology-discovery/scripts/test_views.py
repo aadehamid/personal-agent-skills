@@ -626,7 +626,7 @@ class NextSession(Base):
                 ("statement", lambda p: p.r["use"][0].update(statement="Pay."), "the use route", route),
                 ("narrowed", lambda p: p.r["use"][0].update(views=["by-process"]), "the use route", route),
                 ("a parent above", lambda p: p.r["place"].append(place("finance", "by-department", "lending", 12)),
-                 "finance's place in by-department is not in the previous report", route),
+                 "finance's place in by-department is not as it was", route),
                 ("question", lambda p: p.r.update(question="What may go?"), "the record question is not as it was",
                  none),
                 ("record", lambda p: p.r.update(id="V2"), "the record id is not as it was", none)):
@@ -667,7 +667,7 @@ class NextSession(Base):
         p = Project(self)
         p.check(name="first.json")
         p.r["item"].append(item("fee", "Loan fee", 12))
-        p.r["place"] += [place("fee", v, "lending", 9) for v in ("by-department", "by-process")]
+        p.r["place"] += [place("fee", "by-department", "lending", 9), place("fee", "by-process", "origination", 9)]
         p.r["use"].append({"id": "fees", "statement": "Find fees.", "needs": ["fee"], "views": ["by-department"]})
         code, out, report = p.check(name="second.json", previous="first.json")
         self.assertEqual((code, report["to_review"]), (0, []), out)
@@ -686,6 +686,26 @@ class NextSession(Base):
                                previous="first.json")
         note = "finance's place in by-department is not as it was in the previous report"
         self.assertEqual([note in u["blocked_by"] for u in report["uses"]], [True, True])
+
+    def test_an_item_that_a_new_item_brings_into_a_view_is_listed_and_blocks(self):
+        p = Project(self)
+        p.r["use"][0].update(needs=["finance"], views=["by-process"])
+        p.check(name="first.json")
+        p.r["item"].append(item("fee", "Loan fee", 12))
+        p.r["place"].append(place("fee", "by-process", "finance", 12))
+        p.omit(what="The loan fee", item="fee", view="by-department")
+        words = "the use route is blocked: finance's place in by-process is not in the previous report"
+        report = self.reviewed(p, words, name="second.json", previous="first.json")
+        self.assertEqual(self.use(report, "audit")["state"], "ready to model")
+
+    def test_labels_of_signs_alone_are_the_same_only_when_they_are_equal(self):
+        p = Project(self)
+        p.r["item"][0]["label"], p.r["item"][1]["label"] = "+", "-"
+        p.check(name="first.json")
+        p.r["item"][1]["definition"] = [says(12)]
+        report = self.reviewed(p, "the item credit-approval is not as it was", name="second.json",
+                               previous="first.json")
+        self.assertEqual([u["state"] for u in report["uses"]], ["ready to model", "blocked"])
 
     def test_an_exception_or_an_omission_reaches_a_use_that_does_not_need_its_items(self):
         p = Project(self).term(exception=[])
