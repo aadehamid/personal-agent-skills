@@ -35,7 +35,8 @@ A proposed correspondence has one standing:
   stands      otherwise. It is still a proposal.
 A shared label is reported and counts for nothing. A search counts when its result can be read. An alternative is a
 lead when no search outside a registry that counts found it, or when its definition is quoted from what a registry
-returned, which is no proof of a licence either. It is the project's own when only local and owner searches found it.
+returned, which is no proof of a licence either (a copy of that file counts as the file). It is the project's own when
+only local and owner searches found it.
 
 The report offers every possible ruling as a line, such as "R1 map 1 <digest>" or "R1 gap <digest>", with what each one
 still lacks. The digest covers the question, everything the report shows and the content of every source it cites, so
@@ -50,9 +51,9 @@ conflict record when an alternative shares the term's label and is not a standin
           and stands, and none is exact
 
 The decision has one state:
-  recorded  the ruling's first line is one that is offered and lacks nothing; the whole file can be shown and read,
-            says why and holds no other ruling's digest; its speaker may grant approve in the authority roster; and it
-            is not dated before a search.
+  recorded  the ruling's first line is one that is offered, spaces around it aside, and lacks nothing; the whole file
+            can be shown and read, says why and holds no other ruling's digest; its speaker may grant approve in the
+            authority roster; and it is not dated before a search.
   blocked   there is a ruling and it lacks one of these, or no ruling could be recorded yet. This is not a negative
             search.
   open      no ruling, and at least one could be recorded now.
@@ -284,7 +285,18 @@ def interviewed(items):
     return any("interview" in i for i in items)
 
 
-def compare(a, q, term_read, trace, counted):
+def cited(items, sources):
+    """The sources that passages come from, with the original of each compiled copy."""
+    direct = {p["source"] for p in items}
+    return direct | {sources[sid]["compiled_from"] for sid in direct if sources[sid]["kind"] == "compiled"}
+
+
+def origins(items, sources):
+    """The contents that passages come from, by digest, so a copy under another name is the same content."""
+    return {sources[sid]["sha256"] for sid in cited(items, sources)}
+
+
+def compare(a, q, sources, term_read, trace, counted):
     """The report's entry for one alternative, and what a ruling needs to know about it. counted: for each search
     whether it counts."""
     definition, basis = trace(a["definition"]), trace(a["licence_basis"])
@@ -293,15 +305,15 @@ def compare(a, q, term_read, trace, counted):
                                              "licence": (), "same": None}
     term = q["term"]
     finders = [s["where"] for s, counts in zip(q["searches"], counted) if counts and a["id"] in s["found"]]
-    listings = {p["source"] for s in q["searches"] if s["where"] == "registry" for p in s["result"]}
-    lead = set(finders) <= {"registry"} or any(p["source"] in listings for p in a["definition"])
+    listings = origins([p for s in q["searches"] if s["where"] == "registry" for p in s["result"]], sources)
+    lead = set(finders) <= {"registry"} or not listings.isdisjoint(origins(a["definition"], sources))
     own = bool(finders) and set(finders) <= set(OWN)
     spoken = not own and interviewed(definition)
     read = verified(definition) and not spoken
     result = standing(a["correspondence"], read and term_read, a["kind"] == term["kind"], a["scope_is"])
     same = label_words(a["label"]) == label_words(term["label"])
     licensed = (a["licence"] is not None and verified(basis) and not interviewed(basis)
-                and not any(p["source"] in listings for p in a["licence_basis"]))
+                and listings.isdisjoint(origins(a["licence_basis"], sources)))
     licence = WITHHELD if withheld(basis) else {"text": a["licence"], "allows": a["allows"], "basis": basis}
     entry = {"id": a["id"], "status": "read" if read else "unverified",
              **{k: a[k] for k in ("label", "kind", "publisher", "scope", "scope_is")},
@@ -467,9 +479,8 @@ def evidence(q, sources, docs, body):
     items = q["term"]["definition"] + [p for a in q["alternatives"] for p in a["definition"] + a["licence_basis"]]
     items += [p for s in q["searches"] for p in s["result"]]
     items += [p for r in (q["conflict"] or {"research": []})["research"] for p in r["answer"]]
-    cited = {p["source"] for p in items}
-    cited |= {sources[sid]["compiled_from"] for sid in cited if sources[sid]["kind"] == "compiled"}
-    versions = [[sid, docs[sid].digest, sources[sid]["sha256"], sources[sid]["version"]] for sid in sorted(cited)]
+    versions = [[sid, docs[sid].digest, sources[sid]["sha256"], sources[sid]["version"]]
+                for sid in sorted(cited(items, sources))]
     seen = json.dumps([q["asked"], body, versions], sort_keys=True, default=str)
     return hashlib.sha256(seen.encode()).hexdigest()
 
@@ -481,8 +492,10 @@ def examine(sources_path, question_path, authority_path):
     if q["ruling"] and authority_path is None:
         raise Invalid("a ruling needs the authority roster: give --authority")
     roster = read_roster(authority_path) if authority_path else {}
-    docs = {sid: tc.Document(s) for sid, s in sources.items() if s["kind"] != "workbook"}   # each file is read once
-    names, runs = tc.restricted_material(sources, {**docs, **tc.restricted_docs(sources, sources)})
+    # Each file is read once; a workbook only when it is restricted, to check that it is the version recorded.
+    docs = {sid: tc.Document(s) for sid, s in sources.items()
+            if s["kind"] != "workbook" or tc.withheld_whole(s, sources)}
+    names, runs = tc.restricted_material(sources, docs)
 
     def trace(items):
         return [tc.trace(p, sources, docs, runs) for p in items]
@@ -491,7 +504,7 @@ def examine(sources_path, question_path, authority_path):
     term_read = verified(term_items)
     results = [trace(s["result"]) for s in q["searches"]]
     counted = [verified(r) for r in results]
-    pairs = [compare(a, q, term_read, trace, counted) for a in q["alternatives"]]
+    pairs = [compare(a, q, sources, term_read, trace, counted) for a in q["alternatives"]]
     entries = [e for e, _ in pairs]
     seen = {a["id"]: facts for a, (_, facts) in zip(q["alternatives"], pairs)}
     hidden = {e["id"] for e in entries if e["status"] == "withheld"}

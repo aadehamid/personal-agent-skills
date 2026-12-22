@@ -10,6 +10,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
@@ -31,6 +32,7 @@ Licence: CC BY 4.0, free to share and adapt with attribution.
 """
 OWED = "the amount a borrower owes the bank today"
 LICENCE = "CC BY 4.0, free to share and adapt with attribution."
+HIT = "1 result for exposure: Exposure, Risk Board"
 PLACES = ("local", "owner", "industry", "registry", "publisher")
 
 
@@ -108,8 +110,10 @@ class Project(tt.Project):
         self.q["alternative"] = list(entries)
         by = {1: ("industry",), 2: ("publisher",), **(by or {})}
         for s in self.q["search"]:
-            found = [a["id"] for a in entries if s["where"] in by[a["id"]]]
-            self.returned(s, found, f"{len(found)} terms found for exposure")
+            hits = [a for a in entries if s["where"] in by[a["id"]]]
+            line = f"{len(hits)} result{'' if len(hits) == 1 else 's'} for exposure"
+            line += ": " * bool(hits) + "; ".join(f"{a['label']}, {a['publisher']}" for a in hits)
+            self.returned(s, [a["id"] for a in hits], line)
         return self
 
     def returned(self, search, found, line):
@@ -268,10 +272,10 @@ class Unread(Base):
             p.rewrite("F-registry", "Search of the registry list\nHTTP 503: the search was not run\n")
 
         def changed(p, s):
-            p.file("searches/registry.txt", "Search of the registry list\n1 terms found for exposure\n")
+            p.file("searches/registry.txt", f"Search of the registry list\n{HIT}\n")
 
         def damaged(p, s):
-            p.rewrite("F-registry", b"Search of the registry list\n0 terms found for exposure \xff\n")
+            p.rewrite("F-registry", b"Search of the registry list\n0 results for exposure \xff\n")
 
         def gone(p, s):
             (p.dir / "searches/registry.txt").unlink()
@@ -286,9 +290,9 @@ class Unread(Base):
 
     def test_the_words_a_search_returned_are_in_the_report(self):
         p = Project(self).alternatives(Project.climate()).conflict()
-        p.returned(p.q["search"][3], [], "1 terms found for exposure")
+        p.returned(p.q["search"][3], [], HIT)
         report = p.check()[2]        # a person compares these words with the numbers found
-        self.assertEqual(report["searches"][3]["result"][0]["original_wording"], "1 terms found for exposure")
+        self.assertEqual(report["searches"][3]["result"][0]["original_wording"], HIT)
         self.assertEqual(report["searches"][3]["status"], "no hits")
 
     def test_the_local_definition_must_be_read_too(self):
@@ -328,17 +332,34 @@ class Registry(Base):
     def test_a_registry_listing_stays_a_lead_when_another_search_finds_the_term(self):
         p = Project(self).alternatives(Project.risk(), by={1: ("registry", "publisher")})
         self.assertEqual(p.rule("map").check("read.json")[2]["decision"]["state"], "recorded")
-        text = f"Search of the registry list\n1 terms found for exposure\nExposure: {OWED}. {LICENCE}\n"
+        text = f"Search of the registry list\n{HIT}\nExposure: {OWED}. {LICENCE}\n"
         p.rewrite("F-registry", text)
         p.q["alternative"][0]["definition"] = [passage("F-registry", 3, OWED)]
         self.state(p.rule("map"), "blocked", "registry")
 
     def test_a_registry_listing_is_no_licence(self):
         p = Project(self).alternatives(Project.risk(), by={1: ("registry", "publisher")})
-        text = f"Search of the registry list\n1 terms found for exposure\nExposure: {OWED}. {LICENCE}\n"
+        text = f"Search of the registry list\n{HIT}\nExposure: {OWED}. {LICENCE}\n"
         p.rewrite("F-registry", text)
         p.q["alternative"][0]["licence_basis"] = [passage("F-registry", 3, LICENCE)]
         self.state(p.rule("map"), "blocked", "licence")
+
+    def test_a_copy_of_a_registry_listing_is_still_the_listing(self):
+        for copy_of in ({"kind": "compiled", "compiled_from": "F-registry", "method": "by hand"}, {}):
+            for key, quote, words in (("definition", OWED, "registry"), ("licence_basis", LICENCE, "licence")):
+                p = Project(self).alternatives(Project.risk(), by={1: ("registry", "publisher")})
+                text = f"Search\n{HIT}\nExposure: {OWED}. {LICENCE}\n"
+                p.rewrite("F-registry", text)
+                p.source("K1", "copy.txt", text, **copy_of)
+                p.q["alternative"][0][key] = [passage("K1", 3, quote)]
+                self.state(p.rule("map"), "blocked", words)
+        p = Project(self).alternatives(Project.risk(), by={1: ("registry", "publisher")})     # the result is the copy
+        text = f"Search\n{HIT}\nExposure: {OWED}. {LICENCE}\n"
+        p.source("K2", "listing.txt", text)
+        p.source("K1", "copy.txt", text + "\n", kind="compiled", compiled_from="K2", method="by hand")
+        p.q["search"][3]["result"] = [passage("K1", 2, HIT)]
+        p.q["alternative"][0]["definition"] = [passage("K2", 3, OWED)]
+        self.state(p.rule("map"), "blocked", "registry")
 
     def test_a_search_that_did_not_run_finds_no_publisher(self):
         p = Project(self).alternatives(Project.risk(), by={1: ("registry", "publisher")})
@@ -500,7 +521,7 @@ class Ruling(Base):
             p.rewrite("N1", "# Research\n\nThe climate vocabulary counts people.\n\nAnd money.\n")
 
         def search(p):
-            p.rewrite("F-registry", "Search of the registry list\n0 terms found for exposure\nOne more page.\n")
+            p.rewrite("F-registry", "Search of the registry list\n0 results for exposure\nOne more page.\n")
 
         def original(p):
             p.rewrite("O1", STANDARD + "\n")
@@ -784,6 +805,16 @@ class Input(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertNotIn("zebra", out)
         self.assertNotIn(str(p.dir), out)
+
+    def test_each_file_is_read_once(self):
+        p = Project(self).rule("map")
+        p.source("P1", "private.txt", tt.PRIVATE, access="restricted")
+        p.source("P2", "partly.txt", tt.PRIVATE + "More.\n", restricted_lines=[[4, 4]])
+        p.source("W1", "limits.xlsx", b"PK", kind="workbook", access="restricted")
+        opened, document = [], reuse.tc.Document
+        with mock.patch.object(reuse.tc, "Document", lambda s: opened.append(s["id"]) or document(s)):
+            reuse.examine(p.write_sources(), p.write_question(), p.write_roster())
+        self.assertEqual(sorted(opened), sorted(s["id"] for s in p.sources))
 
     def test_no_report_is_replaced(self):
         p = Project(self)
