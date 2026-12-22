@@ -3,7 +3,8 @@
 #   uv run --no-project python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source S1 \
 #       --candidates candidates.json --report qualifiers.json
 # A phrase matches as whole words, ignoring case. {date} stands for a date and {amount} for a number with its unit.
-# A longer phrase counts instead of a shorter one inside it, so 'must not' is one cue, not 'must' and 'not'.
+# A longer phrase counts instead of a shorter one inside it, so 'must not' is one cue, not 'must' and 'not'. Only a
+# plain obligation, permission or recommendation such as 'may only' does not hide the limit in it.
 # A phrase in two lists is listed twice. A person confirms every limit that the tool finds.
 # When no date or amount can be read beside a phrase, its other words still count: 'effective upon approval'.
 cues = 'ontology-cues/1'
@@ -16,7 +17,8 @@ exception = ['unless', 'except', 'except for', 'other than', 'with the exception
 # Words that stand for a date without giving it.
 vague_date = ['today', 'immediately', 'next month', 'next year', 'end of the year', 'in due course', 'further notice',
               'TBD', 'to be decided', 'pending approval']
-# The parts of an amount. A number without a unit counts only beside a threshold word. A number word that is not here is not seen.
+# The parts of an amount. A number without a unit counts only beside a threshold word. A number word that is not here is
+# not seen.
 number_words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'twelve', 'fifteen',
                 'twenty', 'thirty', 'fifty', 'hundred', 'thousand', 'million', 'billion']
 units = ['dollars', 'dollar', 'USD', 'EUR', 'percent', 'approval', 'approvals', 'days', 'day', 'months', 'years']

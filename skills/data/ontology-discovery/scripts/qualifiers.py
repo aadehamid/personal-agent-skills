@@ -118,22 +118,22 @@ def phrase_list(value, where):
     return out
 
 
-FOLDS = {}   # letters that ignoring case turns into two or three, such as \u00df into ss
-for _n in range(0xDF, 0xFB18):   # every such letter lies here, and a test checks it
-    if len(_fold := chr(_n).casefold()) > 1 and _n != 0x130:   # re matches the dotted capital I itself
-        FOLDS.setdefault(_fold, []).append(chr(_n))
-FOLDED = re.compile("|".join(sorted((re.escape(x) for f, chars in FOLDS.items() for x in (f, *chars)), key=len,
-                                    reverse=True)), re.IGNORECASE)
+def expanded(text):
+    """The text with each letter that ignoring case turns into two or three written out, such as \u00df as ss, and the
+    place each letter comes from. The dotted capital I stays, because the patterns match it themselves."""
+    if text.isascii():
+        return text, range(len(text))
+    out, at = [], []
+    for i, ch in enumerate(text):
+        fold = ch.casefold()
+        out.append(fold if len(fold) > 1 and ch != "\u0130" else ch)
+        at += [i] * len(out[-1])
+    return "".join(out), at
 
 
 def pattern_of(phrase):
-    """The pattern for the words of a phrase, however wide the space between them. MASSE is Ma\u00dfe."""
-    out, at = "", 0
-    for m in FOLDED.finditer(phrase):
-        fold = m[0].casefold()
-        out += re.escape(phrase[at:m.start()]) + "(?:" + "|".join(map(re.escape, (fold, *FOLDS[fold]))) + ")"
-        at = m.end()
-    return (out + re.escape(phrase[at:])).replace(r"\ ", r"\s+")
+    """The pattern for the words of a phrase, however wide the space between them, in a text that is expanded."""
+    return re.escape(expanded(phrase)[0]).replace(r"\ ", r"\s+")
 
 
 def either(phrases):
@@ -239,20 +239,24 @@ def day_of(value, cues):
 def cues_in(text, cues):
     """The cues in one stretch of text, as dicts with start and end. A cue inside a longer one goes under it; cues over
     the same words, or that overlap in part, each stay."""
+    words, at = expanded(text)
+
+    def cue(kind, means, m, slot):
+        a, b = (m.span("slot") if slot else (0, 0))
+        return {"kind": kind, "means": means, "start": at[m.start()], "end": at[m.end() - 1] + 1,
+                "value": text[at[a]:at[b - 1] + 1] if slot else None, "inside": []}
+
     found = []
     for kind, means, pattern in cues["matchers"]:
-        for m in pattern.finditer(text):
-            value = m.group("slot") if "slot" in pattern.groupindex else None
-            if kind == "amount" and not cues["unit"].search(value):
+        for m in pattern.finditer(words):
+            if kind == "amount" and not cues["unit"].search(m["slot"]):
                 continue   # a number alone may count anything, such as a chapter
-            found.append({"kind": kind, "means": means, "start": m.start(), "end": m.end(), "value": value,
-                          "inside": []})
+            found.append(cue(kind, means, m, "slot" in pattern.groupindex))
     read = list(found)
     for kind, means, pattern in cues["alone"]:
-        found += [{"kind": kind, "means": means, "start": m.start(), "end": m.end(), "value": None, "inside": []}
-                  for m in pattern.finditer(text)
-                  if not any((c["kind"], c["means"]) == (kind, means) and c["start"] < m.end() and m.start() < c["end"]
-                             for c in read)]
+        found += [c for c in (cue(kind, means, m, False) for m in pattern.finditer(words))
+                  if not any((r["kind"], r["means"]) == (kind, means) and r["start"] < c["end"]
+                             and c["start"] < r["end"] for r in read)]
     # A date with a role says more than the same date alone.
     roles = {(c["start"], c["end"]) for c in found if c["means"]}
     found = [c for c in found if c["kind"] != "date" or c["means"] or (c["start"], c["end"]) not in roles]
@@ -262,7 +266,7 @@ def cues_in(text, cues):
         outer = next((t for t in top if t["start"] <= c["start"] and c["end"] <= t["end"]
                       and (t["start"], t["end"]) != (c["start"], c["end"])), None)
         # A plain force such as "may only" does not hide the limit in it.
-        if outer is None or (outer["means"] in FORCE and c["means"] not in FORCE and c["kind"] != "amount"):
+        if outer is None or (outer["means"] in FORCE and c["means"] not in FORCE):
             top.append(c)
         elif c["kind"] != "amount":
             outer["inside"].append(text[c["start"]:c["end"]])
@@ -310,7 +314,7 @@ class Page:
         self.parts, self.withheld, self.names, self.runs, self.elsewhere = ex.screened(self.doc, source, sources)
         self.read_sha256 = ex.read_sha256(self.doc, self.parts)
         self.hidden = set(self.withheld) | {n for a, b in source["ranges"] for n in range(a, b + 1)}
-        self.above, stack = {}, []
+        self.above, stack, self.split = {}, [], {}
         for first, last in self.parts:
             line = self.doc.line(first)
             if ex.HEADING.match(line):
@@ -331,10 +335,14 @@ class Page:
 
     def around(self, a, b):
         """Each sentence that a passage touches, whole, so that nothing after a shortened quotation is missed."""
-        first, last = self.part_of(a, b)
-        text, original, _ = ex.mapped(self.doc, first, last)
-        return [p for s in sentences(text, cues_in(text, self.cues))
-                if (p := ex.trim(self.doc, *original(*s)))[0] < b and a < p[1]]
+        return [p for p in self.sentences_of(self.part_of(a, b)) if p[0] < b and a < p[1]]
+
+    def sentences_of(self, part):
+        """The place of each sentence in a part, worked out once."""
+        if part not in self.split:
+            text, original, _ = ex.mapped(self.doc, *part)
+            self.split[part] = [ex.trim(self.doc, *original(*s)) for s in sentences(text, cues_in(text, self.cues))]
+        return self.split[part]
 
     def read(self, a, b):
         """The qualifiers of the text from a to b, which lies in one part."""
@@ -347,10 +355,8 @@ class Page:
         a heading, or None before the first heading."""
         out = []
         for first, last in self.parts:
-            text, original, _ = ex.mapped(self.doc, first, last)
             section = first if ex.HEADING.match(self.doc.line(first)) else (self.above[first] or [None])[-1]
-            for s in sentences(text, cues_in(text, self.cues)):
-                a, b = ex.trim(self.doc, *original(*s))
+            for a, b in self.sentences_of((first, last)):
                 qualifiers = self.read(a, b)
                 if limiting(qualifiers):
                     out.append({**self.place(a, b), "section": section, "qualifiers": qualifiers})

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tomllib
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import extract as ex
@@ -512,6 +513,12 @@ class Reach(Base):
         entry = desk.read()[2]["claims"][0]
         self.assertEqual((entry["reading"], self.kinds(entry)),
                          ("to confirm", [("modality", "permission", "may only"), ("condition", None, "only")]))
+        desk = Desk(self, "The vendor requires two approvals.")
+        desk.file("cues.toml", TEMPLATE.read_text(encoding="utf-8").replace(
+            "obligation = [", "obligation = ['requires two approvals', ", 1))
+        out, report = desk.claim("The vendor requires approval.", "The vendor requires", (1, 1))[1:]
+        self.assertEqual(report["claims"][0]["reading"], "to confirm")
+        self.assertIn('leave out what its source says in claim 1: amount: "two approvals"', out)
 
     def test_case_is_ignored_where_a_letter_becomes_two(self):
         for cue, text in (("au\u00dfer", "AUSSER"), ("ausser", "au\u00dfer"), ("au\u00dfer", "AU\u1e9eER"),
@@ -522,10 +529,25 @@ class Reach(Base):
                 desk.file("cues.toml", cues)
                 self.assertEqual(self.kinds(desk.read()[2]["claims"][0]), [("exception", None, text)])
 
-    def test_each_letter_that_becomes_two_is_known(self):
-        many = {chr(n) for n in range(sys.maxunicode + 1) if len(chr(n).casefold()) > 1}
-        self.assertEqual({c for chars in qualifiers.FOLDS.values() for c in chars}, many - {"\u0130"})
-        self.assertEqual(self.kinds(self.one("\u0130F it is new, it must stop."))[0][0], "condition")
+    def test_every_spelling_of_a_joined_letter_is_found_at_its_place(self):
+        """The same cue however its joined letters are written, with the dotted capital I in the phrase as well."""
+        cues = TEMPLATE.read_text(encoding="utf-8").replace(
+            "condition = [", "condition = ['office copies', 'F\u0130YAT 100 TL', 'stra\u00dfe', ")
+        for word in ("office copies", "o\ufb03ce copies", "o\ufb00ice copies", "of\ufb01ce copies", "OFFICE COPIES",
+                     "F\u0130YAT 100 TL", "fiyat 100 tl", "stra\u00dfe", "STRASSE", "STRA\u1e9eE", "stra\u017fse",
+                     "\ufb06rasse"):
+            with self.subTest(word):
+                desk = Desk(self, f"> \ufb01x \u00df: sign {word} now.")
+                desk.file("cues.toml", cues)
+                q = next(q for q in desk.read()[2]["claims"][0]["qualifiers"] if q["kind"] == "condition")
+                raw = (desk.dir / "policy.md").read_bytes()
+                self.assertEqual((q["text"], raw[q["bytes"][0]:q["bytes"][1]].decode()), (word, word))
+        desk = Desk(self, "> It must stop above 5 o\ufb03ces.")
+        desk.file("cues.toml", cues.replace("units = [", "units = ['offices', "))
+        self.assertEqual(desk.read()[2]["claims"][0]["qualifiers"][1]["value"], "5 o\ufb03ces")
+        for n in range(sys.maxunicode + 1):
+            if len(chr(n).casefold()) > 1 and n != 0x130:
+                self.assertEqual(qualifiers.expanded(f"a{chr(n)}b")[0], f"a{chr(n).casefold()}b")
 
     def test_a_condition_is_shown_with_the_rest_of_its_sentence(self):
         for line in ("If it is new, big or odd, it must stop.", "If it is new \u2013 it must stop.",
@@ -566,6 +588,15 @@ class Reach(Base):
         self.assertEqual((code, report["claims"][0]["reading"]), (1, "no limit found"))
         self.assertIn('line 2, in no claim that was read: "Above 500 dollars."; a person says which claims it limits',
                       out)
+
+    def test_a_long_section_is_split_once(self):
+        desk = Desk(self, *["> A clerk must sign."] * 40)
+        sources = (desk.write_sources(), ex.tc.read_sources(str(desk.dir / "sources.toml")))[1]
+        page = qualifiers.Page(sources["S1"], sources, qualifiers.read_cues(TEMPLATE))
+        with unittest.mock.patch.object(qualifiers, "sentences", wraps=qualifiers.sentences) as split:
+            for n in range(40):
+                page.around(n * 21, n * 21 + 5)
+            self.assertEqual(split.call_count, 1)
 
     def test_many_sentences_beside_a_claim_are_counted(self):
         out = Desk(self, *["> A clerk must sign if approved."] * 8).read()[1]
