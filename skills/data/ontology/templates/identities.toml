@@ -1,0 +1,179 @@
+# A ledger of identity events (contract ontology-identities/1; rules: references/record-identity.md). Copy it into the
+# project, replace the examples, and only ever add events at the end. It can hold names of people: keep it, its reports
+# and its history out of public places. Run
+#   uv run --no-project python scripts/identities.py --ledger identities.toml --report <new-file>.json
+# The docstring of scripts/identities.py explains each field.
+identities = 'ontology-identities/1'
+id = 'library-identities'
+
+# What identifies each kind of thing. Settle this before anything is matched.
+[[kind]]
+id = 'staff-member'
+names = 'records'               # records: individuals that source records describe. terms: vocabulary terms
+authority = 'the library HR register'
+scope = 'one library'
+valid = 'from the first to the last working day; a number can pass to someone else'
+reissued = true                 # so two records match only when both say when the number was theirs
+apart_by = ['born']             # two values of this key show two people
+review_when = 'the HR register changes how it gives out numbers'
+
+[[kind]]
+id = 'concept'
+names = 'terms'
+authority = 'the vocabulary owner'
+scope = 'the lending vocabulary'
+valid = 'permanent'
+review_when = 'a definition changes its meaning'
+
+# A rule may link records without a person only when it was approved in advance and passes its own examples.
+[[rule]]
+id = 'same-staff-number'
+version = '1'
+kind = 'staff-member'
+keys = ['staff-number']
+approved_by = 'head of HR'
+date = '2026-12-01'
+decision = 'decisions/2026-12-01-staff-number-rule.md'
+
+[[rule.example]]
+records = ['hr-17', 'crm-9']
+same = true
+
+[[rule.example]]                # the same number, given to someone else later
+records = ['hr-17', 'hr-52']
+same = false
+
+# Source records stay as they are. A name is never a key.
+[[record]]
+id = 'hr-17'
+kind = 'staff-member'
+source = 'HR register, extract of 2026-12-02'
+label = 'Ana Silva'
+
+[[record.key]]
+name = 'staff-number'
+issuer = 'HR'
+value = '4411'
+from = 2019-03-01
+until = 2026-06-30
+
+[[record.key]]
+name = 'born'
+issuer = 'HR'
+value = '1980-02-01'
+
+[[record]]
+id = 'crm-9'
+kind = 'staff-member'
+source = 'lending system accounts, extract of 2026-12-02'
+label = 'Ana Silva-Reis'
+
+[[record.key]]
+name = 'staff-number'
+issuer = 'HR'
+value = '4411'
+from = 2021-01-15
+until = 2026-06-30
+
+[[record]]
+id = 'hr-52'
+kind = 'staff-member'
+source = 'HR register, extract of 2026-12-02'
+label = 'Ana Silva'
+
+[[record.key]]
+name = 'staff-number'
+issuer = 'HR'
+value = '4411'
+from = 2026-09-01
+
+[[record.key]]
+name = 'born'
+issuer = 'HR'
+value = '1995-06-30'
+
+[[event]]
+do = 'name'
+date = '2026-12-03'
+by = 'data steward'
+why = 'First load of the HR register'
+thing = 'https://id.example.org/library/staff/s0001'
+kind = 'staff-member'
+label = 'Ana Silva'
+record = 'hr-17'
+
+[[event]]
+do = 'name'
+date = '2026-12-03'
+by = 'data steward'
+why = 'First load of the HR register'
+thing = 'https://id.example.org/library/staff/s0002'
+kind = 'staff-member'
+label = 'Ana Silva'
+record = 'hr-52'
+
+[[event]]
+do = 'name'
+date = '2026-12-03'
+by = 'data steward'
+why = 'First load of the lending accounts'
+thing = 'https://id.example.org/library/staff/s0003'
+kind = 'staff-member'
+label = 'Ana Silva-Reis'
+record = 'crm-9'
+
+[[event]]
+do = 'apart'
+date = '2026-12-04'
+by = 'data steward'
+why = 'Two birth dates; HR gave the number to someone else in September'
+things = ['https://id.example.org/library/staff/s0001', 'https://id.example.org/library/staff/s0002']
+decision = 'decisions/2026-12-04-two-people-one-name.md'
+
+[[event]]
+do = 'merge'
+date = '2026-12-04'
+by = 'nightly matching'
+why = 'The HR number was the same at the same time'
+thing = 'https://id.example.org/library/staff/s0003'
+into = 'https://id.example.org/library/staff/s0001'
+rule = 'same-staff-number@1'
+impact = []                     # what each affected consumer must do; with an entry, a person must decide the merge
+
+[[event]]
+do = 'role'
+date = '2026-12-05'
+by = 'data steward'
+why = 'HR register'
+thing = 'https://id.example.org/library/staff/s0001'
+role = 'lending clerk'
+context = 'main branch'
+from = 2019-03-01
+until = 2022-12-31
+
+[[event]]
+do = 'role'
+date = '2026-12-05'
+by = 'data steward'
+why = 'HR register: promoted, and still the same person'
+thing = 'https://id.example.org/library/staff/s0001'
+role = 'team lead'
+context = 'main branch'
+from = 2023-01-01
+
+[[event]]
+do = 'name'
+date = '2026-12-06'
+by = 'vocabulary owner'
+why = 'New concept'
+thing = 'https://id.example.org/library/renewal'
+kind = 'concept'
+label = 'Renewal'
+
+[[event]]                       # the identifier stays; only the label changes
+do = 'rename'
+date = '2026-12-07'
+by = 'vocabulary owner'
+why = 'Members call it an extension'
+thing = 'https://id.example.org/library/renewal'
+label = 'Loan extension'
