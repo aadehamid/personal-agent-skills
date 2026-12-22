@@ -7,8 +7,10 @@ import importlib.util
 import itertools
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unicodedata
 import unittest
 import unittest.mock
@@ -680,6 +682,28 @@ class Match(unittest.TestCase):
         code, out, report = p.both()
         self.assertEqual([len(i["candidates"]) for i in report["items"]], [2], out)
         self.assertFalse(any("may name" in line for line in report["to_review"]), out)
+
+    def test_an_updated_tool_needs_a_new_matcher(self):
+        for change in ({"tool_sha256": "0" * 64}, {"tool_sha256": None}):
+            p = Project(self)
+            m = p.build()[2]
+            p.file("matcher.json", json.dumps({**m, **change, "sha256": terms.sealed({**m, **change})}))
+            code, out, report = p.match()
+            self.assertEqual((code, report), (2, None), out)
+            self.assertIn("another version of this tool", out)
+
+    def test_each_script_counts_toward_the_tools_version(self):
+        with tempfile.TemporaryDirectory() as d:
+            found = set()
+            for changed in (None, "terms.py", "extract.py", "reuse.py", "trace_claim.py"):
+                copy = Path(d) / str(changed)
+                shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns("__pycache__"))
+                if changed:
+                    with open(copy / changed, "a", encoding="utf-8") as f:
+                        f.write("# changed\n")
+                found.add(subprocess.run([sys.executable, "-c", "import terms; print(terms.tool_sha256())"], cwd=copy,
+                                         capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(len(found), 5)
 
     def test_a_changed_profile_needs_a_new_matcher(self):
         p = Project(self)

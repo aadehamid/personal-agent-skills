@@ -30,13 +30,14 @@ label's text as a preferred or alternative label, it is matched as that label. A
 more than 1,000 characters, is not matched, though a preferred one is still the display name unless it is blank. The
 matcher only counts what stays out, and build prints the counts. The profile's own words, such as a scope, and the IRIs
 are shown as they are. A concept needs a full IRI: one without is refused, and so is a relative one unless the file has
-an @base. The same input and rdflib give the same bytes.
+an @base. The same input, tool and rdflib give the same bytes.
 
 match checks first that the profile says the same (a comment aside) and that every vocabulary is the file the matcher
-was built from. After any change, someone with authority updates the profile, and the matcher must be built again. It
-reads the document as extract.py does: the same permissions, blocks, NFC form and offsets, and the same guarantee that
-spaCy never reads restricted lines. A label matches as whole words, ignoring case (MASSE is Maße) and line breaks; an
-abbreviation only in the case written, so that IT is not "it". The report (ontology-terms-report/1) gives:
+was built from. After any change, someone with authority updates the profile, and the matcher must be built again; so it
+must after an update of this tool, whose rules may differ. It reads the document as extract.py does: the same
+permissions, blocks, NFC form and offsets, and the same guarantee that spaCy never reads restricted lines. A label
+matches as whole words, ignoring case (MASSE is Maße) and line breaks; an abbreviation only in the case written, so that
+IT is not "it". The report (ontology-terms-report/1) gives:
   items            each matched text with its place in the original file and every concept it may name, with the kind
                    and language of each label that matched (an abbreviation has the profile's language). A text that
                    may name several is listed for review, and so are matches that overlap and may name different
@@ -74,8 +75,8 @@ REPORT_VERSION = "ontology-terms-report/1"
 APPROVALS = ("each concept", "whole vocabulary")
 PREDICATES = ("prefLabel", "altLabel", "hiddenLabel", "abbreviation")
 ENTRY = ("concept", "scheme", "scope", "predicate", "language", "text", "display")
-MATCHER = ("matcher", "version", "language", "approved_by", "rdflib", "profile_sha256", "vocabularies", "left_out",
-           "entries", "sha256")
+MATCHER = ("matcher", "version", "language", "approved_by", "rdflib", "tool_sha256", "profile_sha256",
+           "vocabularies", "left_out", "entries", "sha256")
 IRI_CHAR = r"(?:%[0-9A-Fa-f]{2}|[^\x00-\x20\x7f-\x9f<>\"{}|\\^`%#\[\]\ud800-\udfff])"
 IRI = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:(?=[^#])"      # a scheme, and an address in brackets only as a host
                  rf"(?://(?:(?:(?![/?]){IRI_CHAR})*@)?\[[0-9A-Fa-f:.]+\](?=[:/?#]|\Z))?{IRI_CHAR}*(?:#{IRI_CHAR}*)?")
@@ -90,6 +91,15 @@ REBUILD = "after someone with authority approves the change in the profile, buil
 MANUAL = "compare the document with the approved vocabularies by hand"
 NOTE = ("Each item is a candidate for review: a match does not show that the document means that concept, and no match "
         "does not show that a term is absent.")
+
+
+def tool_sha256():
+    """The digest of the scripts that decide what enters a matcher and how it is compared."""
+    digest = hashlib.sha256()
+    for module in (sys.modules[__name__], extract, reuse, tc):
+        with open(module.__file__, "rb") as f:
+            digest.update(hashlib.sha256(f.read()).digest())
+    return digest.hexdigest()
 
 
 def admitted(deprecated, accepted, needs_acceptance, excluded):
@@ -404,7 +414,8 @@ def compiled(profile):
         raise Invalid("no approved label is left to match; nothing was written")
     unique = {tuple(e[k] for k in ENTRY) for e in entries}
     matcher = {"matcher": MATCHER_VERSION, "version": profile["version"], "language": profile["language"],
-               "approved_by": profile["approved_by"], "rdflib": read[0]["rdflib"], "profile_sha256": profile["sha256"],
+               "approved_by": profile["approved_by"], "rdflib": read[0]["rdflib"], "tool_sha256": tool_sha256(),
+               "profile_sha256": profile["sha256"],
                "vocabularies": vocabularies(profile),
                "left_out": left_out, "entries": [dict(zip(ENTRY, e)) for e in sorted(unique)]}
     return {**matcher, "sha256": sealed(matcher)}
@@ -462,6 +473,8 @@ def read_matcher(path, profile):
         raise Invalid("the matcher is not one that build wrote, or it has been edited; build the matcher again")
     if not encodable:
         raise Invalid("the matcher holds text that is not valid Unicode; build the matcher again")
+    if m.get("tool_sha256") != tool_sha256():
+        raise Invalid("the matcher was built by another version of this tool; build the matcher again")
     if m.get("profile_sha256") != profile["sha256"]:
         raise Invalid(f"the matcher was built from another version of the profile; {REBUILD}")
     if not well_formed(m, profile):

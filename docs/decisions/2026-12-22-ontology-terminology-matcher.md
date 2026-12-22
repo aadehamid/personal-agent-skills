@@ -30,6 +30,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - The vocabulary files must be in Turtle. A concept with a relative IRI is refused unless the file has an `@base`, because its identifier would depend on where the tool runs.
 - A hidden label that one vocabulary permits and another does not stays out.
 - The profile's own words, such as a scope, are shown as written, also when they repeat an excluded label.
+- After an update of the tool's scripts, each matcher must be built again, even when the update changes no rule. The matcher records their digest, so nobody has to remember to raise a version number.
 - The matcher's digest shows an edit. It does not prove who built the file.
 - An excluded label is written in the profile, so the profile itself may need restricted access.
 - A concept whose only preferred label is blank is left out, because there is no name to show for a match.
