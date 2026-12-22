@@ -17,10 +17,10 @@ The design below is the agent's, made under a standing delegation from the owner
 
 - **`ontology-discovery/scripts/reuse.py` checks one question about one term.** The question file lists the term, each place searched and each existing term found. Every definition and licence is a passage in a recorded source, opened at its lines by the claim tracer's rules, so the version comes from the source that was read.
 - **A person compares meanings; the tool checks what the comparison rests on.** An exact match stands only when both definitions were read, the scopes are the same and the two are the same kind of thing. The report shows that two labels are the same, and gives it no weight.
-- **A registry's listing is a lead.** It is never ground for a mapping, an import or a gap until its publisher's own copy is read.
+- **A registry's listing is a lead.** It is never ground for a ruling until its publisher's own copy is read.
 - **Unread is blocked, not absent.** A source nobody could read, or a search that was not run, blocks a gap, and it blocks the decision while nobody has ruled. A person may still map to a term that was read; the report then lists what was not.
 - **A shared label with another meaning needs a conflict record.** It links a local record of the open decision and the research it waits for. A ruling waits until that research is done.
-- **Only an authorized expert's ruling settles the question.** The authority roster must let the person approve, and their words must be in a recorded source. The ruling names the digest of the question it was given on. A change to the question, an alternative or a cited source's version means that they must rule again.
+- **Only an authorized expert's ruling settles the question.** The authority roster must let the person approve. A recorded transcript must name them as the speaker, and their words must give the ruling in a fixed form, such as "R1 map 1 3f2a9c1b", so that words about one thing cannot support another. The last part is a code from the report they were shown, the start of the question's digest. A change to the question, an alternative, a cited source's version or a research record means that they must rule again.
 - **Reuse needs a licence that was read** and that allows the use. The project's own terms are exempt, and the report asks a person to check that the wording is the project's own.
 - **Restricted evidence leaves a number.** An alternative whose definition is restricted shows its number and nothing else, and no ruling can rest on it.
 - The rule for what a proposed correspondence is worth is a pure function, confirmed with CrossHair. A test also covers every combination of its facts.
@@ -28,7 +28,8 @@ The design below is the agent's, made under a standing delegation from the owner
 ## Consequences
 
 - The tool cannot tell whether a person's scope comparison is right. When two scopes are called the same but written differently, the report asks for a check.
-- Any edit to the question after a ruling, even a spelling fix, needs a new ruling.
+- Any edit to the question or its research after a ruling, even a spelling fix, needs a new ruling. The record of the decision itself may change, because the ruling is written up there.
+- The tool finds the ruling's fixed form in the quoted words. It does not read the sentence around them, so a person checks that nothing there takes the ruling back.
 - Two harmless uses of one word in different fields also need a short conflict record.
 - One term per question. A definition in a workbook or a PDF needs a text copy before it can be cited.
 - A recorded ruling mints nothing. The ontology skill's change and mapping steps still apply.

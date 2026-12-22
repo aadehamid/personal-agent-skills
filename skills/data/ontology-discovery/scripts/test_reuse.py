@@ -28,9 +28,6 @@ WEATHER = """Climate vocabulary, edition 1
 Exposure: the presence of people in places that a hazard could affect.
 Licence: CC BY 4.0, free to share and adapt with attribution.
 """
-RULING = """Steward: Use the risk vocabulary's term, because the two definitions agree.
-Steward: No published term covers what we need, so we define our own.
-"""
 OWED = "the amount a borrower owes the bank today"
 LICENCE = "CC BY 4.0, free to share and adapt with attribution."
 PLACES = ("local", "owner", "industry", "registry", "publisher")
@@ -62,9 +59,10 @@ class Project(tt.Project):
         self.source("G1", "glossary.md", GLOSSARY)
         self.source("V1", "risk.txt", STANDARD)
         self.source("V2", "climate.txt", WEATHER)
-        self.source("I1", "ruling.txt", RULING, kind="interview", speaker="steward", attribution="named",
+        self.source("I1", "ruling.txt", "Not given yet.\n", kind="interview", speaker="steward", attribution="named",
                     date="2026-12-20", scope="lending")
-        self.file("decisions/exposure.md", "# Two meanings of exposure\n\n## Research\n\nRead both.\n")
+        self.file("decisions/exposure.md", "# Two meanings of exposure\n")
+        self.file("research/climate.md", "# Research\n\nThe climate vocabulary counts people.\n")
         self.holders = [{"who": "steward", "may_grant": ["read", "approve"]},
                         {"who": "lead", "may_grant": ["read", "draft"]}]
         self.q = {
@@ -105,7 +103,7 @@ class Project(tt.Project):
         self.q["conflict"] = {"statement": "One word names money owed and people at risk.",
                               "decision": "decisions/exposure.md",
                               "research": [{"question": "What does the climate vocabulary mean?", "state": "done",
-                                            "record": "decisions/exposure.md#research"}], **changes}
+                                            "record": "research/climate.md#research"}], **changes}
         return self
 
     def write_question(self):
@@ -114,23 +112,29 @@ class Project(tt.Project):
     def write_roster(self):
         return self.file("authority.toml", toml({"authority": "ontology-authority/1", "holder": self.holders}))
 
-    def digest(self):
-        """The digest the expert rules on, as a run without the ruling reports it."""
+    def code(self):
+        """The code the expert repeats, as a run without the ruling reports it."""
         q = copy.deepcopy(self.q)
         q.pop("ruling", None)
         self.file("asked.toml", toml(q))
         report, _, _ = reuse.examine(self.write_sources(), self.dir / "asked.toml", None)
-        return report["question"]["sha256"]
+        return report["question"]["code"]
 
-    def rule(self, outcome="map", **changes):
+    def transcript(self, said):
+        """Record what the steward said as the only words of the interview."""
+        text = f"Steward: {said}, because I compared them.\n"
+        self.file("ruling.txt", text)
+        next(s for s in self.sources if s["id"] == "I1")["sha256"] = tt.sha(text.encode())
+        return [passage("I1", 1, said)]
+
+    def rule(self, outcome="map", said=None, **changes):
         gap = outcome == "gap"
         self.q.pop("ruling", None)
+        said = said or f"R1: {outcome} {'' if gap else str(changes.get('alternative', 1)) + ' '}{self.code()}"
         self.q["ruling"] = {"by": "steward", "date": "2026-12-20", "outcome": outcome,
                             **({} if gap else {"alternative": 1}),
                             "rationale": "The definitions and scopes agree." if not gap else "Nothing else fits.",
-                            "on": self.digest(),
-                            "words": [passage("I1", 2, "No published term covers what we need") if gap else
-                                      passage("I1", 1, "Use the risk vocabulary's term")], **changes}
+                            "words": self.transcript(said), **changes}
         return self
 
     def check(self, name="report.json", authority=True):
@@ -169,8 +173,11 @@ class SameLabel(Base):
                                  ("exact", "rejected"))
 
     def test_an_exact_match_needs_scopes_that_were_compared(self):
-        p = Project(self).alternatives(Project.risk(scope_is="unknown")).conflict().rule("map")
-        report = self.state(p, "blocked")
+        p = Project(self).alternatives(Project.risk(scope_is="unknown")).conflict()
+        report = self.state(p, "open")
+        self.assertTrue(any("exact correspondence is unverified" in line for line in report["to_review"]))
+        report = Project.check(p.rule("map"), "ruled.json")[2]
+        self.assertEqual(report["decision"]["state"], "blocked")
         self.assertEqual(report["alternatives"][0]["correspondence"]["standing"], "unverified")
 
     def test_scopes_called_the_same_but_written_differently_go_to_the_reviewer(self):
@@ -254,14 +261,17 @@ class Unread(Base):
         self.assertEqual(p.check("gap.json")[2]["decision"]["state"], "blocked")
 
     def test_an_interview_is_not_the_publishers_copy(self):
-        p = Project(self).alternatives(Project.risk(definition=[passage("I1", 1, "the two definitions agree")]))
+        p = Project(self)
+        p.source("I2", "talk.txt", "Exposure is what a borrower owes.\n", kind="interview", speaker="A. Expert",
+                 attribution="named", date="2026-12-01", scope="lending")
+        p.alternatives(Project.risk(definition=[passage("I2", 1, "what a borrower owes")]))
         p.conflict().rule("map")
         self.assertEqual(self.state(p, "blocked")["alternatives"][0]["correspondence"]["standing"], "unverified")
 
 
 class Registry(Base):
     def test_a_registry_hit_is_a_lead_and_never_authority(self):
-        for outcome in ("map", "import"):
+        for outcome in ("map", "import", "reject"):
             p = Project(self).alternatives(Project.risk(**{"from": "registry"})).rule(outcome)
             report = self.state(p, "blocked", "registry")
             self.assertTrue(report["alternatives"][0]["lead_only"])
@@ -287,6 +297,10 @@ class Ruling(Base):
         code, out, report = p.check()
         d = report["decision"]
         self.assertEqual((code, d["state"], d["alternative"]), (0, "recorded", None), out)
+
+    def test_a_gap_needs_scopes_that_were_compared(self):
+        p = Project(self).alternatives(Project.climate(scope_is="unknown")).conflict().rule("gap")
+        self.state(p, "blocked", "alternative 2")
 
     def test_a_gap_is_not_justified_while_an_exact_match_stands(self):
         self.state(Project(self).rule("gap"), "blocked", "alternative 1")
@@ -333,12 +347,44 @@ class Ruling(Base):
                 s.update(sha256=tt.sha(text.encode()), version="edition 4")
         self.state(p, "blocked", "changed")
 
-    def test_a_speaker_other_than_the_one_who_ruled_goes_to_the_reviewer(self):
+    def test_the_words_must_be_spoken_by_the_person_who_ruled(self):
+        for changes in ({"speaker": "lead"}, {"speaker": "A. Expert"},
+                        {"speaker": "A. Expert", "attribution": "withheld"}):
+            p = Project(self)
+            p.sources[3].update(changes)
+            self.state(p.rule("map"), "blocked", "speaker")
         p = Project(self)
-        p.sources[3]["speaker"] = "A. Expert"
-        code, out, report = p.rule("map").check()
-        self.assertEqual((code, report["decision"]["state"]), (1, "recorded"), out)
-        self.assertTrue(any("speaker" in line for line in report["to_review"]))
+        said = f"R1: map 1 {p.code()}"
+        p.source("M1", "memo.txt", said + "\n")   # a document does not say who gave the ruling
+        self.state(p.rule("map", words=[passage("M1", 1, said)]), "blocked", "speaker")
+
+    def test_the_words_must_give_this_ruling(self):
+        code = Project(self).code()
+        for outcome, said in (("reject", f"R1: map 1 {code}"), ("import", f"R1: map 1 {code}"),
+                              ("map", "I agree with it"), ("map", f"map 1 {code}"), ("map", "R1: map 1"),
+                              ("map", "R1: map 1 please"), ("map", f"R1: map 12 {code}")):
+            self.state(Project(self).rule(outcome, said=said), "blocked", f"R1 {outcome} 1 {code}")
+        p = Project(self).alternatives(Project.risk(), Project.climate(correspondence="related")).conflict()
+        self.state(p.rule("map", alternative=2, said=f"R1: map 1 {p.code()}"), "blocked", "R1 map 2")
+
+    def test_old_words_cannot_carry_a_ruling_on_a_changed_question(self):
+        p = Project(self)
+        said = f"R1: map 1 {p.code()}"
+        p.q["alternative"][0]["consequences"] = ["The board may change our term."]
+        self.state(p.rule("map", said=said), "blocked", "changed")
+
+    def test_the_report_gives_the_expert_the_line_to_answer_with(self):
+        code, out, report = Project(self).check()
+        self.assertEqual(report["question"]["code"], report["question"]["sha256"][:8])
+        self.assertIn(f"R1 map 1 {report['question']['code']}", out)
+
+    def test_changed_research_needs_a_new_ruling(self):
+        p = Project(self).alternatives(Project.risk(), Project.climate()).conflict().rule("map")
+        self.assertEqual(p.check("before.json")[2]["decision"]["state"], "recorded")
+        p.file("decisions/exposure.md", "# Two meanings of exposure\n\nThe steward ruled: map 1.\n")
+        self.assertEqual(p.check("written-up.json")[2]["decision"]["state"], "recorded")
+        p.file("research/climate.md", "# Research\n\nThe climate vocabulary counts money.\n")
+        self.state(p, "blocked", "changed")
 
     def test_a_ruling_needs_the_authority_roster(self):
         code, out, _ = Project(self).rule("map").check(authority=False)
@@ -365,6 +411,13 @@ class Licence(Base):
             a = {k: v for k, v in Project.risk(**changes).items() if v is not None}
             with self.subTest(outcome=outcome, changes=changes):
                 self.state(Project(self).alternatives(a).rule(outcome), "blocked", "licence")
+
+    def test_a_licence_nobody_read_is_listed_before_the_expert_rules(self):
+        for key in ("licence_basis", "licence", "allows"):
+            a = Project.risk()
+            a.pop(key)
+            report = self.state(Project(self).alternatives(a), "open")
+            self.assertTrue(any("alternative 1: no licence was read" in line for line in report["to_review"]))
 
     def test_our_own_term_needs_no_licence_but_the_reviewer_is_told(self):
         a = Project.risk(**{"from": "owner"})
@@ -480,7 +533,7 @@ class Input(unittest.TestCase):
 
     def test_a_ruling_that_is_not_complete_is_refused(self):
         for changes in ({"outcome": "approve"}, {"alternative": 9}, {"outcome": "gap", "alternative": 1}, {"words": []},
-                        {"on": "abc"}, {"date": "yesterday"}, {"rationale": " "}):
+                        {"on": "abc"}, {"alternative": True}, {"date": "yesterday"}, {"rationale": " "}):
             p = Project(self).rule("map")
             p.q["ruling"].update(changes)
             self.refused(p)
@@ -517,7 +570,7 @@ class Input(unittest.TestCase):
     def test_the_template_is_valid(self):
         p = Project(self)
         text = (HERE.parent / "templates" / "reuse.toml").read_text(encoding="utf-8")
-        q = reuse.read_question(p.file("template.toml", text), {s: {"kind": "original"} for s in ("G1", "V1", "V2")})
+        q = reuse.read_question(p.file("template.toml", text), reuse.tc.read_sources(p.write_sources()))
         self.assertIsNone(q["ruling"])
 
 
@@ -529,7 +582,8 @@ def standing_rule(correspondence: int, both_read: bool, same_kind: bool, scope: 
     pre: 0 <= correspondence < 7 and 0 <= scope < 6
     post: both_read or __return__ == "unverified"
     post: __return__ != "stands" or correspondence != 0 or (same_kind and scope == 0)
-    post: __return__ != "stands" or correspondence >= 5 or (same_kind and scope != 5)
+    post: __return__ != "stands" or scope != 5
+    post: __return__ != "stands" or correspondence >= 5 or same_kind
     post: __return__ != "stands" or correspondence != 6
     post: not (both_read and same_kind and scope == 0 and correspondence < 6) or __return__ == "stands"
     """
@@ -542,12 +596,14 @@ class Rules(unittest.TestCase):
         for c, read, kind, scope in itertools.product(reuse.CORRESPONDENCES, yes_no, yes_no, reuse.SCOPES):
             if not read:
                 expected = "unverified"
-            elif c in ("unresolved", "distinct"):
-                expected = "unresolved" if c == "unresolved" else "stands"
-            elif not kind:
-                expected = "rejected"
+            elif c == "unresolved":
+                expected = "unresolved"
             elif scope == "unknown":
                 expected = "unverified"
+            elif c == "distinct":
+                expected = "stands"
+            elif not kind:
+                expected = "rejected"
             else:
                 bad = {"exact": ("narrower", "wider", "overlaps", "different"), "broader": ("narrower",),
                        "narrower": ("wider",)}.get(c, ())
@@ -557,7 +613,7 @@ class Rules(unittest.TestCase):
     def test_a_ruling_stands_only_when_no_need_is_missing(self):
         common = {"authority", "words", "unchanged", "conflict", "research"}
         needs = {"map": {"published", "read", "fits", "licence"}, "import": {"published", "read", "fits", "licence"},
-                 "reject": {"read"}, "gap": {"searched", "settled", "nothing fits"}}
+                 "reject": {"published", "read"}, "gap": {"searched", "settled", "nothing fits"}}
         every = common.union(*needs.values())
         for outcome, own in needs.items():
             self.assertEqual(reuse.missing(outcome, every), [])

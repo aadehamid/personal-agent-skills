@@ -69,8 +69,9 @@ reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` put
    When definitions disagree, record the conflict: offer `wayfinder` for the open decision and `grill-with-docs` to put
    the alternatives to the expert, and run either only after an explicit yes. Without them, or when you may not publish
    to a tracker, keep a local record and link it. Start research agents only with permission.
-   Give the expert the report. When they rule, record their words as a source, add `[ruling]`, and run again with
-   `--authority authority.toml` and a new report path.
+   Give the expert the report. Ask them to rule in the one-line form it shows, such as "R1 map 1 3f2a9c1b": the
+   question's id, the outcome, the alternative's number and the report's code. Record their words as an `interview` source that names them as the authority roster does,
+   add `[ruling]`, and run again with `--authority authority.toml` and a new report path.
    Done when the decision is `recorded`, or you have reported that it is `open` or `blocked`, with every reason.
 6. **Draft one claim.** Copy `templates/claim.toml`. Write the statement in your own words. For each passage it
    relies on, give the lines and copy the words exactly. Put what you conclude beyond those words in `inference`.
