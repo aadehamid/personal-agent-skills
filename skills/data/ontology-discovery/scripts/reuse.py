@@ -33,10 +33,10 @@ A proposed correspondence has one standing:
   rejected    the two are of different kinds and are not called distinct; or it is called exact and the scopes are
               not the same; or it is called broader with a narrower scope, or narrower with a wider one.
   stands      otherwise. It is still a proposal.
-A shared label is reported and counts for nothing. A search counts when its result can be read. An alternative is a
-lead when no search outside a registry that counts found it, or when its definition is quoted from what a registry
-returned, which is no proof of a licence either (a copy of that file counts as the file). It is the project's own when
-only local and owner searches found it.
+A shared label is reported and counts for nothing. A search counts when its result can be read and is not hearsay: an
+interview shows only what a local or owner search returned. An alternative is a lead when no search outside a registry
+that counts found it, or when its definition is quoted from what a registry returned, which is no proof of a licence
+either (a copy of that file counts as the file). It is the project's own when only local and owner searches found it.
 
 The report offers every possible ruling as a line, such as "R1 map 1 <digest>" or "R1 gap <digest>", with what each one
 still lacks. The digest covers the question, everything the report shows and the content of every source it cites, so
@@ -307,7 +307,7 @@ def compare(a, q, sources, term_read, trace, counted):
     finders = [s["where"] for s, counts in zip(q["searches"], counted) if counts and a["id"] in s["found"]]
     listings = origins([p for s in q["searches"] if s["where"] == "registry" for p in s["result"]], sources)
     lead = set(finders) <= {"registry"} or not listings.isdisjoint(origins(a["definition"], sources))
-    own = bool(finders) and set(finders) <= set(OWN)
+    own = bool(finders) and all(s["where"] in OWN for s in q["searches"] if a["id"] in s["found"])
     spoken = not own and interviewed(definition)
     read = verified(definition) and not spoken
     result = standing(a["correspondence"], read and term_read, a["kind"] == term["kind"], a["scope_is"])
@@ -327,13 +327,13 @@ def compare(a, q, sources, term_read, trace, counted):
                    "same": same and not (result == "stands" and a["correspondence"] == "exact")}
 
 
-def show_search(s, result, hidden):
+def show_search(s, result, counts, hidden):
     """The report's entry for one search. One that touches withheld evidence keeps its words to itself."""
     seen = {"where": s["where"], "date": s["date"], "found": [n for n in s["found"] if n not in hidden],
             "withheld": sum(n in hidden for n in s["found"])}
     if seen["withheld"] or withheld(result):
         return {**seen, "status": "withheld"}
-    status = ("not run" if s["not_run"] else "unverified" if not verified(result) else
+    status = ("not run" if s["not_run"] else "unverified" if not counts else
               "found" if s["found"] else "no hits")
     return {**seen, "status": status, "name": s["name"], "query": s["query"], "not_run": s["not_run"], "result": result}
 
@@ -362,7 +362,7 @@ def survey(q, counted, seen):
     unsearched = [f"no search of {'an' if p[0] in 'io' else 'a'} {p} source has a result that can be read"
                   for p in PLACES if p not in done]
     unsearched += [f"search {i} ({s['where']}) was not run" if s["not_run"] else
-                   f"search {i} ({s['where']}): its result cannot be read"
+                   f"search {i} ({s['where']}): no saved result of it can be read"
                    for i, (s, counts) in enumerate(zip(q["searches"], counted), 1) if not counts]
     unread = [f"alternative {n}: its definition has not been read" for n, f in seen.items() if not f["read"]]
     leads = [f"alternative {n}: {LEAD}" for n, f in seen.items() if f["lead"]]
@@ -503,7 +503,7 @@ def examine(sources_path, question_path, authority_path):
     term_items = trace(q["term"]["definition"])
     term_read = verified(term_items)
     results = [trace(s["result"]) for s in q["searches"]]
-    counted = [verified(r) for r in results]
+    counted = [verified(r) and (s["where"] in OWN or not interviewed(r)) for s, r in zip(q["searches"], results)]
     pairs = [compare(a, q, sources, term_read, trace, counted) for a in q["alternatives"]]
     entries = [e for e, _ in pairs]
     seen = {a["id"]: facts for a, (_, facts) in zip(q["alternatives"], pairs)}
@@ -513,7 +513,7 @@ def examine(sources_path, question_path, authority_path):
               for outcome, n, lacks in options(q, counted, seen, term_read, broken, waiting)]
     body = {"reuse": REPORT_VERSION, "question": {"id": q["id"], "text": q["question"]},
             "term": {**{k: q["term"][k] for k in ("label", "kind", "scope", "purpose")}, "definition": term_items},
-            "searches": [show_search(s, r, hidden) for s, r in zip(q["searches"], results)],
+            "searches": [show_search(s, r, c, hidden) for s, r, c in zip(q["searches"], results, counted)],
             "alternatives": entries, "conflict": conflict, "options": offers}
     digest = evidence(q, sources, docs, body)
     offers = [{"line": ruling_line(q["id"], o["outcome"], o["alternative"], digest), **o} for o in offers]

@@ -284,9 +284,18 @@ class Unread(Base):
             with self.subTest(change=change.__name__):
                 p = Project(self).alternatives(Project.climate()).conflict()
                 change(p, p.q["search"][3])
-                report = self.state(p.rule("gap"), "blocked", "search 4 (registry): its result cannot be read",
+                report = self.state(p.rule("gap"), "blocked", "search 4 (registry): no saved result of it can be read",
                                     "no search of a registry source has a result that can be read")
                 self.assertEqual(report["searches"][3]["status"], "unverified")
+
+    def test_an_interview_shows_what_an_owner_answered_and_no_other_search(self):
+        for i, where in enumerate(PLACES):
+            p = Project(self).alternatives(Project.climate()).conflict()
+            p.source("I2", "talk.txt", "I found nothing there.\n", kind="interview", speaker="A. Expert",
+                     attribution="named", date="2026-12-01", scope="lending")
+            p.q["search"][i]["result"] = [passage("I2", 1, "I found nothing there.")]
+            report = p.rule("gap").check()[2]
+            self.assertEqual(report["decision"]["state"], "recorded" if where in ("local", "owner") else "blocked")
 
     def test_the_words_a_search_returned_are_in_the_report(self):
         p = Project(self).alternatives(Project.climate()).conflict()
@@ -619,6 +628,9 @@ class Licence(Base):
         self.assertTrue(any("licence" in line for line in report["to_review"]))
         p = Project(self).alternatives(a, by={1: ("owner", "industry")})    # a public term the owner listed too
         self.state(p.rule("map"), "blocked", "licence")
+        p = Project(self).alternatives(a, by={1: ("owner", "industry")})    # also when that result cannot be read
+        p.rewrite("F-industry", "HTTP 503\n")
+        self.assertFalse(self.state(p.rule("map"), "blocked", "licence")["alternatives"][0]["own"])
 
     def test_the_version_comes_from_the_source_that_was_read(self):
         report = Project(self).check()[2]
