@@ -7,6 +7,7 @@ The model check runs when TLA2TOOLS names tla2tools.jar 1.7.4 and java is instal
 it, it is skipped, which is not a pass. With REQUIRE_TLC=1, as CI sets it, a missing TLA2TOOLS fails the check instead.
 """
 import contextlib
+from datetime import datetime
 import hashlib
 import io
 import itertools
@@ -104,8 +105,8 @@ class Project:
         row = {"id": "desk", "status": "ready-for-authorization", "exceptions": [], "checks": [
             {"question": "CQ1", "role": "critical", "outcome": "pass"},
             {"question": "HO1", "role": "held-out", "outcome": "pass"}], **use}
-        self.readiness = {"report": "readiness-report/1", "candidates": [{"sha256": sha(g)} for g in graphs],
-                          "uses": [row]}
+        self.readiness = {"report": "readiness-report/1", "uses": [row],
+                          "candidates": [{"sha256": sha(g), "format": "turtle"} for g in graphs]}
         self.save()
 
     def save(self):
@@ -301,6 +302,60 @@ class Release(Base):
             self.refused(p, "changed during the run")
         self.assertEqual(calls, ["1.0.0-rc.1", "1.0.0", "1.0.0-rc.1"])
 
+    def test_a_change_while_the_release_is_written_takes_it_back(self):
+        p = Project(self)
+        p.readiness["uses"].append({**p.readiness["uses"][0], "id": "kiosk"})
+        p.save()
+        p.decide()
+        check = build_package.problems
+
+        def later(*args):
+            p.gate["uses"] = ["desk", "kiosk"]
+            p.write_gate()
+            return check(*args)
+        with mock.patch.object(build_package, "problems", later):
+            self.refused(p, "changed during the run")
+        self.assertEqual(set(p.check()[2]["authorities"].values()), {"stale"})
+
+    def test_a_report_that_cannot_be_written_takes_the_release_back(self):
+        p = Project(self)
+        p.decide()
+        with mock.patch.object(release_gate.json, "dump", side_effect=OSError("full")):
+            self.refused(p, "cannot write the report")
+
+    def test_a_report_never_goes_into_the_releases_folder(self):
+        p = Project(self, requires="1.0.0")
+        p.decide()
+        for place in ("releases/core/1.0.0/r.json", "releases/lending/1.0.0-rc.1/r.json", "releases/r.json",
+                      "releases/../releases/r.json"):
+            self.refused_report(p, place)
+        self.assertEqual(p.issue()[0], 0)
+
+    def refused_report(self, p, place):
+        code, out = p.issue(place)
+        self.assertEqual((code, p.issued()), (2, []), out)
+        self.assertIn("outside the releases folder", out)
+        self.assertFalse((p.dir / place).exists())
+
+    def test_shapes_that_share_a_blank_node_are_built_alike_and_issued(self):
+        p = Project(self)
+        with open(p.dir / "shapes-skeleton.ttl", "a", encoding="utf-8") as f:
+            f.write("""
+@prefix s: <http://www.w3.org/ns/shacl#> .
+<https://e.org/A> a s:NodeShape ; s:targetClass <https://e.org/T> ; s:property _:shared .
+<https://e.org/B> a s:NodeShape ; s:targetClass <https://e.org/U> ; s:property _:shared .
+_:shared s:path <https://e.org/p> ; s:maxCount 1 .
+""")
+        shutil.copy(p.dir / "shapes-skeleton.ttl", p.dir / "more.ttl")
+        p.answers["shapes"] = ["shapes-skeleton.ttl", "more.ttl"]
+        shutil.rmtree(p.package)
+        p.candidate()
+        p.decide()
+        self.assertEqual(p.check()[0], 0)
+        self.assertEqual(p.issue()[0], 0)
+        self.assertEqual((p.package / "shapes.ttl").read_bytes(),
+                         (p.releases / "lending/1.0.0/shapes.ttl").read_bytes())
+
     def test_a_release_that_fails_its_own_check_is_not_kept(self):
         p = Project(self, requires="1.0.0-rc.1")
         p.decide()
@@ -424,6 +479,21 @@ class Blocks(Base):
         p.save()
         self.assertEqual(p.check("--as-of", "2027-03-31")[2]["state"], "blocked")
 
+    def test_an_exception_must_hold_on_the_day_of_issue_and_on_the_release_date(self):
+        for today, issued, code in (("2027-03-31", "2027-03-31", 0), ("2027-04-01", "2027-03-31", 1),
+                                    ("2027-03-31", "2027-04-01", 1)):
+            with self.subTest(today=today, issued=issued):
+                p = Project(self)
+                p.questions(checks=[{"question": "HO1", "role": "held-out", "outcome": "pass"},
+                                    {"question": "CQ2", "role": "noncritical", "outcome": "fail"}],
+                            exceptions=[{"question": "CQ2", "state": "valid", "expires": "2027-03-31"}])
+                with mock.patch.object(release_gate, "now", return_value=datetime.fromisoformat(today)):
+                    p.decide()
+                    got, out = p.issue(issued=issued)
+                self.assertEqual((got, p.issued()), (code, [] if code else ["1.0.0"]), out)
+        self.assertEqual(call(release_gate, "issue", "g", "--answers", "a", "--releases", "r", "--report", "x",
+                              "--as-of", "2026-01-01")[0], 2)
+
     def test_a_malformed_mapping_blocks_and_a_changed_one_makes_decisions_stale(self):
         p = Project(self)
         good = (TEMPLATES / "mappings.sssom.tsv").read_text(encoding="utf-8")
@@ -446,14 +516,57 @@ class Blocks(Base):
         self.assertEqual(report["state"], "waits for a decision", out)
         self.assertRegex(out, r"to see: (label|definition): .*Bare")
 
-    def test_evidence_outside_the_packages_and_other_uses_are_noted(self):
+    def test_a_question_that_read_another_file_blocks(self):
         p = Project(self)
-        p.readiness["candidates"].append({"sha256": "0" * 64})
+        p.readiness["candidates"].append({"sha256": "0" * 64, "format": "turtle"})
+        p.save()
+        p.decide()
+        self.blocked(p, "the questions also read 1 file(s) that are no part of the release and no named example")
+
+    def test_a_named_example_holds_records_and_no_terms(self):
+        p = Project(self)
+        path = p.dir / "example.ttl"
+        path.write_text("<https://e.org/1> a <https://id.example.org/library/Loan> .", encoding="utf-8")
+        p.gate["examples"] = ["example.ttl"]
+        p.readiness["candidates"].append({"sha256": sha(path), "format": "turtle"})
+        p.save()
+        p.decide()
+        code, out, report = p.check()
+        self.assertEqual((code, report["notes"]),
+                         (0, ["the questions also read the example example.ttl, which is no part of the release"]), out)
+        path.write_text("<https://e.org/1> a <http://www.w3.org/2002/07/owl#Class> .", encoding="utf-8")
+        p.readiness["candidates"][-1]["sha256"] = sha(path)
+        p.save()
+        self.assertEqual(set(p.check()[2]["authorities"].values()), {"stale"})
+        p.decide()
+        self.blocked(p, "the example example.ttl declares https://e.org/1")
+
+    def test_an_example_that_the_questions_did_not_read_still_binds(self):
+        p = Project(self)
+        p.gate["examples"] = ["example.ttl"]
+        (p.dir / "example.ttl").write_text("<https://e.org/1> a <https://e.org/T> .", encoding="utf-8")
+        p.decide()
+        (p.dir / "example.ttl").write_text("<https://e.org/2> a <https://e.org/T> .", encoding="utf-8")
+        self.assertEqual(set(p.check()[2]["authorities"].values()), {"stale"})
+
+    def test_a_dependency_that_says_something_else_in_each_folder_is_refused(self):
+        p = Project(self, requires="1.0.0")
+        path, manifest = p.releases / "core/1.0.0/core.ttl", p.releases / "core/1.0.0/manifest.json"
+        path.write_text(path.read_text(encoding="utf-8") + "<entry> a <https://e.org/T> .\n", encoding="utf-8")
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["files"]["core.ttl"] = sha(path)
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        p.questions()
+        code, out, _ = p.check()
+        self.assertEqual(code, 2)
+        self.assertIn("core 1.0.0 has a relative IRI", out)
+
+    def test_a_use_that_this_release_does_not_name_is_noted(self):
+        p = Project(self)
         p.readiness["uses"].append({**p.readiness["uses"][0], "id": "kiosk"})
         p.save()
-        self.assertEqual(p.check()[2]["notes"], [
-            "the questions also read 1 file(s) outside the packages",
-            'the readiness report has a use that this release does not name: "kiosk"'])
+        self.assertEqual(p.check()[2]["notes"],
+                         ['the readiness report has a use that this release does not name: "kiosk"'])
 
 
 class Decisions(Base):
@@ -576,7 +689,8 @@ class Input(Base):
 
     def test_a_report_of_another_kind_is_refused(self):
         for change in ({"report": "readiness-report/2"}, {"uses": {}}, {"uses": [1]}, {"candidates": [{}]},
-                       {"candidates": [{"sha256": []}]}):
+                       {"candidates": [{"sha256": [], "format": "turtle"}]},
+                       {"candidates": [{"sha256": "0" * 64, "format": "nt"}]}):
             p = Project(self)
             p.readiness.update(change)
             p.save()
@@ -662,7 +776,7 @@ class Model(unittest.TestCase):
         self.assertIn("No error has been found", out)
 
     def test_an_unchanged_candidate_can_be_issued(self):
-        _, out, steps = self.tlc("IssuedAsApproved", "NeverIssued")
+        _, out, steps = self.tlc("INVARIANT IssuedAsApproved", "INVARIANT NeverIssued")
         self.assertIn("Invariant NeverIssued is violated", out)
         self.assertEqual(sorted(steps[:-2]), ["Approve", "Approve", "Approve", "Initial", "Validate"])
         self.assertEqual(steps[-2:], ["Check", "Issue"])
@@ -675,9 +789,9 @@ class Model(unittest.TestCase):
                 self.assertIn("Revise", steps)
                 self.assertEqual(steps[-2:], ["Check", "Issue"])
 
-    def test_issuing_what_is_there_after_the_check_issues_a_changed_candidate(self):
-        _, out, steps = self.tlc("Fixed = TRUE", "Fixed = FALSE")
-        self.assertIn("Invariant IssuedAsApproved is violated", out)
+    def test_without_a_last_look_a_changed_candidate_is_issued(self):
+        _, out, steps = self.tlc("LastLook = TRUE", "LastLook = FALSE")
+        self.assertIn("Invariant IssuedAsItIs is violated", out)
         self.assertEqual(steps[-3:], ["Check", "Revise", "Issue"])
 
 
