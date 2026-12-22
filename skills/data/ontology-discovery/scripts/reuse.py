@@ -94,6 +94,7 @@ CORRESPONDENCES = ("exact", "close", "broader", "narrower", "related", "distinct
 MATCHES = CORRESPONDENCES[:5]
 CONTRADICTS = {"exact": ("narrower", "wider", "overlaps", "different"), "broader": ("narrower",),
                "narrower": ("wider",)}
+LISTED = "a registry returned or saved this definition's source, so it is a lead; read the publisher's own copy"
 LEAD = ("no readable search outside a registry saved this definition, so it is a lead; read the publisher's own copy "
         "and record where it was saved")
 ALWAYS = ("term", "conflict", "research")
@@ -304,15 +305,19 @@ def origins(items, sources):
     return {sources[sid]["sha256"] for sid in cited(items, sources)}
 
 
+def from_registry(items, q, sources):
+    """Whether any passage comes from what a registry returned or was saved there, or from a copy of it."""
+    held = [{"source": sid} for s in q["searches"] if s["where"] == "registry" for sid in s["saved"]]
+    held += [p for s in q["searches"] if s["where"] == "registry" for p in s["result"]]
+    return not origins(held, sources).isdisjoint(origins(items, sources))
+
+
 def firsthand(items, a, q, sources, counted):
     """Whether every passage comes from a source that a search outside a registry, which counts and found the
-    alternative, saved; and none from what a registry returned or was saved there."""
-    def held(s):
-        return origins([{"source": sid} for sid in s["saved"]] + s["result"], sources)
-    listed = set().union(*[held(s) for s in q["searches"] if s["where"] == "registry"])
+    alternative, saved; and none from a registry."""
     saved = {sid for s, counts in zip(q["searches"], counted) if counts and a["id"] in s["found"]
              for sid in s["saved"]}
-    return all(p["source"] in saved for p in items) and listed.isdisjoint(origins(items, sources))
+    return all(p["source"] in saved for p in items) and not from_registry(items, q, sources)
 
 
 def compare(a, q, sources, term_read, trace, counted):
@@ -320,11 +325,13 @@ def compare(a, q, sources, term_read, trace, counted):
     whether it counts."""
     definition, basis = trace(a["definition"]), trace(a["licence_basis"])
     if withheld(definition):
-        return {"id": a["id"], **WITHHELD}, {"read": False, "lead": False, "standing": "unverified", "match": None,
+        return {"id": a["id"], **WITHHELD}, {"read": False, "lead": None, "standing": "unverified", "match": None,
                                              "licence": (), "same": None}
     term = q["term"]
     finders = [s["where"] for s, counts in zip(q["searches"], counted) if counts and a["id"] in s["found"]]
-    lead = bool(a["definition"]) and not firsthand(a["definition"], a, q, sources, counted)
+    lead = None         # or why the definition is only a lead
+    if a["definition"] and not firsthand(a["definition"], a, q, sources, counted):
+        lead = LISTED if from_registry(a["definition"], q, sources) else LEAD
     own = bool(finders) and all(s["where"] in OWN for s in q["searches"] if a["id"] in s["found"])
     spoken = not own and interviewed(definition)
     read = verified(definition) and not spoken
@@ -335,7 +342,8 @@ def compare(a, q, sources, term_read, trace, counted):
     licence = WITHHELD if withheld(basis) else {"text": a["licence"], "allows": a["allows"], "basis": basis}
     entry = {"id": a["id"], "status": "read" if read else "unverified",
              **{k: a[k] for k in ("label", "kind", "publisher", "scope", "scope_is")},
-             "found_by": [w for w in PLACES if w in finders], "lead_only": lead, "own": own, "same_label": same,
+             "found_by": [w for w in PLACES if w in finders], "lead_only": lead is not None, "own": own,
+             "same_label": same,
              "correspondence": {"proposed": a["correspondence"], "standing": result},
              "difference": a["difference"], "consequences": a["consequences"], "licence": licence,
              "licence_read": licensed, "definition": definition,
@@ -385,7 +393,7 @@ def survey(q, counted, seen):
                    f"search {i} ({s['where']}): no saved result of it can be read"
                    for i, (s, counts) in enumerate(zip(q["searches"], counted), 1) if not counts]
     unread = [f"alternative {n}: its definition has not been read" for n, f in seen.items() if not f["read"]]
-    leads = [f"alternative {n}: {LEAD}" for n, f in seen.items() if f["lead"]]
+    leads = [f"alternative {n}: {f['lead']}" for n, f in seen.items() if f["lead"]]
     unsettled = [f"alternative {n}: its correspondence is {f['standing']}" for n, f in seen.items()
                  if f["read"] and f["standing"] != "stands"]
     return unsearched, unread, leads, unsettled
@@ -411,7 +419,7 @@ def options(q, counted, seen, term_read, broken, waiting):
             wanted = ("exact",) if outcome == "import" else MATCHES
             fits = f["standing"] == "stands" and f["match"] in wanted
             no_fit = "an import needs a standing exact match" if outcome == "import" else "no match stands"
-            mine = {**lacks, "published": [f"alternative {n}: {LEAD}"] if f["lead"] else [],
+            mine = {**lacks, "published": [f"alternative {n}: {f['lead']}"] if f["lead"] else [],
                     "read": [] if f["read"] else [f"alternative {n}: its definition has not been read"],
                     "fits": [] if fits else [f"alternative {n}: {no_fit}"],
                     "licence": [] if outcome in f["licence"] else [

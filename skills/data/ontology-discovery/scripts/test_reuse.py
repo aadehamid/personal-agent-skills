@@ -363,7 +363,21 @@ class Registry(Base):
                 p.q["alternative"][0][key] = [passage("R1", line, quote)]
                 for s in p.q["search"]:
                     s["saved"] = s["saved"] + (["R1"] if s["where"] in place else [])
-                self.state(p.rule("map"), "blocked", words)
+                report = self.state(p.rule("map"), "blocked", words)
+                if key == "definition":         # the reason is the true one
+                    reasons = json.dumps(report["decision"])
+                    self.assertEqual(("a registry returned or saved" in reasons, "no readable search" in reasons),
+                                     (bool(place), not place), reasons)
+
+    def test_the_template_says_what_to_remove_when_a_search_did_not_run(self):
+        text = (Path(reuse.__file__).parent.parent / "templates/reuse.toml").read_text(encoding="utf-8")
+        self.assertIn("replace found, saved and the result with not_run", " ".join(text.replace("\n# ", " ").split()))
+        p = Project(self)
+        p.q["search"][0].update(not_run="no access", saved=["V1"])
+        del p.q["search"][0]["found"], p.q["search"][0]["result"]
+        self.assertEqual(p.check()[0], 2)
+        del p.q["search"][0]["saved"]
+        self.assertEqual(p.check()[0], 1)
 
     def test_a_source_counts_only_where_the_term_was_found(self):
         p = Project(self)

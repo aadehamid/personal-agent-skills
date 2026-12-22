@@ -21,7 +21,7 @@ quote = 'the amount a borrower owes the bank today'
 # One per place searched: local (this project and its releases), owner (candidates from the term's owner), industry
 # (the sector's own sources), registry, publisher (artifacts read at their publisher). found = [] means no hits.
 # Save what the search returned as a source, and quote the words that show it, such as '0 results'. When a search could
-# not run, replace found and the result with not_run = 'the reason'.
+# not run, replace found, saved and the result with not_run = 'the reason'.
 [[search]]
 where = 'industry'
 name = 'Risk Board vocabulary'
