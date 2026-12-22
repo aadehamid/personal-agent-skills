@@ -296,13 +296,14 @@ def problems(releases, module, version, files):
     return found
 
 
-def write(answers, releases):
+def write(answers, releases, files=None):
+    """Write the package, or the files already built from these answers, and return what its checks find."""
     a = answers
     final = os.path.join(releases, a["module"], a["version"])
     if os.path.exists(final):
         raise Refusal(f"{a['module']} {a['version']} is already released at {final}; a released package never "
                       "changes, so cut a new version (release.md, rule 10)")
-    files = build(a, releases)
+    files = build(a, releases) if files is None else files
     module_dir = os.path.dirname(final)
     made_module_dir = not os.path.isdir(module_dir)
     os.makedirs(module_dir, exist_ok=True)

@@ -23,8 +23,9 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: TLC
-        # The model check refuses any jar but the 1.7.4 pin in
-        # skills/data/ontology-engineering/SOURCES.md; keep this version with it.
+        # The model checks refuse any jar but the 1.7.4 pin in SOURCES.md of
+        # skills/data/ontology-engineering and skills/data/ontology; keep this
+        # version with both.
         run: |
           jar="$RUNNER_TEMP/tla2tools.jar"
           curl -fsSL --retry 3 -o "$jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar

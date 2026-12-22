@@ -40,6 +40,21 @@ Serves Step 10, and every module release from Step 4 on. Read it before you clas
 15. **Cut in one commit after the approval:** drop the stage, set `dcterms:issued` and `dcterms:modified` from the cut date (never copied from an earlier release), update the test that pins the version, rebuild, and remove the candidate package. *Why:* only the release is left to consume.
 16. **With a remote, tag the merge commit after the merge.** Records written before the merge say the tag comes at merge, never that it exists. *Why:* the tag records the immutable commit the release was built from.
 
+## The release gate
+
+A cut rebuilds the package from the sources, so an approval of a candidate can end up on a release that nobody approved: change a definition after the approval and `build_package.py build` still writes the release. `scripts/release_gate.py` closes that gap for a project that adopts it.
+
+1. Build the candidate (rule 14) and ask its questions on its own Turtle file and on the Turtle file of each package it depends on. The `ontology-validation` skill's `check_readiness.py` writes the readiness report.
+2. Copy `templates/release-gate.toml` and fill it in: the candidate's answers file, its author, the intended uses, the readiness report, and the ledger of matched records (`record-identity.md`) or why there is none.
+3. Run `release_gate.py check <gate.toml> --releases <dir>`. It runs the construction checks, compares the package with a fresh build, and shows the candidate's digest, each question's result, what blocks, and one digest called `binds`.
+4. Record three separate decisions, each with who, their exact words, where they are recorded and the `binds` digest: a technical review by somebody other than the author, a domain expert's approval of the meaning and the expected answers, and the release decision of the approver in rule 6. Only a person decides on the domain and the release.
+5. Write the release's answers file: the candidate's answers with the release version, the cut date and the release decision as `approval`. Then run `release_gate.py issue <gate.toml> --answers <release.yaml> --releases <dir> --report <new.json>`. It builds the release only when nothing blocks, all three decisions name this `binds` digest, and the release answers give the approved candidate again, byte for byte, apart from its version, date and approval.
+6. Commit the gate file and the report with the release (rule 15). The package's own format does not change.
+
+A changed file, dependency, use, readiness report, ledger or mapping gives another `binds` digest. Every earlier decision is then stale: ask the affected questions again and record new decisions. Keep the old ones as history. A candidate that depends on another candidate cannot be issued. Once the supplier is issued, build a new candidate that names its release, and approve that one.
+
+A release made before the gate stays as it is. `release_gate.py read <module>/<version> --releases <dir>` says what it records about its approval and writes nothing. Do not add decisions to it afterwards.
+
 ## Without a remote
 
 Releases need neither git nor a remote: a package's integrity is its manifest, whose SHA-256 for every file `check_packages.py` and `build_package.py verify` recompute. Rules 15 and 16 assume a remote and a pull-request flow; without one, follow the setup `build_package.py git --releases <dir>` reports:
