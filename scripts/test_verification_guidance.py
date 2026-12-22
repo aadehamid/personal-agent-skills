@@ -91,15 +91,24 @@ class VerificationGuide(unittest.TestCase):
 
     def test_standalone_overview_and_brief_keep_permission_stops(self):
         night = self.stage(NIGHT_RUN)
-        for path in ("SKILL.md", "references/brief.md", "references/loop.md"):
-            with self.subTest(path=path):
-                text = " ".join((night / path).read_text(encoding="utf-8").lower().split())
-                self.assertIn("install", text)
-                self.assertIn("elevated privileges", text)
-                self.assertIn("invoke", text)
-        for path in ("SKILL.md", "README.md"):
-            text = (night / path).read_text(encoding="utf-8").lower()
-            self.assertNotRegex(text, r"nothing wait(?:s|ing) on (?:you|the owner)")
+        # Match the permission clauses. "Where installed" is a different instruction.
+        stops = {
+            "SKILL.md": ("the host requires the user to invoke a workflow",
+                         "this includes local installs and elevated privileges outside the delegation"),
+            "references/brief.md": ("missing authorization, including for a local install or elevated privileges",
+                                    "a workflow that requires the user to invoke it"),
+            "references/loop.md": ("leave it for the user to invoke",
+                                   "stop before an unapproved install, charge or use of elevated privileges"),
+        }
+        for path, clauses in stops.items():
+            text = " ".join((night / path).read_text(encoding="utf-8").lower().split())
+            for clause in clauses:
+                with self.subTest(path=path, clause=clause):
+                    self.assertIn(clause, text)
+        for page in (REPO / "README.md", *night.rglob("*.md")):
+            with self.subTest(page=page):
+                text = " ".join(page.read_text(encoding="utf-8").lower().split())
+                self.assertNotRegex(text, r"nothing wait(?:s|ing) on (?:you|the owner)")
 
     def test_invalid_navigation_links(self):
         root = self.stage()

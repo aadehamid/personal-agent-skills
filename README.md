@@ -88,11 +88,14 @@ choose a compatible interpreter.
 Each function needs its own reviewed entry in [the inventory](scripts/crosshair.toml).
 The [readiness inventory](skills/data/ontology-validation/scripts/readiness-contracts.toml)
 travels with the skill. Its paths start in that skill's scripts folder.
-The [inventory test](scripts/test_check_contracts.py) compares declarations
-in tracked Python docstrings with both inventories. Stage new files before
-running the check. The scan catches unsupported forms such as `:post:`,
-`post[items]:` and class invariants too. If one appears, extend the coverage
-check under review or use supported syntax without changing the obligation.
+The [inventory test](scripts/test_check_contracts.py) checks tracked Python
+docstrings against both inventories. Stage new files before running it.
+It compares the functions that declare contracts and the lines of their
+postconditions. A `pre:` alone can trigger a CrossHair check. The scan
+also flags unsupported declarations for review, including `raises:`,
+`post[items]:`, class invariants and spaces before a delimiter. A flag
+does not mean CrossHair can check that form. Extend the coverage check
+under review or use supported syntax without changing the obligation.
 
 Record the signature followed by every `pre:` and `post:` in source order.
 Use a module function with typed positional arguments, a return annotation

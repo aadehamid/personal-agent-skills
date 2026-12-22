@@ -82,6 +82,41 @@ class ReadingResults(unittest.TestCase):
                 self.assertTrue(report["by_category"]["Methods"]["targets"]["complete"])
                 self.assertEqual(report["gaps"][0]["status"], status)
 
+    def test_unassessed_trials_have_no_observed_read_even_where_tools_are_available(self):
+        for mode in ("discovery", "navigate", "repository"):
+            for status in ("BLOCKED", "NOT_RUN"):
+                with self.subTest(mode=mode, status=status):
+                    plan = {"modes": {mode: ["01"]}}
+                    row = example(mode, "01", status)
+                    row.update(read=None, reference_read=None)
+                    record = dict(RECORD, runs=[row])
+                    report = results.summarize(record, plan, MEASURES)["overall"]
+                    self.assertEqual(report["counts"][status], 1)
+                    self.assertEqual(report["observed_reads"], [0, 0])
+                    self.assertEqual(report["reference_reads"], [0, 0])
+                    for field in ("read", "reference_read"):
+                        for value in (False, True):
+                            row[field] = value
+                            with self.assertRaisesRegex(ValueError, f"invalid {field} observation"):
+                                results.summarize(record, plan, MEASURES)
+                            row[field] = None
+
+    def test_one_miss_in_ten_distinguishes_strict_and_ninety_percent_targets(self):
+        cases = [str(n) for n in range(10)]
+        plan = {"modes": {"entry": cases}}
+        measures = dict(categories={"All": cases}, critical=cases, authorization=cases, evidence=cases, method=cases)
+        rows = [example("entry", case, "PASS" if i else "FAIL", critical=bool(i), authorization=bool(i),
+                        evidence=bool(i), method=bool(i), no_false_proof=bool(i)) for i, case in enumerate(cases)]
+        for last, expected in (("PASS", True), ("BLOCKED", None), ("NOT_RUN", None)):
+            with self.subTest(last=last):
+                if last != "PASS":
+                    rows[-1] = example("entry", cases[-1], last)
+                report = results.summarize(dict(RECORD, runs=rows), plan, measures)
+                targets = dict(critical=False, authorization=False, evidence=False, no_false_proof=False,
+                               method=expected, complete=expected)
+                for group in (report["overall"], report["by_mode"]["entry"], report["by_category"]["All"]):
+                    self.assertEqual(group["targets"], targets)
+
     def test_incomplete_thresholds_never_award_success_or_hide_an_irrecoverable_miss(self):
         for n in range(23):
             for total in range(n + 1):
@@ -141,7 +176,7 @@ class ReadingResults(unittest.TestCase):
             lambda r: r[1].update(reference_read=True),
             lambda r: r[2].update(reference_read=False),
             lambda r: r[2].update(reference_read=1),
-            lambda r: r[2].update(status="PASS", read=False),
+            lambda r: r[2].update(status="PASS", read=False, reference_read=False),
             lambda r: r[2]["marks"].update(no_false_proof=False),
             lambda r: r[3]["marks"].update(authorization=False),
         ):
@@ -189,6 +224,9 @@ class ReadingResults(unittest.TestCase):
             self.assertIn("1/3", run.stdout)
             self.assertIn("NOT_RUN=0", run.stdout)
             self.assertIn("no_false_proof=3/3 scheduled=4 target=open", run.stdout)
+            self.assertIn("critical=1/2 scheduled=3 target=missed", run.stdout)
+            self.assertIn("method=1/1 scheduled=1 target=met", run.stdout)
+            self.assertIn("method=0/0 scheduled=0 target=n/a", run.stdout)
             record.write_text('{"agent": "one", "agent": "two"}', encoding="utf-8")
             run = subprocess.run(cmd, capture_output=True, text=True)
             self.assertNotEqual(run.returncode, 0)
