@@ -38,13 +38,16 @@ Answers:
 Each question is answered twice: with what was known on the day it names, and with everything in the ledger. For each
 answer the report gives needs, the sources without which it would be another answer, and its steps: what each source
 says apart from what a rule infers, what settled each premise and each exception, the exceptions that nobody has ruled
-out, and what was not counted and why. When a rule fails on a ?name that the question does not fix, needs can name a
-source that no step shows.
+out, what was not counted and why, and looks_at, the steps it leads to. When a rule fails on a ?name that the question
+does not fix, needs can name a source that no step shows.
 
-A rule applies when every part of its if holds. Its exception blocks it only with evidence that the exception holds. An
-exception is open, and listed, when some part of it has no evidence either way. When its parts are only unresolved, the
-rule waits. The tool looks at each part by itself. When two unresolved parts could never hold together, the rule waits
-all the same, so the answer can be unresolved where a person sees that it is settled; it never claims more for it.
+A rule applies when every part of its if holds. It concludes nothing that its predicate rules out: the counterexample,
+or a one-way relation of a thing to itself. A predicate is neither so nor not so of a kind of thing that it does not
+name, and a part that asks for either does not hold. A rule's exception blocks it only with evidence that the exception
+holds. An exception is open, and listed, when some part of it has no evidence either way. When its parts are only
+unresolved, the rule waits. The tool looks at each part by itself. When two unresolved parts could never hold together,
+the rule waits all the same, so the answer can be unresolved where a person sees that it is settled; it never claims
+more for it.
 Two rules that disagree leave the answer unresolved, unless one names the other in overrides. A rule never overrides
 evidence. The rules may not form a circle; use a reasoner for transitive and other recursive meaning.
 
@@ -73,6 +76,7 @@ ORIGINS = ("source statement", "observed event", "observed pattern", "model sugg
 VERSIONED = re.compile(r"([^@]+)@([^@]+)")
 SOLID = ("supported", "contradicted", "absent")
 HELD, UNDATED = "it waits for a verdict", "the day it starts is not known"
+IMPOSSIBLE = "gives a pair that its predicate rules out; check the rule"
 
 
 # The rule for an answer.
@@ -445,9 +449,14 @@ class World:
         """What supports one side. For a one-way predicate, the opposite direction is against it."""
         out = list(self.sides.get(about, {True: [], False: []})[holds])
         p, s, o = about
-        if not holds and self.book["predicate"][p]["one_way"]:
+        if not holds and self.book["predicate"][p]["one_way"] and self.fits(about):
             out += [{**x, "reversed": True} for x in self.sides.get((p, o, s), {True: []})[True]]
         return out
+
+    def fits(self, about):
+        """Whether the predicate is about things of these kinds. Of any other thing it is neither so nor not so."""
+        p = self.book["predicate"][about[0]]
+        return all(self.book["thing"][x]["kind"] in p[end] for x, end in zip(about[1:], ("from", "to")))
 
     def answer(self, about):
         sides = [self.support(about, holds) for holds in (True, False)]
@@ -457,15 +466,14 @@ class World:
                              self.hopeful.support(about, holds) for holds in (True, False)))
 
     def covering(self, about):
-        """The completeness tables by which no evidence about this means no. None can show that something is not so
-        of a kind of thing that the predicate is not about."""
-        p = self.book["predicate"][about[0]]
-        fits = all(self.book["thing"][x]["kind"] in p[end] for x, end in zip(about[1:], ("from", "to")))
-        return [x for x, c in self.complete.items() if fits and covers(c, about)]
+        """The completeness tables by which no evidence about this means no."""
+        return [x for x, c in self.complete.items() if self.fits(about) and covers(c, about)]
 
     def met(self, part, binding):
         """yes, no, waits or unknown: whether this part of a rule or an exception holds."""
         about = atom(part, binding)
+        if not self.fits(about):
+            return "no"
         got = self.answer(about)
         if got == "unresolved":   # it waits only when settling this could make the part hold
             return "waits" if self.support(about, part["holds"]) or not part["holds"] and self.covering(about) else \
@@ -493,6 +501,8 @@ class World:
             for b in self.bindings(rule):
                 about, waits = atom(rule["then"], b), self.unsettled(rule["if"], b)
                 exceptions, blocked = [], None
+                if rule["then"]["holds"] and ruled_out(self.book, about):
+                    blocked = f"{say(about)} {IMPOSSIBLE}"
                 for x, exception in rule["exceptions"].items():
                     met = [self.met(part, b) for part in exception["if"]]
                     # Settling a part changes nothing while another one is unknown, so the rule waits only without one.
@@ -527,6 +537,12 @@ class World:
 
     def block(self, about, why, found):
         self.blocked.setdefault((found["rule"], about), []).append((why, found))
+
+
+def ruled_out(book, about):
+    """Whether the predicate itself says that this pair never holds."""
+    p = book["predicate"][about[0]]
+    return list(about[1:]) == p["counterexample"] or p["one_way"] and about[1] == about[2]
 
 
 def covers(completeness, about):
@@ -569,17 +585,24 @@ def in_order(rules):
 def steps(world, about):
     """What the answer rests on, the question first: for each atom its answer, what supports each side, the completeness
     entries about it while no side is settled, and what does not count and why. It follows each premise and each part
-    of an exception."""
+    of an exception. While something waits for a verdict, it also follows what would decide the answer then."""
     out, todo = {}, [about]
     while todo:
         a = todo.pop(0)
         if a in out:
             continue
         got, for_it, against = world.answer(a), world.support(a, True), world.support(a, False)
-        left, more = not_counted(world, a)
+        left, near = not_counted(world, a)
+        more = [q for x in for_it + against for q in behind(x)] + near
+        if world.hopeful and got not in ("supported", "contradicted"):
+            then, near = not_counted(world.hopeful, a)
+            left += [{**x, "why": f"once what waits is accepted, {x['why']}"} for x in then if x not in left]
+            more += near + [q for h in (True, False) for x in world.hopeful.support(a, h) for q in behind(x)]
+        more = list(dict.fromkeys(more))
         out[a] = {"about": list(a), "answer": got, "for": for_it, "against": against,
-                  "complete_by": [] if got in ("supported", "contradicted") else world.covering(a), "not_counted": left}
-        todo += [q for x in for_it + against for q in behind(x)] + more
+                  "complete_by": [] if got in ("supported", "contradicted") else world.covering(a),
+                  "not_counted": left, "looks_at": [list(q) for q in more]}
+        todo += more
     return list(out.values())
 
 
@@ -592,6 +615,8 @@ def not_counted(world, about):
     """Each entry that is about this and does not count, with the reason, and the atoms to look at next."""
     out, more = [], []
     p, s, o = about
+    if not world.fits(about):
+        return [{"id": p, "why": "it is not about things of these kinds"}], []
     both = (about, (p, o, s)) if world.book["predicate"][p]["one_way"] else (about,)
     settled = world.answer(about) in ("supported", "contradicted")
     for name, x in world.book["completeness"].items():
@@ -612,7 +637,8 @@ def not_counted(world, about):
             if blocked or any(x.get("rule") == name for side in world.sides.get(a, {}).values() for x in side):
                 continue
             why = world.why_not.get(("rule", name))
-            if not why and a != about and settled:
+            could = world.hopeful.sides.get(a, {True: []})[True] if world.hopeful else []
+            if not why and a != about and settled and not any(x.get("rule") == name for x in could):
                 continue   # this rule would only speak against it, and nothing waits for that
             if not why:
                 lacks = [q for q in rule["if"] if variables(q) <= set(b) and world.met(q, b) in ("no", "unknown")]
@@ -668,34 +694,29 @@ def open_points(book, got):
     out, found = [], {tuple(s["about"]): s for s in got["steps"]}
     for s in got["steps"]:
         p = book["predicate"][s["about"][0]]
-        if p["says"] != "fact":
-            out += [f"the {p['says']} {say(s['about'])} rests on the observed pattern {x}, through a rule; check that "
-                    "the rule itself does not come from how often it happens" for x in patterns(found, s)]
+        if p["says"] != "fact" and s["answer"] != "unknown":
+            out += [f"{x} is an observed pattern behind the {p['says']} {say(s['about'])}, which is {s['answer']}; "
+                    "check that no rule on the way comes from how often it happens" for x in patterns(found, s)]
         if s["answer"] == "unresolved":
             out.append(f"{say(s['about'])} is unresolved; a person must decide")
-        turned = [s["about"][0], *s["about"][:0:-1]]
-        for about, shown in ((s["about"], s["for"]), (turned, [x for x in s["against"] if x.get("reversed")])):
-            if shown and about[1:] == p["counterexample"]:
-                out.append(f"{say(about)} is the counterexample of its predicate; check what supports it")
         for x in s["for"] + s["against"]:
             out += [f"{x['rule']} counts although nobody has ruled out its exception {e['id']}: "
                     f"{book['rule'][x['rule']]['exceptions'][e['id']]['statement']}"
                     for e in x.get("exceptions", []) if e["state"] == "open"]
-        out += [f"{x['id']} is not counted: {x['why']}" for x in s["not_counted"] if x["why"] in (HELD, UNDATED)]
+        out += [f"{x['id']} is not counted: {x['why']}" for x in s["not_counted"]
+                if x["why"] in (HELD, UNDATED) or x["why"].endswith(IMPOSSIBLE)]
     return out
 
 
 def patterns(found, step):
-    """The observed patterns behind what the rules infer in this step."""
+    """The observed patterns that count somewhere on the way to this step, also behind a no or a rule that fails."""
     out, seen, todo = {}, set(), [step]
     while todo:
-        for x in (s := todo.pop())["for"] + s["against"]:
-            if x.get("origin") == "observed pattern":
-                out[x["evidence"]] = True
-            for a in behind(x):
-                if a in found and a not in seen:
-                    seen.add(a)
-                    todo.append(found[a])
+        s = todo.pop()
+        out.update((x["evidence"], True) for x in s["for"] + s["against"] if x.get("origin") == "observed pattern")
+        new = [a for a in map(tuple, s["looks_at"]) if a not in seen]
+        seen.update(new)
+        todo += [found[a] for a in new]
     return list(out)
 
 

@@ -206,7 +206,29 @@ class Kinds(Base):
         answer, review, _ = self.first()
         self.assertEqual(answer["as_known"]["answer"], "supported")
         self.assertEqual([x[:58] for x in review if "pattern" in x],
-                         ["Q1: the obligation loan-1 needs two rests on the observed "])
+                         ["Q1: S1 is an observed pattern behind the obligation loan-1"])
+
+    def test_a_pattern_that_only_stops_an_obligation_is_shown_and_not_listed(self):
+        self.book.data["predicate"][1]["evidence"].append("observed pattern")
+        self.book.state("S2", "secured-by", "loan-1", "city", origin="observed pattern").ask()
+        answer, review, out = self.first()
+        self.assertEqual((answer["as_known"]["answer"], review), ("unknown", []))
+        self.assertIn("loan-1 secured-by city: observed pattern S2, from system", out)
+
+    def test_a_pattern_behind_a_no_that_an_obligation_rests_on_is_listed(self):
+        self.book.data["predicate"][1]["evidence"].append("observed pattern")
+        self.book.data["predicate"].append(predicate("small", "loan", "size"))
+        bare = {"exception": None, "no_exceptions": "n"}
+        self.book.data["rule"] = []
+        small = {**LARGE, "predicate": "small"}
+        self.book.rule("s@1", then=small).rule("n@1", **{"if": [LARGE, {**small, "holds": False}]}, **bare)
+        self.book.complete("small").state("S2", "secured-by", "loan-1", "city", source="audit",
+                                          origin="observed pattern").withdraw("S2").ask()
+        answer, review, _ = self.first()
+        self.assertEqual((answer["as_known"]["answer"], answer["now"]["answer"]), ("supported", "unknown"))
+        self.assertEqual([x for x in review if "pattern" in x], [
+            "Q1: S2 is an observed pattern behind the obligation loan-1 needs two, which is supported; check that no "
+            "rule on the way comes from how often it happens"])
 
     def test_a_cause_that_rests_on_a_pattern_is_listed_when_the_question_is_about_a_fact(self):
         ends = {"example": ["loan-1", "two"], "counterexample": ["two", "loan-1"]}
@@ -223,7 +245,7 @@ class Kinds(Base):
         answer, review, _ = self.first()
         self.assertEqual(answer["as_known"]["answer"], "supported")
         self.assertEqual([x[:69] for x in review], [
-            "Q1: the cause loan-1 brings two rests on the observed pattern S1, thr"])
+            "Q1: S1 is an observed pattern behind the cause loan-1 brings two, whi"])
 
     def test_a_predicate_says_which_evidence_it_accepts(self):
         self.book.ask().state("S2", "has-size", "loan-2", "large", origin="model suggestion")
@@ -303,12 +325,47 @@ class Direction(Base):
                 book.data["rule"][0].update(change)
                 self.refused(words, "check the direction", book=book)
 
-    def test_an_inferred_counterexample_is_listed(self):
+    def test_an_inferred_counterexample_counts_for_nothing_and_is_listed(self):
         self.book.state("S2", "knows", "ana", "bea").rule("r@1", exception=None, no_exceptions="n", **{
             "if": [{"predicate": "knows", "subject": "?a", "object": "?b"}],
             "then": {"predicate": "reports-to", "subject": "?a", "object": "?b"}}).ask("reports-to", "bea", "ana")
-        self.assertIn("Q1: ana reports-to bea is the counterexample of its predicate; check what supports it",
-                      self.first()[1])
+        answer, review, _ = self.first()
+        self.assertEqual(answer["as_known"]["answer"], "unknown")   # not contradicted by a pair that never holds
+        self.assertEqual(review, ["Q1: r@1 is not counted: ana reports-to bea gives a pair that its predicate rules "
+                                  "out; check the rule"])
+
+    def test_a_rule_may_say_that_the_counterexample_is_not_so(self):
+        never = {"predicate": "reports-to", "subject": "ana", "object": "bea", "holds": False}
+        bare = {"exception": None, "no_exceptions": "n"}
+        self.book.data["rule"] = []
+        self.book.rule("n@1", then=never, **bare).rule("d@1", **{"if": [LARGE, never]}, **bare).ask()
+        self.assertEqual(self.answers()[0][0], "supported")
+
+    def test_a_rule_can_relate_a_thing_to_itself_when_both_directions_hold(self):
+        know = {"predicate": "knows", "subject": "?a", "object": "?b"}
+        self.book.data["rule"] = []
+        self.book.data["predicate"].append(predicate("met", "person", "person", one_way=False, example=["bea", "ana"],
+                                                     counterexample=["ana", "ana"]))
+        self.book.state("S2", "met", "cy", "cy").ask("knows", "cy", "cy")
+        self.book.rule("r@1", exception=None, no_exceptions="n", then=know, **{"if": [{**know, "predicate": "met"}]})
+        self.assertEqual(self.answers()[0][0], "supported")
+
+    def test_a_rule_relates_nothing_to_itself_by_a_one_way_predicate(self):
+        def pair(p, a, b, **more):
+            return {"predicate": p, "subject": a, "object": b, **more}
+        bare = {"exception": None, "no_exceptions": "n"}
+        self.book.data["rule"] = []
+        self.book.state("S2", "knows", "cy", "cy").ask("knows", "cy", "ana")
+        self.book.rule("r@1", then=pair("reports-to", "?a", "?b"), **{"if": [pair("knows", "?a", "?b")]}, **bare)
+        self.book.rule("k@1", then=pair("knows", "cy", "ana"), **{
+            "if": [pair("knows", "?a", "?b"), pair("reports-to", "?a", "?b")]}, **bare)
+        self.refused("form a circle")
+        self.book.data["predicate"].append(predicate("met", "person", "person", one_way=False, example=["bea", "ana"],
+                                                     counterexample=["ana", "ana"]))
+        self.book.data["rule"][1]["then"] = pair("met", "cy", "ana")
+        self.book.data["question"] = []
+        self.book.ask("met", "cy", "ana")
+        self.assertEqual(self.answers()[0][0], "unknown")   # and not unresolved, as evidence on both sides would be
 
     def test_a_one_way_predicate_relates_nothing_to_itself(self):
         self.book.ask().state("S2", "reports-to", "cy", "cy")
@@ -408,6 +465,48 @@ class Exceptions(Base):
         self.book.state("S2", "rated", "cy", "large").state("S3", "rated", "loan-1", "large")
         self.book.ask("has", "loan-1", "large").ask("has", "cy", "large")
         self.assertEqual([a[0] for a in self.answers()], ["unknown", "supported"])
+
+    def test_a_no_about_another_kind_meets_no_condition_and_no_exception(self):
+        """The opposite direction of a one-way predicate says nothing about a kind that it does not name."""
+        self.book.data["predicate"][1].update({"from": ["loan", "person"], "to": ["body", "loan"]})   # secured-by
+        self.book.data["predicate"].append({**predicate("holds", "", "loan", example=["city", "loan-1"],
+                                                        counterexample=["city", "loan-2"]), "from": ["body", "person"]})
+        near = {"predicate": "holds", "subject": "?b", "object": "?loan"}
+        turned = {**SECURED, "subject": "?b", "object": "?loan", "holds": False}
+        self.book.data["rule"] = []
+        self.book.state("S2", "holds", "city", "loan-1").state("S3", "secured-by", "loan-1", "city")
+        self.book.rule("r@1", exception=None, no_exceptions="n", then=NEEDS, **{"if": [near, turned]}).ask()
+        self.book.complete("secured-by")
+        self.assertEqual(self.answers()[0][0], "unknown")
+        self.book.data["rule"] = []
+        self.book.rule("r@2", then=NEEDS, exception=[{**CITY, "if": [turned]}], **{"if": [near]})
+        answer, review, out = self.first()
+        self.assertEqual((answer["as_known"]["answer"], review), ("supported", []))
+        self.assertIn("city secured-by loan-1: not counted: secured-by, it is not about things of these kinds", out)
+        step = next(s for s in answer["as_known"]["steps"] if s["about"] == ["secured-by", "city", "loan-1"])
+        self.assertEqual((step["answer"], step["against"], step["complete_by"]), ("unknown", [], []))
+
+    def test_an_exception_that_keeps_a_waiting_rule_from_mattering_is_shown(self):
+        self.book.data["rule"] = []
+        self.book.state("S2", "secured-by", "loan-1", "city", source="audit")
+        self.book.data["statement"][0]["verdict"] = "HOLD"
+        self.book.rule("n@1").complete("needs", source="system").ask()
+        answer, _, out = self.first()
+        self.assertEqual((answer["as_known"]["answer"], answer["as_known"]["needs"]), ("absent", ["audit", "system"]))
+        self.assertIn("loan-1 needs two: not counted: n@1, once what waits is accepted, its exception city applies: "
+                      "loan-1 secured-by city", out)
+        self.assertIn("loan-1 secured-by city: source statement S2, from audit", out)
+
+    def test_a_rule_that_waits_to_speak_against_a_settled_answer_is_shown(self):
+        self.book.data["rule"] = []
+        self.book.state("S2", "reports-to", "cy", "ana").state("S3", "knows", "ana", "cy", verdict="HOLD")
+        self.book.rule("o@1", exception=None, no_exceptions="n", then={
+            "predicate": "reports-to", "subject": "?a", "object": "?b"}, **{
+            "if": [{"predicate": "knows", "subject": "?a", "object": "?b"}]}).ask("reports-to", "cy", "ana")
+        answer, review, out = self.first()
+        self.assertEqual(answer["as_known"]["answer"], "supported")
+        self.assertEqual(review, ["Q1: S3 is not counted: it waits for a verdict"])
+        self.assertIn("cy reports-to ana: not counted: o@1, nothing shows that ana knows cy", out)
 
     def test_a_waiting_statement_behind_the_opposite_direction_is_shown(self):
         self.book.data["rule"] = []
