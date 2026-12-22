@@ -103,7 +103,7 @@ echo
 echo "== check guard and way-of-working scripts =="
 # These suites spend their time starting processes (each case runs a script against stub programs), so they run
 # in parallel: one worker per core, at most 8. Every case makes its own temporary folders, so order does not
-# matter. Keep it so when adding a case. Each file still runs alone with python3 <file>.
+# matter. Keep it so when adding a case. To run one file alone, use its documented dependencies.
 suites=(
   scripts/test_tree_state.py
   scripts/test_shared_request.py

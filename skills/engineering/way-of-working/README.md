@@ -14,7 +14,6 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
 | `references/before-push.md` | agent, before every push | The six checks, the independent-review command and how to handle its findings, plus proving a new check fails. |
 | `references/guardrails.md` | agent, when a project lacks them, before a one-off count script, when changing pure-Python contracts, or when creating/maintaining formal verification | The order to build the guardrails in, the shared deterministic tool, the one check script run by CI and a pre-push hook, conditional CrossHair symbolic checks for pure Python, optional `pstack` formal-verification workflows, and the split between mechanical rules and judgement rules. |
 | `references/formal-verification.md` | agent, before design, when verified behavior changes and before claiming completion | How to choose a check, demonstrate that it catches a fault, state its limits and keep the evidence current. |
-| `evals/verification.json` | evaluator, outside CI | Tasks and held-out expectations for comparing how agents apply the guidance. Give the reader only the task. |
 | `references/documents.md` | agent, when writing project docs | One place per meaning, method vs record, moving approved text, handover notes. |
 | `references/tools.md` | agent, when locating helper skills or checking verifier support | Where to look, how to check versions and permissions, and which tools can start downloads. |
 | `references/fast-path.md` | agent, before a small, low-risk change | The second path: which changes qualify, and how no-mistakes takes one to an open pull request. How `path-ledger.py` compares the two paths. |
@@ -46,6 +45,6 @@ After the first heavy session, run a retro and put each lesson in one place (`re
 
 Started 2026-10-06 from one project.
 
-- The [reading exercise](references/formal-verification.md#evaluate-the-instructions) covers verification decisions. Starting a repository, preparing a PR with a figure and recording a decision from a vague request still need their own cases.
+- The [reading exercise](references/formal-verification.md#evaluate-the-instructions) covers verification decisions. The evaluator's tasks and answer key live outside the installed skill, in the source repository's `scripts/fixtures/way-of-working/verification.json`. Starting a repository, preparing a PR with a figure and recording a decision from a vague request still need their own cases.
 - **Narrow evidence so far.** The lessons come from a few Python and Markdown repositories. Expect changes as other kinds of project use it.
 - **A review gate between the stages.** The skill gives the implementing agent the command to run an independent review, and tells it to reproduce each finding and re-review after fixing. It is still the agent's job to run it: a hook that refuses to push without one is not built yet.

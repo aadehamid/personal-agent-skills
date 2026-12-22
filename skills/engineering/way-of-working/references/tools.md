@@ -88,7 +88,7 @@ upgrade or change a pin.
 ## pstack (optional)
 
 Use the original [pstack catalogue](https://github.com/cursor/plugins/tree/6e5454d3122958dd6a90e7299668a37cf2440ec3/pstack)
-to identify [formal and behavioral workflows](formal-verification.md#choose-a-method).
+to identify [formal and behavioral workflows](formal-verification.md#choose-a-pstack-workflow).
 Version 0.15.51 is a reviewed example. Check the active host's catalogue,
 resolve the installed link, and read the provider manifest
 (`.cursor-plugin/plugin.json`), checkout revision and local changes. Record
@@ -121,7 +121,7 @@ install TLC and Java through mise and a Lean run can write package files.
   if not all(found.values()):
       def is_pstack(p):
           try:
-              return json.loads((p / ".cursor-plugin/plugin.json").read_text()).get("name") == "pstack"
+              return json.loads((p / ".cursor-plugin/plugin.json").read_text(encoding="utf-8")).get("name") == "pstack"
           except (OSError, ValueError, AttributeError):
               return False
       for c in sorted(p for p in (home / ".cursor/plugins/cache").glob("*/*/*") if is_pstack(p)):

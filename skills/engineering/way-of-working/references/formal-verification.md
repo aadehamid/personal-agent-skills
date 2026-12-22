@@ -26,14 +26,14 @@ Say which observation would change your decision.
 |---|---|---|
 | Does a pure Python decision meet its contract? | [CrossHair](guardrails.md#symbolic-checks-for-pure-python-crosshair) plus boundary and property tests | Name the active conditions, supported operations, paths and timeouts. |
 | Can constraints coexist? | Z3 or the project's SMT solver | Record the encoding, theory and assumptions. Distinguish a satisfying assignment from unsatisfiability. Unknown settles neither. |
-| Can a supported Python workflow violate a temporal property? | Assess the [optional tla-py pilot](#check-retries-locks-and-progress) | State the finite domains, scheduling points, unsupported code, engine and translation checks. |
+| Can a supported Python workflow violate a temporal property? | Assess the [optional tla-py pilot](#check-retries-locks-and-progress) only with separate authorization | State the finite domains, scheduling points, unsupported code, engine and translation checks. |
 | Can a protocol fail under a different event order? | Existing Quint/Apalache or native TLA+/TLC | Record invariants, fairness, deadlock settings, bounds and whether exploration finished. |
 | Does a theorem hold beyond feasible enumeration? | Lean 4 or an established proof assistant | State the theorem, axioms, trusted components, admitted steps and correspondence to code. An unchecked lemma leaves a gap. |
 | Can continuous nonlinear behavior violate a limit? | dReal where suitable, plus independent numerical or physical checks | Give the domain, units and tolerances. Delta-satisfiable permits a solution of the weakened constraints. Check the original limits separately. |
 | Is an optimization result feasible? | Existing solver such as OR-Tools plus independent constraint checks | Prove optimality separately if needed. Validate that the model represents the problem. |
 | What happens on selected inputs? | Unit and integration tests, Hypothesis, differential and mutation testing | Identify the independent oracle, cases and surviving mutants. Samples cannot establish a universal claim. |
 | Does a graph meet its contract? | SHACL for shapes, OWL reasoning for entailments, exact SPARQL regression for answers | Check missing and forbidden rows, multiplicity, types, units, named graphs and inference profile. A string `"7"` fails an integer answer even when shapes pass. |
-| Does the real consumer get the promised result? | End-to-end checks, round trips, independent domain benchmarks and qualified human review | Inspect the delivered output. A mock, model or row count cannot establish delivery. |
+| Does the real consumer get the promised result? | [End-to-end checks](#choose-a-pstack-workflow), round trips, independent domain benchmarks and qualified human review | Inspect the delivered output. A mock, model or row count cannot establish delivery. |
 
 Prefer native checks in the implementation language. Reuse a finite model
 that already covers the property. Add a second only to close a documented
@@ -41,18 +41,23 @@ gap, test correspondence or run a separately approved comparison.
 
 ## Choose a pstack workflow
 
-[Check support and permission](tools.md#pstack-optional) first. Request explicit
-user invocation where required. If pstack is unavailable, run the local
-verification skill, check script and required heavier checks. Report the gap.
+Choose by the result you need. [Check permission and support](tools.md#pstack-optional)
+before using any workflow.
 
-- For a costly failure ordinary tests rarely reach, choose
-  [formal verification](guardrails.md#formal-verification-skills-pstack-optional)
-  alongside existing tools. Use `create-formal-verification-skill` for a
-  missing check. Require exact coverage and a negative control.
-- For a real workflow without repeatable checks, choose
-  `create-verification-skill`. When behavior changes, choose
-  `maintain-verification-skill`. Exercise the real workflow before revising
-  its feature map. For an export, open the resulting file in its consumer.
+- Choose `create-verification-skill` when a real workflow lacks a repeatable
+  check. Exercise it end to end. For an export, open the file in its consumer
+  and compare rows and types with an independent example.
+- Choose `maintain-verification-skill` when behavior changes. Run the changed
+  workflow and inspect the delivered result before updating its feature map.
+- Choose `create-formal-verification-skill` when a costly failure such as a
+  race escapes ordinary tests and lacks a formal check. Require exact coverage
+  and a negative control. Keep the [formal check](guardrails.md#formal-verification-skills-pstack-optional)
+  alongside the real workflow tests.
+
+If automatic invocation is disabled, **ask the user to invoke the chosen
+skill**. Do not run it yourself. If pstack is unavailable, still run the local
+verification skill, `scripts/check.sh` and required heavier checks. Report the
+missing support and any unmet obligation.
 
 ## Test the control
 
@@ -159,14 +164,16 @@ predict a branch's future commit. Assign an owner and next action to each gap.
 
 ## Evaluate the instructions
 
-Before editing, freeze the [reading cases](../evals/verification.json).
-For each revision and task start a fresh isolated session with that skill,
-minimal project context and only the `task` field. Keep `expect` and earlier
-answers out of the session. Use the same model, settings and context selection
-for both revisions. Record which files the reader received or selected.
+Before editing, freeze the tasks and expected actions outside the skill.
+For each revision and task, start a fresh session with a standalone copy
+of the skill, minimal project context and only the `task` field. Deny the
+reader access to the checkout, answer key and earlier answers. Use the same
+model, settings and context selection for both revisions. Record which files
+the reader received or selected.
 
 Compare each answer or action with every part of its held-out expectation.
-Check the pairs where just one condition changes. Save inputs, outputs,
+Check pairs where just one condition changes. Distinguish applying a worked
+example from applying the rule to a new situation. Save inputs, outputs,
 mismatches and revisions. Report unavailable runs as `NOT_RUN` with the steps
 to reproduce. Run model evaluations outside routine CI. Link and packaging
 tests establish only that the instructions are accessible.

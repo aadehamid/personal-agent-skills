@@ -22,7 +22,7 @@ def run(stdin, check_status=0):
         hook = os.path.join(repo, "scripts", "hooks", "pre-push")
         shutil.copy(HOOK, hook)
         check = os.path.join(repo, "scripts", "check.sh")
-        with open(check, "w") as f:
+        with open(check, "w", encoding="utf-8") as f:
             f.write(f"#!/usr/bin/env bash\necho CHECKS RAN\nexit {check_status}\n")
         os.chmod(check, 0o755)
         p = subprocess.run(["bash", hook, "origin", "git@example:repo.git"], input=stdin, cwd=repo, env=env,
@@ -39,7 +39,7 @@ class CheckScriptGuards(unittest.TestCase):
     up true: a test that inherited GIT_DIR from a hook in a linked worktree made the shared checkout bare."""
 
     def setUp(self):
-        self.text = Path(CHECK).read_text()
+        self.text = Path(CHECK).read_text(encoding="utf-8")
 
     def test_the_hook_variables_are_cleared_before_the_first_test(self):
         unset = next(line for line in self.text.splitlines() if line.startswith("unset GIT_"))
@@ -82,7 +82,7 @@ case "$*" in
     exit 1 ;;
   *) echo "Unexpected uv call: $*" >&2; exit 99 ;;
 esac
-""")
+""", encoding="utf-8")
             uv.chmod(0o755)
             env["PATH"] = folder + os.pathsep + env["PATH"]
             confirmed = "sample.py:1: info: Confirmed over all paths.\n"
@@ -99,7 +99,7 @@ esac
                 with self.subTest(code=code, report=report, error=error):
                     result = subprocess.run(["bash", "scripts/check.sh"], cwd=root,
                                             env=dict(env, REPORT=report, WARNING=error, CODE=str(code)),
-                                            capture_output=True, text=True)
+                                            capture_output=True, encoding="utf-8")
                     self.assertEqual(result.returncode, 1, result)
                     self.assertNotIn("Unexpected uv call", result.stderr)
                     self.assertIn("FIRST", result.stderr.splitlines(), result)
