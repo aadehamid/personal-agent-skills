@@ -1,7 +1,7 @@
 r"""Tests for measure.py. The bakery, its deliveries and every figure are made up.
 
-Run: uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python -m unittest \
-         test_measure
+Run: uv run --no-project --python=">=3.11" --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 \
+         python -m unittest test_measure
 Set LPG_REPLAY_LIVE_ENV to a connection file of an empty, disposable Neo4j to run the live tests too (with neo4j).
 """
 

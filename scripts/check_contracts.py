@@ -15,6 +15,7 @@ INVENTORIES = (
     (VALIDATION, VALIDATION / "readiness-contracts.toml"),
 )
 DEPENDENCIES = {
+    "skills/data/ontology-to-lpg/scripts/test_measure.py": ("rdflib", "pyshacl", "mcp-neo4j-data-modeling==0.8.2"),
     "skills/data/ontology-to-lpg/scripts/test_replay.py": ("rdflib", "pyshacl", "mcp-neo4j-data-modeling==0.8.2"),
     "skills/data/ontology-validation/scripts/test_check_answer.py": ("rdflib",),
     "skills/data/ontology-validation/scripts/test_answer_set.py": ("rdflib",),

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Calculate a derived measure again from its sources, and say whether a stored figure or an earlier calculation holds.
 
-Run: uv run --no-project --with rdflib --with neo4j python measure.py <measure.toml> --cutoff <time>
+Run: uv run --no-project --python=">=3.11" --with rdflib --with neo4j python measure.py <measure.toml> --cutoff <time>
          [--env <connection.env>] [--previous <record.json>] [--record <new.json>] [--query-timeout <seconds>]
 
 A figure that was calculated once and stored, in a graph or in a table, does not change when its sources do. Every

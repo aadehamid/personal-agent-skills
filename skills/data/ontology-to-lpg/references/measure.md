@@ -11,7 +11,7 @@ Read it before a consumer relies on a calculated figure, such as a cost per kilo
 3. Write the query for the lines. It returns one row for each entry that counts, with its joins and filters and without arithmetic. Put the period in the grain, for example a month, or in a filter.
 4. Write the query for the entries that must count. Keep it as short as you can and free of the joins.
 5. Copy `templates/derived-measure.toml` and fill it in. Ask the measure's owner for at least one set of approved figures that somebody calculated in another way.
-6. Run `uv run --no-project --with rdflib python scripts/measure.py measure.toml --cutoff 2026-04-01T00:00:00Z --record <new file>`. Keep the record outside the repository: it holds the source values.
+6. Run `uv run --no-project --python=">=3.11" --with rdflib python scripts/measure.py measure.toml --cutoff 2026-04-01T00:00:00Z --record <new file>`. Keep the record outside the repository: it holds the source values.
 7. To check a graph, add `--with neo4j` before `python`, and `--env <connection.env>` at the end. The Cypher query returns the grain, `value` and `unit`. Store the record's `calculation` beside each figure and return it too, so that a figure that is right by chance is found.
 
 Done when: the script exits 0, or the figures that it does not confirm are withheld from their consumer.
