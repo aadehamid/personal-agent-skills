@@ -256,17 +256,22 @@ def sealed(report):
     return body + b',\n  "digest": "' + hashlib.sha256(body).hexdigest().encode("ascii") + b'"\n}\n'
 
 
-def read_previous(path):
-    """An earlier report, byte for byte as this tool wrote it, and its file's digest."""
+def read_sealed(path, key, version):
+    """An earlier report, byte for byte as sealed gave it, whose key names this version; and its file's digest."""
     raw, data = extract.read_json(path, "previous report")
     body = raw[:-SEAL_LENGTH]
     seal = SEAL.fullmatch(raw[-SEAL_LENGTH:])
     if not seal or hashlib.sha256(body).hexdigest().encode("ascii") != seal[1] or \
-            data.get("reconciliation") != REPORT_VERSION:
+            not isinstance(data, dict) or data.get(key) != version:
         raise Invalid("the previous report is not one this tool wrote, or it was changed since")
+    return hashlib.sha256(raw).hexdigest(), data
+
+
+def read_previous(path):
+    digest, data = read_sealed(path, "reconciliation", REPORT_VERSION)
     if data["intake"] != "done":
         raise Invalid("the previous report compared nothing; give the one before it")
-    return hashlib.sha256(raw).hexdigest(), data["pairs"]
+    return digest, data["pairs"]
 
 
 def since(before, pairs):
