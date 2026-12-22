@@ -202,7 +202,8 @@ class Replay(Case):
         self.assertEqual(self.results(report), self.ALL)
         self.assertTrue(report["graph"]["is_the_pinned_one"])
         self.assertEqual(report["terms"]["lib:endsOn"],
-                         {"in_graph": "lib__endsOn", "counts": {"kept": 1}, "examples": {}})
+                         {"in_graph": "lib__endsOn", "counts": {"kept": 1}, "examples": {}, "changed_datatypes": [],
+                          "is_class": False})
 
     def test_a_lost_role_date_fails_only_the_use_that_needs_it(self):
         del self.store.props("a1")["lib__endsOn"]
@@ -304,11 +305,93 @@ class Replay(Case):
     def test_a_query_that_can_read_any_term_depends_on_every_term(self):
         del self.store.props("ada")["lib__name"]
         self.pin()
-        for pattern in ("lib:central ?p ?x", "?x a ?class", "?x a/<http://www.w3.org/2002/07/owl#sameAs>? ?class",
-                        "lib:central !lib:finePerDay ?x"):
-            with self.subTest(pattern=pattern):
-                self.write("ever.rq", EVER.replace("?person }", "?person OPTIONAL { %s } }" % pattern))
-                self.assertIn("lib:name", self.replay()["uses"][1]["lost_or_added"])
+        for pattern in ("lib:central ?p ?x", "lib:central !lib:finePerDay ?x"):
+            for clause in ("OPTIONAL { %s }", "FILTER EXISTS { %s }", "FILTER NOT EXISTS { ?a lib:x ?b . %s }",
+                           "OPTIONAL { SELECT ?x { { %s } UNION { ?x lib:y ?z } } }"):
+                with self.subTest(pattern=pattern, clause=clause):
+                    self.write("ever.rq", EVER.replace("?person }", "?person %s }" % (clause % pattern)))
+                    self.assertIn("lib:name", self.replay()["uses"][1]["lost_or_added"])
+
+    def test_a_query_that_can_read_any_class_depends_on_every_class_only(self):
+        self.store.nodes[LIB + "ada"]["labels"].remove("lib__Person")
+        del self.store.props("ada")["lib__name"]
+        self.pin()
+        for pattern in ("?x a ?class", "?x a/<http://www.w3.org/2002/07/owl#sameAs>? ?class", "?class ^a lib:ada",
+                        "?x (lib:y|a) ?class"):
+            for clause in ("OPTIONAL { %s }", "FILTER EXISTS { %s }"):
+                with self.subTest(pattern=pattern, clause=clause):
+                    self.write("ever.rq", EVER.replace("?person }", "?person %s }" % (clause % pattern)))
+                    self.assertEqual(self.replay()["uses"][1]["lost_or_added"], ["lib:Person"])
+        self.write("ever.rq", EVER.replace("?person }", "?person OPTIONAL { ?x a lib:Branch } }"))
+        self.assertEqual(self.replay()["uses"][1]["lost_or_added"], [])
+
+    def test_a_query_that_can_read_any_term_must_still_name_its_own(self):
+        self.write("ever.rq", EVER.replace("?person }", "?person OPTIONAL { ?person lib:name ?n ; ?p ?x } }"))
+        self.uses[1]["accepts"] = {"lib:finePerDay": "two decimals"}
+        self.assertEqual(self.replay()["uses"][1]["not_named_in_cypher"], ["lib:name"])
+
+    def test_one_value_accounts_for_one_statement(self):
+        both = RELEASE + "lib:central lib:finePerDay 5.0e-1 ."
+        self.write("release.ttl", both)
+        self.contract("fine", "CQ3", FINE, FINE_CYPHER, "fine",
+                      [f'"0.50"^^<{XSD.decimal}>', f'"5.0e-1"^^<{XSD.double}>'])
+        report = self.replay()
+        self.assertEqual(report["terms"]["lib:finePerDay"]["counts"], {"kept": 1, "lost": 1})
+        self.assertEqual(self.results(report), {**self.ALL, "Fines": "fail"})
+        self.write("release.ttl", RELEASE + "lib:central lib:finePerDay 0.500 .")
+        self.assertEqual(self.replay()["terms"]["lib:finePerDay"]["counts"], {"changed": 1, "lost": 1})
+        self.write("release.ttl", both)
+        self.store.props("central")["lib__finePerDay"] = [0.5, 0.5]
+        self.pin()
+        self.assertEqual(self.replay()["terms"]["lib:finePerDay"]["counts"], {"kept": 1, "changed": 1})
+
+    def test_a_second_spelling_beside_the_right_value_is_added(self):
+        self.store.props("a1")["lib__endsOn"] = [Date("2026-03-31"), "2026-03-31"]
+        self.pin()
+        self.assertEqual(self.replay()["terms"]["lib:endsOn"]["counts"], {"kept": 1, "added": 1})
+
+    def test_a_reason_covers_only_its_own_datatypes(self):
+        sparql = ("PREFIX lib: <%s> SELECT ?day WHERE { lib:a1 lib:startsOn ?day . "
+                  "lib:central lib:finePerDay ?fine }") % LIB
+        cypher = "RETURN toString(a.lib__startsOn) AS day, b.lib__finePerDay"
+        as_text = sparql.replace("?day", "?d").replace("?d WHERE", "(STR(?d) AS ?day) WHERE")
+        for query, right, given in ((sparql, f'"2026-01-01"^^<{XSD.date}>', "2026-01-01"),
+                                    (as_text, '"2026-01-01"', Date("2026-01-01"))):
+            self.contract("fine", "CQ3", query, cypher, "day", [right])
+            self.store.cypher[cypher] = lambda given=given: Rows(["day"], [{"day": given}])
+            report = self.replay()
+            self.assertEqual([report["uses"][2]["questions"][0][side]["status"] for side in ("release", "graph")],
+                             ["pass", "fail"])
+            self.assertEqual(self.results(report), {**self.ALL, "Fines": "fail"})
+
+    def test_a_reason_covers_a_computed_value(self):
+        sparql = "PREFIX lib: <%s> SELECT (?f * 3 AS ?fine) WHERE { lib:central lib:finePerDay ?f }" % LIB
+        cypher = "RETURN b.lib__finePerDay * 3 AS fine"
+        self.contract("fine", "CQ3", sparql, cypher, "fine", [f'"1.50"^^<{XSD.decimal}>'])
+        self.store.cypher[cypher] = lambda: Rows(["fine"], [{"fine": 1.5}])
+        self.assertEqual(self.results(), self.ALL)
+
+    def test_a_declared_term_without_statements_can_be_needed(self):
+        self.write("release.ttl", RELEASE + "lib:closedOn a <http://www.w3.org/2002/07/owl#DatatypeProperty> .")
+        self.store.nodes[LIB + "closedOn"] = {"uri": LIB + "closedOn", "labels": ["Resource", "owl__DatatypeProperty"],
+                                              "props": {"uri": LIB + "closedOn"}}
+        self.uses[1]["needs"] = ["lib:closedOn"]
+        self.pin()
+        self.assertEqual(self.results(), self.ALL)
+        self.store.props("a1")["lib__closedOn"] = Date("2026-01-01")
+        self.pin()
+        self.assertEqual(self.results(), {**self.ALL, "History": "fail"})
+
+    def test_an_input_that_changes_during_the_run_is_refused(self):
+        for name in ("fine.rq", "fine.toml", "release.ttl"):
+            with self.subTest(name=name):
+                self.setUp()
+
+                def edit(name=name):
+                    self.write(name, (self.dir / name).read_text() + "\n# edited\n")
+                    return Rows(["person"], list(self.store.assignments()))
+                self.store.cypher[EVER_CYPHER] = edit
+                self.refused("changed while it was")
 
     def test_a_graph_that_is_not_the_pinned_one_blocks_what_would_pass(self):
         del self.store.props("a1")["lib__endsOn"]
@@ -342,6 +425,17 @@ class Replay(Case):
         self.store.cypher[EVER_CYPHER] = change
         self.refused("changed while it was read")
 
+    def test_a_question_edited_and_restored_during_the_run_is_refused(self):
+        def edit():
+            self.write("fine.rq", FINE + "\n# edited\n")
+            return Rows(["person"], list(self.store.assignments()))
+
+        def restore():
+            self.write("fine.rq", FINE)
+            return Rows(["fine"], [{"fine": 0.5}])
+        self.store.cypher.update({EVER_CYPHER: edit, FINE_CYPHER: restore})
+        self.refused("changed while it was asked")
+
     def test_what_the_graph_cannot_say_stays_visible(self):
         self.write("more.ttl", f"<{LIB}Person> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <{LIB}Agent> .")
         self.top["release"].append("more.ttl")
@@ -352,6 +446,7 @@ class Replay(Case):
         self.store.props("ada")["other"] = 1
         report = self.replay()
         said = " ".join(report["not_expressed"])
+        self.assertNotIn("statements are kept", said)
         for words in ("Which release file", "lib:finePerDay", "rdfs:subClassOf"):
             self.assertIn(words, said)
         self.assertEqual(report["names_no_prefix_explains"], {"other": 1})
@@ -409,7 +504,7 @@ class Input(Case):
             (lambda: self.write("config.json", json.dumps({**CONFIG, "rule4": "4b"})), "Rule 4b"),
             (lambda: self.write("release.ttl", RELEASE + "[] a lib:Person ."), "blank node"),
             (lambda: self.uses.append(self.use("Roster", "ever")), "one name"),
-            (lambda: self.uses[0].update(needs=["lib:nothing"]), "is no term of the release"),
+            (lambda: self.uses[0].update(needs=["lib:nothing"]), "in neither the release nor the graph"),
             (lambda: self.uses[0].update(accepts={"lib:endsOn": " "}), "must hold texts"),
             (lambda: self.contract("ever", "CQ2", EVER + " ORDER BY ?person", EVER_CYPHER, "person",
                                    [f"<{LIB}ada>", f"<{LIB}ben>"], order="as-listed"), "needs ORDER BY"))
@@ -489,6 +584,24 @@ class Command(Case):
             self.assertEqual(self.main("--report", str(self.dir / place))[0], 2, place)
         self.assertEqual(list((self.dir / "repo" / "deep").iterdir()), [])
 
+    def test_an_error_does_not_quote_the_input(self):
+        secret = "draft-fine-value"
+        self.load()
+        self.contract("fine", "CQ3", FINE, FINE_CYPHER, "fine", [secret])
+        code, out = self.main(load=False)
+        self.assertEqual((code, secret in out), (2, False))
+        self.assertIn("fine.toml", out)
+        self.contract("fine", "CQ3", FINE, FINE_CYPHER, "fine", [f'"0.50"^^<{XSD.decimal}>'])
+        self.write("release.ttl", RELEASE + f'lib:a2 lib:endsOn "{secret}"^^xsd:date .')
+        self.assertNotIn(secret, self.main()[1])
+        (self.dir / "uses.toml").write_text(f'reviewer = "a"\n{secret}\n')
+        code, out = self.main(load=False)
+        self.assertEqual((code, secret in out, "line 2" in out), (2, False, True))
+
+    def test_without_the_validation_skill_it_exits_2(self):
+        with mock.patch.object(replay, "checker", side_effect=replay.BadInput("needs the skill")):
+            self.assertEqual(self.main(load=False)[0], 2)
+
     def test_an_unreachable_graph_and_wrong_arguments_exit_2(self):
         code, out = self.main(error=OSError("bolt://neo4j:hidden-word@host"))
         self.assertEqual(code, 2)
@@ -520,7 +633,8 @@ class LiveNeo4j(Case):
         super().setUp()
         self.env = os.environ["LPG_REPLAY_LIVE_ENV"]
         v = read_env_file(self.env)
-        driver = GraphDatabase.driver(v["NEO4J_URI"], auth=(v["NEO4J_USERNAME"], v["NEO4J_PASSWORD"]))
+        driver = GraphDatabase.driver(v["NEO4J_URI"], auth=(v["NEO4J_USERNAME"], v["NEO4J_PASSWORD"]),
+                                      notifications_min_severity="OFF")
         self.addCleanup(driver.close)
         self.session = driver.session(database=v.get("NEO4J_DATABASE"))
         self.addCleanup(self.session.close)
@@ -550,6 +664,12 @@ class LiveNeo4j(Case):
         self.assertEqual(code, 1)
         for line in ("FAIL Roster", "PASS History", "PASS Fines"):
             self.assertIn(line, out)
+
+    def test_a_name_that_the_graph_lacks_is_not_printed(self):
+        self.write("ever.cypher", EVER_CYPHER.replace("RETURN", "WHERE a.lib__neverThere IS NULL RETURN"))
+        code, out = self.fill()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("neverThere", out)
 
     def test_wrong_cypher_and_a_write_fail_their_question_only(self):
         self.write("ever.cypher", "MATCH (person RETURN person // lib__hasAssignment lib__assignee")

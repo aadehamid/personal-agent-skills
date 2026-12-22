@@ -24,9 +24,11 @@ Done when: the script exits 0, or each use that did not pass is withheld from it
 
 The script judges each use by itself. A use that lost a role date fails while another still passes. A right answer does not excuse a loss, because the next question can depend on it.
 
-A use depends on the terms its SPARQL queries name and on those in `needs`. A query that can read any property or class, such as `?s ?p ?o`, depends on every term.
+A use depends on the terms its SPARQL queries name and on those in `needs`. A query that can read any property or class, such as `?s ?p ?o`, depends on every term. One that can read any class, such as `?x a ?class`, depends on every class.
 
-`accepts` holds the reasons for differences that a person has judged harmless: a decimal stored as a float, statements that came from the reasoner, or a term that the Cypher does not need. It never excuses a lost or an added statement. A decimal that a float cannot show exactly counts as lost.
+One value in the graph accounts for one statement of the release. When the release has 0.5 as a decimal and as a double, and the graph has one 0.5, one of the two is lost.
+
+`accepts` holds the reasons for differences that a person has judged harmless: a decimal stored as a float, statements that came from the reasoner, or a term that the Cypher does not need. It never excuses a lost or an added statement. It covers only the datatypes that changed for its own term. A decimal that a float does not print back, such as 0.1000000000000000055, counts as lost.
 
 ## The loss report
 
@@ -35,9 +37,9 @@ The report lists, for each term, how many statements were kept, changed, lost, a
 - which release file a statement came from, when there are several;
 - which statements were asserted and which were inferred;
 - the exact datatype of a changed value;
-- what follows from the ontology's logic, such as a domain or a transitive property. The graph holds those statements as data and draws no conclusion from them.
+- what follows from the ontology's logic, such as a domain or a transitive property. The graph draws no conclusion from such statements, even when it kept them.
 
-Lost statements can be restricted information. The script therefore writes a report only when the uses file has `reviewer` and `permitted_by`. The file is readable by its owner only, replaces nothing, and is refused inside a Git working tree. The printed results name uses and questions, without terms, values or answers. **The script cannot check who opens the file later.** Give it to the named reviewer and to nobody else.
+Lost statements can be restricted information. The script therefore writes a report only when the uses file has `reviewer` and `permitted_by`. The file is readable by its owner only, replaces nothing, and is refused inside a Git working tree. What the script prints names uses, questions and files, without terms, values or answers. When a contract cannot be read, run `check_answer.py` on it to see why. **The script cannot check who opens the file later.** Give it to the named reviewer and to nobody else.
 
 A report covers one graph and one set of inputs. When a hash in it no longer matches, run the script again before anyone relies on the result.
 
@@ -48,3 +50,4 @@ A report covers one graph and one set of inputs. When a hash in it no longer mat
 - It cannot tell whether a Cypher query uses a term correctly. The expected answer tests only the values it asks about, so choose dates and roles on both sides of a boundary.
 - rdflib reads an invalid boolean as `false`. Validate the release first (`validate_data.py`).
 - It reads the whole graph into memory.
+- It hashes the graph before and after it reads it, and reads each input file again at the end. A change that is made and undone in between is not seen. Run it when nothing writes to the graph.

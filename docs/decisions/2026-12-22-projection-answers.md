@@ -18,11 +18,11 @@ The design below is the agent's, made under a standing delegation from the owner
 - **The approved release is the authority.** The script compares the graph with the release itself, and not with the files that were prepared from it.
 - **Each use is judged by itself,** on its own questions and on the terms it depends on. One use can fail while another passes.
 - **A right answer does not excuse a loss.** A use fails when a term it depends on lost or gained a statement, even if today's question still gets the expected answer.
-- **A changed value needs a written reason.** Neo4j stores a decimal as a float. The use says why that is harmless, or it fails. A reason never excuses a lost statement.
+- **A changed value needs a written reason.** Neo4j stores a decimal as a float. The use says why that is harmless, or it fails. A reason covers its own term and datatypes, and never excuses a lost statement.
 - **The Cypher must name every term that the SPARQL names.** Otherwise the two do not ask the same question.
 - **The questions are those of the `ontology-validation` skill,** and its checker judges both answers.
 - **The graph must be the one in the projection report.** Otherwise a use that would pass is blocked.
-- **The loss report goes to a named reviewer only.** Without a reviewer and a permission in the uses file, none is written. The printed results hold no term, value or answer.
+- **The loss report goes to a named reviewer only.** Without a reviewer and a permission in the uses file, none is written. What is printed, errors included, holds no term, value or answer.
 
 ## Consequences
 

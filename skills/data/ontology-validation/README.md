@@ -82,5 +82,4 @@ CrossHair could not exhaust part 4 within 300 seconds per condition, so it is en
   - Domain certification as its own record: the readiness check takes the domain authority's acceptance from each contract's basis and does not record it separately.
   - Excluded uses from the profile: a use the profile leaves out simply gets no verdict.
   - Readiness from checks other than answer contracts, such as SHACL results or package checks: the profile lists answer contracts only.
-  - `scripts/stage_ontology_skills.py` does not stage this skill yet. Add it with the ontology skill as its dependency, and test the staged copy.
   - No fresh agent has rehearsed `SKILL.md` yet.

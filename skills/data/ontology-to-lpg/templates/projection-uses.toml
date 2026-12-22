@@ -16,4 +16,4 @@ needs = ["lib:deskRole"]                           # a term this use depends on 
 name = "Fines"
 questions = [{ contract = "questions/fine.toml", cypher = "questions/fine.cypher" }]
 [uses.accepts]                                     # a changed value is accepted only with its reason
-"lib:finePerDay" = "Fines have two decimals, which a float shows exactly"
+"lib:finePerDay" = "Fines have two decimals, and a float prints those back unchanged"
