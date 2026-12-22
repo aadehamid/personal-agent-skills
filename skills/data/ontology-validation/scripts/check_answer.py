@@ -432,6 +432,7 @@ def read_query(path, variables):
     for variable in variables:
         if variable not in projected:
             raise Invalid(f"{path} does not project ?{variable}")
+    query.text = data.decode("utf-8")   # what a caller of evaluate sends when it asks a store instead of rdflib
     return query, uses, hashlib.sha256(data).hexdigest()
 
 
@@ -528,9 +529,11 @@ def written_fields(fields, expectation):
     return {**{key: fields[key] for key in FIELDS}, "expected": show(expectation)}
 
 
-def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
+def evaluate(contract_path, fields, expected, contract_sha256, graph, named, ask=None):
+    """The result of one contract. ask(graph, query, variables) gives the rows in place of rdflib, as select_rows does;
+    the rdf-store skill's deliver.py passes one that sends query.text to a store."""
     if fields["contract"] == SET_VERSION:
-        return evaluate_set(contract_path, fields, expected, contract_sha256, graph, named)
+        return evaluate_set(contract_path, fields, expected, contract_sha256, graph, named, ask)
     query_path = Path(contract_path).parent / fields["query"]
     query, uses, query_sha256 = read_query(query_path, [fields["variable"]])
     scope = "dataset-query" if uses["dataset"] else "service-query" if uses["service"] else None
@@ -544,7 +547,8 @@ def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
         result.update(status="blocked", diagnostic=blocked)
         return result
     try:
-        bindings = select_bindings(graph, query, fields["variable"])
+        bindings = (select_bindings(graph, query, fields["variable"]) if ask is None
+                    else [row[0] for row in ask(graph, query, [fields["variable"]])])
     except Exception as exc:
         raise Invalid(f"cannot run query {query_path}: {exc}") from None
     observed = [observed_key(t) for t in bindings]
@@ -556,7 +560,7 @@ def evaluate(contract_path, fields, expected, contract_sha256, graph, named):
     return result
 
 
-def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named):
+def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named, ask=None):
     variables = fields["variables"]
     query_path = Path(contract_path).parent / fields["query"]
     query, uses, query_sha256 = read_query(query_path, variables)
@@ -574,7 +578,7 @@ def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named):
     if fields["graph_scope"] == "named":
         dataset = listed_graphs(present, [g for g in spec.graphs if g in present])
     try:
-        rows = select_rows(dataset, query, variables)
+        rows = (ask or select_rows)(dataset, query, variables)
     except Exception as exc:
         raise Invalid(f"cannot run query {query_path}: {exc}") from None
     observed = [[observed_key(t) for t in row] for row in rows]

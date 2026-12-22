@@ -38,5 +38,6 @@ skipped question as agreement is recorded here.
 | 2026-12-22 | [Explaining a conclusion as of a date](2026-12-22-ontology-dated-conclusions.md) | Decided |
 | 2026-12-22 | [Keeping what limits a claim](2026-12-22-ontology-claim-qualifiers.md) | Decided |
 | 2026-12-22 | [Issuing only what was approved](2026-12-22-ontology-release-gate.md) | Decided |
+| 2026-12-22 | [Delivering a release beside the copy in use](2026-12-22-rdf-delivery.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.

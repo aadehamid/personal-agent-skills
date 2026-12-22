@@ -1,0 +1,33 @@
+# One consumer's delivery, read by scripts/deliver.py. Paths are relative to this file.
+delivery = "rdf-delivery/1"
+consumer = "Lending desk search: looks up loan rules"
+
+# The release files. Each Turtle or N-Triples file becomes one named graph, named by its owl:versionIRI.
+files = ["lending.ttl"]
+
+# The questions this consumer relies on: answer contracts of the ontology-validation skill.
+questions = ["max-loan-days.toml"]
+
+# After this many days a copy is stale until the release is loaded again.
+fresh_days = 30
+
+# What the consumer does when the copy is not current: "stop", or "use-files" to read the release files instead.
+if_not_current = "use-files"
+
+# The rest is needed only for a store. A consumer of the files alone can leave it out.
+record = "current.json"
+
+# Two datasets that nothing else writes to. A new release goes into the one that is not in use.
+[slots.a]
+data = "http://127.0.0.1:13031/ds/data"
+query = "http://127.0.0.1:13031/ds/query"
+update = "http://127.0.0.1:13031/ds/update"
+
+[slots.b]
+data = "http://127.0.0.1:13032/ds/data"
+query = "http://127.0.0.1:13032/ds/query"
+update = "http://127.0.0.1:13032/ds/update"
+
+# A file with no owl:versionIRI needs a graph name:
+# [graphs]
+# "shapes.ttl" = "https://example.org/lending/1.0.0/shapes"
