@@ -46,9 +46,21 @@ class Desk(Project):
 
     def tool(self, *args, env=None):
         self.write_sources()
+        self.stamp()
         code, out = self.run_tool(*args, env=env)
         self.case.assertNotIn("Traceback", out)
         return code, out
+
+    def stamp(self):
+        """Say in each new candidates report what could be read at that moment, as extract.py does."""
+        for path in self.dir.glob("S*.json"):
+            report = json.loads(path.read_text(encoding="utf-8"))
+            if "candidates" in report and "read_sha256" not in report["source"]:
+                sources = ex.tc.read_sources(str(self.dir / "sources.toml"))
+                source = sources[report["source"]["id"]]
+                doc = ex.Text(source)
+                report["source"]["read_sha256"] = ex.read_sha256(doc, ex.screened(doc, source, sources)[0])
+                path.write_text(json.dumps(report), encoding="utf-8")
 
     def run_tool(self, *args, env=None):
         r = subprocess.run([sys.executable, "-c", WRAPPER, str(HERE / "qualifiers.py"), *map(str, args)],
@@ -69,14 +81,14 @@ class Desk(Project):
     def compare(self, first, n, second, m, *more):
         return self.tool("--sources", "sources.toml", "--compare", first, n, second, m, *more)
 
-    def claim(self, statement, words, lines, **more):
+    def claim(self, statement, words, lines, report=None, **more):
         body = f'claim = "ontology-claim/1"\nid = "C1"\nstatement = {json.dumps(statement)}\ndisposition = "open"\n'
         body += f'[[basis]]\nsource = "S1"\nlines = {list(lines)}\nquote = {json.dumps(words)}\n'
         if more:
             body += (f'[exception]\nstatement = {json.dumps(more["exception"])}\n[[exception.basis]]\nsource = "S1"\n'
                      f'lines = {list(lines)}\nquote = {json.dumps(more["quote"])}\n')
         self.file("claim.toml", body)
-        return self.read("--claim", "claim.toml")
+        return self.read("--claim", "claim.toml", report=report)
 
 
 class Base(unittest.TestCase):
@@ -122,6 +134,23 @@ class Variants(Base):
         self.assertEqual(code, 0)
         self.assertIn("does not show that the two mean the same", out)
 
+    def test_exceptions_outside_the_two_claims_are_compared(self):
+        desk = Desk(self, "# Rule A", "> A clerk must pay.", "Unless the board waives it.", "", "# Rule B",
+                    "> A clerk must pay.", "Unless the director waives it.")
+        desk.read(report="q.json")
+        out = desk.compare("q.json", 1, "q.json", 2)[1]
+        self.assertIn('DIFFERS exception, outside the claim: first "unless the board waives it."; second "unless the '
+                      'director waives it."', out)
+        self.assertNotIn("No difference", out)
+
+    def test_a_date_with_two_roles_covers_no_day(self):
+        desk = Desk(self, "> The clerk must sign effective 1 March 2026.")
+        cues = TEMPLATE.read_text(encoding="utf-8")
+        desk.file("cues.toml", cues.replace("recorded = [", "recorded = ['effective {date}', "))
+        desk.read(report="q.json")
+        self.assertIn("FIRST on 2026-03-01, by its own dates: unresolved",
+                      desk.compare("q.json", 1, "q.json", 1, "--on", "2026-03-01")[1])
+
     def test_two_versions_in_two_documents_are_compared(self):
         self.desk.add(f"> {RULE[:-1]}, except for a city.", name="new.md", sid="S2")
         self.desk.read(sid="S2", report="new.json")
@@ -150,15 +179,15 @@ class Variants(Base):
         line = "If the vendor is approved, the clerk must pay provided that the invoice is valid."
         desk = Desk(self, f"> {line}", "> A clerk must pay except for a city, unless the board objects.")
         out = desk.claim("If the vendor is approved, the clerk must pay.", line, (1, 1))[1]
-        self.assertIn("leave out at least 1 of these 2: what its source says in claim 1: condition: \"if the vendor is "
-                      "approved\"; what its source says in claim 1: condition: \"provided that the invoice is valid.\"",
+        self.assertIn("words give 1 of the 2 here: in claim 1: condition: \"If the vendor is approved\"; "
+                      "in claim 1: condition: \"provided that the invoice is valid.\"",
                       out)
         self.assertNotIn("leave out", desk.claim(line, line, (1, 1))[1])
         quote = "A clerk must pay except for a city"
         for exception, lost in (("A city is not paid.", True), ("except for a city, unless the board objects", False)):
             with self.subTest(exception):
                 out = desk.claim("A clerk must pay.", quote, (2, 2), exception=exception, quote="unless the board")[1]
-                self.assertEqual("leave out at least 1 of these 2" in out, lost, out)
+                self.assertEqual("give 1 of the 2 here" in out, lost, out)
 
     def test_conditions_of_two_passages_are_counted_together(self):
         desk = Desk(self, "A clerk must pay if the vendor is approved.", "A clerk must sign if the invoice is valid.")
@@ -168,7 +197,17 @@ class Variants(Base):
                       + json.dumps(both.format(words)) + "".join(
                           f'\n[[basis]]\nsource = "S1"\nlines = [{n}, {n}]\nquote = "A clerk must {verb}"'
                           for n, verb in ((1, "pay"), (2, "sign"))))
-            self.assertEqual("leave out at least 1 of these 2" in desk.read("--claim", "claim.toml")[1], lost)
+            self.assertEqual("give 1 of the 2 here" in desk.read("--claim", "claim.toml")[1], lost)
+
+    def test_the_same_condition_in_two_places_counts_twice(self):
+        desk = Desk(self, "The clerk must sign if approved.", "The manager must pay if approved.")
+        body = 'claim = "ontology-claim/1"\nid = "C1"\ndisposition = "open"\nstatement = "{}"\n' + "".join(
+            f'[[basis]]\nsource = "S1"\nlines = [{n}, {n}]\nquote = "{q}"\n'
+            for n, q in ((1, "The clerk must sign"), (2, "The manager must pay"), (2, "must pay if approved")))
+        for statement, lost in (("The clerk must sign if approved. The manager must pay.", True),
+                                ("The clerk must sign if approved. The manager must pay if approved.", False)):
+            desk.file("claim.toml", body.format(statement))
+            self.assertEqual("give 1 of the 2 here" in desk.read("--claim", "claim.toml")[1], lost)
 
     def test_the_passage_of_an_exception_adds_its_exceptions_and_not_its_conditions(self):
         desk = Desk(self, "A clerk must pay except for a city.", "If it is late, it does not apply to a school.")
@@ -179,12 +218,12 @@ class Variants(Base):
         body += basis.format(2, "does not apply to a school")
         desk.file("claim.toml", body)
         out = desk.read("--claim", "claim.toml")[1]
-        self.assertIn("leave out at least 1 of these 2: what its source says in claim 1: exception: \"except for a "
-                      "city.\"; what its source says in claim 2: exception: \"does not apply to a school.\"", out)
+        self.assertIn("give 1 of the 2 here: in claim 1: exception: \"except for a city.\"; in claim 2: "
+                      "exception: \"does not apply to a school.\"", out)
         self.assertNotIn("claim 2: condition", out)
 
     def test_a_conditional_statement_does_not_become_a_policy(self):
-        for lost, n in (("condition: \"if the loan is new\"", 5), ("date, effective until: \"2025-12-31\"", 3),
+        for lost, n in (("condition: \"If the loan is new\"", 5), ("date, effective until: \"2025-12-31\"", 3),
                         ("modality: \"no obligation\"", 2)):
             with self.subTest(lost):
                 quote = self.report["claims"][n - 1]["text"]
@@ -218,6 +257,12 @@ class Places(Base):
         desk = Desk(self, "Loans are large. A loan needs two", "approvals, unless the board waives it. Fees apply.")
         report = desk.claim("A loan needs two approvals.", "A loan needs two approvals", (1, 2))[2]
         self.assertEqual(report["claims"][0]["text"], "A loan needs two\napprovals, unless the board waives it.")
+
+    def test_a_quotation_is_found_as_whole_words(self):
+        desk = Desk(self, "The clerk must repay the loan unless approved. The clerk must pay the fee.")
+        out, report = desk.claim("The clerk must pay the fee.", "pay", (1, 1))[1:]
+        self.assertEqual([e["text"] for e in report["claims"]], ["The clerk must pay the fee."])
+        self.assertNotIn("leave out", out)
 
     def test_a_quotation_that_is_not_there_is_not_read(self):
         code, out, report = Desk(self, RULE, "Other.").claim(RULE, RULE, (2, 2))
@@ -356,6 +401,11 @@ class Reach(Base):
                 ("If it is new or big, the clerk must sign.", "condition", []),
                 ("The clerk must sign for 500 dollars or more unless it is small.", "exception", []),
                 ("If it is new, the clerk must sign and file it.", "condition", [reach]),
+                ("The clerk must sign, the manager approves if it is valid.", "condition", [reach]),
+                ("The clerk must sign (in ink) if it is valid.", "condition", [reach]),
+                ("The clerk must sign if it is valid \u2013 in ink.", "condition", [end]),
+                ("From 1 May 2026, the clerk must sign if it is valid.", "condition", []),
+                ("The clerk must sign from 1 May 2026, the manager approves if it is valid.", "condition", [reach]),
                 ("If it is new or big, the clerk must sign, unless it is small.", "exception", [])):
             with self.subTest(line):
                 self.assertEqual([w for w, _ in self.open(self.one(line))], [w.format(kind) for w in want])
@@ -409,6 +459,9 @@ class Reach(Base):
         self.assertEqual((first["reading"], first["headings"]),
                          ("unresolved", ["# Loans above 5 million dollars", "## Approvals"]))
         self.assertEqual((second["reading"], second["headings"]), ("no limit found", ["# Cards"]))
+        desk = Desk(self, "> # Invoices must be paid unless the board waives them", "> A clerk must approve it.")
+        first, second = desk.read()[2]["claims"]
+        self.assertEqual((first["near"], second["near"], second["reading"]), ([], [1], "unresolved"))
 
     def test_a_cue_in_two_lists_has_two_readings(self):
         desk = Desk(self, "> A loan needs one approval, unless it is small.")
@@ -424,6 +477,11 @@ class Reach(Base):
                                   ("above one million dollars", "one million dollars", []),
                                   ("below -500 dollars", "-500 dollars", []), ("above USD 500", "USD 500", []),
                                   ("above -$500", "-$500", []), ("above $-500", "$-500", []),
+                                  ("above USD 500-1000", "USD 500-1000", ["an amount that is not one plain number"]),
+                                  ("above 1,000.00.50 dollars", "1,000.00.50 dollars",
+                                   ["an amount that is not one plain number"]),
+                                  ("above 1.000.000,50 EUR", "1.000.000,50 EUR", []),
+                                  ("above 2.5 million dollars", "2.5 million dollars", []),
                                   ("above US$500", None, ["an amount that cannot be read: US$500"]),
                                   ("above 500k", None, ["an amount that cannot be read: 500k"]),
                                   ("above (500) dollars", None, ["an amount that cannot be read: (500"])):
@@ -433,7 +491,46 @@ class Reach(Base):
 
     def test_a_plain_amount_is_no_year(self):
         for text in ("2000 dollars", "$2000", "2000 %"):
-            self.assertEqual(self.kinds(self.one(f"It must pay {text}.")), [("modality", "obligation", "must")])
+            entry = self.one(f"It must pay {text}.")
+            self.assertEqual((self.kinds(entry)[1:], entry["qualifiers"][1]["inside"]), ([("amount", None, text)], []))
+
+    def test_another_number_is_another_claim(self):
+        desk = Desk(self, "> A loan needs two approvals.", "> A loan needs one approval.", "> Chapter 3 needs a page.")
+        code, out, report = desk.read(report="q.json")
+        self.assertEqual([[q["amount"] for q in e["qualifiers"] if q["kind"] == "amount"] for e in report["claims"]],
+                         [["two approvals"], ["one approval"], []])
+        self.assertEqual((code, {e["reading"] for e in report["claims"]}), (0, {"no limit found"}))
+        self.assertIn('DIFFERS amount: first "two approvals"; second "one approval"',
+                      desk.compare("q.json", 1, "q.json", 2)[1])
+        self.assertIn('leave out what its source says in claim 1: amount: "two approvals"', desk.claim(
+            "A loan needs one approval.", "A loan needs two approvals", (1, 1))[1])
+
+    def test_a_value_that_the_text_does_not_give_keeps_its_cue(self):
+        for line, kind, means, why in (
+                ("effective TBD", "date", "effective from", "a date: it names no single day"),
+                ("effective immediately", "date", "effective from", "a date: it names no single day"),
+                ("above TBD", "threshold", "above", "an amount without a number"),
+                ("above USD", "threshold", "above", "an amount without a number")):
+            with self.subTest(line):
+                entry = self.one(f"The clerk must sign {line}.")
+                self.assertEqual(self.kinds(entry)[1:], [(kind, means, line)])
+                self.assertEqual(self.open(entry), [(why, "a person")])
+
+    def test_what_stands_beside_a_value_may_belong_to_it(self):
+        beside = "what stands beside it may belong to the {}: {}"
+        for line, what, more in (
+                ("above $500\u2013$1,000", "amount", "\u2013$1,000."), ("above 5 days - 9 days", "amount", "- 9"),
+                ("above 500 dollars to 1,000 dollars", "amount", "to 1,000"),
+                ("for $500\u20131,000 dollars or more", "amount", "$500\u2013"),
+                ("between 500 and 1,000 dollars", "amount", "500 and"), ("for two to five days", "amount", "two to"),
+                ("between $300 and $400", "amount", "and $400."),
+                ("from 1 March 2026/2 March 2026", "date", "/2")):
+            with self.subTest(line):
+                self.assertIn((beside.format(what, more), "a person"), self.open(self.one(f"It must stop {line}.")))
+        for line in ("above 500 dollars.", "from 1 March 2026 until 31 March 2026.", "above 5 days, 3 clerks agree.",
+                     "after two sign above 5 days.",
+                     "for at least 3 days before 1 May 2026"):
+            self.assertNotIn("beside", str(self.open(self.one(f"It must stop {line}"))))
 
     def test_no_limit_is_not_called_unconditional(self):
         desk = Desk(self, "> A card needs one approval.")
@@ -503,7 +600,9 @@ class Protected(Base):
         code, out = desk.compare("open.json", 1, "open.json", 1)
         self.assertEqual((code, "nless" in out), (2, False), out)
         self.assertIn("what may be read of the source has changed since the first report", out)
-        report = desk.read(report="closed.json")[2]
+        code, out, _ = desk.read()
+        self.assertIn("what may be read of the source has changed since the candidates report", out)
+        report = desk.claim("The clerk must pay the invoice.", "The clerk must pay", (2, 2), report="closed.json")[2]
         self.assertEqual(report["claims"][0]["reading"], "no limit found")
         self.assertEqual(desk.compare("closed.json", 1, "closed.json", 1)[0], 0)
         for lines in ([[6, 6]], []):
@@ -550,6 +649,20 @@ class Input(Base):
         text = (desk.dir / "S1.json").read_text(encoding="utf-8").replace("needs two", "needs ten")
         (desk.dir / "S1.json").write_text(text, encoding="utf-8")
         self.assertEqual(desk.read()[0], 2)
+
+    def test_candidates_from_before_a_restriction_was_lifted_are_refused(self):
+        desk = Desk(self, "> The clerk must sign.", "", "A manager must approve.", restricted_lines=[[3, 3]])
+        self.assertEqual(desk.read()[0], 0)
+        desk.sources[0]["restricted_lines"] = []
+        code, out, _ = desk.read()
+        self.assertEqual(code, 2)
+        self.assertIn("has changed since the candidates report; run extract.py again", out)
+        report = json.loads((desk.dir / "S1.json").read_text(encoding="utf-8"))
+        report["source"]["read_sha256"] = None   # a report of an earlier extract.py
+        desk.file("S1.json", json.dumps(report))
+        self.assertIn("does not say what could be read then", desk.run_tool(
+            "--sources", "sources.toml", "--cues", "cues.toml", "--source", "S1", "--candidates", "S1.json",
+            "--report", "old.json")[1])
 
     def test_the_candidates_of_another_source_are_refused(self):
         desk = Desk(self, f"> {RULE}")

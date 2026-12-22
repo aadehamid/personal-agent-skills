@@ -436,6 +436,12 @@ def screened(doc, source, sources):
     return parts, withheld_lines, names, runs, bool(names) or any(sid != source["id"] for sid in docs)
 
 
+def read_sha256(doc, parts):
+    """A digest of what may be read, so that a later run can tell that the restrictions changed. It holds no line
+    numbers."""
+    return hashlib.sha256("\n\n".join(doc.text[doc.first(a):doc.ends[b - 1]] for a, b in parts).encode()).hexdigest()
+
+
 def screen(names, runs):
     """A check of one text that spaCy may read: what it repeats of the restricted material, or None. As in a line of the
     document, spacing does not matter, and a name counts by its words too, however many it has."""
@@ -492,7 +498,7 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     skipped, to_review = withheld_notes(source, sources, withheld_lines, elsewhere)
     report = {"candidates": CANDIDATES_VERSION,
               "source": {"id": source["id"], "title": source["title"], "version": source["version"],
-                         "sha256": doc.sha256}}
+                         "sha256": doc.sha256, "read_sha256": read_sha256(doc, parts)}}
     try:
         version, nlp = pipeline(patterns)
     except Skipped as exc:

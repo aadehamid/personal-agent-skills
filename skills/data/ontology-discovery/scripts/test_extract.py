@@ -448,7 +448,9 @@ class Extraction(unittest.TestCase):
         self.assertEqual(profile["patterns"]["sha256"], sha((p.dir / "patterns.toml").read_bytes()))
         self.assertEqual(profile["patterns"]["approved_by"], "credit steward")
         self.assertEqual(report["source"], {"id": "S1", "title": "S1 credit policy", "version": "S1 issue 7",
-                                            "sha256": sha((p.dir / "policy.md").read_bytes())})
+                                            "sha256": sha((p.dir / "policy.md").read_bytes()),
+                                            "read_sha256": report["source"]["read_sha256"]})
+        self.assertRegex(report["source"]["read_sha256"], "^[0-9a-f]{64}$")
 
     def test_a_language_spacy_does_not_have_is_skipped_and_reported(self):
         p = policy_project(self)

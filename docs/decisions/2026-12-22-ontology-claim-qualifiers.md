@@ -17,18 +17,19 @@ The design below is the agent's, made under a standing delegation from the owner
 - **`ontology-discovery/scripts/qualifiers.py` lists what limits each claim:** its force, negation, conditions, exceptions, amounts and dates, each at its place in the original file.
 - **It looks for words that a person approved,** in `templates/cues.toml`. It needs only Python's standard library, so it works without spaCy and without a network.
 - **A longer phrase counts instead of a shorter one inside it.** "Must not" is one prohibition, and no obligation beside a "not".
-- **It reads the whole sentence around a quotation,** and lists what the claim's own words leave out. When the source gives two conditions and the claim keeps one, it says that at least one is missing. A quotation that fits several sentences is read in each.
-- **A date keeps one of four roles:** effective from, effective until, recorded, or available as evidence. A date with two readings, or without a role, a year or a day, has none until a person gives it. A date or an amount that an approved word announces and the tool cannot read is listed, never dropped.
-- **What the words do not settle stays unresolved.** The report says who can settle it. A trained parser could help with what a "not" negates, and with where a clause ends or which statement it limits. The other points need a person.
+- **It reads the whole sentence around a quotation,** and lists what the claim's own words leave out. Conditions and exceptions are counted by place: when the source gives two and the claim keeps one, the tool shows both and says so. A quotation that fits several sentences is read in each.
+- **A date keeps one of four roles:** effective from, effective until, recorded, or available as evidence. A date with two readings, or without a role, a year or a day, has none until a person gives it. A date or an amount that an approved word announces and the tool cannot read is listed, never dropped. One that may go on beside it, such as "500 to 1,000 dollars", stays unresolved.
+- **An amount without a word such as "above" is listed too.** "Two approvals" is no limit, but a claim that says "one approval" is another claim.
+- **What the words do not settle stays unresolved.** Where a condition ends, and which statement it limits, is settled only in a plain sentence: "if X, Y" or "Y if X", with nothing else that could part it. The report says who can settle it. A trained parser could help with what a "not" negates, and with where a clause ends or which statement it limits. The other points need a person.
 - **A limit outside the claim's sentence is shown and not attached.** When it stands in the same section or in a heading above, the claim is unresolved until a person decides. A sentence such as "this does not apply to a city" counts as outside even when extraction calls it a claim, because it limits something else.
 - **Finding no limit is reported as just that,** never as "holds without conditions".
 - **Two claims are compared by their limits.** The tool says what differs and whether each claim's own dates cover a day. It never says that two claims mean the same.
-- Restricted lines are never read. The report says when withheld text stands next to a claim, because it may hold the exception. An earlier report is refused for a comparison once what may be read has changed.
+- Restricted lines are never read. The report says when withheld text stands next to a claim, because it may hold the exception. A report of either tool is refused once what may be read has changed, so `extract.py` now records a digest of what it could read.
 
 ## Consequences
 
 - The result is as good as the approved words. A limit worded in another way is missed, so a person still reads the source.
-- Many sentences with a "not" or with several clauses stay unresolved. That is more work for a person, and it is the point where a rule can lose its meaning.
+- Many sentences with a "not", with several clauses, or with two numbers close together stay unresolved. That is more work for a person, and it is the point where a rule can lose its meaning.
 - A condition that a person worded anew counts as present, by number only. Whether it says the same is for the reviewer.
 - A joining word such as "and" after a condition leaves its end open, also where a reader sees at once what is meant.
 - A date outside every claim is listed only when an approved word says that a rule starts or ends on it. A bare "on 3/4/2026" in a sentence of its own is not listed.
