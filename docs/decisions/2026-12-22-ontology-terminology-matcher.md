@@ -1,7 +1,8 @@
 # Finding approved vocabulary terms in a document
 
 Status: Decided  
-Date: 2026-12-22
+Date: 2026-12-22  
+Answers: [2026-12-22-ontology-terminology-matcher-answers.md](2026-12-22-ontology-terminology-matcher-answers.md)
 
 ## Context
 
@@ -30,7 +31,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - The vocabulary files must be in Turtle. A concept with a relative IRI is refused unless the file has an `@base`, because its identifier would depend on where the tool runs.
 - A hidden label that one vocabulary permits and another does not stays out.
 - The profile's own words, such as a scope, are shown as written, also when they repeat an excluded label.
-- After an update of the tool's scripts, each matcher must be built again, even when the update changes no rule. The matcher records their digest, so nobody has to remember to raise a version number.
+- After an update of the tool's scripts, each matcher must be built again, even when the update changes no rule. The matcher records their digest, so nobody has to remember to raise a version number. One gap is left: an update of the scripts in the moment the tool starts can give a matcher the wrong version (issue #206). The agent proposed that a problem which needs a later update becomes a follow-up issue, and the owner agreed; the answers file has both.
 - The matcher's digest shows an edit. It does not prove who built the file.
 - An excluded label is written in the profile, so the profile itself may need restricted access.
 - A concept whose only preferred label is blank is left out, because there is no name to show for a match.

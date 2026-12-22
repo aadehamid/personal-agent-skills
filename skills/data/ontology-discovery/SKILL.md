@@ -3,13 +3,13 @@ name: ontology-discovery
 description: >-
   Discovery for an ontology from documents and interviews: record each source with its permission, version and
   identity, then trace a proposed claim, its exception and any contrary evidence to the exact passages they
-  cite, in a review packet that keeps original wording apart from inference, keeps unreadable material
-  unresolved and withholds restricted evidence. Use when new ontology work starts from a document or an expert
-  interview; when someone asks what a source actually says about a term or rule; when terms, claims and
-  exceptions should be found in a document locally with spaCy rules and no model; when a workbook's cells are
-  evidence and must keep their types, units and references; when a document and a workbook may disagree and both
-  accounts must be shown; when a new term is proposed and existing terms must be compared first (map, import,
-  reject or a justified gap); or when a proposed claim needs its evidence checked before review. Not for formal modeling, validation or release (the ontology and
+  cite, in a review packet that keeps original wording apart from inference and withholds restricted evidence.
+  Use when new ontology work starts from a document or an expert interview; when someone asks what a source
+  says about a term or rule; when terms, claims and exceptions should be found in a document with local spaCy
+  rules; when someone asks which approved vocabulary terms a document uses; when a workbook's cells are
+  evidence and must keep their types and units; when a document and a workbook may disagree; when a new term is
+  proposed and existing terms must be compared first (map, import, reject or a justified gap); or when a claim's
+  evidence needs a check before review. Not for formal modeling, validation or release (the ontology and
   ontology-validation skills); it never approves a claim.
 ---
 
