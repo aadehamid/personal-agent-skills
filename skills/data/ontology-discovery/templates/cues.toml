@@ -16,7 +16,7 @@ exception = ['unless', 'except', 'except for', 'other than', 'with the exception
 joining = ['and', 'or', 'but', 'then', 'while', 'whereas']
 # Words that stand for a date, or an amount, without giving it. They also count in the place of {date} and {amount}.
 vague_date = ['today', 'immediately', 'next month', 'next year', 'end of the year', 'in due course', 'further notice',
-              'TBD', 'to be decided']
+              'TBD', 'to be decided', 'pending approval']
 # The parts of an amount. A number without a unit is listed for review. A number word that is not here is not seen.
 number_words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'twelve', 'fifteen',
                 'twenty', 'thirty', 'fifty', 'hundred', 'thousand', 'million', 'billion']
