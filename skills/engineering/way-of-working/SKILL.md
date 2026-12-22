@@ -6,13 +6,15 @@ description: >-
 
 # Way of working
 
-The owner decides; the agent supplies evidence, options and a recommendation, and does the work through pull requests that a reviewer merges or holds. Every rule below exists because skipping it cost a review round.
+The owner decides. The agent supplies evidence, options and a recommendation, and does the work through pull requests that a reviewer merges or holds. `SOURCES.md` records the incidents and references behind the rules.
 
 ## First, find the project's own versions
 
 Read the project's `AGENTS.md`, its review standards file, its check script, and its decision records. Where the project has its own rule, it wins over this skill. Where it lacks one, propose adding it, using the references below.
 
 When locating helper skills, read `references/tools.md` before searching.
+
+Before design, identify what could go wrong and what existing checks cover. For risky changes, pure Python contracts or edits to verified behavior, [choose a method](references/formal-verification.md#choose-a-method) before implementing.
 
 ## Session start
 
@@ -43,5 +45,7 @@ When a step cannot be done — no permission to change CI, a shared hook setup, 
 6. **One source of truth per rule.** A rule lives in one place; other documents point to it. Instruction files hold pointers, not detail. Read `references/documents.md` when writing or restructuring project documents.
 7. **Write for the reader.** Any communication with a person — every reply, status update, email, doc, README, commit and PR description, post, and any text the user asks to edit — follows the clear-writing skill. Documents for agents follow writing-for-agents.
 8. **Improve the standard.** After a session with repeated review rounds, run a retro and put each lesson in exactly one place. Read `references/improving.md`.
+
+Before claiming completion, [record evidence](references/formal-verification.md#record-evidence) for each affected property. A timeout is inconclusive. Keep claims blocked while required evidence is missing or coverage has drifted.
 
 Done when: the work is merged through PRs that passed the check script and an independent review, every decision it relies on is recorded with the owner's words, and nothing it claims is still pending.

@@ -115,6 +115,7 @@ suites=(
   scripts/test_playbook_html.py
   scripts/test_playbook_guide.py
   scripts/test_skill_file_tables.py
+  scripts/test_verification_guidance.py
   scripts/test_repitch.py
   scripts/test_skill_run_commands.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py
@@ -132,7 +133,8 @@ suites=(
 )
 # No config file and no PYTEST_ADDOPTS: either could leave tests out without failing.
 run_pytest() {
-  PYTEST_ADDOPTS= uv run --no-project --with pytest==9.2.0 --with pytest-xdist==3.8.0 python3 -m pytest \
+  PYTEST_ADDOPTS= uv run --no-project --with pytest==9.2.0 --with pytest-xdist==3.8.0 \
+    --with markdown-it-py==4.4.0 --with pyyaml==6.0.5 python -m pytest \
     -c /dev/null --rootdir . -q -p no:cacheprovider "$@"
 }
 # pytest fails only when all the files together hold no test. unittest failed each such file, so ask per file.

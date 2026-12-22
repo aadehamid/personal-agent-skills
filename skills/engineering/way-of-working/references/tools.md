@@ -69,16 +69,49 @@ no-mistakes runs the fast path (`fast-path.md`): a local gate remote and a backg
 - **Skill.** `no-mistakes init` also installs a `/no-mistakes` skill in `~/.claude/skills` and `~/.agents/skills`. The commands in `fast-path.md` are enough to drive a run.
 - **Configuration it trusts.** Per-repository settings come only from `.no-mistakes.yaml` on the default branch; machine settings, the reviewer `agent` among them, from `~/.no-mistakes/config.yaml`.
 
+## Verification tools
+
+Start with the project's documented commands and approved pins. Resolve
+the actual executable, runtime and installed version in the environment
+that will run the check. Compare them with the pin and platform support.
+Confirm the backend with a safe local example and a failing control before
+claiming coverage. Record unsupported combinations and the claim they block.
+
+Check first-run behavior before launching anything. A package runner,
+model checker or skill may fetch dependencies, write a cache or start a
+service. Use only authorized resources. Offline, use approved local artifacts
+and disable downloads (for uv, set `UV_OFFLINE=1` and
+`UV_PYTHON_DOWNLOADS=never`). If a dependency is missing, name it and
+continue the independent checks that can run. Never silently install,
+upgrade or change a pin.
+
 ## pstack (optional)
 
-Optional workflow skills from `cursor/plugins`, including `create-formal-verification-skill`, `maintain-formal-verification-skill`, and `statechart`. All three set `disable-model-invocation: true`, so agents cannot call them via a skill tool; ask the owner to invoke the slash command or read the installed `SKILL.md` directly when permitted.
+Use the original [pstack catalogue](https://github.com/cursor/plugins/tree/6e5454d3122958dd6a90e7299668a37cf2440ec3/pstack)
+to identify [formal and behavioral workflows](formal-verification.md#choose-a-method).
+Version 0.15.51 is a reviewed example. Check the active host's catalogue,
+resolve the installed link, and read the provider manifest
+(`.cursor-plugin/plugin.json`), checkout revision and local changes. Record
+unknown provenance explicitly. Compare the installed frontmatter with the
+host's invocation controls. Presence on disk establishes neither permission
+nor backend availability.
 
-- **Install or update.** Run `./scripts/update-pstack.sh` from `personal-agent-skills`. It clones or pulls `cursor/plugins` into `~/Projects/cursor-plugins`, links skills (excluding `unslop`) into `~/.agents/skills`, `~/.claude/skills`, `~/.hermes/skills` (when `~/.hermes` exists), and existing `~/.hermes/profiles/*/skills`, and links subagents into `~/.claude/agents`. When `~/.agents/skills/unslop/SKILL.md` exists, it also points any cached Cursor `pstack` plugin's `skills/unslop` (matched by `.cursor-plugin/plugin.json` naming `pstack`) at that alias and moves the original folder to `~/.local/share/pstack-unslop-backup`. Cursor installs `pstack` from its own marketplace into `~/.cursor/plugins/cache/*/*/*/skills/`.
-- **Verify installed.** Check exact paths in installed skill roots first (exits `0` only if all three skills exist as regular files or symlinks to regular files in at least one installed root; prints missing names and exits `1` otherwise):
+All five verification workflows in that revision set
+`disable-model-invocation: true`. Ask the user to invoke the relevant slash
+command explicitly. Where permitted, read the installed instructions as
+reference material. Do not call a restricted skill automatically, copy
+upstream code or prompts, or imitate its invocation with a wrapper. Report
+local work as such. The project owns its properties, harness and checks.
+Check Statechart's runtime and pins independently. Its TLA+ setup can
+install TLC and Java through mise and a Lean run can write package files.
+
+- **Only with installation or update authorization**, run `./scripts/update-pstack.sh` from `personal-agent-skills`. It clones or pulls `cursor/plugins` into `~/Projects/cursor-plugins`, links skills (excluding `unslop`) into `~/.agents/skills`, `~/.claude/skills`, `~/.hermes/skills` (when `~/.hermes` exists), and existing `~/.hermes/profiles/*/skills`, and links subagents into `~/.claude/agents`. When `~/.agents/skills/unslop/SKILL.md` exists, it also points any cached Cursor `pstack` plugin's `skills/unslop` (matched by `.cursor-plugin/plugin.json` naming `pstack`) at that alias and moves the original folder to `~/.local/share/pstack-unslop-backup`. Cursor installs `pstack` from its own marketplace into `~/.cursor/plugins/cache/*/*/*/skills/`.
+- **Check the inventory.** This read-only probe reports the formal trio and the behavioral pair. Exit 0 means each of the three formal files exists in at least one listed root. The two behavioral files are reported separately from that exit condition. Check the paths for the chosen host before use.
   ```bash
   python3 -c '
   import json, pathlib, sys
-  skills = ("create-formal-verification-skill", "maintain-formal-verification-skill", "statechart")
+  formal = ("create-formal-verification-skill", "maintain-formal-verification-skill", "statechart")
+  skills = formal + ("create-verification-skill", "maintain-verification-skill")
   home = pathlib.Path.home()
   roots = [home / ".agents/skills", home / ".claude/skills", home / ".hermes/skills"]
   roots += sorted(p for p in (home / ".hermes/profiles").glob("*/skills") if p.is_dir())
@@ -94,7 +127,24 @@ Optional workflow skills from `cursor/plugins`, including `create-formal-verific
       for c in sorted(p for p in (home / ".cursor/plugins/cache").glob("*/*/*") if is_pstack(p)):
           hits = [s for s in skills if (c / "skills" / s / "SKILL.md").is_file()]
           if hits: print(f"cursor-cache (not active root unless running Cursor): {c} -> {hits}")
-      sys.exit(1)
+  sys.exit(0 if all(found[s] for s in formal) else 1)
   '
   ```
-- **When absent.** Still run any already-committed project-local verify skills, all direct checks in `scripts/check.sh`, and any heavier pre-push checks documented outside `scripts/check.sh`, and note that `pstack` was unavailable.
+- **When absent or unavailable**, follow the [local fallback](guardrails.md#formal-verification-skills-pstack-optional).
+
+## tla-py pilot
+
+Assess [tla-python 0.4.1](https://github.com/theexperiencecompany/tla-py/releases/tag/v0.4.1)
+only as an optional trial. Its [metadata](https://github.com/theexperiencecompany/tla-py/blob/v0.4.1/pyproject.toml)
+requires Python 3.12 or later. Check the [supported subset](https://github.com/theexperiencecompany/tla-py/blob/v0.4.1/docs/python-support.md)
+and [CLI](https://github.com/theexperiencecompany/tla-py/blob/v0.4.1/docs/cli.md)
+against the installed version. Translation excludes some constructs, including
+objects in models with async actions. The Python engine executes code directly.
+Review side effects and isolate model runs.
+
+The default TLC backend can download a pinned 1.8.0 jar on first use.
+`TLA2TOOLS_JAR` selects the pilot's jar. A native check may instead read
+`TLA2TOOLS` and pin another release. Preserve that pin. Verify artifact identity,
+Java compatibility and Statechart support independently before any comparison.
+Disabling the [result cache](https://github.com/theexperiencecompany/tla-py/blob/v0.4.1/src/tla_py/tlc_cache.py)
+does not disable downloads. Follow the [event-order checks](formal-verification.md#check-retries-locks-and-progress).

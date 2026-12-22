@@ -12,6 +12,8 @@ Read this before opening a pull request.
 6. Watch the PR until it merges. See "Watching a pull request" below.
 7. After merge, run `~/.agents/skills/way-of-working/scripts/after-merge.sh <branch>` and move to the next item.
 
+When a change touches verified behavior, [maintain coverage](formal-verification.md#maintain-coverage) during step 2 and reconcile the actual landed revision after step 7. For an intentional change to the property, preserve the old and new promises, the owner's decision and the effect on existing checks.
+
 **When a PR must merge one way, make it the only way the repository allows.** A file that pins one of the PR's own commits breaks under a squash or rebase merge, which give that commit a new SHA. A warning in the PR body is not enough: a PR that carried one at the top was squash-merged anyway, and a follow-up PR had to re-pin. Ask the owner to untick "Allow squash merging" and "Allow rebase merging" in the repository settings, so the default merge button is the right one.
 
 ## Who reviews
@@ -54,6 +56,7 @@ The body carries these:
 
 - **What changed, and why.** The shape of the change in a line or two, then the problem it answers.
 - **What the checks found, including the independent review.** Which findings it raised, and what became of each.
+- For affected properties, [record evidence](formal-verification.md#record-evidence). Summarize the limits, counterexamples and any coverage drift. Link to reproducible evidence safe for the PR's audience.
 - **Any judgement call the reviewer should weigh.** Which findings you fixed and which you answered, with the reasoning the reviewer needs to weigh the answer. This one is prose, and prose stays.
 - **The shared tool's commit line for every figure.** Quoted, so the reader can re-run it.
 - **The defect it fixes, by number.** When the change fixes a bug that an earlier merged pull request let through, the line `Fixes a defect from #N` (or `owner/repo#N`), on a line of its own, outside HTML comments and fenced code. `path-ledger.py report` counts it against that pull request's path.
