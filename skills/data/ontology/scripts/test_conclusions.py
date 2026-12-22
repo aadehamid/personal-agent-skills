@@ -130,8 +130,8 @@ class TwoSources(Base):
                          [["policy-two@1", "audit-two@1"], ["audit-two@1"]])
         self.assertEqual((then["needs"], now["needs"]), (["system"], ["audit", "system"]))
         self.assertEqual(now["steps"][0]["not_counted"], [
-            {"id": "policy-two@1", "why": "its source policy was withdrawn on 2026-03-01"}])
-        self.assertIn("loan-1 needs two: not counted: policy-two@1, its source policy was withdrawn on 2026-03-01", out)
+            {"id": "policy-two@1", "source": "policy", "why": "its source policy was withdrawn on 2026-03-01"}])
+        self.assertIn("not counted: policy-two@1, from policy: its source policy was withdrawn on 2026-03-01", out)
 
     def test_a_conclusion_goes_with_its_last_source(self):
         self.book.complete().withdraw("policy").withdraw("audit", "2026-03-02").ask().ask(known="2026-03-01")
@@ -149,7 +149,7 @@ class TwoSources(Base):
         self.book.withdraw("audit-two@1").data["rule"].pop(0)
         self.book.data["withdrawal"].pop()
         self.assertEqual(self.first()[0]["as_known"]["needs"], ["policy", "system"])   # the original, not its copy
-        self.assertIn("its source copy was its original policy was withdrawn", out)
+        self.assertIn("its source copy: its original policy was withdrawn", out)
 
     def test_two_statements_of_two_sources_stand_apart(self):
         self.book.state("S2", "has-size", "loan-1", "large", source="audit").ask("has-size", "loan-1", "large")
@@ -331,8 +331,18 @@ class Direction(Base):
             "then": {"predicate": "reports-to", "subject": "?a", "object": "?b"}}).ask("reports-to", "bea", "ana")
         answer, review, _ = self.first()
         self.assertEqual(answer["as_known"]["answer"], "unknown")   # not contradicted by a pair that never holds
-        self.assertEqual(review, ["Q1: r@1 is not counted: ana reports-to bea gives a pair that its predicate rules "
+        self.assertEqual(review, ["r@1 is not counted: ana reports-to bea gives a pair that its predicate rules "
                                   "out; check the rule"])
+
+    def test_a_rejected_conclusion_is_listed_whatever_the_question(self):
+        self.book.data["rule"] = []
+        self.book.state("S2", "knows", "cy", "cy").state("S3", "knows", "bea", "cy").ask("reports-to", "bea", "cy")
+        self.book.rule("r@1", exception=None, no_exceptions="n", then={
+            "predicate": "reports-to", "subject": "?a", "object": "?b"}, **{
+            "if": [{"predicate": "knows", "subject": "?a", "object": "?b"}]}).ask("reports-to", "bea", "cy")
+        answer, review, _ = self.first()
+        self.assertEqual((answer["as_known"]["answer"], review), ("supported", [
+            "r@1 is not counted: cy reports-to cy gives a pair that its predicate rules out; check the rule"]))
 
     def test_a_rule_may_say_that_the_counterexample_is_not_so(self):
         never = {"predicate": "reports-to", "subject": "ana", "object": "bea", "holds": False}
@@ -377,7 +387,37 @@ class Exceptions(Base):
         self.book.state("S2", "secured-by", "loan-1", "city").ask()
         answer, _, out = self.first()
         self.assertEqual(answer["as_known"]["answer"], "unknown")
-        self.assertIn("not counted: policy-two@1, its exception city applies: loan-1 secured-by city", out)
+        self.assertIn("not counted: policy-two@1, from policy: its exception city applies: loan-1 secured-by city", out)
+
+    def test_each_exception_that_applies_is_shown(self):
+        self.book.data["rule"] = []
+        old = {"id": "old", "statement": "s", "if": [{"predicate": "knows", "subject": "ana", "object": "cy"}]}
+        self.book.rule("two@1", exception=[CITY, old]).state("S2", "secured-by", "loan-1", "city")
+        self.book.state("S3", "knows", "ana", "cy", source="audit").ask()
+        out = self.first()[2]
+        self.assertIn("two@1, from policy: its exception city applies: loan-1 secured-by city", out)
+        self.assertIn("two@1, from policy: its exception old applies: ana knows cy", out)
+
+    def test_a_rule_that_fails_shows_each_part_of_its_if(self):
+        def pair(p, a, b, **more):
+            return {"predicate": p, "subject": a, "object": b, **more}
+        self.book.data["rule"] = []
+        self.book.complete("secured-by", source="audit").ask()
+        self.book.rule("three@1", exception=None, no_exceptions="n", **{"if": [
+            LARGE, {**SECURED, "holds": False}, pair("knows", "ana", "cy"), pair("knows", "cy", "ana")]})
+        out = self.first()[2]
+        self.assertIn("three@1, from policy: nothing shows that ana knows cy, or that cy knows ana", out)
+        self.assertIn("loan-1 secured-by city: no evidence counts as no, by C1, from audit", out)
+        self.assertIn("loan-1 has-size large: source statement S1, from system", out)
+
+    def test_a_rule_that_fails_shows_each_statement_that_would_have_fitted(self):
+        self.book.data["rule"] = []
+        self.book.state("S2", "knows", "bea", "ana", verdict="HOLD", source="audit").ask()
+        self.book.rule("r@1", exception=None, no_exceptions="n", then={**NEEDS, "subject": "loan-1"}, **{
+            "if": [{"predicate": "knows", "subject": "?who", "object": "ana"}]})
+        self.assertIn("bea knows ana: not counted: S2, from audit: it waits for a verdict", self.first()[2])
+        self.book.data["statement"][1].update(verdict="APPROVE", until="2026-01-31")
+        self.assertIn("bea knows ana: not counted: S2, from audit: it ended on 2026-01-31", self.first()[2])
 
     def test_an_exception_that_nobody_ruled_out_is_listed(self):
         self.book.ask()
@@ -482,7 +522,7 @@ class Exceptions(Base):
         self.book.rule("r@2", then=NEEDS, exception=[{**CITY, "if": [turned]}], **{"if": [near]})
         answer, review, out = self.first()
         self.assertEqual((answer["as_known"]["answer"], review), ("supported", []))
-        self.assertIn("city secured-by loan-1: not counted: secured-by, it is not about things of these kinds", out)
+        self.assertIn("not counted: secured-by: the predicate is not about things of these kinds", out)
         step = next(s for s in answer["as_known"]["steps"] if s["about"] == ["secured-by", "city", "loan-1"])
         self.assertEqual((step["answer"], step["against"], step["complete_by"]), ("unknown", [], []))
 
@@ -493,8 +533,8 @@ class Exceptions(Base):
         self.book.rule("n@1").complete("needs", source="system").ask()
         answer, _, out = self.first()
         self.assertEqual((answer["as_known"]["answer"], answer["as_known"]["needs"]), ("absent", ["audit", "system"]))
-        self.assertIn("loan-1 needs two: not counted: n@1, once what waits is accepted, its exception city applies: "
-                      "loan-1 secured-by city", out)
+        self.assertIn("not counted: n@1, from policy: once what waits is accepted, its exception city "
+                      "applies: loan-1 secured-by city", out)
         self.assertIn("loan-1 secured-by city: source statement S2, from audit", out)
 
     def test_a_rule_that_waits_to_speak_against_a_settled_answer_is_shown(self):
@@ -506,7 +546,7 @@ class Exceptions(Base):
         answer, review, out = self.first()
         self.assertEqual(answer["as_known"]["answer"], "supported")
         self.assertEqual(review, ["Q1: S3 is not counted: it waits for a verdict"])
-        self.assertIn("cy reports-to ana: not counted: o@1, nothing shows that ana knows cy", out)
+        self.assertIn("cy reports-to ana: not counted: o@1, from policy: nothing shows that ana knows cy", out)
 
     def test_a_waiting_statement_behind_the_opposite_direction_is_shown(self):
         self.book.data["rule"] = []
@@ -517,13 +557,13 @@ class Exceptions(Base):
         answer, review, out = self.first()
         self.assertEqual((answer["as_known"]["answer"], answer["as_known"]["needs"]), ("unknown", ["policy", "audit"]))
         self.assertIn("Q1: S2 is not counted: it waits for a verdict", review)
-        self.assertIn("cy reports-to ana: not counted: o@1, nothing shows that ana knows bea", out)
+        self.assertIn("cy reports-to ana: not counted: o@1, from policy: nothing shows that ana knows bea", out)
         self.assertIn("cy reports-to ana: no evidence would count as no, by C1, from system", out)
 
     def test_a_completeness_entry_that_no_longer_counts_is_shown(self):
         self.book.complete(source="audit").withdraw("audit").ask("secured-by", "loan-1", "city")
         self.assertEqual(self.answers(), [("absent", "unknown")])
-        self.assertIn("loan-1 secured-by city: not counted: C1, its source audit was withdrawn on 2026-03-01",
+        self.assertIn("not counted: C1, from audit: its source audit was withdrawn on 2026-03-01",
                       self.first()[2])
         self.book.state("S2", "secured-by", "loan-1", "city")
         self.assertNotIn("C1", self.first()[2])   # it no longer matters
@@ -564,14 +604,14 @@ class Time(Base):
             self.book.ask("has-size", "loan-1", "large", on=on)
         self.assertEqual([a for a, _ in self.answers()], ["unknown", "supported", "supported", "unknown"])
         out = self.first()[2]
-        self.assertIn("S1, it starts on 2026-02-05", out)
-        self.assertIn("S1, it ended on 2026-02-07", out)
+        self.assertIn("S1, from system: it starts on 2026-02-05", out)
+        self.assertIn("S1, from system: it ended on 2026-02-07", out)
 
     def test_what_was_recorded_later_was_not_known(self):
         self.book.data["statement"][0]["recorded"] = "2026-02-11"
         self.book.ask("has-size", "loan-1", "large").ask("has-size", "loan-1", "large", known="2026-02-11")
         self.assertEqual(self.answers(), [("unknown", "supported"), ("supported", "supported")])
-        self.assertIn("S1, recorded only on 2026-02-11", self.first()[2])
+        self.assertIn("S1, from system: recorded only on 2026-02-11", self.first()[2])
 
     def test_a_withdrawal_counts_from_its_day(self):
         self.book.withdraw("S1", "2026-02-10").ask("has-size", "loan-1", "large", known="2026-02-09")
@@ -596,9 +636,22 @@ class Time(Base):
                           ("2026-02-21", "2026-02-10")):
             self.book.ask(on=on, known=known)
         self.assertEqual([a for a, _ in self.answers()], ["supported", "unknown", "supported", "unknown"])
-        self.assertIn("policy-two@1, policy-two@2 replaces it from 2026-02-06", self.first()[2])
+        self.assertIn("policy-two@1, from policy: policy-two@2 (from policy) replaces it from 2026-02-06",
+                      self.first()[2])
         self.book.withdraw("policy-two@2", "2026-02-09")
         self.assertEqual([a for a, _ in self.answers()], ["supported"] * 4)
+
+    def test_the_source_of_each_new_version_is_shown(self):
+        self.book.data["source"].append({"id": "register", "title": "t", "recorded": "2026-02-01"})
+        other = {**LARGE, "object": "?size"}
+        for name, source in (("policy-two@2", "audit"), ("audit-two@2", "register")):
+            self.book.rule(name, source=source, then={**NEEDS, "subject": "loan-2"}, **{"if": [other]})
+        self.book.ask()
+        answer, _, out = self.first()
+        got = answer["as_known"]
+        self.assertEqual((got["answer"], got["needs"]), ("unknown", ["audit", "register"]))
+        self.assertIn("policy-two@1, from policy: policy-two@2 (from audit) replaces it from 2026-01-01", out)
+        self.assertIn("audit-two@1, from audit: audit-two@2 (from register) replaces it from 2026-01-01", out)
 
     def test_a_new_version_for_one_context_leaves_the_others(self):
         self.book.data["rule"].pop()
@@ -615,7 +668,7 @@ class Context(Base):
         for context in ({"branch": "north"}, {"branch": "south"}, {}, {"branch": "north", "role": "lender"}):
             self.book.ask("has-size", "loan-1", "large", context=context)
         self.assertEqual([a for a, _ in self.answers()], ["supported", "unknown", "unknown", "unknown"])
-        self.assertIn("S1, it holds in another context", self.first()[2] + self.book.report()[1])
+        self.assertIn("S1, from system: it holds in another context", self.first()[2] + self.book.report()[1])
 
     def test_a_rule_without_a_context_holds_in_each_one(self):
         north = {"branch": "north"}
@@ -645,7 +698,7 @@ class Precedence(Base):
         self.two(overrides=["policy-two@1"])
         answer, review, out = self.first()
         self.assertEqual((answer["as_known"]["answer"], review), ("contradicted", []))
-        self.assertIn("policy-two@1, waiver@1 goes before it", out)
+        self.assertIn("policy-two@1, from policy: waiver@1 (from audit) goes before it", out)
 
     def test_a_rule_that_goes_before_must_apply_itself(self):
         self.two(overrides=["policy-two@1"], **{"if": [LARGE, SECURED]})
@@ -720,7 +773,7 @@ class Missing(Base):
         self.book.withdraw("system", "2026-02-02").ask()
         answer, _, out = self.first()
         self.assertEqual((answer["as_known"]["answer"], answer["as_known"]["needs"]), ("unknown", []))
-        self.assertIn("loan-1 has-size large: not counted: S1, its source system was withdrawn on 2026-02-02", out)
+        self.assertIn("not counted: S1, from system: its source system was withdrawn on 2026-02-02", out)
         self.book.state("S2", "has-size", "loan-2", "large", source="policy", holds=True)
         self.book.state("S3", "has-size", "loan-2", "large", source="audit", holds=False)
         self.book.ask("has-size", "loan-2", "large")
@@ -734,7 +787,7 @@ class Missing(Base):
         self.book.rule("b@1", **{"if": [LARGE, SECURED]}, exception=None, no_exceptions="n").ask()
         self.assertEqual(self.answers()[0][0], "supported")
         self.book.withdraw("a@1", "2026-02-02")
-        self.assertIn("loan-1 secured-by city: not counted: a@1, withdrawn on 2026-02-02", self.first()[2])
+        self.assertIn("loan-1 secured-by city: not counted: a@1, from policy: withdrawn on 2026-02-02", self.first()[2])
 
     def test_a_no_behind_a_premise_names_its_completeness_entry(self):
         self.book.data["rule"] = []
@@ -747,7 +800,7 @@ class Missing(Base):
         self.book.rule("r@1", **{"if": [LARGE, {**SECURED, "holds": False}]}, exception=None, no_exceptions="n").ask()
         answer, _, out = self.first()
         self.assertEqual(answer["as_known"]["answer"], "unknown")
-        self.assertIn("r@1, nothing shows that loan-1 secured-by city is not so", out)
+        self.assertIn("r@1, from policy: nothing shows that loan-1 secured-by city is not so", out)
         self.book.complete()
         self.assertEqual(self.answers()[0][0], "supported")
 
@@ -856,6 +909,9 @@ class LaterRuns(Base):
         self.book.data["rule"].reverse()
         self.assertEqual(self.again()[0], 2)
         self.book.data["rule"].reverse()
+        twice = json.dumps(good)[:-1] + ', "last": "2026-01-01", "last": ' + json.dumps(good["last"]) + "}"
+        (self.book.dir / "first.json").write_text(twice, encoding="utf-8")
+        self.assertEqual(self.again()[0], 2)
         order = [*reversed(good["rule_order"])]
         (self.book.dir / "first.json").write_text(json.dumps({**good, "rule_order": order}), encoding="utf-8")
         self.assertEqual(self.again()[0], 2)

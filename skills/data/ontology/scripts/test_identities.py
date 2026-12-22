@@ -814,6 +814,8 @@ class PreviousReport(Base):
         def sealed(d):
             return {**d, "digest": identities.digest(d)}
         body = {k: v for k, v in good.items() if k != "digest"}
+        path.write_text('{"events": [], ' + json.dumps(good)[1:])   # json would keep the second and hide the first
+        self.assertEqual(self.book.report("twice.json", previous="first.json")[0], 2)
         for bad in (sealed({"identities": good["identities"]}), sealed({**body, "events": {}}),
                     sealed({**body, "events": []}), sealed({**body, "tables": []}), {**good, "to_review": []},
                     {**good, "events": good["events"][:1]},

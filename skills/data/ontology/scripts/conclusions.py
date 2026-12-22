@@ -68,7 +68,7 @@ import re
 import sys
 import tomllib
 
-from identities import Invalid, day, digest, fields, ident, names, read_file, rows, text, visible, write_new
+from identities import Invalid, day, digest, fields, ident, names, one_each, read_file, rows, text, visible, write_new
 
 LEDGER, REPORT = "ontology-conclusions/1", "ontology-conclusions-report/1"
 TABLES = ("source", "predicate", "thing", "statement", "rule", "completeness", "withdrawal", "question")
@@ -411,7 +411,8 @@ class World:
         for key in ("source", "copy_of"):
             why = self.unknown_yet("source", entry[key]) if key in entry else None
             if why:
-                return f"its {'source' if key == 'source' else 'original'} {entry[key]} was {why}"
+                return f"its {'source' if key == 'source' else 'original'} {entry[key]}" + (
+                    f": {why}" if why.startswith("its ") else f" was {why}")
         return None
 
     def left_out(self, table, name):
@@ -428,7 +429,7 @@ class World:
             for later in family[family.index(name) + 1:]:
                 x = self.book["rule"][later]
                 if x["from"] <= self.on and self.suits(x) and not self.unknown_yet("rule", later):
-                    return f"{later} replaces it from {x['from']}"
+                    return f"{later} (from {x['source']}) replaces it from {x['from']}"
         if not self.suits(entry):
             return "it holds in another context"
         return HELD if entry.get("verdict") == "HOLD" else UNDATED if entry["from"] == "unknown" else None
@@ -500,9 +501,9 @@ class World:
             rule = self.book["rule"][name]
             for b in self.bindings(rule):
                 about, waits = atom(rule["then"], b), self.unsettled(rule["if"], b)
-                exceptions, blocked = [], None
+                exceptions, blocked = [], []
                 if rule["then"]["holds"] and ruled_out(self.book, about):
-                    blocked = f"{say(about)} {IMPOSSIBLE}"
+                    blocked.append(f"{say(about)} {IMPOSSIBLE}")
                 for x, exception in rule["exceptions"].items():
                     met = [self.met(part, b) for part in exception["if"]]
                     # Settling a part changes nothing while another one is unknown, so the rule waits only without one.
@@ -510,16 +511,17 @@ class World:
                              "unresolved" if "waits" in met else "applies")
                     exceptions.append({"id": x, "state": state, "if": filled(exception["if"], b)})
                     if state == "applies":
-                        blocked = blocked or f"its exception {x} applies: " + ", ".join(
-                            say(q[:3], q[3]) for q in exceptions[-1]["if"])
+                        blocked.append(f"its exception {x} applies: " + ", ".join(
+                            say(q[:3], q[3]) for q in exceptions[-1]["if"]))
                     elif state == "unresolved":
                         waits += self.unsettled(exception["if"], b)
                 found = {"rule": name, "source": rule["source"], "premises": filled(rule["if"], b),
                          "exceptions": exceptions, "waits": waits}
+                for why in blocked:
+                    self.block(about, why, found)
                 if blocked:
-                    self.block(about, blocked, found)
-                else:
-                    drawn.append((about, rule["then"]["holds"], found))
+                    continue
+                drawn.append((about, rule["then"]["holds"], found))
         kept, by_side = [], {}
         for about, holds, support in reversed(drawn):   # a rule overrides only earlier ones, so those come last
             p, s, o = about
@@ -528,7 +530,8 @@ class World:
             over = [x["rule"] for x in opposed if not x["waits"]
                     and support["rule"] in self.book["rule"][x["rule"]]["overrides"]]
             if over:
-                self.block(about, f"{over[0]} goes before it", support)
+                self.block(about, " and ".join(f"{r} (from {self.book['rule'][r]['source']}) goes before it"
+                                               for r in dict.fromkeys(over)), support)
             else:
                 kept.append((about, holds, support))
                 by_side.setdefault((about, holds), []).append(support)
@@ -600,7 +603,8 @@ def steps(world, about):
             more += near + [q for h in (True, False) for x in world.hopeful.support(a, h) for q in behind(x)]
         more = list(dict.fromkeys(more))
         out[a] = {"about": list(a), "answer": got, "for": for_it, "against": against,
-                  "complete_by": [] if got in ("supported", "contradicted") else world.covering(a),
+                  "complete_by": [] if got in ("supported", "contradicted") else [
+                      {"id": x, "source": world.complete[x]["source"]} for x in world.covering(a)],
                   "not_counted": left, "looks_at": [list(q) for q in more]}
         todo += more
     return list(out.values())
@@ -616,7 +620,7 @@ def not_counted(world, about):
     out, more = [], []
     p, s, o = about
     if not world.fits(about):
-        return [{"id": p, "why": "it is not about things of these kinds"}], []
+        return [{"id": p, "source": None, "why": "the predicate is not about things of these kinds"}], []
     both = (about, (p, o, s)) if world.book["predicate"][p]["one_way"] else (about,)
     settled = world.answer(about) in ("supported", "contradicted")
     for name, x in world.book["completeness"].items():
@@ -642,13 +646,16 @@ def not_counted(world, about):
                 continue   # this rule would only speak against it, and nothing waits for that
             if not why:
                 lacks = [q for q in rule["if"] if variables(q) <= set(b) and world.met(q, b) in ("no", "unknown")]
-                why = "nothing shows that " + (say(atom(lacks[0], b), lacks[0]["holds"]) if lacks else "its if holds")
-                more += [atom(q, b) for q in lacks]
+                why = "nothing shows that " + (", or that ".join(say(atom(q, b), q["holds"]) for q in lacks)
+                                               or "its if holds")
+                more += [atom(q, b) for q in rule["if"] if variables(q) <= set(b)]
                 # What fits one part of the if, or would have, had it counted.
                 left = [atom(x) for n, x in world.book["statement"].items() if ("statement", n) in world.why_not]
                 more += [x for x in dict.fromkeys([*world.sides, *(x for _, x in world.blocked), *left])
                          if any(q["predicate"] == x[0] and match(q, x, b) is not None for q in rule["if"])]
             out.append({"id": name, "why": why})
+    source = {k: x["source"] for t in ("statement", "rule", "completeness") for k, x in world.book[t].items()}
+    out = [{"id": x["id"], "source": source[x["id"]], "why": x["why"]} for x in out]
     return [dict(t) for t in dict.fromkeys(tuple(x.items()) for x in out)], more
 
 
@@ -672,7 +679,7 @@ def build(book, earlier=None):
 
     last = max([x["recorded"] for t in TABLES for x in book[t].values() if "recorded" in x]
                + [q["known"] for q in book["question"].values()], default="")
-    answers, review = [], []
+    answers, review, rejected = [], [], {}   # rejected: also what no question asks about shows that a rule is wrong
     for name, q in book["question"].items():
         then, now = explain(worlds, book, q, q["known"]), explain(worlds, book, q, last)
         answers.append({"id": name, "asked": q, "as_known": then, "now": now})
@@ -682,11 +689,14 @@ def build(book, earlier=None):
             review.append(f"{name}: known on {q['known']} it was {then['answer']}; by all that is recorded now it is "
                           f"{now['answer']}")
         review += [f"{name}: {line}" for line in dict.fromkeys(open_points(book, then) + open_points(book, now))]
+        rejected.update((f"{rule} is not counted: {why}", True) for known in (q["known"], last)
+                        for (rule, _), found in worlds(q["on"], known, q["context"]).blocked.items()
+                        for why, _ in found if why.endswith(IMPOSSIBLE))
     tables = {t: {k: digest(v) for k, v in book[t].items()} for t in TABLES}
     if earlier:
         since(book, earlier, tables)
     return {"conclusions": REPORT, "ledger": book["id"], "last": last, "answers": answers, "tables": tables,
-            "rule_order": list(book["rule"]), "to_review": review}
+            "rule_order": list(book["rule"]), "to_review": review + list(rejected)}
 
 
 def open_points(book, got):
@@ -704,7 +714,7 @@ def open_points(book, got):
                     f"{book['rule'][x['rule']]['exceptions'][e['id']]['statement']}"
                     for e in x.get("exceptions", []) if e["state"] == "open"]
         out += [f"{x['id']} is not counted: {x['why']}" for x in s["not_counted"]
-                if x["why"] in (HELD, UNDATED) or x["why"].endswith(IMPOSSIBLE)]
+                if x["why"] in (HELD, UNDATED)]
     return out
 
 
@@ -737,7 +747,7 @@ def since(book, earlier, tables):
 
 def read_previous(path):
     try:
-        data = json.loads(read_file(path, "previous report").decode("utf-8"))
+        data = json.loads(read_file(path, "previous report").decode("utf-8"), object_pairs_hook=one_each)
         seal = data.pop("digest")
         if data["conclusions"] != REPORT or seal != digest(data) or not isinstance(data["ledger"], str):
             raise ValueError
@@ -776,8 +786,9 @@ def lines_of(book, answer):
                     lines.append(f"    {verb}{say(s['about'])}: {body}"
                                  + (" (it states the opposite direction)" if x.get("reversed") else ""))
             lines += [f"    {say(s['about'])}: no evidence {'counts' if s['answer'] == 'absent' else 'would count'} "
-                      f"as no, by {c}, from {book['completeness'][c]['source']}" for c in s["complete_by"]]
-            lines += [f"    {say(s['about'])}: not counted: {x['id']}, {x['why']}" for x in s["not_counted"]]
+                      f"as no, by {c['id']}, from {c['source']}" for c in s["complete_by"]]
+            lines += [f"    {say(s['about'])}: not counted: {x['id']}{', from ' + x['source'] if x['source'] else ''}: "
+                      f"{x['why']}" for x in s["not_counted"]]
     return lines
 
 
