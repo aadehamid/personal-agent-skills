@@ -152,9 +152,12 @@ def moment(text):
     try:
         if found:
             day, clock, part, zone = found[1], found[2], Fraction("0" + (found[3] or "")), found[4]
-            if clock == "24:00:00" and not part:   # the end of a day is the start of the next one
-                return "time", (datetime.fromisoformat(day + "00:00:00" + zone) + timedelta(days=1), part)
-            return "time", (datetime.fromisoformat(day + clock + zone), part)
+            if clock < "24":   # some versions of Python read the hour 24, and some do not
+                return "time", (datetime.fromisoformat(day + clock + zone), part)
+            if clock != "24:00:00" or part:
+                return None
+            # the end of a day is the start of the next one
+            return "time", (datetime.fromisoformat(day + "00:00:00" + zone) + timedelta(days=1), part)
         return ("date", (datetime.fromisoformat(text), 0)) if DATE.fullmatch(text) else None
     except (ValueError, OverflowError):
         return None
