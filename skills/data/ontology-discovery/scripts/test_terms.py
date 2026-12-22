@@ -11,6 +11,7 @@ import subprocess
 import sys
 import unicodedata
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -139,8 +140,9 @@ class Build(unittest.TestCase):
             self.assertNotIn(word, text)
         self.assertEqual(m["left_out"], {"deprecated concepts": 1, "concepts not approved": 1, "excluded concepts": 0,
                                          "excluded labels": 1, "hidden labels not permitted": 0,
-                                         "labels in another language": 1, "concepts without a preferred label": 0,
-                                         "members of a scheme that are not concepts": 0,
+                                         "labels not in the profile's language": 1,
+                                         "concepts without a preferred label": 0,
+                                         "members of a scheme that the file does not say are concepts": 0,
                                          "labels that cannot be matched": 0})
 
     def one(self, body, **extra):
@@ -275,6 +277,9 @@ class Build(unittest.TestCase):
                             ('"2026-01-05T10:00:00.5+01:00"^^xsd:dateTime', True), ("false", False),
                             ('"not-a-date"^^xsd:date', False), ('"2026-02-30"^^xsd:date', False), ('"yes"', False),
                             ('"2026-01-05T10:00:00"^^xsd:date', False),
+                            ('"2026-01-05T24:00:00Z"^^xsd:dateTime', True),
+                            ('"2026-01-05T24:00:01Z"^^xsd:dateTime', False),
+                            ('"2026-01-05T25:00:00"^^xsd:dateTime', False),
                             ('"2026-01-05+14:00"^^xsd:date', True), ('"2026-01-05+24:00"^^xsd:date', False),
                             ('"2026-01-05-14:30"^^xsd:date', False),
                             ('"2026-01-05+0\u0665:00"^^xsd:date', False), ('"2026-01-05"^^xsd:date, "no"', False)):
@@ -287,6 +292,51 @@ class Build(unittest.TestCase):
         self.refused(self.one(self.LOAN.replace('"advance"', '"adv\\uD800"')), "not valid")
         self.refused(self.one(self.LOAN + '<https://example.org/bad SECRET-MARKER> a skos:Concept ; '
                               'skos:inScheme l:scheme ; skos:prefLabel "bad"@en .\n'), "not valid")
+
+    def test_a_member_that_skos_makes_a_concept_is_one(self):
+        """Only a concept can be a top concept or stand in a SKOS relation, so its type need not be written."""
+        for says in ("l:n skos:topConceptOf l:scheme .", "l:scheme skos:hasTopConcept l:n .",
+                     "l:n skos:inScheme l:scheme ; skos:broader l:a .",
+                     "l:n skos:inScheme l:scheme . l:a skos:related l:n .",
+                     "l:n skos:inScheme l:scheme ; skos:exactMatch <https://example.org/%ZZ> ."):      # another's
+            m = self.one(self.LOAN + says + ' l:n skos:prefLabel "new"@en .\n').build()[2]
+            self.assertIn("new", {e["text"] for e in m["entries"]}, says)
+            self.assertFalse(any(m["left_out"].values()), says)
+        m = self.one(self.LOAN + 'l:n a skos:Collection ; skos:inScheme l:scheme ; '
+                     'skos:prefLabel "new"@en .\n').build()[2]
+        self.assertNotIn("new", {e["text"] for e in m["entries"]})
+        self.assertEqual(m["left_out"]["members of a scheme that the file does not say are concepts"], 1)
+
+    def test_a_concept_without_an_iri_is_refused(self):
+        self.refused(self.one(self.LOAN + '[] a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "x"@en .\n'),
+                     "without an IRI")
+
+    def test_a_file_may_start_with_a_byte_order_mark(self):
+        p = self.one(self.LOAN)
+        text = "\ufeff" + (p.dir / p.vocabularies[0]["path"]).read_text(encoding="utf-8")
+        p.vocabularies = [{**p.vocabularies[0], "path": "bom.ttl", "sha256": te.sha(text.encode())}]
+        p.file("bom.ttl", text)
+        self.assertEqual(p.build()[0], 0)
+
+    def test_a_preferred_label_that_cannot_be_matched_can_be_excluded(self):
+        body = self.LOAN + 'l:n a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "\u20ac"@en ; ' \
+            'skos:altLabel "euro"@en .\n'
+        p = self.one(body)
+        p.excluded = [{"concept": L + "n", "label": "\u20ac", "reason": "restricted"}]
+        m = p.build()[2]
+        self.assertEqual((m["left_out"]["excluded concepts"], {e["concept"] for e in m["entries"]}), (1, {L + "a"}))
+
+    def test_each_label_left_out_is_counted(self):
+        m = self.one(self.LOAN + 'l:a skos:altLabel "\u20ac"@en, " \u20ac "@en, "prestamo", '
+                     '"pr\u00eat"@fr .\n').build()[2]
+        self.assertEqual({k: n for k, n in m["left_out"].items() if n},
+                         {"labels that cannot be matched": 2, "labels not in the profile's language": 2})
+
+    def test_a_vocabulary_that_is_too_large_or_missing_says_so(self):
+        p = self.one(self.LOAN + "#" * (16 << 20) + "\n")
+        self.refused(p, "at most 16777216 bytes")
+        (p.dir / p.vocabularies[0]["path"]).unlink()
+        self.refused(p, "missing")
 
     def test_an_iri_must_be_valid(self):
         for iri, good in (("https://example.org/a%20b", True), ("http://[::1]/a#b", True), ("urn:x:1", True),
@@ -345,8 +395,9 @@ class Build(unittest.TestCase):
                      'l:bare a skos:Concept ; skos:inScheme l:scheme ; dcterms:dateAccepted "2026-01-05"^^xsd:date ;\n'
                      '    skos:prefLabel "untagged" .\n', scheme=L + "scheme", scope="retail lending")
         m = p.build()[2]
-        self.assertEqual([m["left_out"][k] for k in ("members of a scheme that are not concepts",
-                                                     "concepts without a preferred label", "labels in another language",
+        self.assertEqual([m["left_out"][k] for k in ("members of a scheme that the file does not say are concepts",
+                                                     "concepts without a preferred label",
+                                                     "labels not in the profile's language",
                                                      "hidden labels not permitted")], [1, 1, 2, 1])
 
     def test_a_hidden_label_needs_permission(self):
@@ -523,10 +574,27 @@ class Match(unittest.TestCase):
     def test_a_title_in_the_report_is_screened_whatever_its_spacing(self):
         p = Project(self)
         p.source("S2", "other.md", "The exposure rose.\n", title="Internal pricing")
-        p.source("P1", "private.md", "nothing alike\n", access="restricted", title="Internal  pricing")
+        p.source("P1", "private.md", "nothing alike\n", access="restricted", title="Internal,  pricing")
         p.build()
         code, out, report = p.match(source="S2")
         self.assertEqual((code, report), (2, None), out)
+
+    def test_a_source_id_is_compared_whole(self):
+        for sid, code in (("S1-B", 1), ("P1", 2)):
+            p = Project(self)
+            p.sources = []
+            p.source(sid, "memo.md", "The exposure rose.\n", title="Memo", version="issue 1")
+            p.source("S1", "private.md", "nothing alike\n", access="restricted", title="P1")
+            p.build()
+            self.assertEqual(p.match(source=sid)[0], code, sid)
+
+    def test_a_report_that_is_too_large_names_this_tool(self):
+        with unittest.mock.patch.object(terms.extract, "REPORT_LIMIT", 100_000):
+            p = Project(self, "exposure\n\n" * 1000)
+            p.build()
+            with self.assertRaisesRegex(terms.Invalid, "match a shorter document"):
+                terms.match(p.dir / "terms.toml", p.dir / "matcher.json", p.write_sources(), "S1", p.dir / "r.json")
+        self.assertFalse((p.dir / "r.json").exists())
 
     def test_the_whole_report_is_screened(self):
         p = Project(self)

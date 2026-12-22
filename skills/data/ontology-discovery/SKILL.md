@@ -66,6 +66,7 @@ ones. Each docstring holds its file formats, rules and exit codes.
    matcher, then match one permitted original:
    `uv run --no-project --with rdflib python scripts/terms.py build --profile terms.toml --authority authority.toml --matcher <new-file>.json`
    `uv run --no-project --with spacy==3.8.21 python scripts/terms.py match --profile terms.toml --matcher <matcher>.json --sources sources.toml --source <id> --report <new-file>.json`
+   Show the approver what build prints as `left out`: a high count can mean a wrong scheme, language or approval.
    When the tool refuses a matcher because something changed, ask the steward to approve the change in the profile,
    then build again. Exit 3 means rdflib or spaCy is missing: say so, and compare by hand.
    Done when a person has sampled `unmatched_lines` for new terms and settled every `to_review` line, or, without a

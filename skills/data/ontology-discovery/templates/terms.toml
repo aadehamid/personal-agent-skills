@@ -8,8 +8,9 @@ version = '2026.12'                 # the matcher's version
 language = 'en'                     # labels tagged en, en-GB and so on; untagged labels are not matched
 approved_by = 'steward'            # a holder in the authority roster who may grant approve
 
-# One per concept scheme. sha256: `shasum -a 256 <path>` on the version approved. approval: 'each concept' when only a
-# concept whose dcterms:dateAccepted is a date is approved, or 'whole vocabulary'. A concept marked owl:deprecated never matches.
+# One per concept scheme, a Turtle file of at most 16 MiB. sha256: `shasum -a 256 <path>` on the version approved.
+# approval: 'each concept' when only a concept whose dcterms:dateAccepted is a valid xsd:date or xsd:dateTime is approved,
+# or 'whole vocabulary'. A concept marked owl:deprecated never matches, nor does a label of more than 1,000 characters.
 [[vocabulary]]
 id = 'LENDING'
 path = 'vocabularies/lending.ttl'

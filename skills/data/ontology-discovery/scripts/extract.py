@@ -396,12 +396,12 @@ def write_new(path, data, what):
         raise Invalid(f"cannot write the {what} in full; " + tc.discard(path, "the part written")) from None
 
 
-def write_report(report, path):
+def write_report(report, path, reader="replay reads", advice="narrow the patterns or extract from a shorter document"):
     """Write the report as a new file, if replay could read it back."""
     data = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if len(data) > REPORT_LIMIT:
-        raise Invalid(f"the report would be larger than replay reads ({REPORT_LIMIT} bytes); narrow the patterns or "
-                      "extract from a shorter document; nothing was written")
+        raise Invalid(f"the report would be larger than {reader} ({REPORT_LIMIT} bytes); {advice}; nothing was "
+                      "written")
     write_new(path, data, "report")
 
 
