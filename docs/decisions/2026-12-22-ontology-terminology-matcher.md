@@ -32,6 +32,8 @@ The design below is the agent's, made under a standing delegation from the owner
 - The profile's own words, such as a scope, are shown as written, also when they repeat an excluded label.
 - The matcher's digest shows an edit. It does not prove who built the file.
 - An excluded label is written in the profile, so the profile itself may need restricted access.
+- A concept whose only preferred label is blank is left out, because there is no name to show for a match.
+- `extract.py` shares its reading code with this tool, so it changes too. It refuses a pattern whose phrase or id is a restricted name in other punctuation or spacing. An invisible byte-order mark at the start of a file no longer joins a first heading to the next line, and `trace_claim.py` leaves the mark out as well. An extraction report made earlier from such a file may give different sentences when it is made again.
 
 ## Alternatives considered
 

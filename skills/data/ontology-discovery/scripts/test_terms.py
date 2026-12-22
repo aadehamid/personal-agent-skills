@@ -277,7 +277,10 @@ class Build(unittest.TestCase):
                             ('"2026-01-05T10:00:00.5+01:00"^^xsd:dateTime', True), ("false", False),
                             ('"not-a-date"^^xsd:date', False), ('"2026-02-30"^^xsd:date', False), ('"yes"', False),
                             ('"2026-01-05T10:00:00"^^xsd:date', False),
-                            ('"2026-01-05T24:00:00Z"^^xsd:dateTime', True),
+                            ('"10000-01-01"^^xsd:date', True), ('"-0001-12-31"^^xsd:date', True),
+                            ('"12000-02-29"^^xsd:date', True), ('"11900-02-29"^^xsd:date', False),
+                            ('"02026-01-05"^^xsd:date', False), ('"2026-13-05"^^xsd:date', False),
+                            ('"2026-01-00"^^xsd:date', False), ('"2026-01-05T24:00:00Z"^^xsd:dateTime', True),
                             ('"2026-01-05T24:00:01Z"^^xsd:dateTime', False),
                             ('"2026-01-05T25:00:00"^^xsd:dateTime', False),
                             ('"2026-01-05+14:00"^^xsd:date', True), ('"2026-01-05+24:00"^^xsd:date', False),
@@ -326,6 +329,15 @@ class Build(unittest.TestCase):
         m = p.build()[2]
         self.assertEqual((m["left_out"]["excluded concepts"], {e["concept"] for e in m["entries"]}), (1, {L + "a"}))
 
+    def test_a_blank_preferred_label_is_no_name(self):
+        for blank in ("", "  "):
+            body = self.LOAN + f'l:n a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "{blank}"@en'
+            m = self.one(body + ' ; skos:altLabel "new"@en .\n').build()[2]
+            self.assertEqual(m["left_out"]["concepts without a preferred label"], 1)
+            self.assertEqual({e["concept"] for e in m["entries"]}, {L + "a"})
+            m = self.one(body + ' ; skos:prefLabel "new"@en-gb .\n').build()[2]
+            self.assertIn("new", {e["display"] for e in m["entries"]})
+
     def test_each_label_left_out_is_counted(self):
         m = self.one(self.LOAN + 'l:a skos:altLabel "\u20ac"@en, " \u20ac "@en, "prestamo", '
                      '"pr\u00eat"@fr .\n').build()[2]
@@ -342,7 +354,9 @@ class Build(unittest.TestCase):
         for iri, good in (("https://example.org/a%20b", True), ("http://[::1]/a#b", True), ("urn:x:1", True),
                           ("https://example.org/caf\u00e9?x=(1)", True), ("https://example.org/%ZZ", False),
                           ("https://example.org/a b", False), ("https://example.org/a#b#c", False),
-                          ("https://example.org/[a]", False), ("example", False), ("urn:", False), ("urn:#a", False)):
+                          ("https://example.org/[a]", False), ("https://example.org/a@[::1]", False),
+                          ("https://me@[::1]:80/a", True), ("https://[::1]a", False),
+                          ("example", False), ("urn:", False), ("urn:#a", False)):
             self.assertEqual(bool(terms.IRI.fullmatch(iri)), good, iri)
         p = self.one(self.LOAN + '<https://example.org/%ZZ> a skos:Concept ; skos:inScheme l:scheme .\n')
         self.refused(p, "an IRI that is not valid")
@@ -551,6 +565,49 @@ class Match(unittest.TestCase):
         self.assertEqual([(i["text"], i["chars"], i["bytes"]) for i in report["items"]],
                          [("exposure", [1, 9], [3, 11]), ("exposure", [10, 18], [12, 20])])
 
+    def test_a_byte_order_mark_does_not_join_a_heading_to_the_next_line(self):
+        for memo, chars, unmatched in (("# Risk\nexposure rose.\n", [7, 15], [[1, 1]]), ("\nexposure\n", [1, 9], [])):
+            for mark in ("", "\ufeff"):
+                p = Project(self, mark + memo)
+                p.vocabularies, p.abbreviations, p.excluded = [], [], []
+                p.vocabulary("ONE", "one.ttl", PREFIXES + f'<{L}a> a skos:Concept ; skos:inScheme <{L}s> ; '
+                             'skos:prefLabel "risk exposure"@en ; skos:altLabel "exposure"@en .\n', scheme=L + "s",
+                             scope="x", approval="whole vocabulary")
+                report = p.both()[2]
+                self.assertEqual([(i["text"], i["chars"]) for i in report["items"]],
+                                 [("exposure", [n + len(mark) for n in chars])], ascii(mark + memo))
+                self.assertEqual(report["unmatched_lines"], unmatched)
+
+    def test_a_mark_after_a_line_break_keeps_its_place(self):
+        p = Project(self, "first\n\u0301loan\n")
+        p.vocabularies, p.abbreviations, p.excluded = [], [], []
+        p.vocabulary("ONE", "one.ttl", PREFIXES + f'<{L}a> a skos:Concept ; skos:inScheme <{L}s> ; '
+                     'skos:prefLabel "\u0301loan"@en .\n', scheme=L + "s", scope="x", approval="whole vocabulary")
+        report = p.both()[2]
+        self.assertEqual([(i["chars"], i["lines"]) for i in report["items"]], [([6, 11], [2, 2])])
+        self.assertEqual(report["unmatched_lines"], [[1, 1]])
+
+    def test_a_ligature_matches_its_letters_except_in_an_abbreviation(self):
+        p = Project(self, "The \ufb01nance team and the \ufb01x.\n")
+        p.vocabularies, p.excluded = [], []
+        p.vocabulary("ONE", "one.ttl", PREFIXES + f'<{L}a> a skos:Concept ; skos:inScheme <{L}s> ; '
+                     'skos:prefLabel "finance"@en .\n', scheme=L + "s", scope="x", approval="whole vocabulary")
+        p.abbreviations = [{"text": "fix", "concept": L + "a"}]
+        self.assertEqual([i["text"] for i in p.both()[2]["items"]], ["\ufb01nance"])
+
+    def test_a_source_that_cannot_be_matched_gets_this_tools_advice(self):
+        for change, words in (({"kind": "compiled", "compiled_from": "S0", "method": "converter"}, "match an original"),
+                              ({"sha256": "0" * 64}, "then match"), ({}, "matching needs the whole file as text")):
+            p = Project(self)
+            if "kind" in change:
+                p.source("S0", "first.md", "The exposure rose.\n")
+            p.source("S2", "other.md", "The exposure rose.\n" if change else b"\xff exposure\n", **change)
+            p.build()
+            code, out, report = p.match(source="S2")
+            self.assertEqual((code, report), (2, None), out)
+            self.assertIn(words, out)
+            self.assertNotIn("extract", out)
+
     def test_what_spacy_is_given_is_screened_as_it_is_given(self):
         for memo, title in (("A plan\n!!!\n??? now.", "!!! ???"), ("A\nplan !!!\n??? now.", "!!!  ???")):
             p = Project(self, memo + "\n\nThe exposure rose.\n")
@@ -580,13 +637,24 @@ class Match(unittest.TestCase):
         self.assertEqual((code, report), (2, None), out)
 
     def test_a_source_id_is_compared_whole(self):
-        for sid, code in (("S1-B", 1), ("P1", 2)):
+        copied = "the-north-desk-plans-a-large-sale"        # an id that repeats a restricted passage
+        for sid, code in (("S1-B", 1), ("P1", 2), ("Internal-pricing", 2), (copied, 2)):
             p = Project(self)
             p.sources = []
             p.source(sid, "memo.md", "The exposure rose.\n", title="Memo", version="issue 1")
-            p.source("S1", "private.md", "nothing alike\n", access="restricted", title="P1")
+            p.source("S1", "private.md", "The north desk plans a large sale.\n", access="restricted", title="P1")
+            p.source("X1", "other.md", "nothing alike either\n", access="restricted", title="Internal,  pricing")
             p.build()
             self.assertEqual(p.match(source=sid)[0], code, sid)
+
+    def test_a_title_and_version_are_screened_together(self):
+        p = Project(self)
+        p.source("S2", "other.md", "The exposure rose.\n", title="Internal", version="pricing")
+        p.source("P1", "private.md", "nothing alike\n", access="restricted", title="Internal, pricing 7")
+        p.build()
+        self.assertEqual(p.match(source="S2")[0], 1)
+        p.sources[-1]["title"] = "Internal pricing"
+        self.assertEqual(p.match("again.json", source="S2")[0], 2)
 
     def test_a_report_that_is_too_large_names_this_tool(self):
         with unittest.mock.patch.object(terms.extract, "REPORT_LIMIT", 100_000):
@@ -637,6 +705,7 @@ class Match(unittest.TestCase):
                        lambda m: next(e for e in m["entries"] if e["text"] == "PD").update(language="en-gb"),
                        lambda m: next(e for e in m["entries"] if e["text"] == "PD").update(text="PDX"),
                        lambda m: m["entries"][0].update(display="a\ud800"),
+                        lambda m: m["entries"][0].update(display=""),
                        lambda m: m["entries"][0].update(scheme=C + "scheme", scope="natural hazards",
                                                         predicate="hiddenLabel")):
             m = json.loads(json.dumps(good))

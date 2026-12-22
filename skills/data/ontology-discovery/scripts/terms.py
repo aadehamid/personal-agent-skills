@@ -27,10 +27,10 @@ excluded, and in a vocabulary where it is not approved; a deprecated scheme is r
 so does a hidden one when any vocabulary without permission hides it, however its words are spaced or their letters
 encoded: a refusal compares the words that a match compares, more broadly. When an approved concept also has a hidden
 label's text as a preferred or alternative label, it is matched as that label. A label without a letter or digit, or of
-more than 1,000 characters, is not matched, though a preferred one is still the display name. The matcher only counts
-what stays out, and build prints the counts. The profile's own words, such as a scope, and the IRIs are shown as they
-are. A concept needs a full IRI: one without is refused, and so is a relative one unless the file has an @base. The same
-input and rdflib give the same bytes.
+more than 1,000 characters, is not matched, though a preferred one is still the display name unless it is blank. The
+matcher only counts what stays out, and build prints the counts. The profile's own words, such as a scope, and the IRIs
+are shown as they are. A concept needs a full IRI: one without is refused, and so is a relative one unless the file has
+an @base. The same input and rdflib give the same bytes.
 
 match checks first that the profile says the same (a comment aside) and that every vocabulary is the file the matcher
 was built from. After any change, someone with authority updates the profile, and the matcher must be built again. It
@@ -47,11 +47,12 @@ An item is a candidate for review: a match does not show that the document means
 show that a term is absent.
 
 Exit codes: 0 written, with nothing to settle beyond the candidates; 1 written, with what to settle in to_review;
-2 invalid input, a changed vocabulary or an existing output: nothing is written; 3 rdflib (build: nothing is written)
-or spaCy (match: a report saying so is written) is missing.
+2 invalid input, a changed vocabulary or an existing output: nothing is written (if the system refuses to remove a file
+the run created, the error says that it was left); 3 rdflib (build: nothing is written) or spaCy (match: a report saying
+so is written) is missing.
 """
+import calendar
 import contextlib
-import datetime
 import hashlib
 import json
 import logging
@@ -77,8 +78,9 @@ MATCHER = ("matcher", "version", "language", "approved_by", "rdflib", "profile_s
            "entries", "sha256")
 IRI_CHAR = r"(?:%[0-9A-Fa-f]{2}|[^\x00-\x20\x7f-\x9f<>\"{}|\\^`%#\[\]\ud800-\udfff])"
 IRI = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:(?=[^#])"      # a scheme, and an address in brackets only as a host
-                 rf"(?://(?:{IRI_CHAR}*@)?\[[0-9A-Fa-f:.]+\])?{IRI_CHAR}*(?:#{IRI_CHAR}*)?")
-DATE = re.compile(r"(\d{4}-\d\d-\d\d)(T(([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?|24:00:00(\.0+)?))?"
+                 rf"(?://(?:(?:(?![/?]){IRI_CHAR})*@)?\[[0-9A-Fa-f:.]+\](?=[:/?#]|\Z))?{IRI_CHAR}*(?:#{IRI_CHAR}*)?")
+DATE = re.compile(r"(-?(?:[1-9]\d{3,}|0\d{3}))-(0[1-9]|1[0-2])-(\d\d)"
+                  r"(T(([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?|24:00:00(\.0+)?))?"
                   r"(Z|[+-](0\d|1[0-3]):[0-5]\d|[+-]14:00)?", re.ASCII)     # xsd:date and xsd:dateTime
 TAG = re.compile(r"[a-z]+(-[a-z0-9]+)*")
 LEFT_OUT = ("deprecated concepts", "concepts not approved", "excluded concepts", "excluded labels",
@@ -101,10 +103,10 @@ def admitted(deprecated, accepted, needs_acceptance, excluded):
 
 def one_space(text):
     """The text as it is matched, and where each of its characters stands in the original: every run of white space is
-    one space, with none in front, and a byte-order mark in front is left out."""
+    one space, with none in front."""
     places = []
     for i, ch in enumerate(text):
-        if ch.isspace() and (not places or text[places[-1]].isspace()) or ch == "\ufeff" and not places:
+        if ch.isspace() and (not places or text[places[-1]].isspace()):
             continue
         places.append(i)
     return "".join(" " if text[i].isspace() else text[i] for i in places), places
@@ -256,12 +258,10 @@ def approved_on(values, rdflib, XSD):
     """Whether the values of dcterms:dateAccepted are dates; anything else approves nothing."""
     def date(o):
         m = isinstance(o, rdflib.Literal) and o.datatype in (XSD.date, XSD.dateTime) and DATE.fullmatch(str(o))
-        if not m or bool(m[2]) != (o.datatype == XSD.dateTime):
+        if not m or bool(m[4]) != (o.datatype == XSD.dateTime):
             return False
-        try:
-            return bool(datetime.date.fromisoformat(m[1]))
-        except ValueError:
-            return False
+        year = int(m[1][-4:]) * (-1 if m[1][0] == "-" else 1)       # the calendar repeats every 400 years
+        return 1 <= int(m[3]) <= calendar.monthrange(2000 + year % 400, int(m[2]))[1]
     values = list(values)
     return bool(values) and all(date(o) for o in values)
 
@@ -346,11 +346,12 @@ def refusals(profile, read):
 
 
 def preferred(labels, language, i):
-    """The display name: the preferred label in the profile's language, or in its first regional form."""
+    """The display name: the preferred label in the profile's language, or in its first regional form. A blank one is
+    no name."""
     names = [(tag != language, tag, text) for predicate, tag, text in labels if predicate == "prefLabel"]
     if len({tag for _, tag, _ in names}) != len(names):
         raise Invalid(f"vocabulary {i}: a concept has two preferred labels in one language")
-    return min(names)[2] if names else None
+    return min((name for name in names if name[2]), default=(None,))[-1]
 
 
 def vocabularies(profile):
@@ -440,7 +441,7 @@ def well_formed(m, profile):
                      if e["predicate"] == "abbreviation" else TAG.fullmatch(e["language"])
                      and (e["language"] + "-").startswith(profile["language"] + "-"))
                 and IRI.fullmatch(e["concept"]) and e["text"] == one_line(e["text"]) and matchable(e["text"])
-                and e["display"] == one_line(e["display"]))
+                and e["display"] and e["display"] == one_line(e["display"]))
     entries, counts = m.get("entries"), m.get("left_out")
     return (set(m) == set(MATCHER) and isinstance(m["rdflib"], str)
             and all(m[k] == profile[k] for k in ("version", "language", "approved_by"))
@@ -555,19 +556,21 @@ def match(profile_path, matcher_path, sources_path, chosen, report_path):
     profile = read_profile(profile_path)
     matcher = read_matcher(matcher_path, profile)
     sources = tc.read_sources(sources_path)
-    source = extract.permitted_original(sources, chosen)
+    source = extract.permitted_original(sources, chosen, "match")
     if os.path.lexists(report_path):
         raise Invalid("the report path already exists; nothing is replaced")
-    doc = extract.Text(source)
+    doc = extract.Text(source, "match", f"matching needs the whole file as text, so {MANUAL}")
     parts, withheld_lines, names, runs, elsewhere = extract.screened(doc, source, sources)
     # Every value from the matcher or the record of the source is screened as the lines of the document are, before
-    # spaCy or the report has it. The source's id is only compared whole: it may be S1-B beside a restricted S1.
+    # spaCy or the report has it. The source's id is only compared whole: it may be S1-B beside a restricted S1. Its
+    # title and version stand together on the console.
     hit = extract.screen(names, runs)
-    own = [matcher["version"], matcher["approved_by"], source["title"], source["version"]]
+    own = [matcher["version"], matcher["approved_by"], f"{source['title']}, {source['version']}"]
     own += [value for part in matcher["entries"] + matcher["vocabularies"] for value in part.values()]
-    if any(hit(value) for value in dict.fromkeys(own)):
-        raise Invalid("a label or another value in the matcher, or the source's title or version, repeats restricted "
-                      "material; ask the steward to exclude the label or to reword the value; nothing was written")
+    if extract.named(source["id"], names) or any(hit(value) for value in dict.fromkeys(own)):
+        raise Invalid("a label or another value in the matcher, or the source's id, title or version, repeats "
+                      "restricted material; ask the steward to exclude the label or to reword the value; nothing was "
+                      "written")
     skipped, to_review = extract.withheld_notes(source, sources, withheld_lines, elsewhere)
     report = {"terms": REPORT_VERSION,
               "source": {"id": source["id"], "title": source["title"], "version": source["version"],

@@ -190,6 +190,35 @@ class Extraction(unittest.TestCase):
         self.assertIn("lines 2-2 were not read: the block is longer than spaCy reads at once "
                       "(1000000 characters); a person must check them", report["to_review"])
 
+    def test_a_byte_order_mark_does_not_join_a_heading_to_the_next_line(self):
+        for heading in ("# Rules", ""):
+            found = []
+            for mark in ("", "\ufeff"):
+                p = Project(self)
+                p.source("S1", "policy.md", mark + heading + "\nA secured loan needs two approvals.\n")
+                p.patterns()
+                code, out, report = p.extract(draft="claim.toml")
+                self.assertEqual(code, 0, out)
+                self.assertEqual(p.replay()[0], 0)
+                found.append([(i["label"], i["text"], i["lines"], [n - len(mark) for n in i["chars"]])
+                              for i in report["items"]])
+            self.assertEqual(found[0], found[1])
+            self.assertIn("A secured loan needs two approvals.", [i[1] for i in found[1]])
+
+    def test_a_byte_order_mark_is_not_part_of_the_first_sentence(self):
+        p = Project(self)
+        p.source("S1", "policy.md", "\ufeffA secured loan needs two approvals.\n")
+        p.patterns()
+        code, out, report = p.extract(draft="claim.toml")
+        claim = items(report, "claim")[0]
+        self.assertEqual((claim["text"], claim["chars"], claim["bytes"]),
+                         ("A secured loan needs two approvals.", [1, 36], [3, 38]))
+        self.assertEqual(p.replay()[0], 0)
+        subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(p.dir / "sources.toml"),
+                        "--claim", str(p.dir / "claim.toml"), "--report", str(p.dir / "packet.json")],
+                       capture_output=True, text=True)
+        self.assertEqual(json.loads((p.dir / "packet.json").read_text())["basis"][0]["status"], "verified")
+
     def test_a_lone_carriage_return_ends_a_line_as_the_tracer_counts_it(self):
         p = Project(self)
         p.source("S1", "policy.txt", "# Rules\rA secured loan needs two approvals.\rSECRET LINE kept out.\r",
@@ -625,6 +654,14 @@ class WithoutSpacy(unittest.TestCase):
             code, out, report = p.extract(env={"BLOCK_SPACY": "1"})
             self.assertEqual(code, 2, out)
             self.assertIn("pattern 2 repeats restricted material", out)
+
+    def test_a_pattern_id_that_is_a_restricted_name_is_refused(self):
+        for pid, code in (("secret-vault", 2), ("secret-vault-2", 3)):
+            p = Project(self)
+            p.source("S1", "memo.md", "Memo\nA loan needs approval.\n")
+            p.source("S9", "vault.md", "Vault\n" + SECRET + "\n", access="restricted", title="Secret, vault")
+            p.patterns([(pid, "claim", "needs")])
+            self.assertEqual(p.extract(env={"BLOCK_SPACY": "1"})[0], code, pid)
 
     def test_a_screened_text_may_be_spaced_in_any_way(self):
         hit = extract.screen([("a title", "!!! ???"), ("an id", "S1")], set())

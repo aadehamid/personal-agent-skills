@@ -104,7 +104,7 @@ def normalize(text):
     i = 0
     while i < len(text):
         j = i + 1
-        while j < len(text) and unicodedata.combining(text[j]):
+        while j < len(text) and unicodedata.combining(text[j]) and not text[i].isspace():
             j += 1
         for ch in unicodedata.normalize("NFC", text[i:j]):
             out.append(ch)
@@ -155,7 +155,7 @@ def read_patterns(path):
 class Text:
     """The chosen source as text, with each line's place in characters and bytes."""
 
-    def __init__(self, source):
+    def __init__(self, source, then="extract", manual=f"extraction needs the whole file as text, so {MANUAL}"):
         try:
             self.raw = tc.read_regular(source["real"], tc.SOURCE_LIMIT)
         except (OSError, ValueError) as exc:
@@ -163,14 +163,13 @@ class Text:
         self.sha256 = hashlib.sha256(self.raw).hexdigest()
         if self.sha256 != source["sha256"]:
             raise Invalid("the chosen source is not the version recorded (sha256); record the version you mean to "
-                          "read, then extract")
+                          f"read, then {then}")
         try:
             self.text = self.raw.decode("utf-8")
         except UnicodeDecodeError:
             self.text = None
         if self.text is None or tc.REPLACEMENT in self.text:
-            raise Invalid("the chosen source holds bytes that are not UTF-8 text; extraction needs the whole file "
-                          f"as text, so {MANUAL}")
+            raise Invalid(f"the chosen source holds bytes that are not UTF-8 text; {manual}")
         # A line ends at LF, CRLF or a lone CR, as trace_claim.split_lines counts lines.
         self.starts, self.ends = [], []
         start = 0
@@ -188,8 +187,12 @@ class Text:
             previous = start
 
     def line(self, n):
-        """Line n (from 1) without its line break."""
-        return self.text[self.starts[n - 1]:self.ends[n - 1]]
+        """Line n (from 1) without its line break, or the byte-order mark in front of the file."""
+        return self.text[self.first(n):self.ends[n - 1]]
+
+    def first(self, n):
+        """Where the text of line n starts. A byte-order mark is not text, though offsets count it."""
+        return self.starts[n - 1] + (n == 1 and self.text.startswith(tc.BOM))
 
     def line_of(self, char):
         """The line (from 1) holding the character at this offset."""
@@ -272,7 +275,7 @@ def trim(doc, a, b):
 def mapped(doc, first, last):
     """The text of lines first..last as it is matched, how a span of it maps back to the original file, and whether
     its NFC form could not be mapped back."""
-    base = doc.starts[first - 1]
+    base = doc.first(first)
     block = doc.text[base:doc.ends[last - 1]]
     normalized, starts, ends = normalize(block)
 
@@ -405,7 +408,7 @@ def write_report(report, path, reader="replay reads", advice="narrow the pattern
     write_new(path, data, "report")
 
 
-def permitted_original(sources, chosen):
+def permitted_original(sources, chosen, action="extract from"):
     """The chosen source, when it is an original document that may be read."""
     if chosen not in sources:
         raise Invalid("the chosen source is not in the sources record")
@@ -413,7 +416,7 @@ def permitted_original(sources, chosen):
     if source["restricted"]:
         raise Invalid("the chosen source is restricted: nothing was read or written")
     if source["kind"] != "original":
-        raise Invalid("extract from an original document: offsets in a compiled copy or a transcript record are "
+        raise Invalid(f"{action} an original document: offsets in a compiled copy or a transcript record are "
                       "not the original's")
     return source
 
@@ -443,6 +446,12 @@ def screen(names, runs):
         mine = f" {' '.join(tc.words(value))} "
         return tc.repeated(value, given, runs) or next((what for what, name in by_words if name in mine), None)
     return hit
+
+
+def named(value, names):
+    """Whether an id is a restricted name written another way: the same words, and no others."""
+    words = tc.words(value)
+    return bool(words) and any(words == tc.words(name) for _, name in names)
 
 
 def withheld_notes(source, sources, withheld_lines, elsewhere):
@@ -476,7 +485,7 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     # before it is built.
     hit = screen(names, runs)
     for k, pattern in enumerate(patterns["patterns"], 1):
-        if hit(pattern["phrase"]) or tc.repeated(pattern["id"], names, runs):
+        if hit(pattern["phrase"]) or tc.repeated(pattern["id"], names, runs) or named(pattern["id"], names):
             raise Invalid(f"pattern {k} repeats restricted material; ask the steward to remove it; nothing was "
                           "written")
     skipped, to_review = withheld_notes(source, sources, withheld_lines, elsewhere)
