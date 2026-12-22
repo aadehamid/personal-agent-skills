@@ -14,7 +14,7 @@ The owner approved spaCy for local extraction, and rdflib is already used by thi
 The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
 
 - **`ontology-discovery/scripts/terms.py` builds a matcher, then matches with it.** The matcher is a file a person can read. Each entry keeps the concept's IRI, scheme, scope, language and label kind. The file carries the digest of the profile and of each vocabulary.
-- **Only approved labels enter.** A profile, signed by the person who approves the labels, pins each vocabulary by digest. A concept that is deprecated, not yet accepted, or excluded stays out, and so does an excluded label. The matcher counts what was left out and does not name it.
+- **Only approved labels enter.** A profile, signed by a person whom the authority roster lets approve, pins each vocabulary by digest. A concept that is deprecated, not yet accepted, or excluded stays out, and so does an excluded label. A concept that one vocabulary marks as deprecated stays out even when another vocabulary still lists it. The matcher counts what was left out and does not name it.
 - **A hidden label matches only with permission and is never a display name.** The report shows the document's own words and the preferred label.
 - **An abbreviation matches only in the case written.** Otherwise "IT" would match every "it".
 - **A match is a candidate.** A word that two concepts share gives both, listed for a person to decide. The tool never says that a passage means a concept or that two concepts are the same.

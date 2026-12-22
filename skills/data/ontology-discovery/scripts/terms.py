@@ -2,13 +2,14 @@
 """Build a matcher from approved vocabulary labels, and find candidate concepts in one permitted document with it.
 Nothing here says that two things are the same, and nothing is approved.
 
-    uv run --no-project --with rdflib python terms.py build --profile TERMS.toml --matcher MATCHER.json
+    uv run --no-project --with rdflib python terms.py build --profile TERMS.toml \\
+        --authority AUTHORITY.toml --matcher MATCHER.json
     uv run --no-project --with spacy==3.8.21 python terms.py match --profile TERMS.toml --matcher MATCHER.json \\
         --sources SOURCES.toml --source ID --report REPORT.json
 
 PROFILE (ontology-terms/1, templates/terms.toml) says which labels may be matched:
   version (of the matcher), language (a code such as en; labels tagged en or en-GB count, untagged ones do not) and
-  approved_by.
+  approved_by, who must be able to grant approve in AUTHORITY, the roster of check_request.py.
   [[vocabulary]]    a SKOS file in Turtle: id, path (inside the profile's folder), sha256 (of the version approved),
                     scheme (the IRI of the concept scheme read from it), scope (what the scheme covers), approval, and
                     optionally hidden = "permitted" to match its hidden labels. approval is "each concept", when only a
@@ -19,8 +20,9 @@ PROFILE (ontology-terms/1, templates/terms.toml) says which labels may be matche
 
 build writes MATCHER (ontology-terms-matcher/1). Each entry keeps the concept's IRI, scheme, scope, language, label
 predicate (prefLabel, altLabel, hiddenLabel or abbreviation), the text to match and the display name, which is always
-the preferred label. A concept marked owl:deprecated true, not approved, or excluded never enters, nor does an excluded
-label or a hidden one without permission: the file only counts them. The same input and rdflib give the same bytes.
+the preferred label. A concept that any of the vocabularies marks owl:deprecated (with anything but false), or that is
+not approved or excluded, never enters. Nor does an excluded label, a hidden one without permission, or one without a
+letter or digit. The file only counts them. The same input and rdflib give the same bytes.
 
 match checks first that the profile and every vocabulary are the ones the matcher was built from. After any change,
 someone with authority updates the profile, and the matcher must be built again. It reads the document as extract.py
@@ -45,6 +47,7 @@ import sys
 import unicodedata
 
 import extract
+import reuse
 import trace_claim as tc
 from extract import Skipped
 from trace_claim import Invalid
@@ -57,7 +60,7 @@ PREDICATES = ("prefLabel", "altLabel", "hiddenLabel", "abbreviation")
 ENTRY = ("concept", "scheme", "scope", "predicate", "language", "text", "display")
 LEFT_OUT = ("deprecated concepts", "concepts not approved", "excluded concepts", "excluded labels",
             "hidden labels not permitted", "labels in another language", "concepts without a preferred label",
-            "members of a scheme that are not concepts")
+            "members of a scheme that are not concepts", "labels that cannot be matched")
 REBUILD = "after someone with authority approves the change in the profile, build the matcher again"
 MANUAL = "compare the document with the approved vocabularies by hand"
 NOTE = ("Each item is a candidate for review: a match does not show that the document means that concept, and no match "
@@ -79,10 +82,18 @@ def one_space(text):
     return "".join(" " if text[i].isspace() else text[i] for i in places), places
 
 
+def one_line(value):
+    """A label as it is matched: on one line, single spaces, NFC."""
+    return unicodedata.normalize("NFC", tc.spaced(value))
+
+
+def matchable(value):
+    return any(ch.isalnum() for ch in value) and len(value) <= extract.PHRASE_LIMIT
+
+
 def phrase(value, where):
-    """A label as it is matched: on one line, single spaces, NFC, with a letter or digit."""
-    value = unicodedata.normalize("NFC", tc.spaced(tc.text(value, where)))
-    if not any(ch.isalnum() for ch in value) or len(value) > extract.PHRASE_LIMIT:
+    value = one_line(tc.text(value, where))
+    if not matchable(value):
         raise Invalid(f"{where} must hold a letter or digit and at most {extract.PHRASE_LIMIT} characters")
     return value
 
@@ -135,8 +146,7 @@ def read_profile(path):
         tc.text(e["reason"], f"exclude {i} reason")
         profile["exclude"].append({"concept": tc.text(e["concept"], f"exclude {i} concept"),
                                    "label": phrase(e["label"], f"exclude {i} label") if "label" in e else None})
-    profile["sha256"] = hashlib.sha256(tc.read_regular(path, tc.INPUT_LIMIT)).hexdigest()
-    return profile
+    return {**profile, "sha256": sealed(data)}   # of what was read, so the file is read once
 
 
 def read_vocabulary(entry, i):
@@ -175,11 +185,11 @@ def concepts(raw, entry, i, language):
             for label in graph.objects(c, SKOS[predicate]):
                 tag = (getattr(label, "language", None) or "").lower()
                 if tag == language or tag.startswith(language + "-"):
-                    labels.append((predicate, tag, phrase(str(label), f"vocabulary {i}: a label")))
+                    labels.append((predicate, tag, one_line(str(label))))
                 else:
                     elsewhere += 1
-        out[str(c)] = {"deprecated": any(o.toPython() is True for o in graph.objects(c, OWL.deprecated)
-                                         if isinstance(o, rdflib.Literal)),
+        out[str(c)] = {"deprecated": any(not isinstance(o, rdflib.Literal) or o.toPython() is not False
+                                         for o in graph.objects(c, OWL.deprecated)),
                        "accepted": (c, DCTERMS.dateAccepted, None) in graph,
                        "labels": sorted(set(labels)), "elsewhere": elsewhere}
     if not out:
@@ -195,12 +205,17 @@ def preferred(labels, language, i):
     return min(names)[2] if names else None
 
 
+def vocabularies(profile):
+    return [{k: v[k] for k in ("id", "scheme", "scope", "sha256")} for v in profile["vocabulary"]]
+
+
 def compiled(profile):
     """The matcher for a profile."""
     entries, left_out, display, version = [], dict.fromkeys(LEFT_OUT, 0), {}, None
     used, shut = set(), {}
-    for i, v in enumerate(profile["vocabulary"], 1):
-        version, found, others = concepts(read_vocabulary(v, i), v, i, profile["language"])
+    read = [concepts(read_vocabulary(v, i), v, i, profile["language"]) for i, v in enumerate(profile["vocabulary"], 1)]
+    retired = {iri for _, found, _ in read for iri, c in found.items() if c["deprecated"]}
+    for i, (v, (version, found, others)) in enumerate(zip(profile["vocabulary"], read), 1):
         left_out["members of a scheme that are not concepts"] += others
         for iri, c in found.items():
             whole, barred = False, set()
@@ -214,7 +229,7 @@ def compiled(profile):
                 whole = whole or folded is None or "prefLabel" in hits
                 barred.add(folded)
             shut.setdefault(iri, set()).update(barred)
-            why = admitted(c["deprecated"], c["accepted"], v["approval"] == "each concept", whole)
+            why = admitted(iri in retired, c["accepted"], v["approval"] == "each concept", whole)
             if why:
                 left_out[why] += 1
                 continue
@@ -230,6 +245,8 @@ def compiled(profile):
                     left_out["excluded labels"] += 1
                 elif predicate == "hiddenLabel" and not v["hidden"]:
                     left_out["hidden labels not permitted"] += 1
+                elif not matchable(text):
+                    left_out["labels that cannot be matched"] += 1
                 else:
                     entries.append({**base, "predicate": predicate, "language": tag, "text": text})
     for k in range(len(profile["exclude"])):
@@ -247,13 +264,16 @@ def compiled(profile):
     unique = {tuple(e[k] for k in ENTRY) for e in entries}
     matcher = {"matcher": MATCHER_VERSION, "version": profile["version"], "language": profile["language"],
                "approved_by": profile["approved_by"], "rdflib": version, "profile_sha256": profile["sha256"],
-               "vocabularies": [{k: v[k] for k in ("id", "scheme", "scope", "sha256")} for v in profile["vocabulary"]],
+               "vocabularies": vocabularies(profile),
                "left_out": left_out, "entries": [dict(zip(ENTRY, e)) for e in sorted(unique)]}
     return {**matcher, "sha256": sealed(matcher)}
 
 
-def build(profile_path, matcher_path):
-    matcher = compiled(read_profile(profile_path))
+def build(profile_path, authority_path, matcher_path):
+    profile = read_profile(profile_path)
+    if "approve" not in reuse.read_roster(authority_path).get(profile["approved_by"], ()):
+        raise Invalid("the authority roster does not let the person in approved_by approve")
+    matcher = compiled(profile)
     data = (json.dumps(matcher, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if len(data) > extract.REPORT_LIMIT:
         raise Invalid(f"the matcher would be larger than match reads ({extract.REPORT_LIMIT} bytes)")
@@ -269,8 +289,15 @@ def read_matcher(path, profile):
     _, m = extract.read_json(path, "matcher")
     if not isinstance(m, dict) or m.get("matcher") != MATCHER_VERSION or m.get("sha256") != sealed(m):
         raise Invalid("the matcher is not one that build wrote, or it has been edited; build the matcher again")
-    if m["profile_sha256"] != profile["sha256"]:
+    if m.get("profile_sha256") != profile["sha256"]:
         raise Invalid(f"the matcher was built from another version of the profile; {REBUILD}")
+    entries = m.get("entries")
+    if not (isinstance(entries, list) and entries and all(
+            isinstance(e, dict) and set(e) == set(ENTRY) and all(isinstance(x, str) for x in e.values())
+            and e["predicate"] in PREDICATES for e in entries)) \
+            or [m.get(k) for k in ("version", "language", "approved_by", "vocabularies")] != [
+                profile["version"], profile["language"], profile["approved_by"], vocabularies(profile)]:
+        raise Invalid("the matcher does not have the shape that build writes; build the matcher again")
     for i, v in enumerate(profile["vocabulary"], 1):
         read_vocabulary(v, i)
     return m
@@ -318,13 +345,14 @@ def settle(items):
     """What the matches leave for a person: a text with several concepts, and overlaps between different ones."""
     out = []
     for k, i in enumerate(items):
-        if len(i["candidates"]) > 1:
-            out.append(f"item {i['n']}: \"{tc.spaced(i['text'])}\" may name {len(i['candidates'])} concepts; a person "
+        named = {c["concept"] for c in i["candidates"]}
+        if len(named) > 1:
+            out.append(f"item {i['n']}: \"{tc.spaced(i['text'])}\" may name {len(named)} concepts; a person "
                        "decides from the context, nothing is merged")
         for j in items[k + 1:]:
             if j["chars"][0] >= i["chars"][1]:
                 break
-            if {c["concept"] for c in i["candidates"]} != {c["concept"] for c in j["candidates"]}:
+            if named != {c["concept"] for c in j["candidates"]}:
                 out.append(f"items {i['n']} and {j['n']} overlap and name different concepts; a person decides")
     return out
 
@@ -411,13 +439,14 @@ def match(profile_path, matcher_path, sources_path, chosen, report_path):
 
 
 class Arguments(tc.Arguments):
-    needs = "build with --profile and --matcher, or match with those and --sources, --source and --report"
+    needs = ("build with --profile, --authority and --matcher, or match with --profile, --matcher, --sources, --source "
+             "and --report")
 
 
 def main(argv=None):
     parser = Arguments(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True, parser_class=Arguments)
-    for name, options in (("build", ()), ("match", ("sources", "source", "report"))):
+    for name, options in (("build", ("authority",)), ("match", ("sources", "source", "report"))):
         command = commands.add_parser(name)
         for option in ("profile", "matcher") + options:
             command.add_argument(f"--{option}", required=True)
@@ -426,7 +455,7 @@ def main(argv=None):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         if args.command == "build":
-            code, summary = build(args.profile, args.matcher)
+            code, summary = build(args.profile, args.authority, args.matcher)
         else:
             code, summary = match(args.profile, args.matcher, args.sources, args.source, args.report)
     except Skipped as exc:

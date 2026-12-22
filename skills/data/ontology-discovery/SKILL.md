@@ -62,9 +62,9 @@ ones. Each docstring holds its file formats, rules and exit codes.
    openpyxl is missing: say so, and set the two accounts side by side by hand.
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
 5. **Optionally, find the approved terms a document already uses.** When the project has SKOS vocabularies, copy
-   `templates/terms.toml` and have the person who approves the labels sign it. Build the matcher, then match one
+   `templates/terms.toml` and have the person who approves the labels, by the authority roster, sign it. Build the matcher, then match one
    permitted original:
-   `uv run --no-project --with rdflib python scripts/terms.py build --profile terms.toml --matcher <new-file>.json`
+   `uv run --no-project --with rdflib python scripts/terms.py build --profile terms.toml --authority authority.toml --matcher <new-file>.json`
    `uv run --no-project --with spacy==3.8.21 python scripts/terms.py match --profile terms.toml --matcher <matcher>.json --sources sources.toml --source <id> --report <new-file>.json`
    When the tool refuses a matcher because something changed, ask the steward to approve the change in the profile,
    then build again. Exit 3 means rdflib or spaCy is missing: say so, and compare by hand.

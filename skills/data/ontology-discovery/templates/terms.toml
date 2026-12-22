@@ -1,11 +1,12 @@
 # Which vocabulary labels may be matched in a document (contract ontology-terms/1). Copy it beside the vocabulary files,
 # replace the examples, and have the person who approves the labels sign below. Then build the matcher:
-#   uv run --no-project --with rdflib python scripts/terms.py build --profile terms.toml --matcher matcher.json
+#   uv run --no-project --with rdflib python scripts/terms.py build --profile terms.toml \
+#     --authority authority.toml --matcher matcher.json
 # After any change to this file or a vocabulary, build it again under a new name.
 terms = 'ontology-terms/1'
 version = '2026.12'                 # the matcher's version
 language = 'en'                     # labels tagged en, en-GB and so on; untagged labels are not matched
-approved_by = 'the vocabulary steward'
+approved_by = 'steward'            # a holder in the authority roster who may grant approve
 
 # One per concept scheme. sha256: `shasum -a 256 <path>` on the version approved. approval: 'each concept' when only a
 # concept with dcterms:dateAccepted is approved, or 'whole vocabulary'. A concept marked owl:deprecated never matches.

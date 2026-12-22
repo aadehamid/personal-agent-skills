@@ -61,6 +61,7 @@ class Project(te.Project):
         super().__init__(case)
         self.source("S1", "memo.md", memo)
         self.vocabularies, self.abbreviations = [], [{"text": "PD", "concept": L + "default"}]
+        self.rights = ["read", "approve"]
         self.excluded = [{"concept": L + "default", "label": "chairman's list", "reason": "restricted"}]
         self.vocabulary("LEND", "lending.ttl", LENDING, scheme=L + "scheme", scope="retail lending", hidden="permitted")
         self.vocabulary("CLIM", "climate.ttl", CLIMATE, scheme=C + "scheme", scope="natural hazards",
@@ -73,7 +74,7 @@ class Project(te.Project):
 
     def write_profile(self, **head):
         body = "".join(f"{k} = {te.toml_value(v)}\n" for k, v in {
-            "terms": "ontology-terms/1", "version": "2026.12", "language": "en", "approved_by": "vocabulary steward",
+            "terms": "ontology-terms/1", "version": "2026.12", "language": "en", "approved_by": "steward",
             **head}.items())
         for name, tables in (("vocabulary", self.vocabularies), ("abbreviation", self.abbreviations),
                              ("exclude", self.excluded)):
@@ -93,7 +94,10 @@ class Project(te.Project):
         return r.returncode, r.stdout + r.stderr
 
     def build(self, name="matcher.json", env=None, **head):
-        code, out = self.call("build", "--profile", self.write_profile(**head), "--matcher", self.dir / name, env=env)
+        roster = self.file("authority.toml", 'authority = "ontology-authority/1"\n[[holder]]\nwho = "steward"\n'
+                           f"may_grant = {json.dumps(self.rights)}\n")
+        code, out = self.call("build", "--profile", self.write_profile(**head), "--authority", roster,
+                              "--matcher", self.dir / name, env=env)
         path = self.dir / name
         return code, out, json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
@@ -125,7 +129,7 @@ class Build(unittest.TestCase):
                                  "display": "exposure"})
         self.assertEqual([(v["id"], v["sha256"]) for v in m["vocabularies"]],
                          [("LEND", te.sha(LENDING.encode())), ("CLIM", te.sha(CLIMATE.encode()))])
-        self.assertEqual((m["version"], m["approved_by"]), ("2026.12", "vocabulary steward"))
+        self.assertEqual((m["version"], m["approved_by"]), ("2026.12", "steward"))
 
     def test_only_approved_labels_enter(self):
         m = Project(self).build()[2]
@@ -135,7 +139,50 @@ class Build(unittest.TestCase):
         self.assertEqual(m["left_out"], {"deprecated concepts": 1, "concepts not approved": 1, "excluded concepts": 0,
                                          "excluded labels": 1, "hidden labels not permitted": 0,
                                          "labels in another language": 1, "concepts without a preferred label": 0,
-                                         "members of a scheme that are not concepts": 0})
+                                         "members of a scheme that are not concepts": 0,
+                                         "labels that cannot be matched": 0})
+
+    def one(self, body, **extra):
+        """A project whose only vocabulary holds the lending prefixes and these concepts."""
+        p = Project(self)
+        p.vocabularies, p.abbreviations, p.excluded = [], [], []
+        p.vocabulary("LEND", "lending.ttl", PREFIXES + "@prefix l: <https://example.org/lending/> .\n" + body,
+                     scheme=L + "scheme", scope="retail lending", **{"approval": "whole vocabulary", **extra})
+        return p
+
+    def test_only_someone_who_may_approve_can_sign_the_profile(self):
+        p = Project(self)
+        p.rights = ["read"]
+        for head in ({}, {"approved_by": "somebody"}):
+            code, out, m = p.build(**head)
+            self.assertEqual((code, m), (2, None), out)
+            self.assertIn("authority roster", out)
+            p.rights = ["read", "approve"]
+
+    def test_any_mark_of_deprecation_but_false_keeps_a_concept_out(self):
+        for mark, out_of_it in (('"true"', 1), ('"yes"@en', 1), ('"1"^^xsd:boolean', 1), ("l:newer", 1), ("false", 0)):
+            m = self.one("l:a a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel \"loan\"@en ;\n"
+                         f"  owl:deprecated {mark} .\n"
+                         'l:b a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "limit"@en .\n').build()[2]
+            self.assertEqual(m["left_out"]["deprecated concepts"], out_of_it, mark)
+
+    def test_a_concept_deprecated_in_one_vocabulary_stays_out_of_every_other(self):
+        body = 'l:a a skos:Concept ; skos:inScheme {} ; skos:prefLabel "loan"@en {}.\n'
+        p = self.one(body.format("l:scheme", "") + 'l:b a skos:Concept ; skos:inScheme l:scheme ; '
+                     'skos:prefLabel "limit"@en .\n')
+        p.vocabulary("TWO", "two.ttl", PREFIXES + "@prefix l: <https://example.org/lending/> .\n"
+                     + body.format("l:other", "; owl:deprecated true ")
+                     + 'l:c a skos:Concept ; skos:inScheme l:other ; skos:prefLabel "fee"@en .\n',
+                     scheme=L + "other", scope="fees", approval="whole vocabulary")
+        code, out, m = p.build()
+        self.assertEqual({e["text"] for e in m["entries"]}, {"limit", "fee"}, out)
+        self.assertEqual(m["left_out"]["deprecated concepts"], 2)
+
+    def test_a_label_that_cannot_be_matched_is_counted(self):
+        m = self.one('l:a a skos:Concept ; skos:inScheme l:scheme ; skos:prefLabel "euro"@en ; '
+                     f'skos:altLabel "\u20ac"@en , "\\n"@en , "{"x" * 1001}"@en .\n').build()[2]
+        self.assertEqual([e["text"] for e in m["entries"]], ["euro"])
+        self.assertEqual(m["left_out"]["labels that cannot be matched"], 3)
 
     def test_nothing_is_left_out_without_a_count(self):
         p = Project(self)
@@ -202,8 +249,7 @@ class Build(unittest.TestCase):
 
     def test_a_vocabulary_that_is_not_sound_is_refused(self):
         for text, words in ((LENDING + "l:x l:y", "Turtle"),
-                            (LENDING + 'l:exposure skos:prefLabel "risk"@en .', "two preferred labels"),
-                            (LENDING.replace('"amount owed"@en', '"\\n"@en'), "one line")):
+                            (LENDING + 'l:exposure skos:prefLabel "risk"@en .', "two preferred labels")):
             p = Project(self)
             p.vocabularies = []
             p.vocabulary("LEND", "lending.ttl", text, scheme=L + "scheme", scope="retail lending")
@@ -256,6 +302,37 @@ class Match(unittest.TestCase):
         p.build()
         code, out, report = p.match()
         self.assertEqual((code, report), (2, None), out)
+
+    def test_one_concept_in_two_schemes_is_one_concept(self):
+        p = Project(self, "The loan is due.\n")
+        p.vocabularies, p.abbreviations, p.excluded = [], [], []
+        for vid, scheme in (("ONE", "scheme"), ("TWO", "other")):
+            p.vocabulary(vid, f"{vid}.ttl", PREFIXES + f"<{L}a> a skos:Concept ; skos:inScheme <{L}{scheme}> ; "
+                         'skos:prefLabel "loan"@en .\n', scheme=L + scheme, scope=vid, approval="whole vocabulary")
+        code, out, report = p.both()
+        self.assertEqual([len(i["candidates"]) for i in report["items"]], [2], out)
+        self.assertFalse(any("may name" in line for line in report["to_review"]), out)
+
+    def test_a_changed_profile_needs_a_new_matcher(self):
+        p = Project(self)
+        p.build()
+        p.excluded.append({"concept": C + "exposure", "reason": "restricted to one team"})
+        p.write_profile()
+        code, out, report = p.match()
+        self.assertEqual((code, report), (2, None), out)
+        self.assertIn("another version of the profile", out)
+
+    def test_a_matcher_with_a_wrong_shape_is_refused(self):
+        p = Project(self)
+        good = p.build()[2]
+        for change in (lambda m: m.pop("vocabularies"), lambda m: m.update(entries=[]), lambda m: m.update(entries=[1]),
+                       lambda m: m["entries"][0].pop("display"), lambda m: m["entries"][0].update(text=5),
+                       lambda m: m["entries"][0].update(predicate="label"), lambda m: m.update(language=None)):
+            m = json.loads(json.dumps(good))
+            change(m)
+            p.file("matcher.json", json.dumps({**m, "sha256": terms.sealed(m)}))
+            code, out, report = p.match()
+            self.assertEqual((code, report), (2, None), out)
 
     def test_an_abbreviation_matches_only_as_written(self):
         report = Project(self).both()[2]
