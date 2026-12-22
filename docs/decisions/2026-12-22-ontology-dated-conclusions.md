@@ -16,12 +16,12 @@ The design below is the agent's, made under a standing delegation from the owner
 
 - **`ontology/scripts/conclusions.py` answers questions from one ledger.** It holds sources, predicates, statements, rules, completeness entries and withdrawals. Entries are only added. No conclusion is stored: each run works it out again.
 - **Each question names two days:** the day it asks about, and the day of the knowledge used. The tool answers with what was known then and with everything recorded now.
-- **There are five answers:** supported, contradicted, absent, unresolved and unknown. Missing evidence gives unknown. Only a completeness entry, with a source, a predicate and a period, turns it into absent.
-- **Statements and rules stay apart in the explanation.** Each step says whether a source states it, somebody observed it, or a rule infers it, and from what.
-- **A predicate is defined first,** with its direction, the kinds at its ends, the evidence it accepts, an example and a counterexample. A statement written backwards is refused.
-- **A rule names its exceptions or says who looked for them.** A new version that drops an exception must say so. An exception blocks its rule only with evidence. When nobody has ruled it out, the rule counts and the report says so.
+- **There are five answers:** supported, contradicted, absent, unresolved and unknown. Missing evidence gives unknown. Only a completeness entry, with a source, a predicate and a period, turns it into absent, and only when no statement that waits for a verdict could change that.
+- **Statements and rules stay apart in the explanation.** Each step says whether a source states it, somebody observed it, or a rule infers it, and from what. It also shows what settled each premise and exception, and what did not count.
+- **A predicate is defined first,** with its direction, the kinds at its ends, the evidence it accepts, an example and a counterexample. A statement, rule or question written backwards is refused when the kinds or the counterexample show it.
+- **A rule names its exceptions or says who looked for them.** A new version must name each exception it drops, of every version whose place it takes. An exception blocks its rule only with evidence. When nobody has ruled it out, the rule counts and the report says so.
 - **Two rules that disagree stay unresolved** unless one names the other in a list of rules it goes before. A later date gives no precedence, and no rule goes before evidence.
-- **An obligation supports no fact, and facts alone support no cause.** An observed pattern supports neither an obligation nor a cause.
+- **An obligation supports no fact and no cause, and facts alone support no cause.** An observed pattern is no evidence for an obligation or a cause. It may support a fact that an approved rule rests on, because a person approved that rule. The report then lists the conclusion for review.
 - **The rules may not form a circle.** This keeps each answer finite and easy to explain. A reasoner covers transitive meaning.
 - **A later run is compared with an earlier report.** The tool refuses a ledger in which an earlier entry changed or disappeared, or a new one is dated before the last day that report knew.
 - The rule for an answer is a pure function, confirmed with CrossHair and tested on every combination of its inputs.
