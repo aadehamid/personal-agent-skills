@@ -38,7 +38,8 @@ Answers:
 Each question is answered twice: with what was known on the day it names, and with everything in the ledger. For each
 answer the report gives needs, the sources without which it would be another answer, and its steps: what each source
 says apart from what a rule infers, what settled each premise and each exception, the exceptions that nobody has ruled
-out, what was not counted and why, and looks_at, the steps it leads to. When a rule fails on a ?name that the question
+out, what was not counted and why, and looks_at, the steps it leads to. The opposite direction of a one-way relation is
+a step of its own. When a rule fails on a ?name that the question
 does not fix, needs can name a source that no step shows.
 
 A rule applies when every part of its if holds. It concludes nothing that its predicate rules out: the counterexample,
@@ -48,8 +49,9 @@ holds. An exception is open, and listed, when some part of it has no evidence ei
 unresolved, the rule waits. The tool looks at each part by itself. When two unresolved parts could never hold together,
 the rule waits all the same, so the answer can be unresolved where a person sees that it is settled; it never claims
 more for it.
-Two rules that disagree leave the answer unresolved, unless one names the other in overrides. A rule never overrides
-evidence. The rules may not form a circle; use a reasoner for transitive and other recursive meaning.
+Two rules that disagree leave the answer unresolved, unless one names the other in overrides. While a rule that goes
+before another waits, the other one waits too. A rule never overrides evidence. The rules may not form a circle; use a
+reasoner for transitive and other recursive meaning.
 
 --previous takes the report of an earlier run. It refuses a ledger in which an entry of that report was changed or
 removed, its rules stand in another order, or a new entry is dated before the last day that report knew. So an answer
@@ -527,8 +529,10 @@ class World:
             p, s, o = about
             opposed = by_side.get((about, not holds), []) + (
                 by_side.get(((p, o, s), True), []) if holds and s != o and self.book["predicate"][p]["one_way"] else [])
-            over = [x["rule"] for x in opposed if not x["waits"]
-                    and support["rule"] in self.book["rule"][x["rule"]]["overrides"]]
+            before = [x for x in opposed if support["rule"] in self.book["rule"][x["rule"]]["overrides"]]
+            over = [x["rule"] for x in before if not x["waits"]]
+            # While a rule that goes before this one waits, this one waits for the same things.
+            support["waits"] += [q for x in before for q in x["waits"] if q not in support["waits"]]
             if over:
                 self.block(about, " and ".join(f"{r} (from {self.book['rule'][r]['source']}) goes before it"
                                                for r in dict.fromkeys(over)), support)
@@ -596,7 +600,7 @@ def steps(world, about):
             continue
         got, for_it, against = world.answer(a), world.support(a, True), world.support(a, False)
         left, near = not_counted(world, a)
-        more = [q for x in for_it + against for q in behind(x)] + near
+        more = [q for x in for_it + against for q in behind(x)] + near + opposite(world, a)
         if world.hopeful and got not in ("supported", "contradicted"):
             then, near = not_counted(world.hopeful, a)
             left += [{**x, "why": f"once what waits is accepted, {x['why']}"} for x in then if x not in left]
@@ -615,45 +619,49 @@ def behind(found):
     return [tuple(q[:3]) for q in found.get("premises", []) + [q for x in found.get("exceptions", []) for q in x["if"]]]
 
 
+def opposite(world, about):
+    """The opposite direction of a one-way relation, when the ledger says anything about it."""
+    p, s, o = about
+    if not world.book["predicate"][p]["one_way"] or s == o or not world.fits(about):
+        return []
+    said = [*world.book["statement"].values(), *(x["then"] for x in world.book["rule"].values())]
+    return [(p, o, s)] if any(x["predicate"] == p and match(x, (p, o, s), {}) is not None for x in said) else []
+
+
 def not_counted(world, about):
     """Each entry that is about this and does not count, with the reason, and the atoms to look at next."""
     out, more = [], []
-    p, s, o = about
+    p = about[0]
     if not world.fits(about):
         return [{"id": p, "source": None, "why": "the predicate is not about things of these kinds"}], []
-    both = (about, (p, o, s)) if world.book["predicate"][p]["one_way"] else (about,)
     settled = world.answer(about) in ("supported", "contradicted")
     for name, x in world.book["completeness"].items():
         if not settled and covers(x, about) and ("completeness", name) in world.why_not:
             out.append({"id": name, "why": world.why_not["completeness", name]})
     for name, x in world.book["statement"].items():
-        if (atom(x) == about or atom(x) in both and x["holds"]) and ("statement", name) in world.why_not:
+        if atom(x) == about and ("statement", name) in world.why_not:
             out.append({"id": name, "why": world.why_not["statement", name]})
     for name, rule in world.book["rule"].items():
-        for a in both if rule["then"]["holds"] else (about,):
-            b = match(rule["then"], a, {}) if rule["then"]["predicate"] == p else None
-            if b is None:
-                continue
-            blocked = world.blocked.get((name, a), [])
-            for why, found in blocked:
-                out.append({"id": name, "why": why})
-                more += behind(found)
-            if blocked or any(x.get("rule") == name for side in world.sides.get(a, {}).values() for x in side):
-                continue
-            why = world.why_not.get(("rule", name))
-            could = world.hopeful.sides.get(a, {True: []})[True] if world.hopeful else []
-            if not why and a != about and settled and not any(x.get("rule") == name for x in could):
-                continue   # this rule would only speak against it, and nothing waits for that
-            if not why:
-                lacks = [q for q in rule["if"] if variables(q) <= set(b) and world.met(q, b) in ("no", "unknown")]
-                why = "nothing shows that " + (", or that ".join(say(atom(q, b), q["holds"]) for q in lacks)
-                                               or "its if holds")
-                more += [atom(q, b) for q in rule["if"] if variables(q) <= set(b)]
-                # What fits one part of the if, or would have, had it counted.
-                left = [atom(x) for n, x in world.book["statement"].items() if ("statement", n) in world.why_not]
-                more += [x for x in dict.fromkeys([*world.sides, *(x for _, x in world.blocked), *left])
-                         if any(q["predicate"] == x[0] and match(q, x, b) is not None for q in rule["if"])]
+        b = match(rule["then"], about, {}) if rule["then"]["predicate"] == p else None
+        if b is None:
+            continue
+        blocked = world.blocked.get((name, about), [])
+        for why, found in blocked:
             out.append({"id": name, "why": why})
+            more += behind(found)
+        if blocked or any(x.get("rule") == name for side in world.sides.get(about, {}).values() for x in side):
+            continue
+        why = world.why_not.get(("rule", name))
+        if not why:
+            lacks = [q for q in rule["if"] if variables(q) <= set(b) and world.met(q, b) in ("no", "unknown")]
+            why = "nothing shows that " + (", or that ".join(say(atom(q, b), q["holds"]) for q in lacks)
+                                           or "its if holds")
+            more += [atom(q, b) for q in rule["if"] if variables(q) <= set(b)]
+            # What fits one part of the if, or would have, had it counted.
+            left = [atom(x) for n, x in world.book["statement"].items() if ("statement", n) in world.why_not]
+            more += [x for x in dict.fromkeys([*world.sides, *(x for _, x in world.blocked), *left])
+                     if any(q["predicate"] == x[0] and match(q, x, b) is not None for q in rule["if"])]
+        out.append({"id": name, "why": why})
     source = {k: x["source"] for t in ("statement", "rule", "completeness") for k, x in world.book[t].items()}
     out = [{"id": x["id"], "source": source[x["id"]], "why": x["why"]} for x in out]
     return [dict(t) for t in dict.fromkeys(tuple(x.items()) for x in out)], more

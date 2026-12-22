@@ -292,6 +292,16 @@ class Direction(Base):
             with self.subTest(name):
                 book = Ledger(self).state("S2", name, "cy", "ana").ask(name, "ana", "cy")
                 self.assertEqual(self.answers(book), [(answer, answer)])
+                steps = book.report()[2]["answers"][0]["as_known"]["steps"]
+                self.assertEqual(len(steps), 2 if name == "reports-to" else 1)
+
+    def test_a_statement_that_waits_in_the_opposite_direction_is_shown(self):
+        self.book.state("S2", "reports-to", "cy", "ana").ask("reports-to", "cy", "ana")
+        self.book.state("S3", "reports-to", "ana", "cy", verdict="HOLD")
+        answer, review, out = self.first()
+        self.assertEqual(answer["as_known"]["answer"], "supported")
+        self.assertIn("ana reports-to cy: not counted: S3, from system: it waits for a verdict", out)
+        self.assertEqual(review, ["Q1: S3 is not counted: it waits for a verdict"])
 
     def test_a_reversed_statement_fails_the_answer_agreed_before(self):
         self.book.state("S2", "reports-to", "ana", "cy").ask("reports-to", "cy", "ana", expect="supported")
@@ -546,7 +556,21 @@ class Exceptions(Base):
         answer, review, out = self.first()
         self.assertEqual(answer["as_known"]["answer"], "supported")
         self.assertEqual(review, ["Q1: S3 is not counted: it waits for a verdict"])
-        self.assertIn("cy reports-to ana: not counted: o@1, from policy: nothing shows that ana knows cy", out)
+        self.assertIn("ana reports-to cy: not counted: o@1, from policy: nothing shows that ana knows cy", out)
+
+    def test_what_keeps_the_opposite_direction_from_counting_is_shown(self):
+        def pair(p, a, b, **more):
+            return {"predicate": p, "subject": a, "object": b, **more}
+        self.book.data["rule"] = []
+        self.book.state("S2", "reports-to", "cy", "ana").state("S3", "knows", "cy", "bea", source="audit")
+        self.book.rule("o@1", exception=None, no_exceptions="n", then=pair("reports-to", "ana", "cy"), **{
+            "if": [pair("knows", "cy", "bea", holds=False)]}).complete("knows").ask("reports-to", "cy", "ana")
+        answer, _, out = self.first()
+        got = answer["as_known"]
+        self.assertEqual((got["answer"], got["needs"]), ("supported", ["audit", "system"]))
+        self.assertIn("ana reports-to cy: not counted: o@1, from policy: nothing shows that cy knows bea is not", out)
+        self.assertIn("cy knows bea: source statement S3, from audit", out)
+        self.assertEqual(got["steps"][0]["looks_at"], [["reports-to", "ana", "cy"]])
 
     def test_a_waiting_statement_behind_the_opposite_direction_is_shown(self):
         self.book.data["rule"] = []
@@ -557,7 +581,7 @@ class Exceptions(Base):
         answer, review, out = self.first()
         self.assertEqual((answer["as_known"]["answer"], answer["as_known"]["needs"]), ("unknown", ["policy", "audit"]))
         self.assertIn("Q1: S2 is not counted: it waits for a verdict", review)
-        self.assertIn("cy reports-to ana: not counted: o@1, from policy: nothing shows that ana knows bea", out)
+        self.assertIn("ana reports-to cy: not counted: o@1, from policy: nothing shows that ana knows bea", out)
         self.assertIn("cy reports-to ana: no evidence would count as no, by C1, from system", out)
 
     def test_a_completeness_entry_that_no_longer_counts_is_shown(self):
@@ -711,6 +735,30 @@ class Precedence(Base):
         steps = self.first()[0]["as_known"]["steps"]
         self.assertEqual((steps[0]["answer"], [x["rule"] for x in steps[0]["for"]]), ("unresolved", ["policy-two@1"]))
 
+    def test_while_a_rule_that_goes_before_waits_the_other_one_waits_too(self):
+        def pair(p, a, b, **more):
+            return {"predicate": p, "subject": a, "object": b, **more}
+
+        def rule(name, then, *when, **more):
+            self.book.rule(name, then=then, exception=None, no_exceptions="n", **{"if": list(when)}, **more)
+        self.book.data["rule"] = []
+        self.book.data["source"].append({"id": "memo", "title": "t", "recorded": "2026-01-01"})
+        self.book.state("S2", "knows", "ana", "cy").state("S3", "knows", "cy", "bea", source="memo")
+        self.book.state("S4", "knows", "cy", "bea", holds=False, source="audit")
+        rule("first@1", pair("reports-to", "ana", "cy"), pair("knows", "ana", "cy"))
+        rule("turned@1", pair("reports-to", "cy", "ana"), pair("knows", "ana", "cy"), overrides=["first@1"])
+        rule("waiver@1", pair("reports-to", "cy", "ana", holds=False), pair("knows", "cy", "bea"),
+             overrides=["turned@1"])
+        rule("then@1", {**NEEDS, "subject": "loan-1"}, pair("knows", "ana", "cy"),
+             pair("reports-to", "ana", "cy", holds=False))
+        self.book.ask("reports-to", "ana", "cy").ask()
+        self.assertEqual([a for a, _ in self.answers()], ["unresolved", "unresolved"])
+        self.book.withdraw("audit", "2026-02-02")   # the dispute is settled: the waiver applies
+        self.assertEqual([a for a, _ in self.answers()], ["supported", "unknown"])
+        out = self.first()[2]
+        self.assertIn("cy reports-to ana: not counted: turned@1, from policy: waiver@1 (from policy) goes before", out)
+        self.assertIn("cy knows bea: source statement S3, from memo", out)
+
     def test_a_rule_never_goes_before_evidence(self):
         self.two(overrides=["policy-two@1"]).state("S2", "needs", "loan-1", "two", source="policy")
         self.assertEqual(self.answers()[0][0], "unresolved")
@@ -820,7 +868,9 @@ class Rules(Base):
         self.book.data["rule"] = self.book.data["rule"][2:]
         self.book.ask("needs", "loan-2", "two")
         steps = self.first()[0]["as_known"]["steps"]
-        self.assertEqual([s["about"][0] for s in steps], ["needs", "reports-to", "has-size", "knows"])
+        self.assertEqual([s["about"] for s in steps], [
+            ["needs", "loan-2", "two"], ["reports-to", "cy", "ana"], ["has-size", "loan-2", "large"],
+            ["knows", "cy", "ana"], ["reports-to", "ana", "cy"], ["knows", "ana", "cy"]])
 
     def test_a_rule_waits_only_when_settling_a_point_could_make_it_apply(self):
         def pair(p, a, b):
