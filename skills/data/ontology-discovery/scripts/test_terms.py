@@ -695,12 +695,12 @@ class Match(unittest.TestCase):
     def test_each_script_counts_toward_the_tools_version(self):
         def version(folder):
             code = ("import sys, terms; print(terms.TOOL_SHA256, *sorted(m.__file__ for m in list(sys.modules.values()) "
-                    "if str(getattr(m, '__file__', None)).startswith(sys.argv[1])))")
+                    "if str(getattr(m, '__file__', None)).startswith(sys.argv[1])), sep='\\n')")
             out = subprocess.run([sys.executable, "-c", code, str(folder)], cwd=folder, capture_output=True, text=True,
-                                 check=True).stdout.split()
+                                 check=True).stdout.splitlines()
             return out[0], [Path(f).name for f in out[1:]]
         with tempfile.TemporaryDirectory() as d:
-            copy = Path(d).resolve() / "scripts"
+            copy = Path(d).resolve() / "a folder"
             shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns("__pycache__"))
             first, loaded = version(copy)
             self.assertLessEqual({"terms.py", "extract.py", "request.py", "reuse.py", "trace_claim.py"}, set(loaded))
@@ -720,6 +720,16 @@ class Match(unittest.TestCase):
             out = subprocess.run([sys.executable, "-c", code], cwd=copy, capture_output=True, text=True,
                                  check=True).stdout
         self.assertEqual(out.split(), ["True", "False"])
+
+    def test_build_and_match_use_the_version_that_was_loaded(self):
+        p = Project(self)
+        p.build()
+        profile, path = terms.read_profile(p.dir / "terms.toml"), p.dir / "matcher.json"
+        terms.read_matcher(path, profile)
+        with unittest.mock.patch.object(terms, "TOOL_SHA256", "f" * 64):
+            self.assertEqual(terms.compiled(profile)["tool_sha256"], "f" * 64)
+            with self.assertRaisesRegex(terms.Invalid, "another version of this tool"):
+                terms.read_matcher(path, profile)
 
     def test_a_changed_profile_needs_a_new_matcher(self):
         p = Project(self)
