@@ -38,12 +38,18 @@ This file lists what the ontology-discovery skill draws on: what the skill took 
 - **What the skill took:** compare the views that answer the project's questions; keep each classification with its relation, context and evidence; flag a second parent for review; keep competing definitions in their context; judge readiness for each use.
 - **How to check for an update:** read `docs/decisions/README.md` for a later record that changes how discovery classifies.
 
-## 7. Tools
+## 7. The owner's decisions on qualifiers
+
+- **What it is:** `docs/decisions/2026-12-22-ontology-claim-qualifiers.md` in this repository.
+- **What the skill took:** keep every qualifier that can change an answer; keep effective time, recorded time and the day evidence became available apart; leave an unclear reach or date unresolved; name what needs a trained parser.
+- **How to check for an update:** read `docs/decisions/README.md` for a later record that changes how discovery treats qualifiers.
+
+## 8. Tools
 
 | Tool | Version | Where used | What was taken |
 |---|---|---|---|
-| Python, https://www.python.org/ | 3.11 or later (`tomllib`) | `scripts/trace_claim.py`, `scripts/check_request.py`, `scripts/extract.py`, `scripts/workbook.py`, `scripts/reconcile.py`, `scripts/reuse.py`, `scripts/terms.py`, `scripts/views.py` | The standard library: `tomllib`, `hashlib`, `json`, `unicodedata`, `bisect`, `re`, `zipfile`, `xml.etree`, `decimal`, `datetime`. `extract.py`, `workbook.py`, `reconcile.py` and `terms.py` also use the optional packages listed in this table. |
-| CrossHair, https://crosshair.readthedocs.io/ | 0.0.118, with z3-solver 5.5.0.0, the pins in the repository's CrossHair decision record | `scripts/test_trace_claim.py`, `status_rule` and `overlap_rule`; `scripts/test_extract.py`, `permitted_rule`; `scripts/test_workbook.py`, `treatment_rule`; `scripts/test_reconcile.py`, `outcome_rule`; `scripts/test_reuse.py`, `standing_rule`; `scripts/test_terms.py`, `admitted_rule`; `scripts/test_views.py`, `standing_rule` | The checker that confirms these contracts over all paths, run by the repository's `scripts/check.sh`. |
+| Python, https://www.python.org/ | 3.11 or later (`tomllib`) | `scripts/trace_claim.py`, `scripts/check_request.py`, `scripts/extract.py`, `scripts/workbook.py`, `scripts/reconcile.py`, `scripts/reuse.py`, `scripts/terms.py`, `scripts/views.py`, `scripts/qualifiers.py` | The standard library: `tomllib`, `hashlib`, `json`, `unicodedata`, `bisect`, `re`, `zipfile`, `xml.etree`, `decimal`, `datetime`. `extract.py`, `workbook.py`, `reconcile.py` and `terms.py` also use the optional packages listed in this table. |
+| CrossHair, https://crosshair.readthedocs.io/ | 0.0.118, with z3-solver 5.5.0.0, the pins in the repository's CrossHair decision record | `scripts/test_trace_claim.py`, `status_rule` and `overlap_rule`; `scripts/test_extract.py`, `permitted_rule`; `scripts/test_workbook.py`, `treatment_rule`; `scripts/test_reconcile.py`, `outcome_rule`; `scripts/test_reuse.py`, `standing_rule`; `scripts/test_terms.py`, `admitted_rule`; `scripts/test_views.py`, `standing_rule`; `scripts/test_qualifiers.py`, `days_rule` and `reading_rule` | The checker that confirms these contracts over all paths, run by the repository's `scripts/check.sh`. |
 | spaCy, https://spacy.io/ | 3.8.21 (released 9 December 2026), MIT licence; wheels for Python 3.10 to 3.15 | `scripts/extract.py`, `scripts/terms.py` and their tests | `spacy.blank`, the `sentencizer`, the `span_ruler` with phrase patterns matched on lower case, and the `PhraseMatcher` with the tool's own word splitting. No trained pipeline or model download. Optional: without it, `extract.py` reports that extraction was skipped. |
 | rdflib, https://rdflib.readthedocs.io/ | not pinned, as in the ontology skill's checks; the matcher file names the version that built it | `scripts/terms.py`, `scripts/test_terms.py` | The Turtle parser and the SKOS, OWL and DCMI Metadata Terms namespaces. Optional: without it, no matcher is built. |
 | SKOS Reference, https://www.w3.org/TR/skos-reference/ | W3C Recommendation, 18 August 2009 | `scripts/terms.py` | The label properties, and the rule that a concept has at most one preferred label in each language, checked for the profile's language and its regional forms. |
