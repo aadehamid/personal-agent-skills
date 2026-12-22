@@ -68,6 +68,10 @@ class Date:
     __str__ = iso_format
 
 
+class DateTime(Date):
+    """The driver's DateTime, as far as replay.py reads it."""
+
+
 class Node(dict):
     labels = frozenset({"Resource"})
 
@@ -305,7 +309,7 @@ class Replay(Case):
     def test_a_query_that_can_read_any_term_depends_on_every_term(self):
         del self.store.props("ada")["lib__name"]
         self.pin()
-        for pattern in ("lib:central ?p ?x", "lib:central !lib:finePerDay ?x"):
+        for pattern in ("lib:central ?p ?x", "lib:central !lib:finePerDay ?x", "lib:central lib:y?/!lib:finePerDay ?x"):
             for clause in ("OPTIONAL { %s }", "FILTER EXISTS { %s }", "FILTER NOT EXISTS { ?a lib:x ?b . %s }",
                            "OPTIONAL { SELECT ?x { { %s } UNION { ?x lib:y ?z } } }"):
                 with self.subTest(pattern=pattern, clause=clause):
@@ -322,8 +326,25 @@ class Replay(Case):
                 with self.subTest(pattern=pattern, clause=clause):
                     self.write("ever.rq", EVER.replace("?person }", "?person %s }" % (clause % pattern)))
                     self.assertEqual(self.replay()["uses"][1]["lost_or_added"], ["lib:Person"])
-        self.write("ever.rq", EVER.replace("?person }", "?person OPTIONAL { ?x a lib:Branch } }"))
-        self.assertEqual(self.replay()["uses"][1]["lost_or_added"], [])
+        for pattern in ("?x a lib:Branch", "lib:Branch ^a ?x"):
+            for clause in ("OPTIONAL { %s }", "FILTER EXISTS { %s }"):
+                with self.subTest(pattern=pattern, clause=clause):
+                    self.write("ever.rq", EVER.replace("?person }", "?person %s }" % (clause % pattern)))
+                    self.assertEqual(self.replay()["uses"][1]["lost_or_added"], [])
+
+    def test_a_query_that_names_a_class_depends_on_it(self):
+        self.store.nodes[LIB + "ada"]["labels"].remove("lib__Person")
+        self.pin()
+        self.write("ever.rq", EVER.replace("?person }", "?person FILTER EXISTS { ?x a lib:Person } }"))
+        report = self.replay()
+        self.assertEqual(report["uses"][1]["lost_or_added"], ["lib:Person"])
+        self.assertEqual(report["uses"][1]["not_named_in_cypher"], ["lib:Person"])
+
+    def test_a_property_that_nothing_uses_yet_must_be_named_too(self):
+        self.write("ever.rq", EVER.replace("?person }", "?person FILTER NOT EXISTS { ?person lib:barredOn ?x } }"))
+        self.assertEqual(self.replay()["uses"][1]["not_named_in_cypher"], ["lib:barredOn"])
+        self.uses[1]["accepts"] = {"lib:barredOn": "nobody is barred yet"}
+        self.assertEqual(self.results(), self.ALL)
 
     def test_a_query_that_can_read_any_term_must_still_name_its_own(self):
         self.write("ever.rq", EVER.replace("?person }", "?person OPTIONAL { ?person lib:name ?n ; ?p ?x } }"))
@@ -363,6 +384,41 @@ class Replay(Case):
             self.assertEqual([report["uses"][2]["questions"][0][side]["status"] for side in ("release", "graph")],
                              ["pass", "fail"])
             self.assertEqual(self.results(report), {**self.ALL, "Fines": "fail"})
+
+    def test_two_reasons_do_not_add_up_to_a_third(self):
+        stamp, token = f'"2026-01-01T00:00:00+02:00"^^<{XSD.dateTimeStamp}>', f'"valid"^^<{XSD.token}>'
+        self.write("release.ttl", RELEASE + f"lib:a1 lib:madeAt {stamp} ; lib:state {token} .")
+        self.store.props("a1").update(lib__madeAt=DateTime("2026-01-01T00:00:00+02:00"), lib__state="valid")
+        self.pin()
+        sparql = "PREFIX lib: <%s> SELECT ?at WHERE { ?a lib:madeAt ?at ; lib:state ?state }" % LIB
+        cypher = "RETURN a.lib__madeAt AS at, a.lib__state"
+        self.contract("fine", "CQ3", sparql, cypher, "at", [stamp])
+        self.uses[2]["accepts"] = {"lib:madeAt": "the zone is kept", "lib:state": "a token is a string"}
+        for given, result in ((DateTime("2026-01-01T00:00:00+02:00"), "pass"), ("2026-01-01T00:00:00+02:00", "fail")):
+            self.store.cypher[cypher] = lambda given=given: Rows(["at"], [{"at": given}])
+            report = self.replay()
+            self.assertEqual(self.results(report), {**self.ALL, "Fines": result})
+            self.assertNotIn("urn:x-stored-as", json.dumps(report["uses"][2]["questions"][0]["graph"]["observed"]))
+
+    def test_a_time_that_lost_precision_or_its_zone_is_lost(self):
+        fine = "2026-01-01T00:00:00.123456789Z"
+        for text, datatype, stored, count in (
+                (fine, XSD.dateTime, DateTime("2026-01-01T00:00:00.123456000+00:00"), "lost"),
+                (fine, XSD.dateTime, DateTime("2026-01-01T00:00:00.123456789+00:00"), "kept"),
+                ("2026-01-01T00:00:00.500Z", XSD.dateTime, DateTime("2026-01-01T00:00:00.500000000+00:00"), "kept"),
+                ("2026-01-01+02:00", XSD.date, Date("2026-01-01"), "lost")):
+            written = f'"{text}"^^<{datatype}>'
+            with self.subTest(written=written, stored=str(stored)):
+                self.write("release.ttl", RELEASE + f"lib:a1 lib:madeAt {written} .")
+                self.store.props("a1")["lib__madeAt"] = stored
+                self.pin()
+                sparql = "PREFIX lib: <%s> SELECT ?at WHERE { ?a lib:madeAt ?at }" % LIB
+                cypher = "RETURN a.lib__madeAt AS at"
+                self.contract("ever", "CQ2", sparql, cypher, "at", [written])
+                self.store.cypher[cypher] = lambda stored=stored: Rows(["at"], [{"at": stored}])
+                report = self.replay()
+                self.assertIn(count, report["terms"]["lib:madeAt"]["counts"])
+                self.assertEqual(self.results(report)["History"], "pass" if count == "kept" else "fail")
 
     def test_a_reason_covers_a_computed_value(self):
         sparql = "PREFIX lib: <%s> SELECT (?f * 3 AS ?fine) WHERE { lib:central lib:finePerDay ?f }" % LIB
@@ -496,11 +552,13 @@ class Input(Case):
         def top(**change):
             return lambda: self.top.update(change)
         cases = (
-            (top(replay="projection-answers/2"), "replay must be"), (top(more="x"), "unknown field more"),
+            (top(replay="projection-answers/2"), "replay must be"),
+            (top(more="x"), "the uses file has an unknown field"),
             (top(release=[]), "release must be"), (top(release=["gone.ttl"]), "cannot read gone.ttl"),
             (top(release=["release.rdf"]), "must be a .ttl or .nt"), (top(reviewer="Ada"), "belong together"),
             (lambda: self.write("report.json", json.dumps(earned_report(passed=False))), "did not earn its pass"),
             (lambda: self.write("report.json", "[]"), "did not earn its pass"),
+            (lambda: self.write("report.json", '{"compiled": [42], "fail_cases": [42]}'), "did not earn its pass"),
             (lambda: self.write("config.json", json.dumps({**CONFIG, "rule4": "4b"})), "Rule 4b"),
             (lambda: self.write("release.ttl", RELEASE + "[] a lib:Person ."), "blank node"),
             (lambda: self.uses.append(self.use("Roster", "ever")), "one name"),
@@ -594,6 +652,12 @@ class Command(Case):
         self.contract("fine", "CQ3", FINE, FINE_CYPHER, "fine", [f'"0.50"^^<{XSD.decimal}>'])
         self.write("release.ttl", RELEASE + f'lib:a2 lib:endsOn "{secret}"^^xsd:date .')
         self.assertNotIn(secret, self.main()[1])
+        self.write("release.ttl", RELEASE)
+        self.uses[2][f"lib:{secret}"] = "a reason without its heading"
+        with self.assertRaises(replay.BadInput):
+            self.load()
+        code, out = self.main(load=False)
+        self.assertEqual((code, secret in out, "unknown field" in out), (2, False, True))
         (self.dir / "uses.toml").write_text(f'reviewer = "a"\n{secret}\n')
         code, out = self.main(load=False)
         self.assertEqual((code, secret in out, "line 2" in out), (2, False, True))

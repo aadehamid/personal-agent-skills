@@ -48,6 +48,7 @@ A report covers one graph and one set of inputs. When a hash in it no longer mat
 - It reads Rule 4a graphs. Rule 4b keeps facts on relationships, and the script refuses it.
 - A contract about named graphs fails, because the graph keeps none.
 - It cannot tell whether a Cypher query uses a term correctly. The expected answer tests only the values it asks about, so choose dates and roles on both sides of a boundary.
+- The answers are compared to the microsecond, because rdflib reads no finer time. The comparison term by term uses the time as written, so a finer loss still fails the use.
 - rdflib reads an invalid boolean as `false`. Validate the release first (`validate_data.py`).
 - It reads the whole graph into memory.
 - It hashes the graph before and after it reads it, and reads each input file again at the end. A change that is made and undone in between is not seen. Run it when nothing writes to the graph.

@@ -62,9 +62,10 @@ import sys
 import tomllib
 import warnings
 
+import rdflib
 from rdflib import BNode, Graph, Literal, URIRef, Variable
 from rdflib.namespace import OWL, RDF, RDFS, XSD
-from rdflib.paths import NegatedPath, Path as PropertyPath
+from rdflib.paths import InvPath, NegatedPath, Path as PropertyPath
 
 import build
 import load_verify as lv
@@ -124,6 +125,25 @@ def verdict(pinned, answered, broken, unaccepted, unnamed):
 
 # ---- values ------------------------------------------------------------------------------
 
+def as_written(text, datatype):
+    """A time value with its own text. rdflib cuts it to microseconds and drops a date's zone, which hides a loss."""
+    text = re.sub(r"(\.\d*?)0+(?=$|[Z+-])", r"\1", str(text).strip())
+    text = re.sub(r"[+-]00:00$", "Z", re.sub(r"\.(?=$|[Z+-])", "", text))
+    return Literal(text, datatype=datatype, normalize=False)
+
+
+def exact(term):
+    """A term for the comparison with the graph: a time as it was written, and anything else as rdflib spells it."""
+    if isinstance(term, Literal) and term.datatype in TIMES:
+        return as_written(term, term.datatype)
+    return as_read(term)
+
+
+def as_read(term):
+    """A term as rdflib spells it, which is how the answer checker reads the expected answers."""
+    return Literal(str(term), lang=term.language, datatype=term.datatype) if isinstance(term, Literal) else term
+
+
 def native_term(value):
     """The RDF term that a value from the graph stands for. A node stands for its IRI."""
     if value is None:
@@ -139,8 +159,7 @@ def native_term(value):
         return Literal(tagged[1], lang=tagged[2]) if tagged else Literal(value, datatype=XSD.string)
     if hasattr(value, "iso_format"):   # the driver's Date, Time, DateTime and Duration
         kind = {"Date": XSD.date, "Time": XSD.time, "DateTime": XSD.dateTime, "Duration": XSD.duration}
-        text = re.sub(r"(\.\d*?)0+(?=$|[Z+-])", r"\1", value.iso_format()).replace("+00:00", "Z")
-        return Literal(re.sub(r"\.(?=$|[Z+-])", "", text), datatype=kind[type(value).__name__])
+        return as_written(value.iso_format(), kind[type(value).__name__])
     if hasattr(value, "labels") and "uri" in value:
         return URIRef(value["uri"])
     raise NoAnswer(f"the Cypher returned a {type(value).__name__}, which is no RDF term; return "
@@ -156,13 +175,10 @@ def loose(term):
         return Literal(str(term), lang=term.language.lower())
     if term.datatype in STRINGS:
         return Literal(str(term))
+    if term.datatype == XSD.duration and term.value is not None and not re.search(r"\.\d{7}", term):
+        return Literal(str(term.value))   # P1D and PT24H are one duration
     if term.datatype in TIMES:
-        # rdflib reads no xsd:dateTimeStamp, which is a dateTime that names its time zone.
-        stamp = term.datatype == XSD.dateTimeStamp
-        value = Literal(str(term), datatype=XSD.dateTime).value if stamp else term.value
-        if value is None:
-            return term
-        return Literal(value.isoformat() if hasattr(value, "isoformat") else str(value))
+        return Literal(str(as_written(term, term.datatype)))
     if term.datatype == XSD.boolean:
         return Literal(bool(term.value))
     if term.datatype in (XSD.decimal, XSD.double, XSD.float):
@@ -268,25 +284,40 @@ def parts(value):
         yield value
 
 
-def terms_read(node):
-    """The IRIs that a SPARQL query names, with EVERY_TERM or EVERY_CLASS when it can read ones it does not name."""
-    if isinstance(node, URIRef):
-        return {str(node)}
-    if isinstance(node, PropertyPath):
-        inner = set().union(*map(terms_read, parts(list(vars(node).values()))))
-        return inner | ({EVERY_TERM} if isinstance(node, NegatedPath) else set()) | (
-            {EVERY_CLASS} if str(RDF.type) in inner else set())
-    found = set()
-    if isinstance(node, dict):
-        for key, value in node.items():
-            flat = list(parts(value))
-            found = found.union(*map(terms_read, flat))
-            for p, o in zip(flat[1::3], flat[2::3]) if key == "triples" else ():
-                if isinstance(p, Variable):
-                    found.add(EVERY_TERM)
-                elif p == RDF.type and not isinstance(o, URIRef):
-                    found.add(EVERY_CLASS)
-    return found
+def patterns(node):
+    """Each triple pattern of a query, wherever it stands: OPTIONAL, UNION, EXISTS, a subquery."""
+    for key, value in node.items() if isinstance(node, dict) else ():
+        flat = list(parts(value))
+        if key == "triples":
+            yield from zip(flat[::3], flat[1::3], flat[2::3])
+        else:
+            for item in flat:
+                yield from patterns(item)
+
+
+def path_steps(path):
+    """The properties of a property path, and whether it also takes in properties that it does not name."""
+    if isinstance(path, NegatedPath):
+        return set(), True
+    if not isinstance(path, PropertyPath):
+        return ({path} if isinstance(path, URIRef) else set()), False
+    steps = [path_steps(part) for part in parts(list(vars(path).values()))]
+    return set().union(*(s for s, _ in steps)), any(wide for _, wide in steps)
+
+
+def terms_read(query):
+    """The properties and classes that a SPARQL query names, and EVERY_TERM or EVERY_CLASS when it can read others."""
+    named, wide = set(), set()
+    for s, p, o in patterns(query):
+        if isinstance(p, InvPath) and p.arg == RDF.type:
+            p, o = RDF.type, s
+        if p == RDF.type and isinstance(o, URIRef):
+            named.add(str(o))
+            continue
+        steps, others = path_steps(p)
+        named |= {str(step) for step in steps - {RDF.type}}
+        wide |= {EVERY_TERM} if others or isinstance(p, Variable) else {EVERY_CLASS} if RDF.type in steps else set()
+    return named, wide
 
 
 def without_comments(cypher):
@@ -299,9 +330,8 @@ def without_comments(cypher):
 def table(raw, required, optional, where):
     if not isinstance(raw, dict):
         raise BadInput(f"{where} must be a table")
-    for name in raw:
-        if name not in required and name not in optional:
-            raise BadInput(f"{where} has an unknown field {name}")
+    if raw.keys() - required.keys() - optional.keys():
+        raise BadInput(f"{where} has an unknown field; its fields are {', '.join([*required, *optional])}")
     for name, kind in {**required, **optional}.items():
         if name in required and name not in raw:
             raise BadInput(f"{where} lacks {name}")
@@ -341,13 +371,21 @@ class Uses:
                            "build.py check-report say why") from None
         if self.cfg.rule4 == "4b":
             raise BadInput("this projection uses Rule 4b, whose relationships carry properties; this script reads 4a")
-        failed = build.report_earned(self.pin) if isinstance(self.pin, dict) else ["it is no report"]
+        try:
+            failed = build.report_earned(self.pin)
+        except Exception:   # a report of another shape
+            failed = ["it is no report"]
         if failed:
             raise BadInput(f"the projection report did not earn its pass ({len(failed)} checks failed); run build.py "
                            "check-report on it")
         self.sep = self.pin.get("separator", "__")
-        self.asserted = set(self.parse(texts(raw["release"], "release")))
-        self.inferred = set(self.parse([raw["inferred"]] if "inferred" in raw else [])) - self.asserted
+        written = self.parse(texts(raw["release"], "release"))
+        self.release = Graph()
+        for s, p, o in written:
+            self.release.add((s, p, as_read(o)))
+        self.asserted = {(s, p, exact(o)) for s, p, o in written}
+        self.inferred = {(s, p, exact(o)) for s, p, o in self.parse([raw["inferred"]] if "inferred" in raw else [])}
+        self.inferred -= self.asserted
         self.uses = [self.read_use(ca, u) for u in raw["uses"]]
         if len({u["name"] for u in self.uses}) != len(self.uses):
             raise BadInput("two uses have one name")
@@ -363,16 +401,19 @@ class Uses:
         return data
 
     def parse(self, names):
-        graph = Graph()
+        graph, normal = Graph(), rdflib.NORMALIZE_LITERALS
         for name in names:
             if not name.endswith((".ttl", ".nt")):
                 raise BadInput(f"{name} must be a .ttl or .nt file")
             data = self.read(name)
             try:
+                rdflib.NORMALIZE_LITERALS = False   # the statements as they were written
                 graph.parse(data=data, format="turtle" if name.endswith(".ttl") else "nt",
                             publicID=(self.here / name).as_uri())
             except Exception as exc:
                 raise BadInput(f"cannot parse {name}: {type(exc).__name__}") from None
+            finally:
+                rdflib.NORMALIZE_LITERALS = normal
         if any(isinstance(t, BNode) for s in graph for t in s):
             raise BadInput("the release has a blank node, which a projection cannot name (design-rules.md, rule 3)")
         return graph
@@ -396,8 +437,9 @@ class Uses:
             cypher = without_comments(self.read(entry["cypher"]).decode("utf-8"))
             if fields.get("order") == "as-listed" and not re.search(r"\border\s+by\b", cypher, re.I):
                 raise BadInput(f"{where}: {entry['cypher']} needs ORDER BY, because the contract lists an order")
+            named, wide = terms_read(query.algebra)
             questions.append({"path": path, "fields": fields, "expected": expected, "sha": sha, "names": names,
-                              "cypher": cypher, "file": entry["cypher"], "reads": terms_read(query.algebra),
+                              "cypher": cypher, "file": entry["cypher"], "named": named, "wide": wide,
                               "query_sha": self.digests[query_file]})
         try:
             needs = {str(self.cfg.expand(t)) for t in texts(use.get("needs", []), f"{where}: needs")}
@@ -410,11 +452,29 @@ class Uses:
 
 # ---- questions ---------------------------------------------------------------------------
 
-def rewrite(ca, fields, expected, kinds):
-    """The contract's expectation, with each value of a datatype in kinds as the graph stores it."""
+def stored_form(pairs):
+    """A function that gives a value of one of these datatypes the form in which a changed value equals its original.
+
+    Datatypes that no pair connects keep apart, so two reasons never add up to a third."""
+    group = {}
+    for pair in pairs:
+        joined = set(pair).union(*(group.get(datatype, ()) for datatype in pair))
+        group.update(dict.fromkeys(joined, frozenset(joined)))
+
+    def form(term, side):
+        if term is None or kind(term) not in {pair[side] for pair in pairs}:
+            return term
+        plain = loose(term)
+        if plain.datatype or plain.language:
+            return plain
+        return Literal(str(plain), datatype=URIRef("urn:x-stored-as:" + min(group[kind(term)])))
+    return form
+
+
+def rewrite(ca, fields, expected, form):
+    """The contract's expectation in the form that stored_form gives."""
     def changed(text):
-        term = ca.read_expected(text)
-        return ca.term_key(loose(term) if kind(term) in kinds else term)
+        return ca.term_key(form(ca.read_expected(text), 0))
     if isinstance(fields["expected"], str):
         return changed(fields["expected"])
     return dataclasses.replace(expected, expected=[[changed(t) for t in row] for row in fields["expected"]])
@@ -426,7 +486,7 @@ def graph_rows(question, session):
         answer = session.run(question["cypher"])
         if set(answer.keys()) != set(question["names"]):
             raise NoAnswer("the Cypher returns other columns than the contract's variables")
-        return [[native_term(record[n]) for n in question["names"]] for record in answer]
+        return [[as_read(native_term(record[n])) for n in question["names"]] for record in answer]
     except server_error() as exc:   # the server refused or stopped this query; the other questions still count
         raise NoAnswer(f"Neo4j refused or stopped the query: {exc.code}") from None
 
@@ -461,9 +521,9 @@ def ask(ca, question, release, session, accepted, every):
         return by_release, by_graph, False
 
     def as_stored(pairs):
-        before, after = {a for a, _ in pairs}, {b for _, b in pairs}
-        return judged(rewrite(ca, fields, expected, before),
-                      lambda *_: [[loose(t) if kind(t) in after else t for t in row] for row in rows])
+        form = stored_form(pairs)
+        result = judged(rewrite(ca, fields, expected, form), lambda *_: [[form(t, 1) for t in row] for row in rows])
+        return {**result, "observed": by_graph["observed"]}
     again = as_stored(accepted)
     if again["status"] == "pass":
         return by_release, again, True
@@ -472,7 +532,7 @@ def ask(ca, question, release, session, accepted, every):
     return by_release, by_graph, False
 
 
-def judge_use(ca, use, uses, release, terms, session, pinned):
+def judge_use(ca, use, uses, terms, session, pinned):
     results, reads = [], set(use["needs"])
     for wanted in use["needs"] | set(use["accepts"]):
         if wanted not in terms:
@@ -481,15 +541,15 @@ def judge_use(ca, use, uses, release, terms, session, pinned):
     unnamed = set()
     classes = {t for t, v in terms.items() if v["is_class"]}
     for question in use["questions"]:
-        named = question["reads"] & set(terms)
-        read = set(terms) if EVERY_TERM in question["reads"] else named | (
-            classes if EVERY_CLASS in question["reads"] else set())
+        named = question["named"]
+        read = set(terms) if EVERY_TERM in question["wide"] else named | (
+            classes if EVERY_CLASS in question["wide"] else set())
         reads |= read
         unnamed |= {t for t in named if t not in use["accepts"] and not re.search(
             rf"(?<!\w){re.escape(graph_name(t, uses))}(?!\w)", question["cypher"])}
         accepted, every = ({pair for t in some for pair in terms[t]["changed_datatypes"]}
                            for some in (read & set(use["accepts"]), read))
-        by_release, by_graph, changed = ask(ca, question, release, session, accepted, every)
+        by_release, by_graph, changed = ask(ca, question, uses.release, session, accepted, every)
         results.append({"question": question["fields"]["question"], "cypher": question["file"],
                         "inference": question["fields"]["inference"], "basis": question["fields"]["basis"],
                         "expected": question["fields"]["expected"], "release": by_release, "graph": by_graph,
@@ -551,14 +611,14 @@ def write_report(path, report):
 
 def replay(uses, session):
     """The loss report: the pin, each use's result, each term's counts, and what the graph cannot say."""
-    ca, release = checker(), Graph()
-    for statement in uses.asserted:
-        release.add(statement)
+    ca = checker()
     before = lv.hash_graph(session, uses.sep)[0]
     held, unknown = read_graph(session, uses.cfg, uses.sep)
     terms = compare(uses.asserted, uses.inferred, held, ca.term_key)
     pinned = before == uses.pin["determinism_hash_sorted"]
-    results = [judge_use(ca, u, uses, release, terms, session, pinned) for u in uses.uses]
+    for name in {n for u in uses.uses for question in u["questions"] for n in question["named"]} - set(terms):
+        terms[name] = {"counts": {}, "examples": {}, "changed_datatypes": [], "is_class": False}
+    results = [judge_use(ca, u, uses, terms, session, pinned) for u in uses.uses]
     for name in uses.digests:   # a contract's query is read again for each answer
         uses.read(name)
     if lv.hash_graph(session, uses.sep)[0] != before:
