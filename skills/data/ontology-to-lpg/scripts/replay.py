@@ -347,17 +347,53 @@ def texts(values, where):
     return values
 
 
-class Uses:
-    """The uses file with every file it names, read once and hashed."""
+class Files:
+    """A TOML file and the files it names, relative to it, each hashed when it is read."""
 
-    def __init__(self, path):
+    def __init__(self, path, what):
         path = Path(path).resolve()
-        self.here, self.digests, ca = path.parent, {}, checker()
+        self.here, self.digests = path.parent, {}
         try:
-            raw = tomllib.loads(self.read(path.name).decode("utf-8"))
+            self.raw = tomllib.loads(self.read(path.name).decode("utf-8"))
         except ValueError as exc:
             place = re.search(r"at (line \d+, column \d+|end of document)", str(exc))
-            raise BadInput(f"the uses file is not TOML {place[0] if place else ''}".rstrip()) from None
+            raise BadInput(f"{what} is not TOML {place[0] if place else ''}".rstrip()) from None
+
+    def read(self, name):
+        try:
+            data = (self.here / name).read_bytes()
+        except OSError as exc:
+            raise BadInput(f"cannot read {name}: {exc.strerror}") from None
+        digest = hashlib.sha256(data).hexdigest()
+        if self.digests.setdefault(name, digest) != digest:
+            raise BadInput(f"{name} changed while it was read; run this again when nothing writes to it")
+        return data
+
+    def parse(self, names):
+        graph, normal = Graph(), rdflib.NORMALIZE_LITERALS
+        for name in names:
+            if not name.endswith((".ttl", ".nt")):
+                raise BadInput(f"{name} must be a .ttl or .nt file")
+            data = self.read(name)
+            try:
+                rdflib.NORMALIZE_LITERALS = False   # the statements as they were written
+                graph.parse(data=data, format="turtle" if name.endswith(".ttl") else "nt",
+                            publicID=(self.here / name).as_uri())
+            except Exception as exc:
+                raise BadInput(f"cannot parse {name}: {type(exc).__name__}") from None
+            finally:
+                rdflib.NORMALIZE_LITERALS = normal
+        if any(isinstance(t, BNode) for s in graph for t in s):
+            raise BadInput("the release has a blank node, which a projection cannot name (design-rules.md, rule 3)")
+        return graph
+
+
+class Uses(Files):
+    """The uses file with every file it names."""
+
+    def __init__(self, path):
+        super().__init__(path, "the uses file")
+        raw, ca = self.raw, checker()
         self.data = table(raw, TOP, OPTIONAL, "the uses file")
         if raw["replay"] != REPLAY:
             raise BadInput(f"replay must be {REPLAY!r}")
@@ -389,34 +425,6 @@ class Uses:
         self.uses = [self.read_use(ca, u) for u in raw["uses"]]
         if len({u["name"] for u in self.uses}) != len(self.uses):
             raise BadInput("two uses have one name")
-
-    def read(self, name):
-        try:
-            data = (self.here / name).read_bytes()
-        except OSError as exc:
-            raise BadInput(f"cannot read {name}: {exc.strerror}") from None
-        digest = hashlib.sha256(data).hexdigest()
-        if self.digests.setdefault(name, digest) != digest:
-            raise BadInput(f"{name} changed while it was read; run this again when nothing writes to it")
-        return data
-
-    def parse(self, names):
-        graph, normal = Graph(), rdflib.NORMALIZE_LITERALS
-        for name in names:
-            if not name.endswith((".ttl", ".nt")):
-                raise BadInput(f"{name} must be a .ttl or .nt file")
-            data = self.read(name)
-            try:
-                rdflib.NORMALIZE_LITERALS = False   # the statements as they were written
-                graph.parse(data=data, format="turtle" if name.endswith(".ttl") else "nt",
-                            publicID=(self.here / name).as_uri())
-            except Exception as exc:
-                raise BadInput(f"cannot parse {name}: {type(exc).__name__}") from None
-            finally:
-                rdflib.NORMALIZE_LITERALS = normal
-        if any(isinstance(t, BNode) for s in graph for t in s):
-            raise BadInput("the release has a blank node, which a projection cannot name (design-rules.md, rule 3)")
-        return graph
 
     def read_use(self, ca, raw):
         use = table(raw, USE, USE_OPTIONAL, "a use")
@@ -594,6 +602,10 @@ def report_place(path, uses):
     """Refuse a place where the loss report could replace a file or be published with a repository."""
     if "reviewer" not in uses.data:
         raise BadInput("a loss report needs reviewer and permitted_by in the uses file")
+    new_place(path)
+
+
+def new_place(path):
     full = Path(path).resolve()
     if os.path.lexists(path):
         raise BadInput("the report's path exists; a report is never replaced")

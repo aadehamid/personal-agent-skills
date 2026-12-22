@@ -141,3 +141,9 @@ The learning guide's reading list (`references/learning-path.md`) names further 
 - [Neo4j Python driver, access mode](https://neo4j.com/docs/api/python-driver/current/api.html#default-access-mode). `replay.py` opens a READ session. Neo4j 2025.06.2 refused a `CREATE` in such a session with `Neo.ClientError.Statement.AccessMode` (tested 2026-12-22).
 - The value types came from a graph that n10s 2025.06.1 loaded on 2026-12-22: `xsd:decimal` as a float, `xsd:date` as a date, and a language tag inside the string.
 - The answer contracts and their comparison are those of the `ontology-validation` skill (`check_answer.py`).
+
+## Calculating a derived measure
+
+- [International yard and pound](https://en.wikipedia.org/wiki/International_yard_and_pound): one pound is exactly 0.45359237 kg. The template uses it as its example of a conversion.
+- [QUDT units](https://qudt.org/vocab/unit/) name the units in the template and the tests. `measure.py` compares unit IRIs and reads nothing from QUDT.
+- The queries are read with the `ontology-validation` skill (`check_answer.py`). Values from the graph are read as `replay.py` reads them.
