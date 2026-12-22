@@ -48,10 +48,11 @@ permission to release.
 An item that nothing is filed under needs an omission for each view it has no place in. A parent, such as a department,
 does not: it belongs to its own view, and the report lists the views it is not in (not_in).
 
---candidates names a report of extract.py, whose terms are checked against the document again. Every term stays in the
-report with its patterns, items and characters, short phrases inside a long one included. Terms that overlap, and a term
-that stands for several items, are listed for the steward: the tool does not pick the longest, and an overlap says
-nothing about how the items are related. It changes no place and no use.
+--candidates names a report of extract.py, whose items are checked against the document again: each must be what
+extract.py writes for its place. The document is the same when its bytes are; its title and version are those of the
+sources record. Every term stays in the report with its patterns, items and characters, short phrases inside a long one
+included. Terms that overlap, and a term that stands for several items, are listed for the steward: the tool does not
+pick the longest, and an overlap says nothing about how the items are related. It changes no place and no use.
 
 --previous names an earlier report of this tool, which is not changed. Every difference between the two is listed,
 except an item, view, boundary, use or phrase that is only new. The terms found in a document are not compared. What
@@ -475,13 +476,14 @@ def read_terms(path, sources):
     code, _ = extract.check_items(source, sha256, items)
     if code:
         raise Invalid("the candidates report does not match the document; extract.py --replay says which items")
-    for k, i in enumerate(items, 1):
-        if i.get("label") not in extract.LABELS or not isinstance(i.get("patterns"), list) or not i["patterns"] \
-                or not all(isinstance(p, str) and tc.ID.fullmatch(p) for p in i["patterns"]):
-            raise Invalid(f"the candidates report's item {k} is not one extract.py wrote")
     doc = extract.Text(source)
-    terms = [{"text": i["text"], "chars": i["chars"], "lines": [doc.line_of(i["chars"][0]),
-              doc.line_of(i["chars"][1] - 1)], "patterns": i["patterns"]} for i in items if i["label"] == "term"]
+    for k, i in enumerate(items, 1):
+        ids = i.get("patterns")
+        if i.get("label") not in extract.LABELS or not isinstance(ids, list) or not ids \
+                or not all(isinstance(p, str) and tc.ID.fullmatch(p) for p in ids) \
+                or i != {**extract.item(doc, i["label"], *i["chars"], set(ids)), "n": k}:
+            raise Invalid(f"the candidates report's item {k} is not as extract.py writes it")
+    terms = [{key: i[key] for key in ("text", "chars", "lines", "patterns")} for i in items if i["label"] == "term"]
     return source, extraction, sorted(terms, key=lambda t: t["chars"])
 
 

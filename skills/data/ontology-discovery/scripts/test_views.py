@@ -846,8 +846,9 @@ class Phrases(Base):
             a = LOAN.find(phrase)
             while a != -1:
                 b = a + len(phrase)
-                items.append({"label": "term", "text": phrase, "chars": [a, b], "bytes": [a, b], "lines": [1, 1],
-                              "patterns": [pid], "status": "candidate"})
+                line = LOAN.count("\n", 0, a) + 1
+                items.append({"label": "term", "text": phrase, "chars": [a, b], "bytes": [a, b], "lines": [line, line],
+                              "patterns": [pid], "status": "candidate", "n": len(items) + 1})
                 a = LOAN.find(phrase, b)
         source = next(s for s in p.sources if s["id"] == "L1")
         p.file("candidates.json", json.dumps({
@@ -903,7 +904,7 @@ class Phrases(Base):
         p = self.candidates(self.project())
         path = p.dir / "candidates.json"
         data = json.loads(path.read_text())
-        data["items"].append({**data["items"][0], "label": "claim"})
+        data["items"].append({**data["items"][0], "label": "claim", "n": len(data["items"]) + 1})
         path.write_text(json.dumps(data))
         _, _, report = p.check(candidates="candidates.json")
         self.assertEqual(len(report["document"]["terms"]), 4)
@@ -922,7 +923,11 @@ class Phrases(Base):
                               (lambda p: self.candidates(p, extraction="skipped"), "holds no extraction"),
                               (lambda p: self.candidates(p, items=[{"text": "x"}]), "does not match"),
                               (lambda p: self.candidates(p, items=[{**self.first(p), "patterns": [["a"]]}]), "item 1"),
-                              (lambda p: self.candidates(p, items=[{**self.first(p), "label": ["term"]}]), "item 1")):
+                              (lambda p: self.candidates(p, items=[{**self.first(p), "label": ["term"]}]), "item 1"),
+                              (lambda p: self.candidates(p, items=[{**self.first(p), "patterns": []}]), "item 1"),
+                              (lambda p: self.candidates(p, items=[{**self.first(p), "lines": [9, 9]}]), "item 1"),
+                              (lambda p: self.candidates(p, items=[{**self.first(p), "status": "approved"}]), "item 1"),
+                              (lambda p: self.candidates(p, items=[self.first(p)] * 2), "item 2")):
             with self.subTest(words=words):
                 p = self.candidates(self.project())
                 change(p)
