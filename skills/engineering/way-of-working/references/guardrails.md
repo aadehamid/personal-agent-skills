@@ -56,26 +56,67 @@ Before writing any script to count or classify, check whether the shared tool al
 
 ## Symbolic checks for pure Python (CrossHair)
 
-Use CrossHair on pure-Python functions that enforce contracts, parsing rules, boundary checks, or validation gates (dates, numeric bounds, allowlists, eligibility rules). Run it with no runtime dependency change:
+Use CrossHair wherever a pure Python function enforces a testable contract,
+including parsing, matching, authorization, dates, numeric boundaries,
+allowlists, eligibility and validation. For a mixed workflow, check the real
+pure decision where practical and keep direct I/O tests. A simpler surrogate
+covers only its own logic. Skip symbolic execution for non-Python code,
+I/O-heavy paths and external solvers. Explain relevant exclusions.
+
+Use the repository's approved versions. This tested example adds no runtime
+dependency. First [check tool access](tools.md#verification-tools) and set
+`target` to an importable module or qualified function name.
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 \
-  python -m crosshair check --per_condition_timeout=10 <module>
+  python -m crosshair check --per_condition_timeout=10 --report_all "$target"
 ```
 
-On Windows PowerShell or `cmd.exe`, set `PYTHONDONTWRITEBYTECODE=1` separately before the command. Set `PYTHONPATH` when checking a `src/`-layout package or file with intra-package imports, and pass extra `--with` packages only if the module imports them. CrossHair checks only functions with active contracts: write PEP 316 `pre:`/`post:`/`raises:` docstrings, or pass `--analysis_kind=asserts` for `assert`-based checks (note that `--analysis_kind=asserts` replaces the default PEP 316 kind unless both are listed, e.g. `--analysis_kind=PEP316,asserts`). Without active contracts, `crosshair check` prints `WARNING: Targets found, but contain no checkable functions.` to `stderr` and exits `0`. In default reporting mode, timed-out conditions also exit `0` silently (`stdout` and `stderr` empty); pass `--report_all` while tuning or checking coverage so timeouts appear on `stdout` as `info: Not confirmed.`. Before trusting a passing run, confirm a deliberate violation exits `1`.
+On Windows PowerShell or `cmd.exe`, set `PYTHONDONTWRITEBYTECODE=1` separately
+and use that shell's target syntax on one line. Set `PYTHONPATH` for a `src/`
+layout or intra-package imports. Supply additional approved `--with` packages
+only for imports that need them. Keep checked modules free of side effects.
 
-Keep each checked module side-effect-free and bounded with a per-condition timeout. Pair CrossHair with example-based tests, property-based tests, and dedicated formal tools (such as Z3 or Quint); symbolic execution finds edge-case counterexamples such as `NaN`, `inf`, oversized integers, or whitespace bypasses rather than proving whole-system correctness. Skip CrossHair on non-Python code, I/O-heavy paths, and external solvers, and state the skip when it matters. Wire recurring CrossHair checks into `scripts/check.sh` once a repository has them.
+- List the expected functions and conditions before running. Write active
+  PEP 316 contracts (`pre:`, `post:`, `raises:` as appropriate). For
+  `--analysis_kind=asserts`, leading assertions are preconditions. A function
+  with only a later assertion can be skipped. Check a subsequent assertion.
+  Selecting asserts alone drops the default PEP 316 mode. To retain both,
+  specify `--analysis_kind=PEP316,asserts`.
+- Inspect both streams and the exit status. Account for **every** expected
+  condition. A confirmed subset cannot cover a missing condition. No active
+  contracts can give `WARNING: Targets found, but contain no checkable functions.`
+  on stderr and exit 0. A timeout can also exit 0 silently without `--report_all`.
+  With it, `info: Not confirmed.` on stdout is inconclusive. Distinguish
+  timeouts, unsupported operations, missing output and verifier errors.
+- [Test the control](formal-verification.md#test-the-control). Confirm the
+  deliberate violation gives the expected counterexample and exit 1.
+  Check failure propagation and the restored run before trusting a pass.
+
+Pair symbolic checks with examples, property tests and dedicated formal tools
+where applicable. Include edge cases such as `NaN`, `inf`, oversized integers
+and whitespace. A confirmation covers only the analyzed contract and paths.
+Wire recurring checks into `scripts/check.sh`.
 
 ## Formal verification skills (pstack, optional)
 
-Where a bug is costly and ordinary tests rarely reach the failing case (concurrency, retries, state machines, parsers, conservation, or boundary invariants), use `pstack`'s optional formal-verification skills alongside the repository's existing assurance stack (for example Z3, Quint/Apalache, Hypothesis, CrossHair, or OR-Tools). All three upstream skills set `disable-model-invocation: true`, so an agent cannot invoke them through a skill tool; ask the owner to run the slash command or read the installed `SKILL.md` directly when permitted. See `references/tools.md` ("pstack (optional)") to check whether they are installed; if `pstack` is absent on a host, still run any already-committed project-local verify skills, all direct checks in `scripts/check.sh`, and any heavier pre-push checks documented outside `scripts/check.sh`, and note that `pstack` was unavailable.
+[Choose a method](formal-verification.md#choose-a-method) for costly failures
+that ordinary tests rarely reach, including concurrency, retries, state
+machines, parsing, conservation and boundary invariants. Use the original
+[pstack workflows](formal-verification.md#choose-a-pstack-workflow) alongside
+the project's solvers and tests when present, authorized and supported.
+[Check invocation restrictions](tools.md#pstack-optional) first. If user
+invocation is required, request it. [Maintain coverage](formal-verification.md#maintain-coverage)
+explains the in-branch run, drift, bug triage and when to advance the pointer.
 
-- **`create-formal-verification-skill`:** Generate a project-local verify skill tied to exact files, runnable commands, and a sync commit (always pin an already-landed default-branch commit; see `references/changing.md` on pinning PR SHAs under squash or rebase merges). Prove each check fails on a deliberate break before relying on it, and restore the break before committing.
-- **`maintain-formal-verification-skill`:** Run in a separate verification-only change after external merges, edits that skipped the project-local verify skill, or after an in-branch refactor PR lands: diff from the sync commit against landed default-branch commits, distinguish verification drift from real bugs, and advance the sync commit only after confirming alignment. For an in-branch refactor before pushing, run and update the project-local verify skill itself, restore any deliberate break before committing, and leave its sync commit at the last landed default-branch commit.
-- **`statechart`:** Visualize TLA+/TLC counterexamples or Lean 4 proofs when a repository uses those tools.
+Review generated files before committing. Put fast verification commands in
+`scripts/check.sh` so CI and the hook run them. Document heavier checks
+separately and require them before pushing. Keep the workstation plugin
+out of CI dependencies.
 
-Wire fast generated verification commands into `scripts/check.sh` so CI and the pre-push hook run them rather than keeping a parallel gate only inside a skill; document heavier checks separately and gate them before push. Pick the lowest-cost tool that answers the question and avoid duplicating an existing tool (for example, keep Quint/Apalache rather than adding TLA+/TLC for the same finite-bound model).
+If pstack is absent or unavailable, still run the committed project-local
+verification skills, all direct checks in `scripts/check.sh` and the heavier
+pre-push checks. Report what was unavailable and any unmet obligation.
 
 ## Mechanical rules in code, judgement in a review file
 
@@ -83,4 +124,4 @@ Classify each rule. A rule a script can check (a figure, a status match, a requi
 
 ## Done when
 
-The project has the shared tool with tests, the check script running in CI and the hook, a review standards file holding only judgement rules, recurring CrossHair checks wired in where pure-Python contracts apply, and — where high-risk invariants warrant them and `pstack` is installed — project-local formal-verification skills created and maintained via `pstack` with fast checks wired into `scripts/check.sh`.
+The project has the shared tool with tests, the check script running in CI and the hook, a review standards file holding only judgement rules, and recurring CrossHair checks where pure Python contracts apply. For high-risk invariants that warrant formal checks, use the installed pstack workflows to create and maintain project-local skills when authorized and supported. Run their fast checks in `scripts/check.sh`. Report unavailable support and keep unmet requirements open.

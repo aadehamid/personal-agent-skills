@@ -104,7 +104,7 @@ echo
 echo "== check guard and way-of-working scripts =="
 # These suites spend their time starting processes (each case runs a script against stub programs), so they run
 # in parallel: one worker per core, at most 8. Every case makes its own temporary folders, so order does not
-# matter. Keep it so when adding a case. Each file still runs alone with python3 <file>.
+# matter. Keep it so when adding a case. To run one file alone, use its documented dependencies.
 suites=(
   scripts/test_tree_state.py
   scripts/test_shared_request.py
@@ -116,6 +116,7 @@ suites=(
   scripts/test_playbook_html.py
   scripts/test_playbook_guide.py
   scripts/test_skill_file_tables.py
+  scripts/test_verification_guidance.py
   scripts/test_repitch.py
   scripts/test_skill_run_commands.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py
@@ -132,8 +133,10 @@ suites=(
   skills/engineering/consistency-graph/scripts/test_start.py
 )
 # No config file and no PYTEST_ADDOPTS: either could leave tests out without failing.
+# These suites and their subprocesses exchange UTF-8 documents and terminal output.
 run_pytest() {
-  PYTEST_ADDOPTS= uv run --no-project --with pytest==9.2.0 --with pytest-xdist==3.8.0 python3 -m pytest \
+  PYTHONUTF8=1 PYTEST_ADDOPTS= uv run --no-project --with pytest==9.2.0 --with pytest-xdist==3.8.0 \
+    --with markdown-it-py==4.4.0 --with pyyaml==6.0.5 python -m pytest \
     -c /dev/null --rootdir . -q -p no:cacheprovider "$@"
 }
 # pytest fails only when all the files together hold no test. unittest failed each such file, so ask per file.
@@ -193,7 +196,7 @@ import re
 import sys
 from rdflib import Graph
 
-listed = set(re.findall(r"`evals/fixtures/v1/([^`/]+\.ttl)`", pathlib.Path("../../../README.md").read_text()))
+listed = set(re.findall(r"`evals/fixtures/v1/([^`/]+\.ttl)`", pathlib.Path("../../../README.md").read_text(encoding="utf-8")))
 if not listed:
     sys.exit("FAIL: the ontology-visualization README lists no fixtures under evals/fixtures/v1/.")
 missing = sorted(listed - {p.name for p in pathlib.Path(".").glob("*.ttl")})

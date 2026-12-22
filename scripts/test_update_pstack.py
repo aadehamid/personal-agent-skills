@@ -31,10 +31,28 @@ class Pstack(unittest.TestCase):
         git.write_text('#!/bin/sh\necho "$*" >> "$HOME/git.log"\necho fixture\n')
         git.chmod(0o755)
 
-    def sync(self, *args, check=True):
+    def sync(self, *args, check=True, ascii_locale=False):
         env = {"HOME": str(self.home), "PATH": f"{self.home}:{os.environ['PATH']}"}
+        if ascii_locale:
+            env.update(LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
         return subprocess.run(["bash", str(SCRIPT), *args], env=env, check=check,
-                              capture_output=True, text=True)
+                              capture_output=True, encoding="utf-8")
+
+    def test_preview_recognizes_utf8_cache_metadata_under_an_ascii_locale(self):
+        alias = self.shared.parent / "unslop"
+        alias.mkdir(parents=True)
+        (alias / "SKILL.md").touch()
+        cache = self.home / ".cursor/plugins/cache/vendor/123/1"
+        original = cache / "skills/unslop"
+        original.mkdir(parents=True)
+        manifest = cache / ".cursor-plugin/plugin.json"
+        manifest.parent.mkdir()
+        for name in ("other", "pstack"):
+            with self.subTest(name=name):
+                manifest.write_text(f'{{"name":"{name}","description":"café"}}', encoding="utf-8")
+                preview = self.sync("--dry-run", ascii_locale=True).stdout
+                self.assertEqual(f"would: ln -s {alias} {original}" in preview, name == "pstack", preview)
+                self.assertFalse(original.is_symlink())
 
     def test_bad_arguments_stop_before_git(self):
         for args in [("--dryrun",), ("--help",), ("--dry-run", "extra"), ("bad", "--dry-run")]:

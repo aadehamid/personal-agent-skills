@@ -1,6 +1,6 @@
 # way-of-working
 
-Hamid's engineering standard for working with coding agents on any project. It covers how decisions get recorded, how changes move through pull requests, what gets checked before every push, which guardrails a project needs, and how the standard improves after each project. Every rule in it exists because skipping it cost a review round on a real project; `SOURCES.md` lists which. The skill itself names no project: its rules and examples are meant to hold anywhere.
+Hamid's engineering standard for working with coding agents on any project. It covers how decisions get recorded, how changes move through pull requests, which checks a project needs and how the standard improves after each project. `SOURCES.md` lists incidents and tool references behind the guidance. The method and examples apply across projects.
 
 This README is for people. Agents read `SKILL.md` and the files it points to.
 
@@ -13,8 +13,9 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
 | `references/changing.md` | agent, before a PR | The PR flow, watching PRs, cross-repo changes, rules that save review rounds. |
 | `references/before-push.md` | agent, before every push | The six checks, the independent-review command and how to handle its findings, plus proving a new check fails. |
 | `references/guardrails.md` | agent, when a project lacks them, before a one-off count script, when changing pure-Python contracts, or when creating/maintaining formal verification | The order to build the guardrails in, the shared deterministic tool, the one check script run by CI and a pre-push hook, conditional CrossHair symbolic checks for pure Python, optional `pstack` formal-verification workflows, and the split between mechanical rules and judgement rules. |
+| `references/formal-verification.md` | agent, before design, when verified behavior changes and before claiming completion | How to choose a check, demonstrate that it catches a fault, state its limits and keep the evidence current. |
 | `references/documents.md` | agent, when writing project docs | One place per meaning, method vs record, moving approved text, handover notes. |
-| `references/tools.md` | agent, when locating helper skills | Focused search of installed roots, then plugin caches if needed. |
+| `references/tools.md` | agent, when locating helper skills or checking verifier support | Where to look, how to check versions and permissions, and which tools can start downloads. |
 | `references/fast-path.md` | agent, before a small, low-risk change | The second path: which changes qualify, and how no-mistakes takes one to an open pull request. How `path-ledger.py` compares the two paths. |
 | `references/improving.md` | agent, after a costly session | The retro loop and where each lesson goes. |
 | `scripts/herdr-review.sh` | agent, before a push | Runs the independent review in a Herdr pane, waits, and prints the report and its file path. Inside Rex and outside Herdr, or with `--host rex`, it hands the same arguments to `rex-review.sh`; in a Herdr app terminal outside both, or with `--host hc`, to `hc-review.sh`. |
@@ -29,6 +30,7 @@ This README is for people. Agents read `SKILL.md` and the files it points to.
 | `scripts/guard-check-running.py` | Claude Code, as a `PreToolUse` hook | Refuses an Edit, Write, MultiEdit or NotebookEdit inside a repository whose `scripts/check.sh` is running. It does not see shell edits. With `--list` it prints the running checks, for use before a shell edit. `references/guardrails.md` says how to wire it. |
 | `scripts/path-ledger.py` | agent, when a PR opens; owner, to compare the paths | Labels a pull request with its path and agent, and reports per path, from GitHub, pull requests, median minutes to merge, median lines, holds and escaped defects, through a Relate graph rebuilt each run. |
 | `scripts/after-merge.sh` | agent, after a merge | Syncs `main`, moves open pull requests based on the merged branch to `main`, and deletes the branch on both sides, only if all its commits are in `main`. |
+| `scripts/fixtures/` | Rex review tests | Terminal samples the tests use to recognize reviewer state. |
 | `scripts/test_herdr_review.py`, `scripts/test_rex_review.py`, `scripts/test_hc_review.py`, `scripts/test_pi_review.py`, `scripts/test_agy_review.py`, `scripts/test_review_evidence.py`, `scripts/test_pr_scripts.py`, `scripts/test_stop_cursor_review.py`, `scripts/test_guard_check_running.py`, `scripts/test_path_ledger.py` | the repo's `scripts/check.sh` | Test the twelve scripts in the rows above against fake `herdr`, `rex`, `hc`, `gh`, `curl`, `ollama` and `agy` commands, real throwaway git repositories, a real running check script, and real `relate` where it is installed. |
 | `SOURCES.md` | you | Where each rule came from. |
 | `README.md` | you | This file. |
@@ -43,6 +45,6 @@ After the first heavy session, run a retro and put each lesson in one place (`re
 
 Started 2026-10-06 from one project.
 
-- **No evals yet.** Write test prompts before tuning: starting a new repo, preparing a PR with a figure in it, and recording a decision from a vague request.
+- The [reading exercise](references/formal-verification.md#evaluate-the-instructions) covers verification decisions. The evaluator's tasks and answer key live outside the installed skill, in the source repository's `scripts/fixtures/way-of-working/verification.json`. Starting a repository, preparing a PR with a figure and recording a decision from a vague request still need their own cases.
 - **Narrow evidence so far.** The lessons come from a few Python and Markdown repositories. Expect changes as other kinds of project use it.
 - **A review gate between the stages.** The skill gives the implementing agent the command to run an independent review, and tells it to reproduce each finding and re-review after fixing. It is still the agent's job to run it: a hook that refuses to push without one is not built yet.
