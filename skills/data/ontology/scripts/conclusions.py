@@ -39,8 +39,8 @@ Each question is answered twice: with what was known on the day it names, and wi
 answer the report gives needs, the sources without which it would be another answer, and its steps: what each source
 says apart from what a rule infers, what settled each premise and each exception, the exceptions that nobody has ruled
 out, what was not counted and why, and looks_at, the steps it leads to. The opposite direction of a one-way relation is
-a step of its own. copies gives each copied source that a step names, with the source it repeats. When a rule fails on
-a ?name that the question does not fix, needs can name a source that no step shows.
+a step of its own. copies gives what each copied source of a step repeats; a reason (why) names the original itself.
+When a rule fails on a ?name that the question does not fix, needs can name a source that no step shows.
 
 A rule applies when every part of its if holds. It concludes nothing that its predicate rules out: the counterexample,
 or a one-way relation of a thing to itself. A predicate is neither so nor not so of a kind of thing that it does not
