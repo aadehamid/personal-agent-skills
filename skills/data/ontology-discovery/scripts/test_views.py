@@ -443,6 +443,15 @@ class Meanings(Base):
         report = self.reviewed(p, "exception 1 of term table 1 is settled, and its evidence has not been read")
         self.assertEqual([u["state"] for u in report["uses"]], ["blocked", "ready to model"])
 
+    def test_both_definitions_must_be_read_to_tell_two_meanings_apart(self):
+        for label in ("Credit approval", "Invoice approval"):   # joined by the term record, and by the label too
+            p = Project(self).term(exception=[])
+            p.r["item"][1].update(label=label, definition=[passage("H1", 3, "Words that are not there.")])
+            p.r["use"][1]["needs"] = ["finance"]
+            p.r["use"][1]["views"] = ["by-department"]
+            report = self.reviewed(p, "the use route is blocked: the definition of credit-approval has not been read")
+            self.assertEqual(self.use(report, "audit")["state"], "ready to model")
+
     def test_an_agreed_term_without_a_counterexample_blocks_its_uses(self):
         report = self.reviewed(Project(self).term(counterexample=[], exception=[]),
                                "the use route is blocked: term table 1 has no counterexample")
@@ -599,8 +608,8 @@ class NextSession(Base):
         place_a, place_b = "invoice-approval's place in by-department", "invoice-approval's place in by-process"
         for name, change, words, touched in (
                 ("definition", lambda p: p.r["item"][0].update(definition=[says(12)]), "the item invoice-approval",
-                 route),
-                ("label", lambda p: p.r["item"][0].update(label="Paying"), "the item invoice-approval", route),
+                 both),
+                ("label", lambda p: p.r["item"][0].update(label="Paying"), "the item invoice-approval", both),
                 ("needs", lambda p: p.r["use"][0].update(needs=["lending"]), "the use route", route),
                 ("strict", lambda p: p.r["view"][0].update(strict=False), "the view by-department", route),
                 ("criterion", lambda p: p.r["view"][1].update(criterion="Why?"), "the view by-process", {"audit"}),
@@ -687,6 +696,44 @@ class NextSession(Base):
         note = "finance's place in by-department is not as it was in the previous report"
         self.assertEqual([note in u["blocked_by"] for u in report["uses"]], [True, True])
 
+    def test_another_version_of_a_source_blocks_the_uses_that_rest_on_it(self):
+        p = Project(self)
+        p.source("H2", "lending.md", LINES[2] + "\n" + LINES[4] + "\n" + LINES[10] + "\n")
+        p.r["item"][1]["definition"] = [passage("H2", 1, LINES[2])]
+        p.r["item"][5]["definition"] = [passage("H2", 2, LINES[4])]
+        p.r["place"][3]["basis"] = [passage("H2", 3, LINES[10])]
+        p.check(name="first.json")
+        p.sources = [s for s in p.sources if s["id"] != "H2"]
+        p.source("H2", "lending.md", LINES[2] + "\n" + LINES[4] + "\n" + LINES[10] + "\nExcept on Fridays.\n")
+        report = self.reviewed(p, "the source H2 is not as it was in the previous report; a person must confirm it",
+                               name="second.json", previous="first.json")
+        self.assertEqual([u["state"] for u in report["uses"]], ["ready to model", "blocked"])
+        self.assertEqual(sum("previous report;" in line for line in report["to_review"]), 1)
+        self.assertEqual([s["id"] for s in report["sources"]], ["H1", "H2"])   # and not the workshop, which none cites
+
+    def test_the_original_of_a_compiled_copy_is_compared_too(self):
+        """Another blank line changes the original's bytes, and no word of the copy."""
+        p = Project(self)
+        p.source("H2", "copy.txt", HANDBOOK, kind="compiled", compiled_from="H1", method="a converter")
+        for x in p.r["item"]:
+            x["definition"][0]["source"] = "H2"
+        for x in p.r["place"]:
+            x["basis"][0]["source"] = "H2"
+        p.check(name="first.json")
+        p.sources = p.sources[1:]
+        p.source("H1", "handbook.md", HANDBOOK + "\n")
+        report = self.reviewed(p, "the source H1 is not as it was", name="second.json", previous="first.json")
+        self.assertEqual({u["state"] for u in report["uses"]}, {"blocked"})
+
+    def test_a_source_that_is_cited_no_more_has_no_line_of_its_own(self):
+        p = Project(self)
+        p.r["place"][0]["basis"].append(passage("W1", 1, WORKSHOP.splitlines()[0]))
+        p.check(name="first.json")
+        p.r["place"][0]["basis"].pop()
+        report = self.reviewed(p, "invoice-approval's place in by-department", name="second.json",
+                               previous="first.json")
+        self.assertFalse(any("source" in line for line in report["to_review"]))
+
     def test_an_item_that_a_new_item_brings_into_a_view_is_listed_and_blocks(self):
         p = Project(self)
         p.r["use"][0].update(needs=["finance"], views=["by-process"])
@@ -746,7 +793,8 @@ class NextSession(Base):
         report = p.check(name="again.json")[2]
         del report["digest"]
         for body in ({"views": "ontology-views-report/1"}, {**report, "items": 3}, ["views"],
-                     *({**report, k: {}} for k in ("items", "by_view", "boundaries", "terms", "omissions", "uses")),
+                     *({**report, k: {}} for k in ("items", "by_view", "boundaries", "terms", "omissions", "uses",
+                                                "sources")),
                      {**report, "record": None}, {**report, "items": [{**report["items"][0], "id": ["a"]}]}):
             path.write_bytes(reconcile.sealed(body))
             code, out, _ = p.check(name="second.json", previous="first.json")

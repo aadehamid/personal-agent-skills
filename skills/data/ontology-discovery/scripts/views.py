@@ -36,11 +36,12 @@ An item's place in a view has one standing:
   for review  the view is not strict and it has several parents.
   stands      otherwise.
 A use is ready to model when each item it needs is in each of its views, and this holds for that item and all above it
-there: its place stands; its definition was read, and not only in an interview; each term record with it as a meaning is
-agreed, has links that resolve and a counterexample, and the words of each were found; and it shares its label with no
-other item, unless a term record tells them apart. An exception that affects the use must be settled, with evidence
-whose words were found, and no uncovered omission may affect it. Otherwise the use is blocked, and the report says why.
-Ready is a judgment about evidence, never permission to release.
+there: its place stands; its definition was read, and not only in an interview, and so was that of every item that
+shares its label or a term record with it; each term record with it as a meaning is agreed, has links that resolve and a
+counterexample, and the words of each were found; and it shares its label with no other item, unless a term record tells
+them apart. An exception that affects the use must be settled, with evidence whose words were found, and no uncovered
+omission may affect it. Otherwise the use is blocked, and the report says why. Ready is a judgment about evidence, never
+permission to release.
 
 An item that nothing is filed under needs an omission for each view it has no place in. A parent, such as a department,
 does not: it belongs to its own view, and the report lists the views it is not in (not_in).
@@ -49,8 +50,10 @@ does not: it belongs to its own view, and the report lists the views it is not i
 except an item, view, boundary or use that is only new. What this record does not have is named by its position in the
 earlier report, because its words may be restricted now. A difference blocks each use that rests on it in either report.
 A use rests on the items it needs and all above them, with their places in its views; on the label and definition of any
-other item that shares a label with one of these; on each term with one of these as a meaning; and on each exception and
-omission that affects it or concerns one of these in its views. Once a person has confirmed the changes, compare the
+other item that shares a label or a term record with one of these; on each term with one of these as a meaning; and on
+each exception and omission that affects it or concerns one of these in its views; and on the version of each source
+that these cite. What a report leaves out is not compared: a quotation that was not found, a link that does not resolve
+(the review list has a line for each), and what a linked file says. Once a person has confirmed the changes, compare the
 next record with this report.
 
 A record that rests on restricted evidence is refused, and so is a report that would repeat restricted material, by
@@ -408,6 +411,20 @@ def rests_on(report):
                       for i in {need} | above(up.get(view, {}), need)} for u in report["uses"]}
 
 
+def set_apart(items, entries, terms):
+    """These items, and each other one that shares a label or a term record with one of them."""
+    labels = {same_label(e["label"]) for e in entries if e["id"] in items}
+    told = [{m["item"] for m in t["meanings"]} for t in terms]
+    return items.union({e["id"] for e in entries if same_label(e["label"]) in labels}, *(t for t in told if t & items))
+
+
+def cited(what):
+    """The sources that the passages somewhere in this entry cite, and those they were compiled from."""
+    if isinstance(what, dict):
+        return cited(list(what.values())) | {what[k]["source"] for k in ("locator", "compiled_from") if k in what}
+    return set().union(*map(cited, what)) if isinstance(what, (list, tuple)) else set()
+
+
 def readiness(r, use, reached, entries, terms, shared):
     """Why the use cannot be modelled yet; nothing when it can. reached: what it rests on."""
     by_id = {e["id"]: e for e in entries}
@@ -415,8 +432,8 @@ def readiness(r, use, reached, entries, terms, shared):
     why = [f"{i} has no place in {view}" for view in use["views"] for i in use["needs"] if i not in r["there"][view]]
     why += [f"{i}'s place in {p['view']} is {p['standing']}" for i in chain for p in by_id[i]["places"]
             if (i, p["view"]) in reached and p["standing"] != "stands"]
-    why += [f"the definition of {i} has not been read, or only in an interview" for i in chain
-            if not supported(by_id[i]["definition"])]
+    why += [f"the definition of {i} has not been read, or only in an interview"
+            for i in set_apart(chain, entries, terms) if not supported(by_id[i]["definition"])]
     why += [f"{i} shares its label with another item, and no term record tells them apart"
             for ids, untold in shared if untold for i in chain.intersection(ids)]
     for n, t in enumerate(terms, 1):
@@ -438,18 +455,19 @@ def readiness(r, use, reached, entries, terms, shared):
 
 def facts(report):
     """Each thing a report records: {(kind, id or position): (the thing, the uses that rest on it)}."""
-    if any(type(report[k]) is not list for k in ("items", "by_view", "boundaries", "terms", "omissions", "uses")):
+    if any(type(report[k]) is not list for k in ("items", "by_view", "boundaries", "terms", "omissions", "uses",
+                                                       "sources")):
         raise TypeError
-    reached, label = rests_on(report), {i["id"]: same_label(i["label"]) for i in report["items"]}
+    reached = rests_on(report)
+    apart = {u: set_apart({i for i, _ in on}, report["items"], report["terms"]) for u, on in reached.items()}
 
     def uses(items, view=None):
         return {u for u, on in reached.items() if any(i in items and view in (None, v) for i, v in on)}
 
     out = {("record", k): (report["record"][k], set()) for k in ("id", "question")}
     for i in report["items"]:
-        # What sets items with one label apart can change on either side, so a use of one rests on the others too.
-        alike = uses({x for x in label if label[x] == label[i["id"]]})
-        out["item", i["id"]] = [i[k] for k in ("label", "definition", "undefined")], alike
+        out["item", i["id"]] = ([i[k] for k in ("label", "definition", "undefined")],
+                                {u for u, items in apart.items() if i["id"] in items})
         parents = {p["view"]: sorted(p["parents"], key=lambda q: q["under"]) for p in i["places"]}
         for view in [v["id"] for v in report["by_view"] if v["id"] not in i["not_in"]]:
             out["place", (i["id"], view)] = parents.get(view), uses({i["id"]}, view)   # None at the top of the view
@@ -465,6 +483,8 @@ def facts(report):
         out["term", n] = {**t, "meanings": meanings}, uses({m["item"] for m in t["meanings"]}) | affected
     for n, o in enumerate(report["omissions"], 1):
         out["omission", n] = o, uses({o["item"]}, o["view"]) | set(o["affects"])
+    for s in report["sources"]:
+        out["source", s["id"]] = s, set().union(*(on for what, on in out.values() if s["id"] in cited(what)))
     return out
 
 
@@ -490,6 +510,8 @@ def since(before, report):
         if (kind, key) in new:
             if was != new[kind, key][0]:
                 out.append((f"{name} is not as it was in the previous report", touched | new[kind, key][1]))
+        elif kind == "source":   # whatever cited it is not as it was, and is listed
+            continue
         elif kind != "place":
             out.append((f"{kind} {number[kind]} of the previous report is not in this record", touched))
         elif ("item", key[0]) in new and ("view", key[1]) in new:   # else the line for the item or the view says it
@@ -514,7 +536,9 @@ def examine(sources_path, record_path, previous_path=None):
     report = {"views": REPORT_VERSION, "record": {"id": r["id"], "question": r["question"]},
               **({"previous": {"sha256": earlier}} if earlier else {}),
               "by_view": [{"id": view, **v} for view, v in r["views"].items()], "items": entries,
-              "boundaries": r["boundaries"], "terms": terms, "omissions": r["omissions"], "uses": r["uses"]}
+              "boundaries": r["boundaries"], "terms": terms, "omissions": r["omissions"], "uses": r["uses"],
+              "sources": [{k: s[k] for k in ("id", "title", "version", "sha256")} for sid, s in sources.items()
+                          if sid in cited([entries, terms])]}
     reached, changes = rests_on(report), []
     why = {u["id"]: readiness(r, u, reached[u["id"]], entries, terms, shared) for u in r["uses"]}
     if before:
