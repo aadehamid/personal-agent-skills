@@ -77,6 +77,11 @@ class Ledger:
     def apart(self, a="p1", b="p2"):
         return self.event("apart", things=[a, b], decision="D2")
 
+    def split(self):
+        """The thing p1 into p5 with its own record, and p6 with the record of p3."""
+        return self.event("split", thing="p1", impact=[], decision="D6", into=[
+            {"thing": "p5", "label": "a", "records": ["hr-1"]}, {"thing": "p6", "label": "b", "records": ["crm-1"]}])
+
     def tool(self, *args):
         lines = [f"{k} = {toml(v)}" for k, v in self.data.items() if not isinstance(v, list)]
         lines += [f"{k} = {toml(v)}" for k, v in self.data.items() if isinstance(v, list)]
@@ -253,7 +258,8 @@ class Rules(Base):
 
     def test_a_number_that_can_pass_on_must_be_held_at_the_same_time(self):
         spans = {"together": ({"from": "2020-01-01", "until": "2022-01-01"}, {"from": "2021-01-01"}, "applied"),
-                 "one after the other": ({"from": "2020-01-01", "until": "2022-01-01"}, {"from": "2022-01-01"}, "held"),
+                 "one after the other": ({"from": "2020-01-01", "until": "2022-01-01"}, {"from": "2022-01-02"}, "held"),
+                 "one day": ({"from": "2022-01-01", "until": "2022-01-01"}, {"from": "2022-01-01"}, "applied"),
                  "unknown": ({"from": "2020-01-01"}, {}, "held")}
         for name, (first, second, outcome) in spans.items():
             with self.subTest(name):
@@ -278,14 +284,14 @@ class Rules(Base):
             with self.subTest(basis=basis):
                 self.book = Ledger(self)
                 self.book.data["kind"][0]["reissued"] = True
-                for n, (start, end) in enumerate((("2020", "2021"), ("2021", "2022"), ("2020", "2022"))):
+                for n, (start, end) in enumerate((("2020", "2020"), ("2021", "2021"), ("2020", "2021"))):
                     self.book.data["record"][n]["key"] = [key("number", "4411", **{"from": f"{start}-01-01",
-                                                                                   "until": f"{end}-01-01"})]
+                                                                                   "until": f"{end}-12-31"})]
                 later = self.book.data["event"].pop(1)   # the third record is loaded after the first merge
                 self.book.merge(**basis).data["event"].append(later)
                 self.book.merge("p2", "p1")
                 things, report = self.things(1)
-                self.assertIn("an approved example keeps two of these records apart",
+                self.assertIn("an example of the rule keeps two of these records apart",
                               report["events"][-1]["reasons"])
                 self.assertEqual((things["p2"]["now"], things["p3"]["now"]), (["p2"], ["p1"]))
 
@@ -293,13 +299,13 @@ class Rules(Base):
         self.book.data["record"][1]["key"].pop()
         self.book.merge("p2", "p1", decision="D3").merge()
         things, report = self.things(1)
-        self.assertIn("an approved example keeps two of these records apart", report["events"][-1]["reasons"])
+        self.assertIn("an example of the rule keeps two of these records apart", report["events"][-1]["reasons"])
         self.assertEqual((things["p2"]["now"], things["p3"]["now"]), (["p1"], ["p3"]))
 
     def test_all_keys_of_a_rule_must_agree_on_one_day(self):
         def spans(number, site):
-            return [key("number", "4411", **{"from": f"{number}-01-01", "until": f"{number + 1}-01-01"}),
-                    key("site", "north", **{"from": f"{site}-01-01", "until": f"{site + 1}-01-01"})]
+            return [key("number", "4411", **{"from": f"{number}-01-01", "until": f"{number}-12-31"}),
+                    key("site", "north", **{"from": f"{site}-01-01", "until": f"{site}-12-31"})]
         for first, second, outcome in (((2020, 2022), (2020, 2022), "held"), ((2020, 2020), (2020, 2020), "applied"),
                                        ((2020, 2020), (2020, 2022), "held")):
             with self.subTest(first=first, second=second):
@@ -353,6 +359,18 @@ class Rules(Base):
         self.assertEqual(report["to_review"], ["event 6 proposes that p2 and p3 are one; a person must decide"])
         self.book.apart("p3", "p2")
         self.things(0)
+
+    def test_a_proposal_waits_for_the_parts_that_nobody_answered(self):
+        self.book.data["record"][1]["key"].pop()
+        self.book.merge(decision="D").event("propose", things=["p1", "p2"]).split()
+        self.book.merge("p6", "p2", decision="D")
+        self.assertIn("event 6 proposes", " ".join(self.things(1)[1]["to_review"]))
+        self.book.apart("p5", "p2")
+        self.assertNotIn("event 6 proposes", " ".join(self.things()[1]["to_review"]))
+
+    def test_a_split_does_not_open_an_answered_proposal(self):
+        self.book.event("propose", things=["p1", "p3"]).merge(decision="D").split().merge("p6", "p5")
+        self.assertEqual(self.things()[0]["p6"]["now"], ["p5"])
 
     def test_no_rule_merges_terms_and_no_event_says_that_terms_are_equal(self):
         book = Ledger(self)
@@ -445,6 +463,14 @@ class Undo(Base):
         self.book.event("undo", event=5)
         self.assertIn("belongs to p3: events 6, 7", " ".join(self.things(1)[1]["to_review"]))
 
+    def test_a_merge_that_was_brought_back_and_undone_again_lists_what_was_recorded(self):
+        self.book.apart().merge().event("undo", event=6).event("undo", event=7)
+        self.book.event("role", thing="p1", role="manager", context="x", **{"from": "2026-01-01"})
+        self.book.event("undo", event=8)
+        self.assertEqual(self.things(1)[1]["to_review"], ["event 10 undid the merge of p3 into p1; check whether what "
+                                                          "was recorded in between belongs to p3: events 9"])
+        self.assertIn("p1 is manager in x", self.book.tool("--show", "crm-1")[1])
+
     def test_an_undo_names_an_earlier_event_that_still_counts(self):
         for target, words in ((6, "an earlier event"), (0, "an earlier event"), (True, "the number of an event")):
             with self.subTest(target=target):
@@ -508,6 +534,12 @@ class History(Base):
         out = self.book.tool("--show", "hr-1")[1]
         self.assertIn('p5 is now called "Ana S."', out)
         self.assertIn("event 7 is undone", out)
+
+    def test_the_history_shows_the_policy_that_let_a_merge_through(self):
+        policy = {k: v for k, v in KIND.items() if k not in ("id", "names")}
+        self.book.data["kind"][0]["reissued"] = True
+        self.book.merge().event("policy", kind="person", decision="D7", **policy).merge()
+        self.assertIn("person has a new policy: a reason (steward; decision D7)", self.book.tool("--show", "crm-1")[1])
 
     def test_an_undone_or_held_event_stays_in_the_history(self):
         self.book.merge().event("undo", event=5).merge("p2", "p1", score=0.9)
@@ -658,11 +690,28 @@ class Corrections(Base):
 
 
 class PreviousReport(Base):
+    def test_a_later_rule_changes_no_earlier_outcome(self):
+        def later(d, *pairs):
+            d["rule"].append({**d["rule"][0], "version": "2", "date": "2026-12-05", "example": [
+                {"records": list(p), "same": False} for p in pairs]})
+        self.book.apart().merge().report("first.json")
+        later(self.book.data, ("hr-1", "crm-1"))
+        code, out, report = self.book.report("second.json", previous="first.json")
+        self.assertEqual((code, report["events"][5]["outcome"]), (1, "applied"), out)
+        self.assertIn("an approved example keeps two of these records apart", " ".join(report["to_review"]))
+        self.book = Ledger(self)
+        self.book.data["record"].append(self.book.record("web-1", "A.S.", key("number", "4411")))
+        self.book.event("name", thing="p4", kind="person", label="A.S.", record="web-1").merge()
+        later(self.book.data, ("hr-1", "web-1"), ("crm-1", "web-1"))
+        self.held("p4 fits the rule too")
+
     def test_an_edited_report_is_refused(self):
         self.book.report("first.json")
         path = self.book.dir / "first.json"
         good = json.loads(path.read_text())
-        for bad in ({**good, "to_review": []}, {**good, "events": good["events"][:1]},
+        empty = {"identities": good["identities"]}
+        for bad in ({**empty, "digest": identities.digest(empty)}, {**good, "to_review": []},
+                    {**good, "events": good["events"][:1]},
                     {k: v for k, v in good.items() if k != "digest"}, [], "x"):
             with self.subTest(bad=type(bad)):
                 path.write_text(json.dumps(bad))
