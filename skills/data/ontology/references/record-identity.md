@@ -24,7 +24,7 @@ An IRI names a thing. It does not say which records describe that thing: two sys
 7. **A rename keeps the identifier.** When the meaning changes, and not only the label, mint a new term (`release.md` on deprecation).
 8. **Merge and split retire identifiers; they delete nothing.** Every retired identifier leads to its successors, every source record is kept, and no identifier is given out twice. State what each affected consumer must do.
 9. **Record a correction or a new policy as an event; leave the tables as first written.** It counts from that event on, and no earlier outcome changes. When it, or a later rule's example, takes away what an earlier merge rested on, the tool lists the merge: undo it, or decide again. *Why:* an edited record would silently rewrite what was decided on it.
-10. **Take a wrong event back with `undo`.** Never edit or remove one. An undo gives what the ledger would say without that event, so a merged pair separates again with its own records and roles. When a later event rests on it, undo that one first. What was recorded in between stays where it was recorded; the tool lists it for review.
+10. **Take a wrong event back with `undo`.** Never edit or remove one. An undo gives what the ledger would say without that event, so a merged pair separates again with its own records and roles. When a later event rests on it, undo that one first. An undo itself cannot be undone: to bring an event back, record it again, and it is judged afresh. What was recorded in between stays where it was recorded; the tool lists it for review.
 11. **Compare each run with the last accepted report** (`--previous`). The tool refuses a ledger in which an earlier event, record, kind or rule was changed or removed.
 
 ## Working order

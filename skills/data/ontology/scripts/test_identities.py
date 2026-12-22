@@ -319,6 +319,20 @@ class Rules(Base):
                 book.data["record"][2]["key"] = spans(*second)
                 self.assertEqual(self.things(book=book)[1]["events"][4]["outcome"], outcome)
 
+    def test_dates_count_also_when_a_key_never_passes_on(self):
+        for days, outcome in ((("2025-01", "2025-02"), "held"), (("2025-01", "2025-01"), "applied"),
+                              ((None, "2025-02"), "applied")):
+            with self.subTest(days=days):
+                book = Ledger(self).merge()
+                book.data["rule"][0]["keys"] = ["number", "site"]
+                keys = [key(name, "7", **({"from": f"{d}-01", "until": f"{d}-28"} if d else {}))
+                        for name, d in zip(("number", "site"), days)]
+                same = [key("number", "1"), key("site", "1")]
+                book.data["record"] += [book.record("e-1", "E", *same), book.record("e-2", "E", *same)]
+                book.data["rule"][0]["example"][0]["records"] = ["e-1", "e-2"]
+                book.data["record"][0]["key"] = book.data["record"][2]["key"] = keys
+                self.assertEqual(self.things(book=book)[1]["events"][4]["outcome"], outcome)
+
     def test_a_shared_birth_date_does_not_hide_another_one(self):
         self.book.data["record"][1]["key"][1]["value"] = "1980-02-01"
         self.book.data["record"][2]["key"].append(key("born", "1980-02-01"))
@@ -420,11 +434,13 @@ class Undo(Base):
         self.book.event("name", thing="p5", kind="concept", label="x")
         self.refused("event 9", "is or was in use")
 
-    def test_an_undo_can_be_undone(self):
-        self.book.apart().merge().event("undo", event=6).event("undo", event=7)
+    def test_an_undone_merge_is_brought_back_by_recording_it_again(self):
+        self.book.apart().merge().event("undo", event=6).merge()
         things, report = self.things(0)
         self.assertEqual(things["p3"]["now"], ["p1"])
-        self.assertEqual([e["outcome"] for e in report["events"][5:]], ["applied", "undone", "applied"])
+        self.assertEqual([e["outcome"] for e in report["events"][5:]], ["undone", "applied", "applied"])
+        self.book.event("undo", event=7)
+        self.refused("event 9 undoes an undo", "record it again")
 
     def test_a_later_event_that_rests_on_it_must_be_undone_first(self):
         self.book.merge().event("split", thing="p1", impact=["the report follows"], decision="D6", into=[
@@ -443,12 +459,6 @@ class Undo(Base):
         things, report = self.things(1)
         self.assertEqual((report["events"][5]["outcome"], things["p3"]["now"]), ("held", ["p3"]))
 
-    def test_undoing_an_undo_joins_nothing_that_was_never_joined(self):
-        self.book.data["record"][1]["key"].pop()
-        self.book.merge("p3", "p1", decision="D3").event("undo", event=5).merge("p1", "p2", decision="D4")
-        self.book.event("undo", event=6)
-        self.refused("event 8 cannot take effect", "undo event 7 first")
-
     def test_what_was_recorded_in_between_is_listed(self):
         self.book.apart().merge().event("rename", thing="p1", label="Ana Reis-Silva").event("undo", event=6)
         things, report = self.things(1)
@@ -463,13 +473,18 @@ class Undo(Base):
         self.book.event("undo", event=5)
         self.assertIn("belongs to p3: events 6, 7", " ".join(self.things(1)[1]["to_review"]))
 
-    def test_a_merge_that_was_brought_back_and_undone_again_lists_what_was_recorded(self):
-        self.book.apart().merge().event("undo", event=6).event("undo", event=7)
-        self.book.event("role", thing="p1", role="manager", context="x", **{"from": "2026-01-01"})
-        self.book.event("undo", event=8)
-        self.assertEqual(self.things(1)[1]["to_review"], ["event 10 undid the merge of p3 into p1; check whether what "
-                                                          "was recorded in between belongs to p3: events 9"])
-        self.assertIn("p1 is manager in x", self.book.tool("--show", "crm-1")[1])
+    def test_what_was_recorded_after_the_holder_moved_on_or_came_back_is_told_apart(self):
+        """p3 in p1, p1 in p2, and out again: a role of p2 belongs to p3 only in between."""
+        self.book.data["record"][1]["key"].pop()
+        role = {"role": "x", "context": "y", "from": "2026-01-01"}
+        self.book.merge(decision="D3").merge("p1", "p2", decision="D4").event("role", thing="p2", **role)
+        self.book.event("undo", event=6).event("role", thing="p2", **role).event("role", thing="p1", **role)
+        self.book.event("undo", event=5)
+        self.assertIn("event 11 undid the merge of p3 into p1; check whether what was recorded in between belongs to "
+                      "p3: events 7, 10", " ".join(self.things(1)[1]["to_review"]))
+        out = self.book.tool("--show", "crm-1")[1]
+        self.assertIn("  7. ", out)
+        self.assertNotIn("  9. ", out)
 
     def test_an_undo_names_an_earlier_event_that_still_counts(self):
         for target, words in ((6, "an earlier event"), (0, "an earlier event"), (True, "the number of an event")):
@@ -534,6 +549,13 @@ class History(Base):
         out = self.book.tool("--show", "hr-1")[1]
         self.assertIn('p5 is now called "Ana S."', out)
         self.assertIn("event 7 is undone", out)
+
+    def test_a_part_of_an_undone_split_shows_where_it_came_from(self):
+        self.book.merge().event("role", thing="p1", role="clerk", context="x", **{"from": "2026-01-01"}).split()
+        self.book.event("undo", event=7)
+        out = self.book.tool("--show", "p6")[1]
+        for step in ("p6: now not in use", "p3 goes into p1", "p1 is clerk in x", "p1 becomes p5, p6"):
+            self.assertIn(step, out)
 
     def test_the_history_shows_the_policy_that_let_a_merge_through(self):
         policy = {k: v for k, v in KIND.items() if k not in ("id", "names")}
@@ -709,8 +731,11 @@ class PreviousReport(Base):
         self.book.report("first.json")
         path = self.book.dir / "first.json"
         good = json.loads(path.read_text())
-        empty = {"identities": good["identities"]}
-        for bad in ({**empty, "digest": identities.digest(empty)}, {**good, "to_review": []},
+        def sealed(d):
+            return {**d, "digest": identities.digest(d)}
+        body = {k: v for k, v in good.items() if k != "digest"}
+        for bad in (sealed({"identities": good["identities"]}), sealed({**body, "events": {}}),
+                    sealed({**body, "events": []}), sealed({**body, "tables": []}), {**good, "to_review": []},
                     {**good, "events": good["events"][:1]},
                     {k: v for k, v in good.items() if k != "digest"}, [], "x"):
             with self.subTest(bad=type(bad)):
@@ -903,14 +928,9 @@ def model(story):
         if do == "undo":
             if a >= n:
                 return None
-            alive = {k for k, _ in counted}
-            if story[a - 5][0] == "undo":
-                target = story[a - 5][1]
-                counted = sorted([*counted, (target, story[target - 5])])
-            elif a in alive:
-                counted = [c for c in counted if c[0] != a]
-            else:
+            if a not in {k for k, _ in counted}:   # undone before, or an undo itself
                 return None
+            counted = [c for c in counted if c[0] != a]
         else:
             counted.append((n, (do, a, b)))
         if tell([e for _, e in counted]) is None:

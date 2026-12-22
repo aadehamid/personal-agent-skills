@@ -26,7 +26,7 @@ The ledger (ontology-identities/1) has an id and these tables:
     split     thing, impact, decision and into: two or more tables, each a new thing, its label and its records
     correct   record, source and key tables: the keys the record has from now on, and where that was read
     policy    kind, decision and every field of that [[kind]] except id and names: its policy from now on
-    undo      event (the number of an earlier event, except a name)
+    undo      event (the number of an earlier event, except a name or an undo; to bring an event back, record it again)
 
 Each event is judged on the records and policies as they stood then, so a later event never changes what an earlier one
 did. The tables stay as first written: a correction or a new policy is an event. When it leaves an earlier merge
@@ -40,8 +40,8 @@ for a person. An event that breaks the ledger is refused: an
 identifier used before, a retired one used as if it were live, two kinds, a rule for terms, a merge of two things that
 are recorded as apart.
 
-An undo gives what the ledger would say without that event. When a later event rests on it, or a later merge would then
-join more than was decided, that one must be undone first. Identifiers from an undone split stay used up.
+An undo gives what the ledger would say without that event. When a later event rests on it, that one must be undone
+first. Identifiers from an undone split stay used up.
 
 This tool says nothing about whether two vocabulary terms mean the same: record that as a mapping (check_sssom.py),
 which joins no records.
@@ -326,7 +326,7 @@ class State:
     def __init__(self, book):
         self.book, self.things, self.apart = book, {}, {}
         self.proposed, self.held = {}, {}   # pairs that wait for an answer: proposals, and merges that were held
-        self.sides, self.joined = {}, {}   # the things, and the records, that each merge joined
+        self.joined = {}   # the records on both sides of each merge
         self.home, self.holders = {}, {}   # the thing each record was last given to; the records with each key value
         self.kinds, self.keys = dict(book["kinds"]), {}   # as they stand now
         for r, record in book["records"].items():
@@ -390,7 +390,7 @@ class State:
 
     def add(self, thing, kind, label, records):
         self.things[thing] = {"kind": kind, "labels": [label], "records": list(records), "roles": [], "into": None,
-                              "took_in": [], "parts": [], "was_in": None}
+                              "took_in": [], "parts": []}
         self.home.update(dict.fromkeys(records, thing))
 
     def apply(self, n, e):
@@ -426,7 +426,6 @@ class State:
                 raise Invalid(f"{w} merges a thing into itself")
             if self.pair((e["thing"], e["into"]), self.apart):
                 raise Invalid(f"{w} merges two things that are recorded as apart; undo that event first")
-            self.sides[n] = [set(self.members(x)) for x in (e["thing"], e["into"])]
             self.joined[n] = [self.records(x) for x in (e["thing"], e["into"])]
             two[0]["into"] = e["into"]
             two[1]["took_in"].append(e["thing"])
@@ -439,7 +438,6 @@ class State:
                 raise Invalid(f"{w} has a part without a record")
             for p in e["into"]:
                 self.add(p["thing"], two[0]["kind"], p["label"], p["records"])
-                self.things[p["thing"]]["was_in"] = e["thing"]
             two[0]["parts"] = [p["thing"] for p in e["into"]]
 
     def fitting(self, rule, live):
@@ -492,16 +490,16 @@ def differing(state, records, kind):
 
 
 def agreeing(state, rule, a, b):
-    """Whether one record on each side has every key of the rule with the same issuer and value. When a key can pass to
-    something else, all of them must be valid on one day."""
+    """Whether one record on each side has every key of the rule with the same issuer and value. All of them must
+    be valid on one day. Without a first day, a key that can pass to something else is not known to be valid."""
     reissued = state.kinds[rule["kind"]]["reissued"]
 
     def held(record, name, on):
         return {(k["issuer"], k["value"]) for k in values(state, [record], name)
-                if not reissued or k.get("from", "9999") <= on <= k.get("until", "9999")}
+                if ("from" in k or not reissued) and k.get("from", "") <= on <= k.get("until", "9999")}
 
     def match(r, s):
-        days = {k["from"] for x in (r, s) for k in state.keys[x] if "from" in k} if reissued else {""}
+        days = {k.get("from", "") for x in (r, s) for k in state.keys[x]}
         return any(all(held(r, name, on) & held(s, name, on) for name in rule["keys"]) for on in days)
 
     return any(match(r, s) for r in a for s in b)
@@ -534,7 +532,7 @@ def untested(state, rule):
 
 def replay(book):
     """The state after every event, and each event's outcome: applied, held or undone, with the reasons."""
-    events, used, held, sides, out = book["events"], set(), {}, {}, []
+    events, used, held, out = book["events"], set(), {}, []
     state = State(book)
     for n, e in enumerate(events, 1):
         w = f"event {n}"
@@ -547,17 +545,16 @@ def replay(book):
             check_name(book, state, e, w)
         if e["do"] == "undo":
             check_undo(events, n, e, undone(events[:n - 1]))
-            state = without(book, events, n, undone(events[:n]), held, sides)
+            state = without(book, events, n, undone(events[:n]), held)
             continue
         if e["do"] == "merge":
             for thing in (e["thing"], e["into"]):
                 state.live(thing, w)
             why = [] if e["thing"] == e["into"] else state.why_not(n, e)
             state.apply(n, e)   # an event that breaks the ledger is refused, held or not
-            sides[n] = state.sides[n]
             if why:
                 held[n] = why
-                state = without(book, events, n, undone(events[:n]), held, sides)
+                state = without(book, events, n, undone(events[:n]), held)
             continue
         state.apply(n, e)
     gone = undone(events)
@@ -584,12 +581,8 @@ def check_name(book, state, e, w):
 
 
 def undone(events):
-    """The events that a later event undoes, each with the number of that event. An undo can be undone too."""
-    out = {}
-    for n in range(len(events), 0, -1):
-        if events[n - 1]["do"] == "undo" and n not in out:
-            out[events[n - 1]["event"]] = n
-    return out
+    """The events that a later event undoes, each with the number of that event."""
+    return {e["event"]: n for n, e in enumerate(events, 1) if e["do"] == "undo"}
 
 
 def check_undo(events, n, e, gone):
@@ -598,13 +591,15 @@ def check_undo(events, n, e, gone):
         raise Invalid(f"event {n} must undo an earlier event")
     if events[target - 1]["do"] == "name":
         raise Invalid(f"event {n} undoes a name; an identifier once given stays, so retire it with a merge or a split")
+    if events[target - 1]["do"] == "undo":
+        raise Invalid(f"event {n} undoes an undo; to bring an event back, record it again")
     if target in gone:
         raise Invalid(f"event {n} undoes an event that event {gone[target]} already undid")
 
 
-def without(book, events, n, gone, held, sides):
-    """The state after the first n events when the undone ones never took effect. A held merge stays held, and
-    no merge joins more than it did when it was decided: an undo never links anything new."""
+def without(book, events, n, gone, held):
+    """The state after the first n events when the undone ones never took effect. A held merge stays held: an undo
+    never links anything new."""
     state = State(book)
     for m, e in enumerate(events[:n], 1):
         if m in gone or e["do"] == "undo":
@@ -618,8 +613,6 @@ def without(book, events, n, gone, held, sides):
             if e["do"] == "merge" and state.why_not(m, e):   # what it rested on is gone
                 raise Invalid("")
             state.apply(m, e)
-            if e["do"] == "merge" and not all(now <= then for now, then in zip(state.sides[m], sides[m])):
-                raise Invalid("")
         except Invalid:
             raise Invalid(f"event {n} cannot take effect: event {m} rests on what it undoes; undo event {m} "
                           "first") from None
@@ -668,8 +661,8 @@ def history(state, name, outcomes):
         t = todo.pop()
         if t not in about:
             about.add(t)
-            v = state.things.get(t, {"took_in": [], "was_in": None})
-            todo += v["took_in"] + ([v["was_in"]] if v["was_in"] else [])
+            todo += state.things[t]["took_in"] if t in state.things else []
+            todo += [e["thing"] for e in (state.book["events"][n - 1] for n in named.get(t, [])) if e["do"] == "split"]
     found = [n for t in about | {name} for n in named.get(t, [])]
     held = {r for t in about if t in state.things for r in state.things[t]["records"]}
     found += [n for r in held for n in named.get(r, []) if state.book["events"][n - 1]["do"] == "correct"]
@@ -680,7 +673,7 @@ def history(state, name, outcomes):
         n = found.pop()
         if n not in out:
             out.add(n)
-            found += undos.get(n, []) + (meanwhile[n][1] if n in meanwhile else [])
+            found += undos.get(n, []) + meanwhile.get(n, [])
     return sorted(out)
 
 
@@ -717,10 +710,10 @@ def build(book, earlier=None):
         if e["do"] == "split" and outcomes[n - 1]["outcome"] == "applied" and state.roles(e["thing"]):
             review.append(f"{e['thing']} had roles before event {n} split it; record each one again on the part it "
                           "belongs to")
-    for n, (k, meanwhile) in after_undo(book, outcomes).items():
+    for n, meanwhile in after_undo(book, outcomes).items():
         a, b = book["events"][n - 1]["thing"], book["events"][n - 1]["into"]
-        review.append(f"event {k} undid the merge of {a} into {b}; check whether what was recorded in between belongs "
-                      f"to {a}: events {', '.join(map(str, meanwhile))}")
+        review.append(f"event {outcomes[n - 1]['undone_by']} undid the merge of {a} into {b}; check whether what was "
+                      f"recorded in between belongs to {a}: events {', '.join(map(str, meanwhile))}")
     review += unsupported(book, state, outcomes)
     named = {r for t in state.things.values() for r in t["records"]}
     review += [f"record {r} has no identifier yet" for r in book["records"] if r not in named]
@@ -766,33 +759,28 @@ def unsupported(book, state, outcomes):
 
 
 def after_undo(book, outcomes):
-    """For each merge that no longer counts: what was recorded while it did, on any thing that held the merged one
-    then, and the last undo. It may belong to the merged one."""
-    events, switches, out = book["events"], {}, {}
-    for k, e in enumerate(events, 1):
-        if e["do"] == "undo":   # an undo of an undo brings the first event back
-            n = e["event"]
-            while events[n - 1]["do"] == "undo":
-                n = events[n - 1]["event"]
-            switches.setdefault(n, []).append(k)
-    for n, (e, o) in enumerate(zip(events, outcomes), 1):
+    """For each undone merge: what was recorded while it held, on the thing that held the merged one then. It may
+    belong to the merged one."""
+    out = {}
+    for n, (e, o) in enumerate(zip(book["events"], outcomes), 1):
         if e["do"] != "merge" or o["outcome"] != "undone" or "reasons" in o:
             continue
-        ends, meanwhile = [n, *switches[n]], {}
-        for start, end in zip(ends[::2], ends[1::2]):
+        moves, meanwhile = {}, []   # where the thing went on to, by the events that still counted then
+        for m in range(n + 1, o["undone_by"]):
+            f = book["events"][m - 1]
+            if f["do"] == "undo":
+                moves.pop(f["event"], None)
+            if f["do"] == "undo" or "reasons" in outcomes[m - 1]:
+                continue
             holders = {e["into"]}
-            for m in range(n + 1, end):
-                f = events[m - 1]
-                if "reasons" in outcomes[m - 1] or not holders & set(touches(f)):
-                    continue
-                if m > start and outcomes[m - 1]["outcome"] == "applied":
-                    meanwhile[m] = True
-                if f["do"] == "merge" and f["thing"] in holders:
-                    holders.add(f["into"])
-                elif f["do"] == "split" and f["thing"] in holders:
-                    holders |= {p["thing"] for p in f["into"]}
+            for thing, onward in moves.values():
+                holders |= onward if thing in holders else set()
+            if holders & set(touches(f)):
+                meanwhile += [m] if outcomes[m - 1]["outcome"] == "applied" else []
+                if f["do"] in ("merge", "split"):
+                    moves[m] = f["thing"], {f["into"]} if f["do"] == "merge" else {p["thing"] for p in f["into"]}
         if meanwhile:
-            out[n] = (ends[-1], list(meanwhile))
+            out[n] = meanwhile
     return out
 
 
@@ -816,7 +804,7 @@ def read_previous(path):
         seal = data.pop("digest")
         if data["identities"] != REPORT or seal != digest(data):
             raise ValueError
-        if not all(isinstance(e["sha256"], str) for e in data["events"]) or not all(
+        if not data["events"] or not all(isinstance(e["sha256"], str) for e in data["events"]) or not all(
                 isinstance(data["tables"][k], dict) for k in ("record", "kind", "rule")) or "ledger" not in data:
             raise ValueError
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):

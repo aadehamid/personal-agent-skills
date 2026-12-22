@@ -20,7 +20,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - **A merge by rule is held** when another thing fits too, when the joined thing would hold two records that an example of the rule keeps apart, when its keys were not all valid at one time, when the rule was approved later than the event, when a consumer is affected, or when the pair already waits for a person. A held merge changes nothing and stays in the history.
 - **A key that tells two things apart holds even a decision.** The record is corrected, or the two are recorded as apart.
 - **A corrected record and a changed policy are events too.** Each event is judged on the records and policies as they stood then, and on the rule it names, so no later event changes what an earlier one did, except an undo. Without this, a correction could make an earlier held merge count and leave the ledger unreadable. A merge that lost its support is listed for review; the tool does not take it back by itself.
-- **Every link can be taken back.** An undo gives what the ledger would say without the event. It never links anything new, and a later event that rests on the undone one, or would join more than was decided, must be undone first. The format has no permanent merge, and nothing deletes a record.
+- **Every link can be taken back.** An undo gives what the ledger would say without the event. It never links anything new, and a later event that rests on the undone one must be undone first. An undo cannot be undone. To bring an event back, it is recorded again and judged afresh: an earlier version of the tool allowed it, and each way to do it hid something from the reviewer. The format has no permanent merge, and nothing deletes a record.
 - **An identifier is never given out twice,** also not one from a split that was undone. A retired one leads to its successors.
 - **Term equivalence stays out.** No event says that two terms mean the same, no rule can merge terms, and a mapping joins no records. Mappings keep their own file and check. Two terms can be merged only by a decision.
 - **A role is an event with a context and dates.** It never makes a new person.
@@ -38,4 +38,5 @@ The design below is the agent's, made under a standing delegation from the owner
 - **Link records with `owl:sameAs`.** Everything said about one record then holds for the other, with no reason, date or way back.
 - **Add columns to the identity table.** It keeps one prior label for each term, which cannot show a merge, a split and a reversal in order.
 - **Store the current state and overwrite it.** A wrong merge would lose the state in front of it.
+- **Let an undo be undone.** The past would count, stop counting and count again, and nobody could tell easily which events belong to which time. Recording the event again says the same with one more line.
 - **Accept a match above a score.** Two namesakes with similar records pass, and nobody can say which rule joined them.
