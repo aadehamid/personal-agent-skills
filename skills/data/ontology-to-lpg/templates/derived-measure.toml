@@ -9,7 +9,7 @@ lines = "flour-lines.rq"
 counted = "flour-counted.rq"
 grain = ["bakery", "month"]
 entry = "entry"
-# joined = ["rate"]
+# joined = ["rate"]   # every other entry that the query for the lines joins
 cypher = "flour-cost.cypher"
 
 # Read from the ontology and compared with what stands here.

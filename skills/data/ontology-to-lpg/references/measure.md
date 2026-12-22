@@ -8,9 +8,9 @@ Read it before a consumer relies on a calculated figure, such as a cost per kilo
 
 1. Have the ontology hold the measure's formula and its unit, one of each. The ontology stays the authority. The measure file only quotes them, and a difference stops the calculation.
 2. Keep each correction as a new entry of the same record, with the time when it was recorded. A withdrawn record gets a last entry that says so, and both queries leave that entry out.
-3. Write the query for the lines. It returns one row for each entry that counts, with its joins and filters and without arithmetic. Put the period in the grain, for example a month, or in a filter.
+3. Write the query for the lines. It returns one row for each entry that counts, with its joins and filters and without arithmetic. When it joins another entry, such as a price, have it return that entry too, and name it in `joined`. Put the period in the grain, for example a month, or in a filter.
 4. Write the query for the entries that must count. Keep it as short as you can and free of the joins.
-5. Copy `templates/derived-measure.toml` and fill it in. Ask the measure's owner for at least one set of approved figures that somebody calculated in another way.
+5. Copy `templates/derived-measure.toml` and fill it in. Ask the measure's owner for at least one set of approved figures that somebody calculated in another way. `rows = []` approves that a cutoff has no figure.
 6. Run `uv run --no-project --python=">=3.11" --with rdflib python scripts/measure.py measure.toml --cutoff 2026-04-01T00:00:00Z --record <new file>`. Keep the record outside the repository: it holds the source values.
 7. To check a graph, add `--with neo4j` before `python`, and `--env <connection.env>` at the end. The Cypher query returns the grain, `value` and `unit`. Store the record's `calculation` beside each figure and return it too, so that a figure that is right by chance is found.
 
@@ -56,6 +56,7 @@ A changed source file does not make a calculation stale by itself. What counts i
 
 - It cannot tell whether `computes` says what the approved text says. The approved figures test that.
 - It does not derive the measure's unit from the units of its inputs. An input without `unit_from` has the unit that you state, and nothing checks it.
+- It cannot see an entry that a query joins and does not return. A new version of such an entry with the same value leaves an earlier calculation current.
 - An entry that was edited in place is noticed only when it changes an approved figure or a calculation passed with `--previous`.
 - An entry, its record and what a figure is about cannot be blank nodes, because a later run could not recognize them. All recorded times must be of one kind: dates without a zone, or times with one.
 - It reads the sources as one graph, without named graphs or inference, and it holds them in memory.

@@ -266,6 +266,7 @@ class Calculation(Case):
 
     def test_the_arithmetic_is_exact(self):
         self.deliveries(*(entry(f"d{i}-1", f"d{i}", "north", "0.1", "1") for i in range(30)))
+        self.write("lines.rq", LINES.replace(" ?weight ?weightUnit WHERE", " WHERE"))
         self.raw.update(
             computes="sum(cost)",
             inputs={"cost": {"unit": U + "EUR"}},
@@ -367,6 +368,10 @@ class Joins(Case):
         record = self.run_at(MAY)
         self.assertEqual(self.figures(record), {NORTH: "0.74", SOUTH: "0.60"})
         self.assertEqual(record["basis"]["lines"][B + "d1-1"]["joined"]["rate"]["entry"], B + "r2")
+
+    def test_a_joined_entry_must_be_named(self):
+        del self.raw["joined"]
+        self.refused("list an entry that it joins")
 
     def test_two_kinds_of_entry_can_share_the_recorded_property(self):
         self.raw["versions"][0]["recorded"] = B + "recordedAt"
@@ -473,6 +478,42 @@ class Trust(Case):
         self.deliveries(*DELIVERIES, entry("d9-1", "d9", "north", "1.00", "1").replace("b:north", "[ b:number 9 ]"))
         self.untrusted("a figure is about a blank node")
 
+    def test_what_a_figure_is_about_must_be_valid_on_every_python(self):
+        logging.disable(logging.WARNING)
+        self.addCleanup(logging.disable, logging.NOTSET)
+        self.write(
+            "lines.rq", LINES.replace("  BIND(SUBSTR(STR(?day), 1, 7) AS ?month)\n", "").replace("?day", "?month")
+        )
+        for value, kind, right in (
+            ("2026-03-04T24:00:00Z", "dateTime", True),
+            ("2026-03-04T24:00:00", "dateTime", True),
+            ("2026-03-04T08:00:00", "dateTime", True),
+            ("2026-03-04T08:00:00Z", "dateTimeStamp", True),
+            ("2026-03-04", "date", True),
+            ("2026-03-04Z", "date", True),
+            ("7.50", "decimal", True),
+            ("true", "boolean", True),
+            ("2026-03", "gYearMonth", True),
+            ("2026-03-04T24:00:00.000000001Z", "dateTime", False),
+            ("2026-03-04T08:00:00", "dateTimeStamp", False),
+            ("2026-03-04", "dateTime", False),
+            ("2026-02-30", "date", False),
+            ("2026-03-04T08:00:00Z", "date", False),
+            ("\u0661", "integer", False),
+            ("-5", "nonNegativeInteger", False),
+            ("yes", "boolean", False),
+        ):
+            with self.subTest(value=value, kind=kind):
+                self.deliveries(DELIVERIES[0].replace('"2026-03-04"^^xsd:date', f'"{value}"^^xsd:{kind}'))
+                rows = [[NORTH[0], f'"{value}"^^<{XSD}{kind}>', "1.20"]]
+                self.raw["approved"][0]["rows"] = rows if right else []
+                if right:
+                    self.assertTrue(self.run_at()["passed"])
+                    continue
+                self.untrusted("not valid for its datatype")
+                self.raw["approved"][0]["rows"] = rows
+                self.refused("not valid for its datatype")
+
     def test_a_line_that_must_not_count(self):
         self.write("counted.rq", COUNTED.replace("}", "; b:bakery b:north }"))
         self.untrusted("1 lines are of entries that must not")
@@ -540,6 +581,21 @@ class Approved(Case):
         record = self.run_at(MAY)
         self.assertEqual([d["how"] for d in record["approved"][0]["differences"]], [["another-figure"]])
         self.assertFalse(record["passed"])
+
+    def test_that_a_cutoff_has_no_figure_can_be_approved(self):
+        self.write("lines.rq", LINES.replace("?entry b:bakery", "?entry b:status b:received ; b:bakery"))
+        self.write("counted.rq", COUNTED.replace("}", "; b:status b:received }"))
+        first = [d.replace(" ; b:bakery", " ; b:status b:received ; b:bakery") for d in DELIVERIES]
+        gone = [d.replace("-1 a", "-2 a").replace("2026-03-05T08", "2026-04-10T08") for d in DELIVERIES]
+        self.deliveries(*first, *gone)
+        self.raw["approved"].append({"cutoff": MAY, "basis": "Every delivery was withdrawn", "rows": []})
+        record = self.run_at(MAY)
+        self.assertEqual((record["passed"], self.figures(record)), (True, {}))
+        self.deliveries(*first, *gone[:2])
+        record = self.run_at(MAY)
+        self.assertEqual([d["how"] for d in record["approved"][1]["differences"]], [["unexpected"]])
+        del self.raw["approved"][1]["rows"]
+        self.refused("approved lacks rows")
 
     def test_the_corrected_figure_can_be_approved_beside_the_original(self):
         self.deliveries(*DELIVERIES, CREDIT)
@@ -821,6 +877,8 @@ class Input(Case):
             (lambda: self.raw["approved"][0]["rows"].append(self.raw["approved"][0]["rows"][0]), "same thing"),
             (lambda: self.raw["approved"][0]["rows"][0].pop(), "a term for each variable"),
             (lambda: self.raw["approved"][0]["rows"][0].__setitem__(0, "north"), "N-Triples"),
+            (lambda: self.raw["approved"][0]["rows"][0].__setitem__(0, "_:north"), "N-Triples"),
+            (lambda: self.raw["approved"][0]["rows"][0].__setitem__(0, NORTH[0] + " .\n#"), "N-Triples"),
             (lambda: self.raw["approved"][0].update(cutoff="April"), "must be a date"),
             (lambda: self.raw["sources"][0].update(file="none.ttl"), "cannot read none.ttl"),
         ):

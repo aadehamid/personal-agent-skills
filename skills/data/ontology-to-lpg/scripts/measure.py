@@ -21,12 +21,13 @@ The measure file is TOML, and its paths are relative to it (templates/derived-me
   versions     tables of two properties of an entry: of, the record that it is a version of, and recorded, when it
                was recorded. A correction is a new entry of the same record with a later time
   lines        a SPARQL query (.rq) with one row for each entry that counts: the variables of grain, entry, joined and
-               inputs. It does the joins and the filters, and no arithmetic
+               inputs, and no other. It does the joins and the filters, and no arithmetic
   counted      a second query that returns only the entries that must count. Keep it free of the joins, because it
                finds the entries that a join drops
   grain        the variables that name what one figure is about, such as a bakery and a month
   entry        the variable that holds the entry of a line
-  joined       optional: variables that hold entries joined to it, such as a price or a rate
+  joined       optional: the variables that hold entries joined to it, such as a price or a rate. Name every entry
+               that the query joins, so that the calculation knows what it rests on
   inputs       a table from a variable to its unit (an IRI) and, optionally, unit_from: the variable that holds the
                unit in the source. Without unit_from the unit is your statement, which nothing checks
   conversions  optional: tables of from, to, factor (a decimal or a fraction, as text) and source
@@ -282,6 +283,9 @@ class Measure(replay.Files):
             raise BadInput(f"{name} changed while it was read; run this again when nothing writes to it")
         if uses["dataset"] or uses["from"] or uses["service"]:
             raise BadInput(f"{name} uses GRAPH, FROM or SERVICE; the sources are one graph, read from files")
+        if len(query.algebra["PV"]) != len(columns):
+            raise BadInput(f"{name} must return {', '.join(columns)} and nothing else; list an entry that it joins, "
+                           "such as a price, in joined")
         found = list(parts_of(query.algebra))
         if {"Slice", "AggregateJoin"} & {n.name for n in found}:
             raise BadInput(f"{name} groups or limits its rows; it must return one row for each entry")
@@ -292,19 +296,20 @@ class Measure(replay.Files):
         return query, digest
 
     def read_approved(self, raw):
-        raw = table(raw, {"cutoff": str, "basis": str, "rows": list}, {}, "approved")
+        rows = raw.get("rows") if isinstance(raw, dict) else None
+        if rows == []:   # approved too: at this cutoff there is no figure
+            raw = {k: v for k, v in raw.items() if k != "rows"}
+        raw = table(raw, {"cutoff": str, "basis": str, **({} if rows == [] else {"rows": list})}, {}, "approved")
         cutoff_in(raw["cutoff"], "an approved cutoff")
-        rows, normal = {}, rdflib.NORMALIZE_LITERALS
-        for row in raw["rows"]:
+        rows = {}
+        for row in raw.get("rows", []):
             if not isinstance(row, list) or len(row) != len(self.grain) + 1 or not all(isinstance(v, str) for v in row):
                 raise BadInput("an approved row holds a term for each variable of grain, and then the figure, as texts")
-            try:
-                rdflib.NORMALIZE_LITERALS = False   # the terms as they were written, as in the sources
-                key = tuple(name_of(self.ca.read_expected(v)) for v in row[:-1])
-            except self.ca.Invalid:
-                raise BadInput("an approved row has a term that is not in N-Triples syntax") from None
-            finally:
-                rdflib.NORMALIZE_LITERALS = normal
+            terms = [term_in(v, self.ca.N_TRIPLES_TERM) for v in row[:-1]]
+            if not all(term and is_valid(term) for term in terms):
+                raise BadInput("an approved row has a term that is not in N-Triples syntax, that is a blank node, or "
+                               "that is not valid for its datatype")
+            key = tuple(name_of(term) for term in terms)
             if key in rows:
                 raise BadInput("two approved rows are about the same thing")
             rows[key] = number_in(row[-1], "an approved figure")
@@ -335,9 +340,40 @@ def parts_of(node):
             yield from parts_of(item)
 
 
+def term_in(text, syntax):
+    """One term in N-Triples syntax as it is written, as in the sources, or None."""
+    if not syntax.fullmatch(text):
+        return None
+    graph, normal = Graph(), rdflib.NORMALIZE_LITERALS
+    try:
+        rdflib.NORMALIZE_LITERALS = False
+        graph.parse(data=f"<urn:x:s> <urn:x:p> {text} .\n", format="nt")
+    except Exception:
+        return None
+    finally:
+        rdflib.NORMALIZE_LITERALS = normal
+    return next(graph.objects(), None)
+
+
+def is_valid(term):
+    """Whether a term can say what a figure is about. What rdflib accepts depends on the version of Python."""
+    if not isinstance(term, Literal):
+        return not isinstance(term, BNode)
+    text = str(term).strip(SPACE)
+    if term.datatype in (XSD.dateTime, XSD.dateTimeStamp):
+        return bool(TIME.fullmatch(text) and moment(text)
+                    or term.datatype == XSD.dateTime and TIME.fullmatch(text + "Z") and moment(text + "Z"))
+    if term.datatype == XSD.date:   # a day with or without a zone
+        return any(TIME.fullmatch(t) and moment(t) for t in (f"{text[:10]}T00:00:00{text[10:]}",
+                                                             f"{text[:10]}T00:00:00{text[10:]}Z"))
+    if term.datatype == XSD.boolean:
+        return text in ("true", "false", "1", "0")
+    return not term.ill_typed and (term.datatype not in NUMERIC or bool(NUMBER.fullmatch(text)))
+
+
 def name_of(term):
     """A term of the grain as text. Two spellings of one number are one name, and two datatypes are two."""
-    if not isinstance(term, Literal) or term.ill_typed:
+    if not isinstance(term, Literal):
         return term.n3()
     if term.language:
         return Literal(str(term), lang=term.language.lower()).n3()
@@ -416,8 +452,9 @@ def read_lines(measure, cutoff):
             raise Untrusted(f"a line has no {missing[0]}")
         if any(at[name] not in stand for name in (measure.entry, *measure.joined)):
             raise Untrusted("a line rests on something that is no entry with a record and a recorded time")
-        if any(isinstance(at[g], BNode) for g in measure.grain):
-            raise Untrusted("a figure is about a blank node, which a later run cannot recognize")
+        if not all(is_valid(at[g]) for g in measure.grain):
+            raise Untrusted("a figure is about a blank node, which a later run cannot recognize, or about a value that "
+                            "is not valid for its datatype")
         entry = str(at[measure.entry])
         if entry in lines:
             raise Untrusted("an entry is on more than one line, so a join or a second value counts it twice")
