@@ -8,7 +8,8 @@ Run: uv run --no-project --with pyoxigraph --with rdflib python deliver.py <comm
   load <delivery.toml> --slot <name> [--clear] [--report <new.json>]
       Load the release into a slot that is not in use, check the slot, and make it the current copy if every check
       passes. A slot that already holds this exact release is checked and not written, which is also the way back to
-      an earlier release. A slot that holds anything else is emptied only with --clear.
+      an earlier release. A slot that holds anything else is emptied only with --clear, and only when it was shown to
+      be another dataset than the one in use: both answered, and they held different data. The record remembers that.
   status <record.json> [--contract <delivery.toml>] [--report <new.json>]
       Say whether a consumer may use the current copy. This needs only the record, and no release files.
 
@@ -29,22 +30,24 @@ The delivery file (templates/delivery.toml) is TOML, and its paths are relative 
 Four checks run on a loaded slot, each by itself, whatever the others say:
   graphs     the store has the named graphs of the release and no other
   datatypes  for each graph and predicate, the same number of values of each datatype, language and kind
-  triples    the same RDFC-1.0 hash (references/no-loss.md), over everything the store holds
+  triples    the same RDFC-1.0 hash (references/no-loss.md), over everything the store holds, and no blank node that
+             two graphs share, because a release has none
   answers    the store itself gives the expected answer to each question
 A right answer therefore never excuses a lost graph, and a complete copy never excuses a wrong answer. A question with
 graph_scope "default" reads the release's graphs merged; one with "named" reads the graphs that its contract lists.
 
-The record names the current copy: its slot, its release (each file's SHA-256 and graph, and the dataset's hash), when
-it was loaded, and the answers the store gave. It changes only after all four checks pass, in one rename. After a
-failed load it still names the copy it named before, and that copy is checked again. status compares the store with
-the record and reports one state:
+The record names the current copy: its slot, its release (each file's SHA-256 and graphs, and the dataset's hash), when
+it was loaded, what the delivery file asked for, and the answers the store gave. It changes only after all four checks
+pass, in one rename. After a failed load it still names the copy it named before, and that copy is checked again.
+status compares the store with the record and reports one state:
   current      the data and the answers are the recorded ones, and the copy is fresh
-  stale        they are, but the copy is older than fresh_days, or --contract names another release
+  stale        they are, but the copy is older than fresh_days, or --contract names another release, other questions,
+               or other terms than those it was delivered for
   damaged      the data or an answer is no longer the recorded one
   unavailable  the store did not answer
 
-Exit 0: the release was delivered, the copy is current, or every answer is as expected. Exit 1: it was not, or is not.
-Exit 2: an input is wrong; the store was not written to.
+Exit 0: the release was delivered, the copy is current, or every answer is as expected. Exit 1: it was not, or is not,
+or the report could not be written, and the output says which. Exit 2: an input is wrong; no store was written to.
 """
 import argparse
 from collections import Counter
@@ -55,11 +58,12 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import tomllib
 import urllib.parse
 
 import pyoxigraph as ox
-from rdflib import Dataset, Graph, Variable
+from rdflib import Dataset, Graph, Literal, Variable
 from rdflib.query import Result
 
 import rdfstore as rs
@@ -155,6 +159,7 @@ class Delivery:
             raise rs.BadInput(f"{path}: graphs names {unknown[0]}, which is not in files")
         named = rs.parse_graph_options([f"{here / f}={iri}" for f, iri in data.get("graphs", {}).items()], files)
         before = [digest(f) for f in files]
+        inside = [file_graphs(f, named) for f in files]
         self.dataset = rs.pack(files, named)
         if before != [digest(f) for f in files]:
             raise rs.BadInput("a release file changed while it was read; run it again")
@@ -165,7 +170,8 @@ class Delivery:
                               "skolemize the files first (rdfstore.py skolemize)")
         self.graphs = rs.named_graphs(self.dataset)
         self.lines = rs.canonical_lines(self.dataset)
-        self.release = {"files": [{"name": f, "sha256": d} for f, d in zip(data["files"], before)],
+        self.release = {"files": [{"name": f, "sha256": d, "graphs": g}
+                                  for f, d, g in zip(data["files"], before, inside)],
                         "graphs": self.graphs, "quads": len(self.dataset), "hash": rs.lines_hash(self.lines)}
         self.inputs = [str(path), *files]
         self.questions = []
@@ -177,6 +183,21 @@ class Delivery:
                 raise rs.BadInput(str(exc)) from None
             self.questions.append((here / name, fields, expected, sha))
             self.inputs += [str(here / name), str((here / name).parent / fields["query"])]
+        try:
+            self.terms = {"questions": [digest(f) for f in self.inputs[1 + len(files):]],
+                          **{k: data[k] for k in ("consumer", "fresh_days", "if_not_current")}}
+        except OSError as exc:
+            raise rs.BadInput(f"cannot read a question's query: {exc}") from None
+
+
+def file_graphs(path, named):
+    """The graphs that a release file fills. A store cannot keep the name of a graph that holds nothing."""
+    quads = rs.read_quads(path)
+    if not quads:
+        raise rs.BadInput(f"{path} holds no statement, so no store can keep its graph; leave the file out")
+    if path.endswith(".nq"):
+        return sorted({q.graph_name.value for q in quads if isinstance(q.graph_name, ox.NamedNode)})
+    return [named.get(os.path.realpath(path)) or rs.graph_iri(quads, path)]
 
 
 def digest(path):
@@ -252,7 +273,16 @@ def kinds(dataset):
                     q.predicate.value, kind(q.object)) for q in dataset)
 
 
-def checks(delivery, held, slot):
+SHARED = """SELECT DISTINCT ?g ?b WHERE { GRAPH ?g { { ?b ?p ?o } UNION { ?s ?p ?b } FILTER(isBlank(?b)) } }"""
+
+
+def shared_in_store(slot):
+    """How many blank nodes two graphs of the store share. An export reads each graph by itself and cannot show it."""
+    graphs = Counter(row[Variable("b")] for row in ask_store(slot, SHARED, [], []))
+    return sum(n > 1 for n in graphs.values())
+
+
+def checks(delivery, held, shared, slot):
     """The four checks of what a slot holds, each made whatever the others find."""
     want, have = set(delivery.graphs), {g for g, _, _ in kinds(held)}
     a, b = kinds(delivery.dataset), kinds(held)
@@ -262,8 +292,9 @@ def checks(delivery, held, slot):
             "datatypes": {"passed": a == b, "differ": [
                 {"graph": g, "predicate": p, "kind": k, "release": a[g, p, k], "store": b[g, p, k]}
                 for g, p, k in sorted(a.keys() | b.keys()) if a[g, p, k] != b[g, p, k]]},
-            "triples": {"passed": triples["hashes_equal"], "release": triples["expected_hash"],
-                        "store": triples["actual_hash"], "diff": triples.get("diff", [])},
+            "triples": {"passed": triples["hashes_equal"] and not shared, "release": triples["expected_hash"],
+                        "store": triples["actual_hash"], "diff": triples.get("diff", []) + (
+                            [f"{shared} blank nodes are shared by two graphs"] if shared else [])},
             "answers": {"passed": all(r["status"] == "pass" for r in replies), "questions": replies}}
 
 
@@ -287,7 +318,8 @@ def read_record(path):
         fits = (record["record"] == RECORD and is_slot(current["urls"]) and is_text(current["slot"])
                 and is_text(current["release"]["hash"]) and type(current["fresh_days"]) is int
                 and datetime.fromisoformat(current["loaded_at"]).tzinfo and isinstance(current["answers"], list)
-                and all({"question", "observed", "ordered", "asked"} <= set(r) for r in current["answers"]))
+                and all({"question", "observed", "ordered", "asked"} <= set(r) for r in current["answers"])
+                and isinstance(current["terms"], dict) and isinstance(record["apart"], list))
     except (ValueError, KeyError, TypeError, AttributeError):
         fits = False
     if not fits:
@@ -295,11 +327,12 @@ def read_record(path):
     return record, raw
 
 
-def look(current, superseded):
-    """The state of the current copy, by the record alone, and why."""
+def look(current, wanted=None):
+    """The state of the current copy, by the record alone, and why. wanted is a delivery to compare it with."""
     slot, why, ca = current["urls"], [], checker()
     try:
-        same_data = rs.dataset_hash(connect(slot).export()) == current["release"]["hash"]
+        same_data = (rs.dataset_hash(connect(slot).export()) == current["release"]["hash"]
+                     and not shared_in_store(slot))
         if not same_data:
             why.append("the store no longer holds the recorded data")
         same_answers = True
@@ -307,7 +340,8 @@ def look(current, superseded):
             q, scoped = r["asked"], r["asked"]["scope"] == "named"
             rows = ask_store(slot, q["query"], [] if scoped else q["graphs"], q["graphs"] if scoped else [])
             seen = [[ca.show(ca.observed_key(row.get(Variable(v)))) for v in q["variables"]] for row in rows]
-            if rows_key(seen, r["ordered"]) != rows_key(r["observed"], r["ordered"]):
+            unreadable = any(isinstance(t, Literal) and t.ill_typed for row in rows for t in row.values())
+            if unreadable or rows_key(seen, r["ordered"]) != rows_key(r["observed"], r["ordered"]):
                 same_answers = False
                 why.append(f"{r['question']} has another answer than when the copy was loaded")
         reached = True
@@ -315,14 +349,18 @@ def look(current, superseded):
         reached = same_data = same_answers = False
         why = [f"the store did not answer: {type(exc).__name__}: {exc}"]
     age = (now() - datetime.fromisoformat(current["loaded_at"])).total_seconds() / 86400
-    found = state(reached, same_data, same_answers, age, current["fresh_days"], superseded)
+    other = [] if wanted is None else [
+        what for what, differs in (("another release", wanted.release["hash"] != current["release"]["hash"]),
+                                   ("other questions or terms", wanted.terms != current["terms"])) if differs]
+    found = state(reached, same_data, same_answers, age, current["fresh_days"], bool(other))
     if found == "stale":
-        why.append("the delivery file names another release" if superseded else
+        why.append(f"the delivery file names {' and '.join(other)}; load it" if other else
                    f"it was loaded {int(age)} days ago and counts as fresh for {current['fresh_days']}")
+    fallback = wanted.data["if_not_current"] if wanted else current["if_not_current"]
     return {"state": found, "why": why, "slot": current["slot"], "graphs": current["release"]["graphs"],
             "loaded_at": current["loaded_at"],
             "consumer": "use the store" if found == "current" else
-            "read the release files instead" if current["if_not_current"] == "use-files" else "stop"}
+            "read the release files instead" if fallback == "use-files" else "stop"}
 
 
 def told(s):
@@ -363,11 +401,14 @@ def cmd_load(args):
     if not tell_answers(answers(delivery, delivery.dataset)):
         print("REJECTED the release files themselves do not give the expected answers; the store was not touched")
         return False, None
+    for path in (delivery.record, args.report):
+        if path:
+            can_write(path)
     report = {"report": "rdf-delivery-load/1", "slot": args.slot, "release": delivery.release, "accepted": False}
     try:
-        fill(delivery, slot, args, current)
+        apart = fill(delivery, slot, args, record)
         held = connect(slot).export()
-        report["checks"] = checks(delivery, held, slot)
+        report["checks"] = checks(delivery, held, shared_in_store(slot), slot)
         for name, c in report["checks"].items():
             print(f"{'PASS' if c['passed'] else 'FAIL'} {name}")
             for line in c.get("diff", []) + [f"missing {g}" for g in c.get("missing", [])] + [
@@ -384,58 +425,82 @@ def cmd_load(args):
     if report["accepted"]:
         entry = {"slot": args.slot, "urls": slot, "consumer": delivery.data["consumer"], "release": delivery.release,
                  "loaded_at": now().isoformat(timespec="seconds"), "fresh_days": delivery.data["fresh_days"],
-                 "if_not_current": delivery.data["if_not_current"],
+                 "if_not_current": delivery.data["if_not_current"], "terms": delivery.terms,
                  "answers": report["checks"]["answers"]["questions"]}
-        if read_record(delivery.record)[1] != raw:
-            report["accepted"], report["error"] = False, "another run changed the record"
-            print("FAIL another run changed the record; nothing was switched")
-        else:
-            rs.write_atomically(delivery.record, json.dumps({"record": RECORD, "current": entry}, indent=2).encode())
+        try:
+            if read_record(delivery.record)[1] != raw:
+                raise rs.BadInput("another run changed the record")
+            rs.write_atomically(delivery.record, json.dumps({"record": RECORD, "current": entry, "apart": apart},
+                                                            indent=2).encode())
             print(f"DELIVERED slot {args.slot} is the current copy")
+        except (rs.BadInput, OSError) as exc:
+            report["accepted"], report["error"] = False, str(exc)
+            print(f"FAIL nothing was switched: {exc}")
     if not report["accepted"]:
         print("REJECTED this load is not the current copy")
         if current:
-            report["still_current"] = look(current, False)
+            report["still_current"] = look(current)
             print("\n".join(["the copy in use before this load, checked again:", *told(report["still_current"])]))
         else:
             print("no copy is current")
     return report["accepted"], report
 
 
-def live_hash(current):
-    """The hash of what the slot in use holds now, or None when it does not answer."""
+def can_write(path):
+    """Refuse a file whose folder takes no new file, before any store is written to."""
     try:
-        return rs.dataset_hash(connect(current["urls"]).export())
-    except Exception:   # an unreachable copy serves nobody, so there is nothing to protect
-        return None
+        tempfile.TemporaryFile(dir=os.path.dirname(os.path.abspath(path))).close()
+    except OSError as exc:
+        raise rs.BadInput(f"cannot write {path}: {exc}") from None
 
 
-def fill(delivery, slot, args, current):
+def both(slot, record):
+    return sorted([slot, record["current"]["urls"]], key=json.dumps)
+
+
+def shown_apart(held, slot, record):
+    """The pairs of addresses shown to be two datasets, with this slot and the one in use when they hold other data now.
+
+    Two addresses can lead to one dataset. One dataset never holds two different things at one time."""
+    if not record:
+        return []
+    pair = both(slot, record)
+    if pair in record["apart"]:
+        return record["apart"]
+    try:
+        other = rs.dataset_hash(held) != rs.dataset_hash(connect(record["current"]["urls"]).export())
+    except Exception:   # the copy in use does not answer, so nothing is shown
+        other = False
+    return record["apart"] + [pair] * other
+
+
+def fill(delivery, slot, args, record):
     """Put the release into the slot, unless it is there already. Never empty a slot that may be the one in use."""
     held = connect(slot).export()
+    apart = shown_apart(held, slot, record)
     if len(held):
-        found = rs.dataset_hash(held)
-        if found == delivery.release["hash"]:
-            return
-        if current and found == live_hash(current):
-            raise rs.BadInput(f"slot {args.slot} holds the same data as the copy in use, so both may be one dataset; "
-                              "it was not written to")
+        if rs.dataset_hash(held) == delivery.release["hash"] and not shared_in_store(slot):
+            return apart
         if not args.clear:
             raise rs.BadInput(f"slot {args.slot} holds {len(held)} quads of something else; empty it with --clear")
+        if record and both(slot, record) not in apart:
+            raise rs.BadInput(f"slot {args.slot} may be the dataset in use under another address: the copy in use "
+                              "holds the same data or does not answer. It was not emptied. If you are sure that it is "
+                              "another dataset, empty it yourself and run this again")
         connect(slot)._request(slot["update"], "POST", b"DROP ALL", {"Content-Type": "application/sparql-update"})
     connect(slot).publish(delivery.dataset)
+    return apart
 
 
 def cmd_status(args):
     record, _ = read_record(args.record)
     if record is None:
         raise rs.BadInput(f"there is no record at {args.record}")
-    superseded = False
-    if args.contract:
-        superseded = Delivery(args.contract, True).release["hash"] != record["current"]["release"]["hash"]
+    wanted = Delivery(args.contract, True) if args.contract else None
     if args.report:
-        rs.refuse_aliases([args.report], [args.record, *([args.contract] if args.contract else [])])
-    found = look(record["current"], superseded)
+        rs.refuse_aliases([args.report], [args.record, *(wanted.inputs if wanted else [])])
+        can_write(args.report)
+    found = look(record["current"], wanted)
     print("\n".join(told(found)))
     return found["state"] == "current", {"report": "rdf-delivery-status/1", **found}
 
@@ -463,7 +528,11 @@ def main(argv=None):
             raise rs.BadInput(f"{args.report} exists; a report is never replaced")
         passed, report = {"ask": cmd_ask, "load": cmd_load, "status": cmd_status}[args.command](args)
         if report and args.report:
-            rs.write_atomically(args.report, (json.dumps(report, indent=2) + "\n").encode())
+            try:
+                rs.write_atomically(args.report, (json.dumps(report, indent=2) + "\n").encode())
+            except OSError as exc:
+                print(f"FAIL the report was not written: {exc}. The outcome above stands.")
+                return 1
         return 0 if passed else 1
     except (rs.BadInput, OSError, SyntaxError, ValueError) as exc:
         print(f"ERROR {exc}", file=sys.stderr)

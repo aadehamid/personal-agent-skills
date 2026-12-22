@@ -29,6 +29,7 @@ import rdfstore as rs
 
 INTEGER = "http://www.w3.org/2001/XMLSchema#integer"
 LENDING, FINES = "https://e.org/lending/{}", "https://e.org/fines/{}"
+STATES = ("current", "stale", "damaged", "unavailable")
 PREFIXES = """@prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix e: <https://e.org/> .
@@ -51,7 +52,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         _, slot, service = url.path.split("/")
         store, body = self.server.stores[slot], self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         self.server.seen.append((slot, service))
-        broken = self.server.broken and self.server.broken(slot, service, len(self.server.seen))
+        asked = sum(s == slot for s, _ in self.server.seen)
+        broken = self.server.broken and self.server.broken(slot, service, asked)
+        if broken == "part" and service == "update" and " ;\n" in body:
+            store.update(" ;\n".join(body.split(" ;\n")[:2]))   # the first graph arrives and the second does not
+            return self.reply(500)
         if broken == "before":
             return self.reply(500)
         if service == "data":
@@ -157,7 +162,7 @@ basis = "Lending rules"
 
     def status(self, *more):
         code, out = self.run_tool("status", self.dir / "current.json", *more)
-        return code, out.split(":")[0], out
+        return code, next((s for s in STATES if f"{s}: slot " in out), None), out
 
     def current(self):
         path = self.dir / "current.json"
@@ -247,6 +252,8 @@ class Delivers(Base):
         for slot in "bab":
             code, out, _ = self.load("1.0.0", slot)
             self.assertEqual((code, self.current()[0]), (0, slot), out)
+        code, out, _ = self.load("1.1.0", "a", "--clear")
+        self.assertEqual((code, self.current()), (0, ("a", NEW[1])), out)
 
     def test_the_copy_in_use_is_never_written_to(self):
         self.deliver_first()
@@ -293,24 +300,28 @@ class LiveFuseki(Delivers):
 
 class Failures(Base):
     def test_whichever_request_fails_the_consumer_keeps_a_whole_copy(self):
-        """Each request of the second load fails once, before and after the store acted on it."""
+        """Each request of the second load fails once: before the store acts, after it, or with one graph loaded."""
         self.deliver_first()
-        first = len(self.server.seen)
         self.assertEqual(self.load("1.1.0", "b")[0], 0)
-        total = len(self.server.seen) - first
+        total = sum(s == "b" for s, _ in self.server.seen)
+        writes = [n for n, (_, service) in enumerate((x for x in self.server.seen if x[0] == "b"), 1)
+                  if service == "update"]
+        self.assertEqual(len(writes), 1)
         self.assertGreater(total, 8)
         record = self.dir / "current.json"
-        for n, when in itertools.product(range(1, total + 1), ("before", "after")):
+        for n, when in [*itertools.product(range(1, total + 1), ("before", "after")), (writes[0], "part")]:
             with self.subTest(request=n, when=when):
                 self.server.stores.update(a=ox.Store(), b=ox.Store())
                 record.unlink()
                 self.deliver_first()
-                start = len(self.server.seen)
-                self.server.broken = lambda slot, service, seen: when if slot == "b" and seen - start == n else None
+                self.server.seen.clear()
+                self.server.broken = lambda slot, service, asked: when if (slot, asked) == ("b", n) else None
                 code, out, report = self.load("1.1.0", "b")
                 self.server.broken = None
                 self.assertEqual((code, self.current(), report["accepted"]), (1, OLD, False), out)
                 self.assertEqual(report["still_current"]["state"], "current")
+                if when == "part":
+                    self.assertEqual(rs.named_graphs(self.held("b")), [FINES.format("1.1.0")])
                 self.assertEqual(self.load("1.1.0", "b", "--clear")[0], 0)
                 self.assertEqual(self.current(), NEW)
 
@@ -335,8 +346,72 @@ class Failures(Base):
         self.server.stores["b"] = self.server.stores["a"]
         code, out, _ = self.load("1.1.0", "b", "--clear")
         self.assertEqual((code, self.current()), (2, OLD), out)
-        self.assertIn("both may be one dataset", out)
+        self.assertIn("may be the dataset in use", out)
         self.assertEqual(self.status()[:2], (0, "current"))
+        self.server.broken = lambda slot, *_: "before" if slot == "a" else None
+        code, out, _ = self.load("1.1.0", "b", "--clear")
+        self.server.broken = None
+        self.assertEqual((code, self.current()), (2, OLD), out)
+        self.assertEqual(self.status()[:2], (0, "current"))
+
+    def test_a_blank_node_that_the_store_shares_between_graphs_is_a_loss(self):
+        def merge(store, _):
+            a, b = (next(q for q in store.quads_for_pattern(None, ox.NamedNode("https://e.org/clause"), None,
+                                                            ox.NamedNode(g))) for g in NEW[1])
+            for q in list(store.quads_for_pattern(b.object, None, None)):
+                store.remove(q)
+                store.add(ox.Quad(a.object, q.predicate, q.object, q.graph_name))
+            store.remove(b)
+            store.add(ox.Quad(b.subject, b.predicate, a.object, b.graph_name))
+        self.deliver_first()
+        self.server.after_update = merge
+        code, out, report = self.load("1.1.0", "b")
+        self.assertEqual({k for k, c in report["checks"].items() if not c["passed"]}, {"triples"}, out)
+        self.assertEqual((code, self.current()), (1, OLD))
+        self.assertIn("1 blank nodes are shared by two graphs", out)
+        self.server.after_update = None
+        code, out, _ = self.load("1.1.0", "b", "--clear")
+        self.assertEqual(code, 0, out)
+        merge(self.server.stores["b"], None)
+        self.assertEqual(self.status()[:2], (1, "damaged"))
+
+    def test_a_value_that_does_not_fit_its_datatype_is_no_recorded_answer(self):
+        self.write("q.rq", "SELECT ?d WHERE { <https://e.org/Loan> <https://e.org/open> ?d }")
+        self.write("lending-1.0.0.ttl", (self.dir / "lending-1.0.0.ttl").read_text(encoding="utf-8")
+                   + "e:Loan e:open false .")
+        path = self.dir / "days-1.0.0.toml"
+        path.write_text(path.read_text().replace(f'"21"^^<{INTEGER}>',
+                                                 '"false"^^<http://www.w3.org/2001/XMLSchema#boolean>'))
+        self.deliver_first()
+        self.server.answer = lambda found: found.replace(b'"false"', b'"yes"')
+        self.assertEqual(self.status()[:2], (1, "damaged"))
+
+    def test_a_file_that_cannot_be_written_stops_the_load_before_any_write(self):
+        self.deliver_first()
+        self.server.seen.clear()
+        code, out = self.run_tool("load", self.dir / "delivery-1.1.0.toml", "--slot", "b",
+                                  "--report", self.dir / "none/report.json")
+        self.assertEqual((code, self.server.seen, self.current()), (2, [], OLD), out)
+
+    def test_a_record_that_cannot_be_written_leaves_the_earlier_copy_current(self):
+        self.deliver_first()
+        write = rs.write_atomically
+
+        def full(path, *rest):
+            if str(path).endswith("current.json"):
+                raise OSError("disk full")
+            write(path, *rest)
+        with mock.patch.object(rs, "write_atomically", full):
+            code, out, report = self.load("1.1.0", "b")
+        self.assertEqual((code, report["accepted"], self.current()), (1, False, OLD), out)
+        self.assertEqual(report["still_current"]["state"], "current")
+
+    def test_a_report_that_cannot_be_written_does_not_hide_the_outcome(self):
+        with mock.patch.object(rs, "write_atomically", side_effect=[None, OSError("disk full")]):
+            code, out, _ = self.load("1.0.0", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("DELIVERED", out)
+        self.assertIn("the report was not written", out)
 
     def test_a_record_that_another_run_changed_is_left_as_it_is(self):
         self.deliver_first()
@@ -396,6 +471,21 @@ class Freshness(Base):
         self.assertEqual((code, state), (1, "stale"))
         self.assertIn("names another release", out)
 
+    def test_a_copy_is_stale_when_the_delivery_file_asks_for_something_else(self):
+        self.deliver_first()
+        delivery, question = self.dir / "delivery-1.0.0.toml", self.dir / "days-1.0.0.toml"
+        for path, old, new in ((delivery, "fresh_days = 30", "fresh_days = 2"), (delivery, '"stop"', '"use-files"'),
+                               (delivery, "Lending desk", "Another desk"), (question, "Lending rules", "Other rules"),
+                               (question, '"21"', '"99"'), (self.dir / "q.rq", "?d }", "?d  }")):
+            with self.subTest(new=new):
+                before = path.read_text()
+                path.write_text(before.replace(old, new))
+                code, state, out = self.status("--contract", delivery)
+                path.write_text(before)
+                self.assertEqual((code, state), (1, "stale"), out)
+                self.assertIn("other questions or terms", out)
+                self.assertIn("read the release files" if new == '"use-files"' else "consumer: stop", out)
+
     def test_the_consumer_is_told_what_its_contract_allows(self):
         for allowed, told in (("stop", "consumer: stop"), ("use-files", "consumer: read the release files instead")):
             with self.subTest(allowed=allowed):
@@ -412,6 +502,7 @@ class Freshness(Base):
         current = json.loads((self.dir / "current.json").read_text())["current"]
         self.assertEqual([f["sha256"] for f in current["release"]["files"]],
                          [deliver.digest(self.dir / f"{n}-1.0.0.ttl") for n in ("lending", "fines")])
+        self.assertEqual([f["graphs"] for f in current["release"]["files"]], [[OLD[1][1]], [OLD[1][0]]])
         for f in self.dir.iterdir():
             if f.name != "current.json":
                 f.unlink()
@@ -465,6 +556,14 @@ class Input(Base):
         self.delivery("1.0.0", files=["two.nq"])
         self.assertEqual((self.load("1.0.0", "a")[0], self.server.seen), (2, []))
 
+    def test_a_release_file_without_statements_is_refused(self):
+        for name in ("empty.ttl", "empty.nq"):
+            self.write(name, "# nothing\n")
+            self.delivery("1.0.0", files=["lending-1.0.0.ttl", name])
+            with open(self.dir / "delivery-1.0.0.toml", "a") as f:
+                f.write('[graphs]\n"empty.ttl" = "https://e.org/empty"\n' if name == "empty.ttl" else "")
+            self.assertEqual((self.load("1.0.0", "a")[0], self.server.seen), (2, []))
+
     def test_a_file_without_a_version_takes_its_graph_name_from_the_delivery(self):
         self.write("shapes.ttl", "<https://e.org/S> a <https://e.org/Shape> .")
         self.delivery("1.0.0", files=["lending-1.0.0.ttl", "shapes.ttl"])
@@ -480,7 +579,8 @@ class Input(Base):
         record = self.dir / "current.json"
         good = json.loads(record.read_text())
         for spoil in (lambda c: c.pop("release"), lambda c: c.update(urls={}), lambda c: c.update(answers=[{}]),
-                      lambda c: c.update(loaded_at="2026-12-22T10:00:00"), lambda c: c.update(fresh_days="30")):
+                      lambda c: c.pop("terms"), lambda c: c.update(loaded_at="2026-12-22T10:00:00"),
+                      lambda c: c.update(fresh_days="30")):
             bad = json.loads(json.dumps(good))
             spoil(bad["current"])
             record.write_text(json.dumps(bad))

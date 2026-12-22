@@ -21,7 +21,8 @@ The design below is the agent's, made under a standing delegation from the owner
 - **The release files must give the expected answers first.** Otherwise no store is written to.
 - **Four states for a consumer:** current, stale, damaged and unavailable. The delivery file says whether a consumer stops or reads the files when the copy is not current. `status` needs only the record.
 - **Files alone are a full channel.** `ask` runs the same questions with no store.
-- **Emptying a slot needs `--clear`,** and is refused when the slot holds the same data as the copy in use.
+- **Emptying a slot needs `--clear`** and proof that it is not the dataset in use: both answered at one time and held different data. The record keeps that proof, so that two slots with one release do not block the next one.
+- **A copy is stale when the delivery file changes,** also when only a question or a term did. The copy was not checked for the new ones.
 
 ## Consequences
 
