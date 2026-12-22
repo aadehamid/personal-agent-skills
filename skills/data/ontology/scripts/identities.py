@@ -35,7 +35,8 @@ without support, the merge is listed for review.
 A merge is held, not applied, when nothing decided it (a score or an equal name decides nothing), when the result would
 hold two values of a key in apart_by, or when its rule does not settle it: the rule links an example that is not the
 same, gets no example of each sort right or was approved after the event, its keys do not all agree at one time, another
-thing fits too, a consumer is affected, or the pair waits for a person. An event that breaks the ledger is refused: an
+thing fits too, one of its examples keeps two of the joined records apart, a consumer is affected, or the pair waits
+for a person. An event that breaks the ledger is refused: an
 identifier used before, a retired one used as if it were live, two kinds, a rule for terms, a merge of two things that
 are recorded as apart.
 
@@ -66,7 +67,6 @@ import tomllib
 import unicodedata
 
 LEDGER, REPORT = "ontology-identities/1", "ontology-identities-report/1"
-LIMIT = 20_000_000
 ID = re.compile(r"[^\s\x00-\x20\x7f-\xa0]{1,300}")
 COMMON = ("do", "date", "by", "why")
 POLICY, RECORDS_ONLY = ("authority", "scope", "valid", "review_when"), ("reissued", "apart_by")
@@ -147,14 +147,14 @@ def rows(data, key, where, least=0):
 
 
 def read_file(path, what):
+    """Its bytes. There is no limit on size: a ledger only grows, and a limit would one day stop it for good."""
     try:
+        if not os.path.isfile(path):
+            raise Invalid(f"the {what} is not a file")
         with open(path, "rb") as f:
-            raw = f.read(LIMIT + 1)
+            return f.read()
     except (OSError, ValueError) as exc:
         raise Invalid(f"cannot read the {what} ({type(exc).__name__})") from None
-    if len(raw) > LIMIT:
-        raise Invalid(f"the {what} is larger than {LIMIT} bytes")
-    return raw
 
 
 def read_ledger(path):
@@ -356,6 +356,10 @@ class State:
     def roles(self, live):
         return [r for m in self.members(live) for r in self.things[m]["roles"]]
 
+    def live_of(self, record):
+        """The live thing that holds a record which was given to one."""
+        return self.now(self.home[record])[0]
+
     def live(self, thing, w):
         if thing not in self.things:
             raise Invalid(f"{w} uses an identifier that no event has named")
@@ -427,8 +431,8 @@ class State:
         near = {h for k in values(self, records, first) for h in self.holders[first, k["issuer"], k["value"]]
                 if h in self.home and self.book["records"][h]["kind"] == rule["kind"]
                 and agreeing(self, rule, [h], records)}
-        return {x for x in {self.now(self.home[h])[0] for h in near} - {live}
-                if not self.pair((x, live), self.apart)
+        return {x for x in {self.live_of(h) for h in near} - {live}
+                if not self.pair((x, live), self.apart) and not kept_apart(rule, records, self.records(x))
                 and not differing(self, records + self.records(x), rule["kind"])}
 
     def why_not(self, n, e):
@@ -439,7 +443,8 @@ class State:
         if rule and rule["kind"] != self.things[e["into"]]["kind"]:
             raise Invalid(f"event {n} uses a rule for another kind")
         problem = rule and ("the rule was approved after this event" if rule["date"] > e["date"] else
-                            untested(self, rule))
+                            untested(self, rule) or kept_apart(rule, a, b) and
+                            "the rule's own example keeps two of these records apart")
         agree = bool(rule) and agreeing(self, rule, a, b)
         both = {e["thing"], e["into"]}
         others = set().union(*(self.fitting(rule, x) for x in both)) - both if rule else ()
@@ -483,6 +488,12 @@ def agreeing(state, rule, a, b):
         return any(all(held(r, name, on) & held(s, name, on) for name in rule["keys"]) for on in days)
 
     return any(match(r, s) for r in a for s in b)
+
+
+def kept_apart(rule, a, b):
+    """Whether an example of the rule says that a record of one side and one of the other are not the same."""
+    return any(not x["same"] and (x["records"][0] in a and x["records"][1] in b or
+                                  x["records"][1] in a and x["records"][0] in b) for x in rule["examples"])
 
 
 def tries(state, rule):
@@ -620,14 +631,18 @@ def mentions(book):
     return named, undos
 
 
-def history(state, name, index):
-    """The numbers of the events about an identifier, or about those a record was given, about all that went into it,
-    and of the merges and splits that led to what it is now. An undo belongs to what it undoes. A part of an undone
-    split has a history too."""
-    named, undos = index
-    todo = [name] if name in state.things or name in named and name not in state.book["records"] else [
-        t for t, v in state.things.items() if name in v["records"]]
-    onward, about = list(todo), set()
+def history(state, name):
+    """The numbers of the events about an identifier or a record, and about all that went into what it is now. An undo
+    belongs to what it undoes. A part of an undone split has a history too."""
+    named, undos = mentions(state.book)
+    if name in state.things:
+        todo = [name, *state.now(name)]
+    elif name in state.book["records"]:
+        todo = [t for t, v in state.things.items() if name in v["records"]]
+        todo += [state.live_of(name)] if todo else []
+    else:
+        todo = [name]
+    about = set()
     while todo:   # all that went into it
         t = todo.pop()
         if t not in about:
@@ -637,15 +652,6 @@ def history(state, name, index):
     found = [n for t in about | {name} for n in named.get(t, [])]
     held = {r for t in about if t in state.things for r in state.things[t]["records"]}
     found += [n for r in held for n in named.get(r, []) if state.book["events"][n - 1]["do"] == "correct"]
-    after = set()
-    while onward:   # how it came to what it is now
-        t = onward.pop()
-        if t in state.things and t not in after:
-            after.add(t)
-            v = state.things[t]
-            onward += v["parts"] + ([v["into"]] if v["into"] else [])
-            found += [n for n in named[t] if state.book["events"][n - 1]["do"] in ("merge", "split")
-                      and state.book["events"][n - 1]["thing"] == t]
     out = set()
     while found:
         n = found.pop()
@@ -661,7 +667,7 @@ def digest(value):
 
 def build(book, earlier=None):
     state, outcomes = replay(book)
-    index, review = mentions(book), []
+    review = []
     for n, (e, o) in enumerate(zip(book["events"], outcomes), 1):
         if o["outcome"] == "held" and not settled(state, e["thing"], e["into"]):
             review.append(f"event {n} is held, so {e['thing']} and {e['into']} stay two things: "
@@ -672,8 +678,7 @@ def build(book, earlier=None):
     for thing, t in state.things.items():
         now = state.now(thing)
         entry = {"id": thing, "kind": t["kind"], "label": t["labels"][-1], "former_labels": t["labels"][:-1],
-                 "state": "live" if now == [thing] else "merged" if t["into"] else "split", "now": now,
-                 "events": history(state, thing, index)}
+                 "state": "live" if now == [thing] else "merged" if t["into"] else "split", "now": now}
         if entry["state"] == "live":
             entry.update(records=state.records(thing), roles=state.roles(thing), was=state.members(thing)[1:])
         things.append(entry)
@@ -722,11 +727,15 @@ def unsupported(book, state, outcomes):
         out += [f"{thing} holds records in which the key {k} differs; correct a record, split it or undo a merge"
                 for k in differs]
     for n, (e, o) in enumerate(zip(book["events"], outcomes), 1):
-        if e["do"] == "merge" and "rule" in e and o["outcome"] == "applied" and set(state.now(e["thing"])) & set(
-                state.now(e["into"])):
-            rule, (a, b) = book["rules"][e["rule"]], state.joined[n]
-            why = [untested(state, rule), None if agreeing(state, rule, a, b) else
-                   "the rule's keys do not agree at one time"]
+        if e["do"] != "merge" or "rule" not in e or o["outcome"] != "applied":
+            continue
+        rule, (a, b) = book["rules"][e["rule"]], state.joined[n]
+        together = {state.live_of(r) for r in a} & {state.live_of(r) for r in b}
+        if together:
+            why = [untested(state, rule)] + ([] if agreeing(state, rule, a, b) else
+                                             ["the rule's keys do not agree at one time"])
+            fits = set().union(*(state.fitting(rule, x) for x in together)) - together
+            why += [f"{x} fits the rule too" for x in state.things if x in fits]
             if any(why):
                 out.append(f"event {n} made {e['thing']} and {e['into']} one by a rule that no longer supports it: "
                            + "; ".join(filter(None, why)))
@@ -793,7 +802,7 @@ def said(e):
 
 
 def show(book, state, outcomes, name):
-    events = history(state, name, mentions(book))
+    events = history(state, name)
     if not events:
         raise Invalid("no event is about the identifier or record given with --show")
     live = state.now(name) if name in state.things else [x for x in state.things if state.now(x) == [x]

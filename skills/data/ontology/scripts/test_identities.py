@@ -273,6 +273,22 @@ class Rules(Base):
         self.book.merge(decision="D4", impact=["the lending report must follow the retired identifier"])
         self.assertEqual(self.things()[0]["p3"]["now"], ["p1"])
 
+    def test_a_chain_does_not_join_what_the_rule_keeps_apart(self):
+        for basis in ({"rule": "same-number@1"}, {"decision": "D3"}):
+            with self.subTest(basis=basis):
+                self.book = Ledger(self)
+                self.book.data["kind"][0]["reissued"] = True
+                for n, (start, end) in enumerate((("2020", "2021"), ("2021", "2022"), ("2020", "2022"))):
+                    self.book.data["record"][n]["key"] = [key("number", "4411", **{"from": f"{start}-01-01",
+                                                                                   "until": f"{end}-01-01"})]
+                later = self.book.data["event"].pop(1)   # the third record is loaded after the first merge
+                self.book.merge(**basis).data["event"].append(later)
+                self.book.merge("p2", "p1")
+                things, report = self.things(1)
+                self.assertIn("the rule's own example keeps two of these records apart",
+                              report["events"][-1]["reasons"])
+                self.assertEqual((things["p2"]["now"], things["p3"]["now"]), (["p2"], ["p1"]))
+
     def test_all_keys_of_a_rule_must_agree_on_one_day(self):
         def spans(number, site):
             return [key("number", "4411", **{"from": f"{number}-01-01", "until": f"{number + 1}-01-01"}),
@@ -362,8 +378,6 @@ class Undo(Base):
         before, _ = self.things(0)
         self.book.merge().event("undo", event=7)
         after, report = self.things(0)
-        for t in (*before.values(), *after.values()):
-            t.pop("events")
         self.assertEqual(after, before)
         self.assertEqual((report["events"][6]["outcome"], report["events"][6]["undone_by"]), ("undone", 8))
 
@@ -466,6 +480,13 @@ class History(Base):
             self.assertIn(step, out)
         self.assertIn("p3 goes into p1", self.book.tool("--show", "p6")[1])
 
+    def test_the_history_of_a_retired_identifier_covers_what_it_is_now(self):
+        self.book.data["record"][1]["key"].pop()
+        self.book.merge(decision="D3").merge("p2", "p1", decision="D4").correct("hr-2", key("number", "1"))
+        out = self.book.tool("--show", "p3")[1]
+        for step in ("p3 goes into p1", "p2 goes into p1", "record hr-2 has other keys", "p1 is given to"):
+            self.assertIn(step, out)
+
     def test_an_undone_or_held_event_stays_in_the_history(self):
         self.book.merge().event("undo", event=5).merge("p2", "p1", score=0.9)
         _, out = self.book.tool("--show", "p1")
@@ -536,7 +557,7 @@ class Corrections(Base):
     def lost(self, words):
         things, report = self.things(1)
         self.assertEqual(things["p3"]["now"], ["p1"])
-        self.assertTrue(report["to_review"][0].endswith(words) or words in report["to_review"][0], report["to_review"])
+        self.assertTrue(any(words in line for line in report["to_review"]), report["to_review"])
 
     def test_a_correction_that_takes_away_a_link_is_listed_and_the_link_can_be_undone(self):
         self.book.apart().merge().correct("crm-1", key("number", "5000"))
@@ -585,6 +606,19 @@ class Corrections(Base):
         self.book.apart().merge().correct("hr-2", key("number", "4411"))
         self.lost("the rule links two records that its own example keeps apart")
 
+    def test_a_link_is_listed_when_another_thing_fits_after_a_correction(self):
+        self.book.apart().merge().correct("hr-2", key("number", "4411"))
+        self.book.data["rule"][0]["example"][1]["records"] = ["hr-1", "x-1"]
+        self.book.data["record"].append(self.book.record("x-1", "X", key("number", "5")))
+        self.book.event("undo", event=5)
+        self.lost("p2 fits the rule too")
+
+    def test_a_link_that_a_split_took_apart_is_not_listed(self):
+        self.book.apart().merge().event("split", thing="p1", impact=[], decision="D6", into=[
+            {"thing": "p5", "label": "a", "records": ["hr-1"]}, {"thing": "p6", "label": "b", "records": ["crm-1"]}])
+        self.book.correct("crm-1", key("number", "5000"))
+        self.assertNotIn("event 6", " ".join(self.things(1)[1]["to_review"]))
+
     def test_a_rule_approved_later_links_nothing(self):
         self.book.data["rule"][0]["date"] = "2026-12-04"
         self.book.merge()
@@ -613,6 +647,20 @@ class PreviousReport(Base):
                 code, out, _ = self.book.report("second.json", previous="first.json")
                 self.assertEqual(code, 2, out)
                 self.assertIn("not one this tool wrote, or was edited", out)
+
+    def test_a_large_ledger_can_go_on(self):
+        n = 400
+        self.book.data["record"] += [Ledger.record(f"m-{k}", "M") for k in range(n)]
+        for k in range(n):
+            self.book.event("name", thing=f"m{k}", kind="person", label="M", record=f"m-{k}")
+        for k in range(1, n):
+            self.book.merge(f"m{k}", "m0", decision="D")
+        self.book.event("split", thing="m0", impact=[], decision="D", into=[
+            {"thing": f"s{k}", "label": f"S{k}", "records": [f"m-{k}"]} for k in range(n)])
+        self.assertEqual(self.book.report("first.json")[0], 1)
+        self.book.event("undo", event=len(self.book.data["event"]))
+        _, _, report = self.book.report("second.json", previous="first.json")
+        self.assertEqual({t["id"]: len(t["records"]) for t in report["things"] if t["state"] == "live"}["m0"], n)
 
     def test_a_date_does_not_go_back(self):
         self.book.event("rename", thing="c1", label="x")
