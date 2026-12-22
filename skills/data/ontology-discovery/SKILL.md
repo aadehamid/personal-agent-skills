@@ -41,7 +41,7 @@ ones, and `scripts/views.py` shows where one item belongs in several classificat
    `uv run --no-project --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --report <new-file>.json --draft-claim <new-file>.toml`
    on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
    against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
-   place in the original file. Check the offsets with `--replay <report> --sources sources.toml`. Exit 3 means
+   place in the original file. Check it with `--replay <report> --sources sources.toml`, again whenever the sources record changes. Exit 3 means
    spaCy or its language data is missing: say so, and continue by hand from step 8. When the report says a person
    with access must check the candidates, say so before anyone shares them.
    Done when the report exists and replays with exit 0, or exit 3 is reported.

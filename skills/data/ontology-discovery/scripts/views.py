@@ -72,6 +72,7 @@ Exit codes: 0 the report is written and nothing is left to settle; 1 it is writt
 2 invalid input or an existing report: nothing is written.
 """
 import hashlib
+import json
 import os
 import sys
 
@@ -468,23 +469,37 @@ def readiness(r, use, reached, entries, terms, shared):
 
 # Phrases in a document.
 
+def as_written(doc, entry, k):
+    """Whether item k of a candidates report is what extract.py writes for its place."""
+    label, ids = entry.get("label"), entry.get("patterns")
+    if label not in extract.LABELS or not isinstance(ids, list) or not ids \
+            or not all(isinstance(p, str) and tc.ID.fullmatch(p) for p in ids):
+        return False
+    written = {**extract.item(doc, label, *entry["chars"], set(ids)), "n": k}
+    # Compared as JSON: Python holds true, 1 and 1.0 for equal.
+    return json.dumps(entry, sort_keys=True) == json.dumps(written, sort_keys=True)
+
+
 def read_terms(path, sources):
-    """The source of a candidates report, and its terms, checked against the document."""
+    """The source of a candidates report, and its terms in order, checked against the document."""
     source, sha256, items, extraction = extract.read_candidates(path, sources)
     if extraction is None:
         raise Invalid("the candidates report holds no extraction")
-    code, _ = extract.check_items(source, sha256, items)
+    code, _ = extract.check_items(source, sha256, items, sources)
     if code:
-        raise Invalid("the candidates report does not match the document; extract.py --replay says which items")
+        raise Invalid("the candidates report does not match the document and its restrictions now; "
+                      "extract.py --replay says which items")
     doc = extract.Text(source)
-    for k, i in enumerate(items, 1):
-        ids = i.get("patterns")
-        if i.get("label") not in extract.LABELS or not isinstance(ids, list) or not ids \
-                or not all(isinstance(p, str) and tc.ID.fullmatch(p) for p in ids) \
-                or i != {**extract.item(doc, i["label"], *i["chars"], set(ids)), "n": k}:
+    before = None
+    for k, entry in enumerate(items, 1):
+        if not as_written(doc, entry, k):
             raise Invalid(f"the candidates report's item {k} is not as extract.py writes it")
-    terms = [{key: i[key] for key in ("text", "chars", "lines", "patterns")} for i in items if i["label"] == "term"]
-    return source, extraction, sorted(terms, key=lambda t: t["chars"])
+        place = (entry["chars"], extract.LABELS.index(entry["label"]))
+        if before and place <= before:
+            raise Invalid(f"the candidates report's item {k} is there twice or out of order")
+        before = place
+    return source, extraction, [{key: entry[key] for key in ("text", "chars", "lines", "patterns")}
+                                for entry in items if entry["label"] == "term"]
 
 
 def show_phrases(r, path, sources):

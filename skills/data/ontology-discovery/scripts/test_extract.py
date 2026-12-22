@@ -515,6 +515,19 @@ class Extraction(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("its lines are restricted now", out)
 
+    def test_replay_fails_when_another_source_restricts_a_line_since_then(self):
+        p = Project(self)
+        p.source("S1", "memo.md", "Memo\n\nA secured loan needs two approvals.\n")
+        p.patterns()
+        p.extract()
+        self.assertEqual(p.replay()[0], 0)
+        p.source("S2", "board.md", "A secured loan needs two approvals.\n", access="restricted")
+        p.write_sources()
+        code, out = p.replay()
+        self.assertEqual(code, 1, out)
+        self.assertIn("its lines are restricted now", out)
+        self.assertNotIn("secured", out)
+
     def test_an_existing_report_is_not_replaced(self):
         p = policy_project(self)
         p.file("candidates.json", "keep me")

@@ -848,8 +848,11 @@ class Phrases(Base):
                 b = a + len(phrase)
                 line = LOAN.count("\n", 0, a) + 1
                 items.append({"label": "term", "text": phrase, "chars": [a, b], "bytes": [a, b], "lines": [line, line],
-                              "patterns": [pid], "status": "candidate", "n": len(items) + 1})
+                              "patterns": [pid], "status": "candidate"})
                 a = LOAN.find(phrase, b)
+        items.sort(key=lambda i: i["chars"])
+        for n, i in enumerate(items, 1):
+            i["n"] = n
         source = next(s for s in p.sources if s["id"] == "L1")
         p.file("candidates.json", json.dumps({
             "candidates": "ontology-candidates/1", "extraction": "done",
@@ -904,7 +907,9 @@ class Phrases(Base):
         p = self.candidates(self.project())
         path = p.dir / "candidates.json"
         data = json.loads(path.read_text())
-        data["items"].append({**data["items"][0], "label": "claim", "n": len(data["items"]) + 1})
+        data["items"].insert(1, {**data["items"][0], "label": "claim"})
+        for n, i in enumerate(data["items"], 1):
+            i["n"] = n
         path.write_text(json.dumps(data))
         _, _, report = p.check(candidates="candidates.json")
         self.assertEqual(len(report["document"]["terms"]), 4)
@@ -927,13 +932,34 @@ class Phrases(Base):
                               (lambda p: self.candidates(p, items=[{**self.first(p), "patterns": []}]), "item 1"),
                               (lambda p: self.candidates(p, items=[{**self.first(p), "lines": [9, 9]}]), "item 1"),
                               (lambda p: self.candidates(p, items=[{**self.first(p), "status": "approved"}]), "item 1"),
-                              (lambda p: self.candidates(p, items=[self.first(p)] * 2), "item 2")):
+                              (lambda p: self.candidates(p, items=[{**self.first(p), "n": True}]), "item 1"),
+                              (lambda p: self.candidates(p, items=[self.first(p), {**self.first(p), "n": 2}]),
+                               "item 2")):
             with self.subTest(words=words):
                 p = self.candidates(self.project())
                 change(p)
                 code, out, _ = p.check(candidates="candidates.json")
                 self.assertEqual(code, 2, out)
                 self.assertIn(words, out)
+
+    def test_a_line_that_another_source_restricts_since_then_is_refused(self):
+        p = self.candidates(self.project())
+        self.reviewed(p, "line 3 can be read", candidates="candidates.json")
+        p.source("R1", "secret.md", "A secured loan needs collateral.\n", access="restricted")
+        code, out, _ = p.check(name="second.json", candidates="candidates.json")
+        self.assertEqual(code, 2, out)
+        self.assertIn("does not match the document and its restrictions now", out)
+        self.assertNotIn("secured", out)
+        self.assertFalse((p.dir / "second.json").exists())
+
+    def test_a_phrase_across_two_blocks_is_refused(self):
+        p = self.candidates(self.project())
+        a, b = LOAN.index("policy"), LOAN.index("A secured") + 1
+        p.file("candidates.json", json.dumps({**json.loads((p.dir / "candidates.json").read_text()), "items": [
+            {**self.first(p), "text": LOAN[a:b], "chars": [a, b], "bytes": [a, b], "lines": [1, 3]}]}))
+        code, out, _ = p.check(candidates="candidates.json")
+        self.assertEqual(code, 2, out)
+        self.assertIn("does not match the document", out)
 
     def first(self, p):
         return json.loads((p.dir / "candidates.json").read_text())["items"][0]

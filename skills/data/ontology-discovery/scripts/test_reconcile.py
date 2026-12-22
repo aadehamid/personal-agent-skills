@@ -411,6 +411,16 @@ class Reconcile(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertNotIn("five thousand", out)
 
+    def test_a_line_that_another_source_restricts_since_then_is_refused(self):
+        memo = "Alpha cap red. Beta cap blue."
+        p = Project(self, memo=f"# Memo\n\n{memo}\n").link("Alpha cap red.").link("Beta cap blue.")
+        p.candidates("Alpha cap red.", "Beta cap blue.")
+        self.assertEqual(p.reconcile(report="first.json")[0], 1)
+        p.document("S9", "board.md", memo + "\n", access="restricted")
+        code, out, _ = p.reconcile()
+        self.assertEqual(code, 2, out)
+        self.assertNotIn("cap", out)
+
     def test_another_sources_restricted_words_are_refused_and_a_person_is_asked_to_check(self):
         p = Project(self)
         p.document("S9", "board.md", tw.SECRET + "\n", access="restricted")

@@ -36,7 +36,8 @@ not a fact, and no match does not show the source lacks a term or makes no claim
 
 --draft-claim writes the first claim candidate, with any exception inside its sentence, as an ontology-claim/1
 file with disposition "open", for trace_claim.py to check. --replay checks a report against the files: each
-item's offsets must give its text in the version the report names. It needs no spaCy.
+item's offsets must give its text in the version the report names, in lines that extraction would still read with
+the sources record as it is now. It needs no spaCy.
 
 Lines are counted as trace_claim.py counts them: a line ends at LF, CRLF or a lone CR. An error names the field and
 the position, never a value, name or path from the inputs or the command line.
@@ -616,11 +617,12 @@ def read_candidates(report_path, sources):
 
 def replay(report_path, sources_path):
     """Check every item of a report against the file it names. Returns (exit code, lines to print)."""
-    source, sha256, items, _ = read_candidates(report_path, tc.read_sources(sources_path))
-    return check_items(source, sha256, items)
+    sources = tc.read_sources(sources_path)
+    source, sha256, items, _ = read_candidates(report_path, sources)
+    return check_items(source, sha256, items, sources)
 
 
-def check_items(source, sha256, items):
+def check_items(source, sha256, items, sources):
     try:
         raw = tc.read_regular(source["real"], tc.SOURCE_LIMIT)
     except (OSError, ValueError) as exc:
@@ -636,12 +638,12 @@ def check_items(source, sha256, items):
         text = None
     if text is None or tc.REPLACEMENT in text:
         return 1, ["FAILED the file is not text (it holds bytes that are not UTF-8), so its offsets cannot be checked"]
-    # Where each line starts, counting LF, CRLF and a lone CR as line ends, as extraction does.
-    starts = [0] + [m.end() for m in re.finditer(r"\r\n|\r|\n", text)]
+    doc = Text(source)
+    parts = screened(doc, source, sources)[0]
     out, failed = [], 0
     for k, entry in enumerate(items, 1):
         # An item is named by its place in the list, never by a value the report holds.
-        reason = replay_item(entry, raw, text) or now_restricted(entry, starts, source["ranges"])
+        reason = replay_item(entry, raw, text) or not_read_now(entry, doc, parts)
         if reason:
             failed += 1
             out.append(f"FAILED item {k}: {reason}")
@@ -676,11 +678,13 @@ def replay_item(entry, raw, text):
     return None
 
 
-def now_restricted(entry, starts, ranges):
-    """Why an item that replays may not stand: its lines are restricted in the sources record now."""
-    first = bisect.bisect_right(starts, entry["chars"][0])
-    last = bisect.bisect_right(starts, entry["chars"][1] - 1)
-    return "its lines are restricted now" if tc.overlaps((first, last), ranges) else None
+def not_read_now(entry, doc, parts):
+    """Why an item that replays may not stand: with the sources record as it is now, extraction would not read its
+    lines. They are restricted, repeat what another source restricts, or are not in one block."""
+    first, last = doc.line_of(entry["chars"][0]), doc.line_of(entry["chars"][1] - 1)
+    if any(a <= first and last <= b for a, b in parts):
+        return None
+    return "its lines are restricted now, or extraction does not read them as one block"
 
 
 class Arguments(tc.Arguments):
