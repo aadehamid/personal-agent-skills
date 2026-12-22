@@ -50,11 +50,11 @@ does not: it belongs to its own view, and the report lists the views it is not i
 except an item, view, boundary or use that is only new. What this record does not have is named by its position in the
 earlier report, because its words may be restricted now. A difference blocks each use that rests on it in either report.
 A use rests on the items it needs and all above them, with their places in its views; on the label and definition of any
-other item that shares a label or a term record with one of these; on each term with one of these as a meaning; and on
-each exception and omission that affects it or concerns one of these in its views; and on the version of each source
-that these cite. What a report leaves out is not compared: a quotation that was not found, a link that does not resolve
-(the review list has a line for each), and what a linked file says. Once a person has confirmed the changes, compare the
-next record with this report.
+other item that shares a label or a term record with one of these; on each term with one of these as a meaning, or with
+an exception that affects it, as a whole; on each omission that affects it or concerns one of these in its views; and on
+the version of each source that these cite. What a report leaves out is not compared: a quotation that was not found, a
+link that does not resolve (the review list has a line for each), and what a linked file says. Once a person has
+confirmed the changes, compare the next record with this report.
 
 A record that rests on restricted evidence is refused, and so is a report that would repeat restricted material, by
 trace_claim.py's rules and limits. An error names the field and the position, never a value from the inputs.
