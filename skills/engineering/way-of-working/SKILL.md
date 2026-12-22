@@ -1,7 +1,7 @@
 ---
 name: way-of-working
 description: >-
-  An engineering standard for agent work on any repository: how decisions are recorded, how every change goes through a pull request, the checks that run before every push, the shared tools and guardrails that replace one-off scripts, and the retro loop that improves the standard. Use when starting or onboarding to a project, setting up a repo's guardrails (check script, CI, pre-push hook, review standards), recording a decision, preparing or fixing a pull request, or running a retrospective.
+  Use for work on any repository. Start or onboard a project, set up the check script, CI, pre-push hook and review standards, record decisions, prepare or fix a pull request and run a retrospective. Use before design to select verification methods and whenever a contract, model or implementation changes. Check what a result supports before declaring work complete, including on fast and unattended paths.
 ---
 
 # Way of working
@@ -14,7 +14,34 @@ Read the project's `AGENTS.md`, its review standards file, its check script, and
 
 When locating helper skills, read `references/tools.md` before searching.
 
-Before design, identify what could go wrong and what existing checks cover. For risky changes, pure Python contracts or edits to verified behavior, [choose a method](references/formal-verification.md#choose-a-method) before implementing.
+## Verification checkpoint
+
+1. **Before design**, name the requirement, who could be harmed and what
+   would violate it. Find existing checks, models and project verification
+   skills. Keep every mandatory check and stronger local rule, including on
+   fast and unattended paths.
+2. [Choose a method](references/formal-verification.md#choose-a-method).
+   Use [CrossHair](references/guardrails.md#symbolic-checks-for-pure-python-crosshair)
+   and boundary tests on pure Python decisions. For concurrent changes,
+   check event order and real storage. Reuse suitable models. For a copy
+   edit, the usual checks and review may suffice.
+3. **Check permission.** If the host or `disable-model-invocation: true`
+   requires user invocation, ask the user to invoke the
+   [selected workflow](references/formal-verification.md#choose-a-pstack-workflow).
+   Never work around that restriction. Stop before unauthorized installs,
+   costs or privileges. Log blockers and continue independent permitted work.
+4. **Before claiming completion**, check each required result against the
+   current revision. For CrossHair, match every expected condition exactly
+   once. Reject missing, duplicate and unexpected results. Correct gaps
+   and rerun. A zero exit alone proves nothing. Timeouts, unsupported paths
+   and unfinished searches are inconclusive. Block affected claims until
+   you resolve gaps, drift and counterexamples.
+5. [Record evidence](references/formal-verification.md#record-evidence)
+   with revisions, assumptions, bounds, output, the failing control and
+   its restored run. Limit each claim to what the check established.
+   When code, contracts, models, dependencies or assumptions change,
+   [recheck correspondence](references/formal-verification.md#maintain-coverage)
+   and rerun affected checks before reusing evidence.
 
 ## Session start
 
@@ -46,6 +73,6 @@ When a step cannot be done — no permission to change CI, a shared hook setup, 
 7. **Write for the reader.** Any communication with a person — every reply, status update, email, doc, README, commit and PR description, post, and any text the user asks to edit — follows the clear-writing skill. Documents for agents follow writing-for-agents.
 8. **Improve the standard.** After a session with repeated review rounds, run a retro and put each lesson in exactly one place. Read `references/improving.md`.
 
-Before claiming completion, [record evidence](references/formal-verification.md#record-evidence) for each affected property. A timeout is inconclusive. Keep claims blocked while required evidence is missing or coverage has drifted.
+Return to the [verification checkpoint](#verification-checkpoint) before reporting the result.
 
 Done when: the work is merged through PRs that passed the check script and an independent review, every decision it relies on is recorded with the owner's words, and nothing it claims is still pending.

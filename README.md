@@ -88,13 +88,17 @@ choose a compatible interpreter.
 Each function needs its own reviewed entry in [the inventory](scripts/crosshair.toml).
 The [readiness inventory](skills/data/ontology-validation/scripts/readiness-contracts.toml)
 travels with the skill. Its paths start in that skill's scripts folder.
+The [inventory test](scripts/test_check_contracts.py) compares function
+docstrings in tracked Python files with both inventories. Stage new files
+before running the full check so it can see their `post:` lines.
 
 Record the signature followed by every `pre:` and `post:` in source order.
 Use a module function with typed positional arguments, a return annotation
 and a plain triple-quoted docstring. Put one expression on each physical
-line. The checker rejects unusual line separators, even in comments. The checker compares Python syntax and finds the
-current lines. You can move the function or change spacing. Include a
-deliberate change to a contract and its inventory in the same review.
+line. The checker rejects unusual line separators, even in comments.
+It compares Python syntax and finds the current lines. You can move the
+function or change spacing. Include a deliberate change to a contract
+and its inventory in the same review.
 Check any change to the meaning of a helper, a type or a constant separately.
 Add a failing example and confirm the restored code passes.
 
@@ -105,6 +109,12 @@ exactly one complete confirmation per expected location in any order.
 A saved line at the same path and position cannot identify which revision
 or expression produced it. The check covers the declared properties and
 analyzed paths. It cannot establish that the specifications are sufficient.
+
+## Evaluate verification guidance
+
+Use the [reading exercise](scripts/fixtures/way-of-working/README.md) to
+compare how agents handle verification decisions. Run it separately from
+CI. The regular checks test the links, fixtures and score calculation.
 
 ## Stage portable ontology skills
 

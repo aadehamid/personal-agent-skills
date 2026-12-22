@@ -246,3 +246,10 @@ standing_rule = [
     'post: (_ == "current") == (same_at_its_cutoff and same_now)',
     'post: (_ == "stale") == (not same_at_its_cutoff)',
 ]
+
+['scripts/verification_results.py']
+met = [
+    '(passed: int, total: int, strict: bool) -> bool',
+    'pre: 0 <= passed <= total',
+    'post: __return__ == (total > 0 and total - passed <= (0 if strict else total // 10))',
+]

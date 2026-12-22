@@ -25,13 +25,15 @@ SKILL = REPO / "skills/engineering/way-of-working"
 NIGHT_RUN = SKILL.parent / "night-run"
 METHOD = "references/formal-verification.md"
 GUARDS = "references/guardrails.md"
-CASES = REPO / "scripts/fixtures/way-of-working/verification.json"
+FIXTURES = REPO / "scripts/fixtures/way-of-working"
+CHECKPOINT = "SKILL.md#verification-checkpoint"
 
 # Published destinations. The surrounding prose and link labels can change.
 ROUTES = {
-    "SKILL.md": {f"{METHOD}#choose-a-method", f"{METHOD}#record-evidence",
+    "SKILL.md": {CHECKPOINT, f"{METHOD}#choose-a-pstack-workflow", f"{METHOD}#maintain-coverage",
+                 f"{GUARDS}#symbolic-checks-for-pure-python-crosshair", f"{METHOD}#choose-a-method", f"{METHOD}#record-evidence",
                  "references/before-push.md#before-every-push"},
-    "references/before-push.md": {f"{METHOD}#test-the-control", f"{METHOD}#check-correspondence",
+    "references/before-push.md": {CHECKPOINT, f"{METHOD}#test-the-control", f"{METHOD}#check-correspondence",
                                   "references/changing.md#watching-a-pull-request",
                                   "references/changing.md#rules-that-save-review-rounds",
                                   "references/before-push.md#verify-a-conflict-resolution",
@@ -40,11 +42,11 @@ ROUTES = {
                                "references/before-push.md#verify-a-conflict-resolution",
                                "references/before-push.md#before-every-push"},
     "references/tools.md": {f"{METHOD}#choose-a-pstack-workflow", f"{METHOD}#check-retries-locks-and-progress"},
-    "references/fast-path.md": {"references/before-push.md#before-every-push",
+    "references/fast-path.md": {CHECKPOINT, "references/before-push.md#before-every-push",
                                 "references/changing.md#what-the-body-says",
                                 "references/changing.md#watching-a-pull-request"},
     GUARDS: {f"{METHOD}#choose-a-method", f"{METHOD}#choose-a-pstack-workflow"},
-    METHOD: {f"{METHOD}#record-evidence", f"{METHOD}#choose-a-pstack-workflow",
+    METHOD: {CHECKPOINT, f"{METHOD}#record-evidence", f"{METHOD}#choose-a-pstack-workflow",
              f"{GUARDS}#symbolic-checks-for-pure-python-crosshair",
              f"{GUARDS}#formal-verification-skills-pstack-optional",
              "references/tools.md#pstack-optional"},
@@ -53,7 +55,7 @@ ROUTES = {
 REPLAY = "references/loop.md#rebase-a-branch"
 RESOLUTION = "references/loop.md#verify-a-conflict-resolution"
 NIGHT_ROUTES = {
-    "SKILL.md": {"references/loop.md", "references/hazards.md"},
+    "SKILL.md": {"references/loop.md#verification-while-the-owner-is-away", "references/loop.md", "references/hazards.md"},
     "references/loop.md": {REPLAY, RESOLUTION},
     "references/hazards.md": {REPLAY, RESOLUTION},
 }
@@ -209,16 +211,39 @@ class VerificationGuide(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "lacks routes to .*#record-evidence"):
             self.check_navigation(root)
 
-    def test_reading_cases_have_distinct_tasks_and_held_out_expectations(self):
-        self.assertFalse(CASES.resolve().is_relative_to(SKILL))
-        cases = json.loads(CASES.read_text(encoding="utf-8"))
-        for path in self.stage().rglob("*.json"):
-            self.assertNotEqual(json.loads(path.read_text(encoding="utf-8")), cases,
-                                "the reader can see the answer key")
-        self.assertCountEqual([case["id"] for case in cases], [f"{i:02}" for i in range(1, 23)] + ["13b"])
+    def test_reading_cases_have_distinct_tasks_and_separate_expectations(self):
+        self.assertFalse(FIXTURES.resolve().is_relative_to(SKILL))
+        original = json.loads((FIXTURES / "verification.json").read_text(encoding="utf-8"))
+        added = json.loads((FIXTURES / "verification-hardening.json").read_text(encoding="utf-8"))
+        self.assertCountEqual([case["id"] for case in original], [f"{i:02}" for i in range(1, 23)] + ["13b"])
+        self.assertCountEqual([case["id"] for case in added], [str(i) for i in range(23, 45)])
+        cases = original + added
         self.assertEqual(len({case["task"].strip() for case in cases}), len(cases))
         for case in cases:
+            self.assertEqual(set(case), {"id", "task", "expect"})
             self.assertTrue(case["task"].strip() and case["expect"].strip(), case["id"])
+        for skill in (SKILL, NIGHT_RUN):
+            self.check_separation(self.stage(skill), cases)
+
+    def test_escaped_answers_are_still_visible_to_a_reader(self):
+        root = self.stage()
+        probe = root / "sample.json"
+        probe.write_text(r'{"case": ["\u0044efinite answer"]}', encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "answer 01"):
+            self.check_separation(root, [{"id": "01", "expect": "Definite answer"}])
+        probe.unlink()
+        self.check_separation(root, [{"id": "01", "expect": "Definite answer"}])
+
+    def check_separation(self, root, cases):
+        for path in root.rglob("*"):
+            if path.is_file():
+                data = path.read_bytes()
+                # JSON escapes can hide an answer from a byte search.
+                decoded = json.dumps(json.loads(data), ensure_ascii=False) if path.suffix == ".json" else ""
+                for case in cases:
+                    detail = f"answer {case['id']} in {path}"
+                    self.assertNotIn(case["expect"].encode(), data, detail)
+                    self.assertNotIn(json.dumps(case["expect"], ensure_ascii=False)[1:-1], decoded, detail)
 
 
 if __name__ == "__main__":

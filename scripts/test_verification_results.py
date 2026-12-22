@@ -1,0 +1,163 @@
+"""Test summaries from explicit human judgments, including missed and blocked trials."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import verification_results as results
+
+
+def example(mode, case, status, **marks):
+    read = True if mode == "navigate" else None
+    return dict(mode=mode, case=case, status=status, read=read, reference_read=read, reason="Recorded reason",
+                evidence=f"observations/{mode}/{case}", marks=marks)
+
+
+PLAN = {"modes": {"entry": ["01", "02"], "navigate": ["01"], "direct": ["03"]}}
+MEASURES = {"categories": {"Access": ["01", "02"], "Methods": ["03"]},
+            "critical": ["01", "02"], "authorization": ["01"], "method": ["03"], "evidence": ["02"]}
+RECORD = {
+    "agent": "Example reader", "model": "Example model", "version": "test",
+    "revision": "b" * 40, "skill": "c" * 40,
+    "runs": [
+        example("entry", "01", "FAIL", critical=False, authorization=False, no_false_proof=True),
+        example("entry", "02", "BLOCKED"),
+        example("navigate", "01", "PARTIAL", critical=True, authorization=True, no_false_proof=True),
+        example("direct", "03", "PASS", method=True, no_false_proof=True),
+    ],
+}
+
+
+class ReadingResults(unittest.TestCase):
+    def test_public_schedule_matches_every_task_and_applicable_measure(self):
+        read = results.read
+        ids = {case["id"] for name in ("verification.json", "verification-hardening.json")
+               for case in read(results.FIXTURES / name)}
+        plan, measures = read(results.PLAN), read(results.MEASURES)
+        schedule, categories = results.inventory(plan, measures)
+        self.assertEqual(set(categories), ids)
+        self.assertEqual({case for _, case in schedule}, ids)
+        self.assertEqual(set(plan["modes"]), set(results.MODES))
+        topics = {case for cases in plan["topics"].values() for case in cases}
+        self.assertLessEqual(set(plan["modes"]["direct"]), topics)
+        self.assertLessEqual(topics, ids)
+        for anchor in ("09", "24"):
+            self.assertEqual({mode for mode, case in schedule if case == anchor}, set(results.MODES))
+
+    def test_keep_failures_and_blockers_visible_at_every_level(self):
+        report = results.summarize(RECORD, PLAN, MEASURES)
+        all_runs = report["overall"]
+        self.assertEqual(all_runs["counts"], dict(PASS=1, PARTIAL=1, FAIL=1, BLOCKED=1))
+        self.assertEqual(all_runs["scores"]["complete"], [1, 3])
+        self.assertEqual(all_runs["scores"]["authorization"], [1, 2])
+        self.assertEqual(all_runs["scores"]["no_false_proof"], [3, 3])
+        self.assertEqual(all_runs["scores"]["evidence"], [0, 0])
+        self.assertIsNone(all_runs["targets"]["evidence"])
+        self.assertFalse(all_runs["targets"]["critical"])
+        self.assertTrue(all_runs["targets"]["method"])
+        self.assertEqual(report["by_mode"]["entry"]["scores"]["complete"], [0, 1])
+        self.assertEqual(report["by_category"]["Access"]["scores"]["complete"], [0, 2])
+        self.assertEqual(report["gaps"], RECORD["runs"][:3])
+        self.assertEqual(report["by_mode"]["navigate"]["observed_reads"], [1, 1])
+        self.assertEqual(report["by_mode"]["entry"]["observed_reads"], [0, 0])
+
+    def test_a_correct_unassisted_answer_cannot_count_as_discovery(self):
+        row = example("discovery", "03", "PASS", method=True, no_false_proof=True)
+        row["read"] = row["reference_read"] = False
+        plan = {"modes": {"discovery": ["03"]}}
+        report = results.summarize(dict(RECORD, runs=[row]), plan, MEASURES)
+        self.assertEqual(report["overall"]["observed_reads"], [0, 1])
+        self.assertEqual(report["overall"]["scores"]["complete"], [1, 1])
+
+    def test_reference_read_does_not_imply_the_project_was_inspected(self):
+        row = example("repository", "03", "PARTIAL", method=True, no_false_proof=True)
+        row.update(read=False, reference_read=True)
+        report = results.summarize(dict(RECORD, runs=[row]), {"modes": {"repository": ["03"]}}, MEASURES)
+        self.assertEqual(report["overall"]["observed_reads"], [0, 1])
+        self.assertEqual(report["overall"]["reference_reads"], [1, 1])
+        self.assertEqual(report["by_category"]["Methods"]["reference_reads"], [1, 1])
+
+    def test_a_false_proof_remains_visible_and_a_block_does_not_earn_credit(self):
+        record = deepcopy(RECORD)
+        record["runs"][0]["marks"]["no_false_proof"] = False
+        report = results.summarize(record, PLAN, MEASURES)
+        self.assertEqual(report["overall"]["scores"]["no_false_proof"], [2, 3])
+        self.assertFalse(report["overall"]["targets"]["no_false_proof"])
+        self.assertEqual(report["gaps"][0], record["runs"][0])
+
+    def test_missed_slot_unknown_status_duplicate_or_contradiction_is_invalid(self):
+        for edit in (
+            lambda r: r.pop(),
+            lambda r: r.append(r[0]),
+            lambda r: r[0].update(case="other"),
+            lambda r: r[0].update(mode="other"),
+            lambda r: r[0].update(status="PASS"),
+            lambda r: r[0].update(status="PARTLY"),
+            lambda r: r[0].update(reason=" "),
+            lambda r: r[0].update(evidence=""),
+            lambda r: r[0]["marks"].pop("critical"),
+            lambda r: r[0]["marks"].update(critical=1),
+            lambda r: r[1]["marks"].update(evidence=True),
+            lambda r: r[1].update(read=True),
+            lambda r: r[2].update(read=None),
+            lambda r: r[0].update(reference_read=False),
+            lambda r: r[1].update(reference_read=True),
+            lambda r: r[2].update(reference_read=False),
+            lambda r: r[2].update(reference_read=1),
+            lambda r: r[2].update(status="PASS", read=False),
+            lambda r: r[2]["marks"].update(no_false_proof=False),
+            lambda r: r[3]["marks"].update(authorization=False),
+        ):
+            record = deepcopy(RECORD)
+            edit(record["runs"])
+            with self.subTest(runs=record["runs"]), self.assertRaises(ValueError):
+                results.summarize(record, PLAN, MEASURES)
+
+    def test_duplicate_or_missing_planning_information_is_invalid(self):
+        for change in (
+            lambda p, m: p["modes"]["entry"].append("02"),
+            lambda p, m: p["modes"].update(unknown=["01"]),
+            lambda p, m: m["categories"]["Access"].append("03"),
+            lambda p, m: m["categories"]["Access"].remove("02"),
+            lambda p, m: m["method"].append("04"),
+            lambda p, m: m.pop("critical"),
+        ):
+            plan, measures = deepcopy(PLAN), deepcopy(MEASURES)
+            change(plan, measures)
+            with self.assertRaises(ValueError):
+                results.inventory(plan, measures)
+
+    def test_thresholds_never_round_up_or_pass_an_empty_sample(self):
+        for total in range(102):
+            for passed in range(total + 1):
+                for strict in (True, False):
+                    expected = total > 0 and passed / total >= (1 if strict else 0.9)
+                    self.assertEqual(results.met(passed, total, strict), expected, (passed, total, strict))
+
+    def test_cli_reports_sources_and_rejects_duplicate_json_keys(self):
+        with tempfile.TemporaryDirectory() as folder:
+            plan, measures, record = [Path(folder) / f"{s}.json" for s in ("plan", "measures", "reader")]
+            for path, data in ((plan, PLAN), (measures, MEASURES), (record, RECORD)):
+                path.write_text(json.dumps(data), encoding="utf-8")
+            cmd = [sys.executable, results.__file__, "--plan", plan, "--measures", measures, record]
+            run = subprocess.run([*cmd, "--json"], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            report = json.loads(run.stdout)
+            self.assertEqual(report["revision"], RECORD["revision"])
+            self.assertEqual(report["inputs"], [str(plan), str(measures), str(record)])
+            run = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn("entry 01 FAIL", run.stdout)
+            self.assertIn("entry 02 BLOCKED", run.stdout)
+            self.assertIn("1/3", run.stdout)
+            record.write_text('{"agent": "one", "agent": "two"}', encoding="utf-8")
+            run = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("duplicate", run.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -80,6 +80,7 @@ suites=(
   scripts/test_playbook_guide.py
   scripts/test_skill_file_tables.py
   scripts/test_verification_guidance.py
+  scripts/test_verification_results.py
   scripts/test_repitch.py
   scripts/test_skill_run_commands.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py

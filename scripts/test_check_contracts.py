@@ -1,4 +1,5 @@
 """Exercise the coverage check independently of the CrossHair reports it reads."""
+import ast
 from itertools import product
 from pathlib import Path
 import subprocess
@@ -20,6 +21,28 @@ def coverage_pair(a: int, b: int, x: int, y: int, n: int) -> bool:
 
 
 class Coverage(unittest.TestCase):
+    def test_tracked_postconditions_have_reviewed_entries(self):
+        # Check the inventory itself. A new caller or merge can otherwise
+        # leave a whole function out of the set the driver runs.
+        root = check_contracts.ROOT
+        tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "*.py"], cwd=root)
+        found = []
+        for name in tracked.decode().split("\0"):
+            if not name:
+                continue
+            tree = ast.parse((root / name).read_bytes(), filename=name)
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    doc = ast.get_docstring(node, clean=False) or ""
+                    for number, line in enumerate(doc.splitlines(), node.body[0].lineno):
+                        if line.strip().startswith("post:"):
+                            found.append((name, node.name, number))
+        registered = [(t.source.relative_to(root).as_posix(), t.function, n)
+                      for base, path in check_contracts.INVENTORIES
+                      for t in targets(base, path) for n in t.posts]
+        self.maxDiff = None
+        self.assertCountEqual(registered, found)
+
     def test_small_reports_match_an_independent_oracle(self):
         # Include missing, repeated, reordered, substituted and surplus rows.
         for size in range(5):
