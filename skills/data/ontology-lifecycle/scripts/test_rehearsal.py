@@ -46,6 +46,7 @@ class Rehearsal:
         d = domain
         for name in ("decision.md", "moving.md", "notice.md", "read.md"):
             self.write(name, "Said and agreed.\n")
+        self.write("questions.toml", 'catalogue = "question-catalogue/1"\nquestion = []\n')
         self.write("source.md", d["source"])
         self.write("output.txt", d["output"])
         terms = "".join(f'<{d["base"]}{t}> a owl:DatatypeProperty ; rdfs:label "{t}"@en ; '
@@ -170,7 +171,7 @@ inference = 'none'
 basis = 'Release 1.0.0.'
 """)
         plan = dict(retirement=retire.PLAN, id="old-term", asked_by=d["steward"], approver=d["approver"],
-                    releases="releases", register="register", module=d["module"],
+                    releases="releases", register="register", questions="questions.toml", module=d["module"],
                     before=dict(version="1.0.0", manifest=pin["1.0.0"]),
                     now=dict(version="2.0.0", manifest=pin["2.0.0"]),
                     terms=[old], notice_days=30, end_support=datetime(2026, 11, 1).date(),
@@ -226,8 +227,8 @@ class TwoDomains(unittest.TestCase):
         self.assertEqual(r.cases()[0]["C1"]["reopened"][0]["why"], "output differs")
         r.write("output.txt", d["repaired"])
         r.watch("scan")
-        for case in ("C1", "C2"):
-            code, out = r.act("accept", case, d["owner"], "--use", d["use"])
+        for case, more in (("C1", ()), ("C2", ("--unchanged", "output"))):   # C2 is about the output going back
+            code, out = r.act("accept", case, d["owner"], "--use", d["use"], *more)
             self.assertEqual(code, 0, out)
         r.clock += 2 * DAY
         self.assertEqual([r.act("close", c, d["steward"])[0] for c in ("C1", "C2")], [0, 0])

@@ -85,11 +85,12 @@ approval. **A quiet usage log is never the only ground**: it shows that nobody w
    grounds with evidence, the replacement or why there is none, the days, and what may be kept.
    Done when `retire.py digest retirement.toml --stage deprecated` prints a digest.
 2. **Deprecate.** The new release marks the term and keeps every statement about it. `ontology-change` builds it.
-3. **Tell every registered consumer,** and add a `[[notice]]` for each one with the day.
+3. **Tell everyone who runs the module,** also who moved already, and add a `[[notice]]` for each one with the day.
 4. **Ask before each stage.** Run
    `uv run --no-project --python=">=3.11" --with rdflib --with pyshacl python scripts/retire.py check retirement.toml --stage <stage> --approvals approvals.toml`.
-   Each `NO` line names what is missing. A consumer that stays needs its own owner's acceptance of the risk, with a last
-   day. Then show the approver the plan and what `retire.py digest` prints for the stage, and write down their
+   Each `NO` line names what is missing. For a consumer that still relies on the subject, show its owner the reasons in
+   that line. They move away, or accept those reasons until a last day; then write the digest of the line into `covers`.
+   Then show the approver the plan and what `retire.py digest` prints for the stage, and write down their
    approval.
    Done when the check exits 0 for the stage.
 5. **Keep asking.** Add a `checker` item to the watch file that runs this check for `retired` and looks for

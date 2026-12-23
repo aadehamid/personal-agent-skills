@@ -7,6 +7,7 @@ asked_by = "bread steward"
 approver = "bakery owner"           # the ontology owner: only this role approves a stage
 releases = "releases"               # the folder with every package, as the ontology skill builds them
 register = "register"               # the consumer register that ontology-change reads
+questions = "questions.toml"        # the question catalogue that ontology-change reads
 module = "bread"
 # The last release in which the terms were in use, by the SHA-256 of its manifest, and the present one that deprecates them.
 before = { version = "1.0.0", manifest = "0000000000000000000000000000000000000000000000000000000000000000" }
@@ -31,24 +32,27 @@ guidance = "moving.md"
 terms = { "https://id.example.org/bakery/price" = "https://id.example.org/bakery/listPrice" }
 # or, when there is nothing:   none_because = "Nobody sells by the piece any more."
 
-# One per consumer that was told. Every registered user needs one.
+# One per consumer that was told. Everyone who runs the module needs one, also who no longer uses the subject.
 [[notice]]
 consumer = "till"
 told_on = 2026-10-15
 by = "bread steward"
 evidence = "notice.md"
 
-# A consumer that goes on using it. Its owner accepts that until a day. Without this it has to be gone from the register.
+# A consumer that goes on using it. Its owner accepts that until a day, and accepts exactly what the check lists as its
+# reasons: covers is the digest that the check prints with them. When the consumer comes to run or use something else, it
+# has to be accepted again.
 # [[accepted_risk]]
 # consumer = "till"
 # by = "till owner"
 # on = 2026-12-01
 # until = 2027-06-30
+# covers = "0000000000000000000000000000000000000000000000000000000000000000"
 # words = "Old receipts are printed from it until June."
 
 # Questions that the old release must still answer, each with its answer contract. For each term, one of them has to fail
-# when the term is taken out, or it proves nothing about the term. Use the question's name in the consumers' records: who
-# still lists such a question there still relies on the term.
+# when the term is taken out, or it proves nothing about the term. The questions that consumers rely on stand in the
+# catalogue above.
 [[history]]
 question = "CQ1"
 contract = "contracts/cq1.toml"

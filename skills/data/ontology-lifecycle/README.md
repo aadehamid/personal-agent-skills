@@ -54,9 +54,9 @@ A property ends in one of four ways. It is *in sync*. It was *updated*: the mode
 - CrossHair confirms the three pure rules: whether a look carries on an unbroken run of good looks, whether that run proves the repair, and when a case may be closed.
 - The tests deliver an old success after the reopening, and move a real store and its copies there and back. The model has no watch file, and a look takes no time in it. So only the tests show what happens when a pin, a use or an item is changed, taken out or put back, and when a look takes long. Two tests change the rollout file and the watch file before each single read that a command makes, and put it back before each later one.
 
-**Property.** A term or a release counts as retired only while every registered consumer is gone or its owner accepted the risk, no live package uses it, and its history still answers. **Harm if it breaks:** something that is still used is switched off, or old records come to mean something else.
+**Property.** A term or a release counts as retired only while no registered consumer relies on it unless its owner accepted exactly that, no newest release uses it, and its history still answers. **Harm if it breaks:** something that is still used is switched off, or old records come to mean something else.
 
-- `retire.py` keeps no state between runs, so it has no TLA+ model. CrossHair confirms its three pure rules: what counts as a ground (for up to three grounds), when a consumer stands in the way, and whether a notice was long enough.
+- `retire.py` keeps no state between runs, so it has no TLA+ model. CrossHair confirms its four pure rules: what counts as a ground (for up to three grounds), when a consumer stands in the way, whether a notice came in time, and when a consumer has left.
 - The tests break each condition in turn and see the retirement refused.
 
 The model assumes that a receipt is true. The models are kept in step with the script by hand.
@@ -71,7 +71,8 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - A command judges by one version of the watch file and of the files that its pins name. When one of them changes before the command writes, the command starts again, three times at most, and then refuses. An edit that comes after its last look counts for the next command.
 - A store and its copies have no common moment at which a program could read them all. A look reads each of them twice. It misses only what goes wrong and right again between its reads.
 - It cannot find a consumer that no use names. A use without `served_by` keeps its cases open.
-- It does not find a consumer that nobody registered, before a retirement or after it. It counts a consumer as a user by the terms, the releases and the history questions in its record. What the record leaves out stays unseen.
+- It does not find a consumer that nobody registered, before a retirement or after it. It judges a consumer by the terms, the releases and the questions in its record, and by the packages that these lead to. What the record leaves out stays unseen.
+- It finds a term in statements, datatypes, and the queries of shapes and questions. It does not look into the code or the data of a consumer.
 - It deletes and archives nothing. The retention rule is recorded, and nothing checks that somebody follows it.
 - It calls a source changed when any byte differs, a new layout included. A person dismisses that once for each version.
 - For `terms`, it says that a line holds no known term. It cannot say that the line holds a missing one. It trusts that `terms.py` wrote the report, and checks that the report is about the present files.

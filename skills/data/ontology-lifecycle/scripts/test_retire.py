@@ -20,6 +20,7 @@ from test_impact import BREAD, B, Bakery, field, sha  # noqa: E402
 
 DAY = date(2026, 12, 23)
 PRICE, NEW = B + "price", B + "listPrice"
+LABEL = "http://www.w3.org/2000/01/rdf-schema#label"
 MARKED = f"b:price owl:deprecated true ; dcterms:isReplacedBy <{NEW}> .\n"
 TEMPLATE = HERE.parent / "templates" / "retirement.toml"
 
@@ -32,22 +33,33 @@ def ground_rule(kinds: list[str]) -> bool:
     return retire.grounded(kinds)
 
 
-def settled_rule(uses_it: bool, attested_after_notice: bool, risk_accepted: bool) -> bool:
+def settled_rule(relies: bool, attested_after_notice: bool, risk_accepted: bool) -> bool:
     """
-    post: not __return__ or risk_accepted or not uses_it
+    post: not __return__ or risk_accepted or not relies
     post: not __return__ or risk_accepted or attested_after_notice
     post: __return__ or not risk_accepted
-    post: __return__ or uses_it or not attested_after_notice
+    post: __return__ or relies or not attested_after_notice
     """
-    return retire.settled(uses_it, attested_after_notice, risk_accepted)
+    return retire.settled(relies, attested_after_notice, risk_accepted)
 
 
-def notice_rule(told: int, end: int, needed: int) -> bool:
+def notice_rule(told_on: int, end: int, needed: int, relies: bool, attested_after_notice: bool) -> bool:
     """
     pre: needed >= 0
-    post: __return__ == (told + needed <= end)
+    post: __return__ or told_on + needed > end
+    post: not __return__ or told_on + needed <= end or (attested_after_notice and not relies)
+    post: __return__ or relies or not attested_after_notice
     """
-    return retire.notice_long_enough(told, end, needed)
+    return retire.told_in_time(told_on, end, needed, relies, attested_after_notice)
+
+
+def left_rule(retired: bool, retired_on: int, attested_on: int, as_of: int) -> bool:
+    """
+    post: not __return__ or (retired and retired_on <= as_of and attested_on <= as_of)
+    post: not __return__ or attested_on >= retired_on
+    post: __return__ or not retired or attested_on > as_of or attested_on < retired_on
+    """
+    return retire.has_left(retired, retired_on, attested_on, as_of)
 
 
 class Plan(Bakery):
@@ -102,6 +114,17 @@ class Plan(Bakery):
         return self.run_("check", self.home / "retirement.toml", "--stage", stage, "--as-of", as_of, "--approvals",
                          self.home / "approvals.toml")
 
+    def untold(self):
+        text = (self.home / "retirement.toml").read_text()
+        self.write("retirement.toml", text[:text.index("[[notice]]")] + text[text.index("# A consumer that goes on"):])
+
+    def accept(self):
+        """The owner of the till accepts what the check lists as its reasons."""
+        covers = re.search("accept this, as ([0-9a-f]{64})", self.check()[1])[1]
+        self.edit("retirement.toml", ("# Questions that the old", (
+            '[[accepted_risk]]\nconsumer = "till"\nby = "till owner"\non = 2026-12-01\nuntil = 2026-12-31\n'
+            f'covers = "{covers}"\nwords = "Old receipts."\n# Questions that the old')))
+
     def refused(self, because, *args, only=True, **how):
         code, out = self.check(*args, **how)
         self.assertEqual(code, 1, out)
@@ -146,7 +169,12 @@ class Terms(Plan):
                 (BREAD.replace(field("price"), field("price", "The price with tax.")) + MARKED, "dropped or changed 1"),
                 (BREAD + field("listPrice"), "does not mark"),
                 (BREAD + "b:price owl:deprecated true .\n", "names no successor"),
-                (BREAD + MARKED.replace("listPrice", "cost"), f"names {B}cost")):
+                (BREAD + MARKED.replace("listPrice", "cost"), f"names <{B}cost>"),
+                (BREAD + MARKED.replace(f"<{NEW}>", f'"{NEW}"'), f'names "{NEW}"'),
+                (BREAD + MARKED + "b:price owl:deprecated false .\n", "does not mark"),
+                (BREAD + MARKED + "b:price rdfs:range b:Money .\n", "adds http://www.w3.org/2000/01/rdf-schema#range"),
+                (BREAD + MARKED + "b:price owl:sameAs b:weight .\n", "adds http://www.w3.org/2002/07/owl#sameAs"),
+                (BREAD + MARKED + 'b:price skos:definition "A weight."@en .\n', "adds http://www.w3.org/2004/02/skos/")):
             with self.subTest(because):
                 self.package("releases", "bread", "2.0.0", body)
                 self.repin()
@@ -179,12 +207,33 @@ class Terms(Plan):
 
     def test_every_user_is_told_in_time(self):
         self.edit("retirement.toml", ("told_on = 2026-10-20", "told_on = 2026-10-22"))
-        self.refused("has to be 30 days before the end", "unsupported")
-        text = (self.home / "retirement.toml").read_text()
-        start, end = text.index("[[notice]]"), text.index("# A consumer that goes on")
-        self.write("retirement.toml", text[:start] + text[end:])
+        self.allowed("unsupported")   # late, and the till has said since that it does not use it
         self.edit("register/till.toml", (f'"{NEW}"', f'"{PRICE}"'))
+        self.refused("has to be 30 days before the end", "unsupported")
+        self.edit("register/till.toml", (f'"{PRICE}"', f'"{NEW}"'),
+                  ("attested_on = 2026-12-12", "attested_on = 2026-10-22"))
+        self.refused("has to be 30 days before the end", "unsupported")
+        self.edit("retirement.toml", ("told_on = 2026-10-22", "told_on = 2026-12-24"))
+        self.refused("the notice to till is of a day to come", "unsupported")
+
+    def test_everybody_who_runs_the_module_is_told_also_who_moved_already(self):
+        self.untold()
         self.refused("till was not told", "unsupported")
+        self.refused("till was not told", only=False)
+        self.package("releases", "shop", "1.0.0", "b:pays rdfs:subPropertyOf b:listPrice .\n", needs={"bread": "2.0.0"})
+        self.edit("register/till.toml", ("bread = {", "shop = {"), ('"2.0.0", supported = ["2.0.0"]',
+                                                                    '"1.0.0", supported = ["1.0.0"]'))
+        self.refused("till was not told", "unsupported")   # it runs the module through another one
+        self.package("releases", "shop", "1.0.0", "b:pays rdfs:label \"Pays\"@en .\n")
+        self.allowed("unsupported")
+
+    def test_an_accepted_risk_replaces_no_notice(self):
+        self.edit("register/till.toml", (f'"{NEW}"', f'"{PRICE}"'))
+        self.accept()
+        self.allowed()
+        self.untold()
+        for stage in ("unsupported", "retired"):
+            self.refused("till was not told", stage)
 
     def test_a_user_that_is_still_there_stops_it(self):
         self.edit("register/till.toml", (f'"{NEW}"', f'"{PRICE}"'))
@@ -195,21 +244,19 @@ class Terms(Plan):
 
     def test_a_user_has_to_say_after_the_notice_that_it_left(self):
         self.edit("register/till.toml", ("attested_on = 2026-12-12", "attested_on = 2026-10-20"))
-        self.refused("has not said since the notice")
+        self.refused("has not said since its notice")
 
     def test_only_its_owner_accepts_the_risk_and_only_until_a_day(self):
         self.edit("register/till.toml", (f'"{NEW}"', f'"{PRICE}"'))
-        risk = ('[[accepted_risk]]\nconsumer = "till"\nby = "till owner"\non = 2026-12-01\nuntil = 2026-12-31\n'
-                'words = "Old receipts."\n')
-        self.edit("retirement.toml", ("# Questions that the old", risk + "# Questions that the old"))
+        self.accept()
         self.allowed()
         self.allowed("retired", date(2026, 12, 31))
-        self.refused("not for today", "retired", date(2027, 1, 1))
+        self.refused("it is not for today", "retired", date(2027, 1, 1))
         self.edit("retirement.toml", ("on = 2026-12-01\nuntil = 2026", "on = 2026-12-24\nuntil = 2026"))
-        self.refused("not for today")
+        self.refused("it is not for today")
         self.edit("retirement.toml", ("on = 2026-12-24\n", "on = 2026-12-01\n"),
                   ('by = "till owner"\non', 'by = "bread steward"\non'))
-        self.refused("not its owner's")
+        self.refused("only till owner may accept it")
         self.edit("retirement.toml", (
             'consumer = "till"\nby = "bread steward"\non', 'consumer = "kiosk"\nby = "x"\non'))
         self.refused("kiosk, which is not in the register", only=False)
@@ -222,16 +269,23 @@ class Terms(Plan):
         with open(self.home / "register/till.toml", "a") as f:
             f.write('shop = { deployed = "1.0.0", supported = ["1.0.0"] }\n')
         self.allowed()
-        text = (self.home / "retirement.toml").read_text()   # and nobody has to tell a user that was gone before
-        self.write("retirement.toml",
-                   text[:text.index("[[notice]]")] + text[text.index("# A consumer that goes on"):])
+        self.untold()   # and nobody has to tell a user that was gone before
         self.allowed()
+        self.edit("register/till.toml", ("retired_on = 2026-11-01", "retired_on = 2026-12-13"))
+        self.refused("till still relies on it", only=False)   # attested before the day on which it was to end
+        self.edit("register/till.toml", ("retired_on = 2026-12-13", "retired_on = 2027-02-01"))
+        self.refused("till was not told", only=False)
 
-    def test_an_older_release_that_somebody_may_still_run_does_not_stop_it(self):
+    def test_an_older_release_that_a_consumer_runs_counts_with_what_uses_the_term_in_it(self):
+        self.edit("register/till.toml", ('deployed = "2.0.0"', 'deployed = "1.0.0"'), (f'"{NEW}"', f'"{B}net"'))
+        self.allowed()   # nothing in the old release uses it
         self.package("releases", "bread", "1.0.0", BREAD + "b:net rdfs:subPropertyOf b:price .\n")
+        self.package("releases", "bread", "2.0.0", BREAD + MARKED + field("listPrice")
+                     + "b:net rdfs:subPropertyOf b:price ; owl:deprecated true .\n")
         self.repin()
-        self.edit("register/till.toml", ('deployed = "2.0.0"', 'deployed = "1.0.0"'))
-        self.allowed()   # the till says itself which terms of it it uses
+        self.refused(f"it lists {B}net, which rests on it; it runs bread 1.0.0: {B}net still uses")
+        self.edit("register/till.toml", ('deployed = "1.0.0"', 'deployed = "2.0.0"'))
+        self.refused(f"it lists {B}net, which rests on it.")   # deprecated, and yet the till reads prices through it
 
     def test_another_deprecated_term_may_go_on_naming_it(self):
         self.package("releases", "bread", "2.0.0", BREAD + MARKED + field("listPrice")
@@ -239,10 +293,31 @@ class Terms(Plan):
         self.repin()
         self.allowed()
 
+    def test_a_deprecated_shape_still_checks_unless_it_is_switched_off(self):
+        shape = "b:Old a sh:NodeShape ; owl:deprecated true ; sh:targetClass b:Loaf ; sh:property [ sh:path b:price ] "
+        for more, refused in ((".\n", True), ("; sh:deactivated true .\n", False)):
+            self.package("releases", "bread", "2.0.0", BREAD + MARKED + field("listPrice"), shape + more)
+            self.repin()
+            self.refused("NO bread 2.0.0: ", only=False) if refused else self.allowed()
+
+    def test_a_term_in_a_query_or_a_datatype_is_used(self):
+        for body in ('b:Check a sh:NodeShape ; sh:sparql [ sh:select "SELECT $this { $this b:price ?p }" ] .\n',
+                     'b:Loaf skos:example "3"^^b:price .\n'):
+            self.package("releases", "shop", "1.0.0", body, needs={"bread": "2.0.0"})
+            with self.subTest(body):
+                self.refused("NO shop 1.0.0: ", only=False)
+                for other in ("b:prices", "b:halfprice", "b:price-list"):
+                    self.package("releases", "shop", "1.0.0", body.replace("b:price", other), needs={"bread": "2.0.0"})
+                    self.allowed()
+
+    def test_another_module_may_not_say_more_about_the_term(self):
+        self.package("releases", "shop", "1.0.0", "b:price rdfs:range b:Money .\n", needs={"bread": "2.0.0"})
+        self.refused(f"NO shop 1.0.0: {PRICE} still uses a term")
+
     def test_a_term_that_is_used_as_a_predicate_is_used(self):
         self.package("releases", "bread", "2.0.0", BREAD + MARKED + field("listPrice") + 'b:Loaf b:price 3 .\n')
         self.repin()
-        self.refused(f"{B}Loaf still uses a term")
+        self.refused(f"NO bread 2.0.0: {B}Loaf still uses a term", only=False)
 
     def test_a_term_that_the_old_release_never_had_is_a_mistake(self):
         self.edit("retirement.toml", (f'terms = ["{PRICE}"]', f'terms = ["{PRICE}", "{B}prize"]'))
@@ -271,6 +346,13 @@ class Terms(Plan):
         self.refused(f"shop 1.0.0: {B}pays still uses a term")
         self.package("releases", "shop", "2.0.0", "b:pays rdfs:subPropertyOf b:listPrice .\n", needs={"bread": "2.0.0"})
         self.allowed()
+        old = "b:pays rdfs:subPropertyOf b:price .\n"
+        self.package("releases", "shop", "3.0.0-rc.1", old, needs={"bread": "2.0.0"})
+        self.refused(f"shop 3.0.0-rc.1: {B}pays still uses a term")
+        self.package("releases", "shop", "2.0.0", old, needs={"bread": "2.0.0"})
+        self.package("releases", "shop", "3.0.0-rc.1", "", needs={"bread": "2.0.0"})
+        self.refused(f"shop 2.0.0: {B}pays still uses a term")   # a candidate does not stand in for the release
+        self.package("releases", "shop", "2.0.0", "", needs={"bread": "2.0.0"})
         with open(self.home / "register/till.toml", "a") as f:
             f.write('shop = { deployed = "1.0.0", supported = ["1.0.0"] }\n')   # and the till runs the old one
         self.refused(f"shop 1.0.0: {B}pays still uses a term")
@@ -283,7 +365,7 @@ class Terms(Plan):
         self.package("releases", "bread", "2.0.0", body,
                      "b:LoafShape a sh:NodeShape ; sh:targetClass b:Loaf ; sh:property [ sh:path b:price ] .\n")
         self.repin()
-        self.refused("a shape or restriction still uses a term")
+        self.refused("NO bread 2.0.0: a shape or restriction still uses a term", only=False)
 
     def test_the_past_can_still_be_read(self):
         self.edit("contracts/cq1.toml", (f"['<{PRICE}>']", f"['<{B}tax>']"))
@@ -297,6 +379,17 @@ class Terms(Plan):
         self.query(f"SELECT ?field WHERE {{ VALUES ?field {{ <{B}weight> }} <{B}rye> ?p ?o . <{PRICE}> ?q ?r }} "
                    "GROUP BY ?field")
         self.allowed()   # it also reads the package that the old release requires
+        self.approve()
+        self.package("releases", "grain", "1.0.0", field("rye", "A wholesale unit."))
+        self.refused("the approval of retired is for another plan", approve=False)   # another package, same version
+        self.write("releases/grain/1.0.0/grain.ttl", "")
+        self.refused("grain.ttl does not match its manifest hash", only=False)
+        self.package("releases", "grain", "1.0.0", field("rye"))
+        self.package("releases", "grain", "2.0.0", field("wheat"))
+        self.package("releases", "supplier", "1.0.0", "", needs={"grain": "2.0.0"})
+        self.package("releases", "bread", "1.0.0", BREAD, needs={"grain": "1.0.0", "supplier": "1.0.0"})
+        self.repin()
+        self.refused("the old release no longer answers CQ1", only=False)   # it loads grain 2.0.0, without rye
         text = (self.home / "retirement.toml").read_text()
         self.write("retirement.toml", text[:text.index("[[history]]")])
         self.refused("no question shows that the old release still answers")
@@ -326,7 +419,7 @@ class Terms(Plan):
                 kept = (self.home / name).read_text()
                 self.write(name, kept + "\n# Said otherwise.\n")
                 code, out = self.check(approve=False)
-                self.assertEqual((code, out.count("is for another plan, or a file"), out.count("NO ")),
+                self.assertEqual((code, out.count("is for another plan, or a file or"), out.count("NO ")),
                                  (1, stale, stale), out)
                 self.write(name, kept)
         self.approve()
@@ -340,14 +433,29 @@ class Terms(Plan):
                          sorted(set(plan) - {"retirement"}))
 
     def test_who_still_asks_a_question_that_needs_the_term_relies_on_it(self):
-        self.edit("register/till.toml", ("questions = []", 'questions = ["CQ1"]'))
-        self.refused("till still relies on it")
-        self.edit("register/till.toml", ('questions = ["CQ1"]', 'questions = ["CQ7"]'))
-        self.allowed()
-        self.edit("register/till.toml", ('questions = ["CQ7"]', 'questions = ["CQ1"]'))
-        self.edit("contracts/cq1.toml", (f"['<{B}weight>'], ['<{PRICE}>']", f"['<{B}weight>']"))
-        self.query(f"SELECT ?field WHERE {{ VALUES ?field {{ <{B}weight> }} ?field ?p ?o }} GROUP BY ?field")
-        self.refused(f"no history question depends on {PRICE}")   # and the till, which asks it, stands in nobody's way
+        """The catalogue says what a consumer asks, whatever the plan calls its history."""
+        def ask(name, query, *answer):
+            self.write(f"contracts/{name}.toml", (self.home / "contracts/cq1.toml").read_text().replace(
+                "'CQ1'", f"'{name}'").replace("'cq1.rq'", f"'{name}.rq'").replace(
+                f"['<{B}weight>'], ['<{PRICE}>']", ", ".join(f"['<{a}>']" for a in answer)))
+            self.write(f"contracts/{name}.rq", f"SELECT ?field WHERE {{ {query} }}")
+            with open(self.home / "questions.toml", "a") as f:
+                f.write(f'[[question]]\nid = "{name}"\ntext = "?"\ncontract = "contracts/{name}.toml"\n')
+
+        ask("KEPT", f"VALUES ?field {{ <{B}weight> }} ?field <{LABEL}> ?o", B + "weight")
+        ask("GONE", f'?field <{LABEL}> "price"@en', PRICE)
+        ask("NAMED", f"VALUES ?field {{ <{B}weight> }} ?field <{LABEL}> ?o MINUS {{ ?field <{PRICE}> ?o }}",
+            B + "weight")
+        ask("WRONG", f'?field <{LABEL}> "price"@en', B + "weight")
+        asks = "questions = []"
+        for name, because in (("KEPT", ""), ("GONE", f"it asks GONE, which needs {PRICE}"),
+                              ("NAMED", f"it asks NAMED, which needs {PRICE}"),
+                              ("WRONG", "it asks WRONG, which what it runs does not answer as agreed"),
+                              ("CQ2", "it asks CQ2, which has no contract"),
+                              ("CQ7", "it asks CQ7, which has no contract")):
+            self.edit("register/till.toml", (asks, asks := f'questions = ["{name}"]'))
+            with self.subTest(name):
+                self.refused(because) if because else self.allowed()
 
     def test_a_successor_that_is_going_too_is_none(self):
         self.edit("retirement.toml", (f'"{PRICE}" = "{NEW}"', f'"{PRICE}" = "{PRICE}"'))
@@ -360,7 +468,7 @@ class Terms(Plan):
     def test_what_a_consumer_runs_has_to_be_there_to_be_looked_at(self):
         with open(self.home / "register/till.toml", "a") as f:
             f.write('shop = { deployed = "0.9.0", supported = ["0.9.0"] }\n')
-        self.refused("till runs shop 0.9.0, which is not in the releases folder")
+        self.refused("what it runs cannot be looked at, there is no package shop 0.9.0")
 
     def test_the_owner_answers_for_what_the_consumer_runs_and_not_for_a_newest_release(self):
         self.package("releases", "shop", "1.0.0", "b:pays rdfs:subPropertyOf b:price .\n", needs={"bread": "1.0.0"})
@@ -368,9 +476,12 @@ class Terms(Plan):
         with open(self.home / "register/till.toml", "a") as f:
             f.write('shop = { deployed = "1.0.0", supported = ["1.0.0"] }\n')
         self.refused(f"shop 1.0.0: {B}pays still uses a term")
-        self.edit("retirement.toml", ("# Questions that the old", (
-            '[[accepted_risk]]\nconsumer = "till"\nby = "till owner"\non = 2026-12-01\nuntil = 2026-12-31\n'
-            'words = "Old receipts."\n# Questions that the old')))
+        self.accept()
+        self.allowed()
+        self.package("releases", "shop", "1.1.0", "b:refund rdfs:subPropertyOf b:price .\n", needs={"bread": "1.0.0"})
+        self.edit("register/till.toml", ('"1.0.0", supported = ["1.0.0"]', '"1.1.0", supported = ["1.1.0"]'))
+        self.refused("The accepted risk does not count: it covers something else")
+        self.edit("register/till.toml", ('"1.1.0", supported = ["1.1.0"]', '"1.0.0", supported = ["1.0.0"]'))
         self.allowed()
         self.package("releases", "shop", "3.0.0", "b:pays rdfs:subPropertyOf b:price .\n", needs={"bread": "2.0.0"})
         self.refused(f"shop 3.0.0: {B}pays still uses a term")
@@ -394,6 +505,61 @@ class Terms(Plan):
             code, out = self.check()
         self.assertEqual(code, 2)
         self.assertIn("decision.md changed while it was being read", out)
+
+    def test_a_manifest_or_a_consumer_that_comes_during_the_check_gives_no_answer(self):
+        folder = self.package("releases", "shop", "1.0.0", "", needs={"bread": "2.0.0"})
+        till, manifest = (self.home / "register/till.toml").read_text(), (folder / "manifest.json").read_text()
+        for name, text in (("releases/shop/1.0.0/manifest.json", manifest.replace("2.0.0", "1.0.0")),
+                           ("register/kiosk.toml", till.replace('"till"', '"kiosk"')),
+                           ("releases/shop/1.1.0/manifest.json", manifest)):
+            def approved(plan, digest, approvals, stage, as_of):
+                return [self.write(name, text)][:0] if stage == "retired" else []
+
+            with self.subTest(name), mock.patch.object(retire, "approved", approved):
+                code, out = self.check()
+                self.assertEqual(code, 2)
+                self.assertIn("changed while it was being read", out)
+            (self.home / name).unlink()
+            self.write("releases/shop/1.0.0/manifest.json", manifest)
+            shutil.rmtree(self.home / "releases/shop/1.1.0", ignore_errors=True)
+
+    def test_a_package_that_cannot_be_looked_at_stops_it(self):
+        self.package("releases", "shop", "1.0.0", "b:pays rdfs:label \"Pays\"@en .\n", needs={"bread": "2.0.0"})
+        self.package("releases", "shop", "2.0.0", "", needs={"bread": "2.0.0"})
+        self.allowed()
+        for name, because in (("shop.ttl", "shop.ttl is in the manifest but missing"),
+                              ("manifest.json", "no readable")):
+            with self.subTest(name):
+                kept = (self.home / "releases/shop/2.0.0" / name).read_text()
+                (self.home / "releases/shop/2.0.0" / name).unlink()
+                self.refused(f"NO shop 2.0.0: {because}", only=False)
+                self.write(f"releases/shop/2.0.0/{name}", kept)
+
+    def test_a_newest_release_answers_for_what_it_leads_to(self):
+        self.package("releases", "helper", "1.0.0", "b:net rdfs:subPropertyOf b:price .\n", needs={"bread": "1.0.0"})
+        self.package("releases", "helper", "2.0.0", "b:net rdfs:subPropertyOf b:listPrice .\n",
+                     needs={"bread": "2.0.0"})
+        self.allowed()
+        self.package("releases", "shop", "1.0.0", "b:total rdfs:subPropertyOf b:net .\n", needs={"helper": "1.0.0"})
+        self.refused(f"NO helper 1.0.0: {B}net still uses a term")
+
+    def test_a_release_in_between_keeps_the_meaning_too(self):
+        self.package("releases", "bread", "1.5.0", BREAD)
+        self.allowed()
+        self.package("releases", "bread", "1.5.0", BREAD.replace(field("price"), field("price", "Number of staff.")))
+        self.refused("bread 1.5.0 dropped or changed", "deprecated", only=False)
+
+    def test_a_consumer_that_lists_nothing_of_the_module_may_use_all_of_it(self):
+        self.edit("register/till.toml", (f'terms = ["{B}weight", "{NEW}"]', f'terms = ["{B}pays"]'))
+        self.refused("it lists no term of bread")
+
+    def test_a_module_from_elsewhere_is_no_package_here(self):
+        with open(self.home / "register/till.toml", "a") as f:
+            f.write('foaf = { deployed = "0.99", supported = ["0.99"] }\n')
+        self.refused("there is no package foaf 0.99")
+        with open(self.home / "register/register.toml", "a") as f:
+            f.write('[independent]\nfoaf = "It imports nothing of ours."\n')
+        self.allowed()
 
     def test_nothing_is_written(self):
         self.approve()
@@ -420,14 +586,18 @@ class Release(Plan):
         self.package("releases", "shop", "1.0.0", "", needs={"bread": "1.0.0"})
         self.package("releases", "shop", "1.1.0", "", needs={"bread": "2.0.0"})
         self.refused("till still relies on it", only=False)
-        self.refused("shop 1.0.0 requires bread 1.0.0", only=False)
+        self.refused("what it runs leads to bread 1.0.0")
         self.edit("register/till.toml", ('shop = { deployed = "1.0.0"', 'shop = { deployed = "1.1.0"'))
         self.allowed()
+
+    def test_a_package_that_is_missing_on_the_way_stops_it(self):
+        self.package("releases", "shop", "1.0.0", "", needs={"helper": "1.0.0"})
+        self.refused("there is no package helper 1.0.0", only=False)
 
     def test_the_newest_release_of_another_module_may_not_require_it(self):
         self.package("releases", "shop", "1.0.0", "", needs={"bread": "1.0.0"})
         self.package("releases", "street", "1.0.0", "", needs={"shop": "1.0.0"})
-        self.refused("street 1.0.0 requires bread 1.0.0", only=False)
+        self.refused("street 1.0.0 leads to bread 1.0.0", only=False)
 
 
 if __name__ == "__main__":
