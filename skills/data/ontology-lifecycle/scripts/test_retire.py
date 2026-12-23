@@ -324,7 +324,8 @@ class Terms(Plan):
         for body in (shape(f"SELECT $this {{ $this <{PRICE}> ?p }}"), 'b:Loaf skos:example "3"^^<%s> .\n' % PRICE,
                      shape(f"PREFIX q: <{B}pr> SELECT $this {{ $this q:ice ?p }}"),
                      shape(f"PREFIX q: <{B}> SELECT $this {{ $this $PATH/q:price ?p }}".replace("$PATH/", "")),
-                     shape("SELECT $this { $this q:price ?p }", declared)):
+                     shape("SELECT $this { $this q:price ?p }", declared),
+                     shape(f'SELECT $this {{ $this ?p "3"^^<{PRICE}> }}')):
             with self.subTest(body):
                 self.package("releases", "shop", "1.0.0", body, needs={"bread": "2.0.0"})
                 self.refused("still uses a term", only=False)
@@ -357,8 +358,12 @@ class Terms(Plan):
         self.package("releases", "bread", "2.0.0", BREAD + MARKED + field("listPrice") + net)
         self.repin()
         self.allowed()
-        self.package("releases", "shop", "1.0.0", "b:total rdfs:subPropertyOf b:net .\n", needs={"bread": "2.0.0"})
-        self.refused(f"NO shop 1.0.0: {B}total still uses a term")
+        for needs in ({"bread": "2.0.0"}, None):   # also when its manifest does not say where net comes from
+            self.package("releases", "shop", "1.0.0", "b:total rdfs:subPropertyOf b:net .\n", needs=needs)
+            self.refused(f"NO shop 1.0.0: {B}total still uses a term")
+        self.package("releases", "shop", "1.0.0", "")
+        self.moved("shop", "", "net")
+        self.refused(f"it lists {B}net, which rests on it")
 
     def test_a_retired_shape_is_switched_off(self):
         shape = "b:price a sh:PropertyShape ; sh:targetClass b:Loaf ; sh:path b:weight .\n"
@@ -370,6 +375,16 @@ class Terms(Plan):
                 self.refused(f"NO bread 2.0.0: {PRICE} is itself a shape that still checks", only=False)
             else:
                 self.allowed()
+
+    def test_a_consumer_is_told_only_of_what_it_runs(self):
+        """The newest bread still checks with the term. That stops the retirement, and is no reliance of the till."""
+        self.package("releases", "bread", "2.0.0", BREAD + MARKED + field("listPrice"),
+                     "b:price a sh:PropertyShape ; sh:targetClass b:Loaf ; sh:path b:weight .\n"
+                     "[] a sh:PropertyShape ; sh:targetClass b:Loaf ; sh:path b:price .\n")
+        self.repin()
+        self.moved("shop", "", "pays")
+        code, out = self.check()
+        self.assertEqual((code, "till still relies" in out, out.count("NO bread 2.0.0: ")), (1, False, 2), out)
 
     def test_an_axiom_that_is_written_from_the_other_side_belongs_to_the_meaning(self):
         new = BREAD + MARKED + field("listPrice")
@@ -409,6 +424,37 @@ class Terms(Plan):
         self.refused(f"NO shop 1.0.0: {PRICE} still uses a term")
         self.package("releases", "shop", "1.0.0", "b:price owl:deprecated true .\n", needs={"bread": "2.0.0"})
         self.allowed()   # to repeat the mark is no use
+
+    def test_a_record_without_a_name_uses_the_term(self):
+        for record in ("[] a b:Loaf ; b:price 10 .\n", "[] a b:price, owl:NamedIndividual .\n",
+                       "[] b:costs b:price .\n", "[] a owl:NamedIndividual ; b:price 10 .\n",
+                       "[] sh:path b:price ; sh:class owl:Thing .\n"):
+            with self.subTest(record):
+                self.package("releases", "bread", "1.0.0", BREAD + record)
+                self.package("releases", "bread", "2.0.0", BREAD + MARKED + field("listPrice") + record)
+                self.repin()
+                self.refused("NO bread 2.0.0: a shape or restriction still uses a term", only=False)
+
+    def test_another_term_with_nameless_parts_changes_nothing(self):
+        """The name that such a part gets in one file says nothing in another file."""
+        union = "b:%s rdfs:range [ a owl:Class ; owl:unionOf ( b:%s b:%s ) ] .\n"
+        old = BREAD + union % ("price", "Euro", "Dollar")
+        self.package("releases", "bread", "1.0.0", old)
+        self.package("releases", "bread", "2.0.0", old + MARKED + field("listPrice") + union % ("other", "Box", "Bag"))
+        self.repin()
+        self.allowed()
+        self.package("releases", "bread", "2.0.0", BREAD + union % ("price", "Euro", "Pound") + MARKED
+                     + field("listPrice"))
+        self.repin()
+        self.refused("dropped or changed 1 statements", only=False)
+
+    def test_a_successor_has_to_be_there(self):
+        self.package("releases", "bread", "2.0.0", BREAD + MARKED)
+        self.repin()
+        self.edit("register/till.toml", (f', "{NEW}"', ""))
+        self.refused(f"no newest release of a module says anything about the successor {NEW}", "deprecated")
+        self.package("releases", "money", "1.0.0", field("listPrice"))   # another module may hold it
+        self.allowed()
 
     def test_a_term_that_is_used_as_a_predicate_is_used(self):
         for value in ("3", "b:Euro"):
@@ -611,6 +657,33 @@ class Terms(Plan):
         self.asks(f"VALUES ?field {{ <{PRICE}> }} ?field <http://www.w3.org/2000/01/rdf-schema#domain> ?o", PRICE)
         self.refused("The accepted risk does not count: it covers something else")
 
+    def test_an_accepted_risk_is_of_the_term_that_it_was_accepted_for(self):
+        self.moved("shop", "b:receipt rdfs:subPropertyOf b:price, b:weight .\n", "receipt")
+        self.accept()
+        self.allowed()
+        self.package("releases", "bread", "2.0.0", BREAD + field("listPrice") + MARKED.replace("b:price", "b:weight"))
+        self.repin()
+        text = (self.home / "retirement.toml").read_text()
+        self.write("retirement.toml", text.replace(PRICE, f"{B}weight"))
+        self.edit("contracts/cq1.toml", (f"['<{B}weight>'], ['<{PRICE}>']", f"['<{B}weight>']"))
+        self.query(f"SELECT ?field WHERE {{ VALUES ?field {{ <{B}weight> }} ?field <{LABEL}> ?o }}")
+        self.refused("The accepted risk does not count: it covers something else")
+
+    def test_nobody_accepts_a_query_that_cannot_be_read(self):
+        query = "SELECT $this { $this q:x ?p }"
+        self.moved("shop", f"b:Check a sh:NodeShape ; sh:sparql [ sh:select '{query}' ] .\n", "pays")
+        self.refused("what till runs cannot be looked at: shop 1.0.0: the query of a shape cannot be read")
+        self.edit("register/till.toml", (f'"{B}pays"', f'"{PRICE}"'))
+        self.accept()
+        self.refused("what till runs cannot be looked at: shop 1.0.0: the query of a shape cannot be read")
+
+    def test_a_late_notice_will_not_do_when_nobody_can_look(self):
+        self.edit("retirement.toml", ("told_on = 2026-10-20", "told_on = 2026-10-22"))
+        self.allowed("unsupported")
+        with open(self.home / "register/till.toml", "a") as f:
+            f.write('shop = { deployed = "0.9.0", supported = ["0.9.0"] }\n')
+        self.refused("has to be 30 days before the end", "unsupported")
+
     def test_nobody_accepts_what_cannot_be_looked_at(self):
         self.edit("register/till.toml", (f'"{NEW}"', f'"{PRICE}"'))
         with open(self.home / "register/till.toml", "a") as f:
@@ -721,6 +794,31 @@ class Terms(Plan):
             code, out = self.check()
         self.assertEqual(code, 2)
         self.assertIn("old.txt changed while it was being read", out)
+
+    def test_a_plan_that_becomes_another_one_during_the_check_gives_no_answer(self):
+        plan = self.home / "retirement.toml"
+        plan.rename(self.home / "plan-1.toml")
+        self.write("plan-2.toml", (self.home / "plan-1.toml").read_text().replace('"replaced"', '"inactive"'))
+        plan.symlink_to(self.home / "plan-1.toml")
+        self.allowed()
+
+        def approved(*args):
+            plan.unlink(missing_ok=True)
+            plan.symlink_to(self.home / "plan-2.toml")
+            return []
+
+        with mock.patch.object(retire, "approved", approved):
+            self.assertEqual(self.check(approve=False)[0], 2)
+
+    def test_a_folder_behind_a_link_is_not_passed_over(self):
+        (self.home / "elsewhere").mkdir()
+        for name, part in (("register/market", "is a link to a folder"), ("releases/shop", "is a link to a folder")):
+            with self.subTest(name):
+                (self.home / name).symlink_to(self.home / "elsewhere")
+                code, out = self.check()
+                self.assertEqual(code, 2)
+                self.assertIn(part, out)
+                (self.home / name).unlink()
 
     def test_a_package_that_cannot_be_looked_at_stops_it(self):
         self.package("releases", "shop", "1.0.0", "b:pays rdfs:label \"Pays\"@en .\n", needs={"bread": "2.0.0"})

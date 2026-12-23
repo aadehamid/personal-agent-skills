@@ -156,6 +156,10 @@ def read_register(inputs, folder):
     if not (folder / "register.toml").is_file():
         raise BadInput(f"{folder} holds no register.toml")
     top, consumers = None, {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink() and path.is_dir():
+            raise BadInput(f"{inputs.name(folder)}: {path.name} is a link to a folder, and the records in it would "
+                           "not be read; put the folder itself there")
     for path in sorted(folder.rglob("*.toml")):
         where = inputs.name(path)
         if path == folder / "register.toml":
@@ -471,10 +475,12 @@ def names(terms):
 
 
 def mentioned(node, found):
-    """Every IRI in a translated query, including those inside property paths and filters."""
+    """Every IRI in a translated query, including those inside property paths and filters, and the datatypes."""
     if isinstance(node, URIRef):
         found.add(str(node))
-    elif isinstance(node, Literal) or isinstance(node, str):
+    elif isinstance(node, Literal):
+        found |= {str(node.datatype)} - {"None"}
+    elif isinstance(node, str):
         pass
     elif isinstance(node, dict):
         for value in node.values():

@@ -22,11 +22,12 @@ deprecated   new use is discouraged. It needs
     there
   - guidance to a replacement, or the reason why there is none
   - for terms: the present release marks each one owl:deprecated and names its successor with dcterms:isReplacedBy, and
-    so does every later one. No successor is itself deprecated. For a release: a later release of the module
+    so does every later one. No successor is itself deprecated, and a newest release says something about it. For a
+    release: a later release of the module
   - for terms: every release after the old one keeps every statement that the old one made about the term. It adds only
     the marks of the deprecation, rdfs:seeAlso, dcterms:modified, sh:deactivated, and change, history or editorial
-    notes. A statement that holds both ways, such as owl:equivalentProperty, is about both terms, and an axiom without a
-    name is about every term that it names
+    notes. A statement that holds both ways, such as owl:equivalentProperty, is about both terms, and an axiom of OWL
+    without a name is about every term that it names. What a reasoner concludes from other terms is not compared
   - the old release, unaltered, in the releases folder
   - the approval of this stage by the approver, given for exactly this plan
 unsupported  maintenance ends. It needs all of the above, and
@@ -53,7 +54,8 @@ A consumer relies on a term when one of these holds, whether it runs the module 
 A package uses a term when any of its statements names it: as subject, predicate, object or datatype, or in the query of
 a shape. Three things are no use: the term's own definition in its own module, a pointer such as dcterms:replaces, and
 the definition of another deprecated term, unless that is a shape that is not switched off. What names that other term
-uses both. A query that puts an IRI together while it runs is not seen through.
+uses both, also when its manifest does not name the module of that term. A query that puts an IRI together while it runs
+is not seen through.
 It relies on a release when a package that it runs leads to it. A package leads to every one that its manifest requires,
 and so on. All of them have to pass the check of the ontology skill. A consumer has left when its record says that it is
 retired since a day that has come, and was attested on that day or later. That is a fact of the past, so it needs no
@@ -77,7 +79,7 @@ try:
     import impact
     from reading import (A_DAY, A_LIST, A_NAME, A_TABLE, A_TEXT, SHA256, BadInput, Inputs, one_of, sibling, table,
                          tables)
-    from rdflib import OWL, RDFS, SH, SKOS, BNode, Literal, URIRef
+    from rdflib import OWL, RDF, RDFS, SH, SKOS, BNode, Literal, URIRef
     from rdflib.namespace import DCTERMS
     from rdflib.plugins.sparql.algebra import translateQuery
     from rdflib.plugins.sparql.parser import parseQuery
@@ -206,6 +208,9 @@ class Packages:
         self.folder, self.inputs, self.checker = Path(folder), inputs, sibling("ontology", "check_packages")
         if not self.folder.is_dir():
             raise BadInput(f"{folder} is not a folder")
+        for path in self.folder.rglob("*"):
+            if path.is_symlink() and path.is_dir():
+                raise BadInput(f"{path} is a link to a folder; put the folder itself there, or nobody sees it change")
         self.versions, self.graphs, self.problems, self.named = {}, {}, {}, {}
         for module, version in self.checker.on_disk(str(self.folder)):
             self.versions.setdefault(module, []).append(version)
@@ -331,20 +336,36 @@ def is_shape(statements):
     return any(str(x).startswith(str(SH)) for _, p, o in statements for x in (p, o))
 
 
+def is_axiom(statements, term):
+    """Whether statements without a name say something about a term in the words of OWL, such as which properties
+    exclude each other. A shape uses the term, and so does a record that holds a value of it or is one of its kind."""
+    return any(str(x).startswith(str(OWL)) for _, p, o in statements for x in (p, o)) and not is_shape(
+        statements) and not any(p == term or (p, o) == (RDF.type, term) for _, p, o in statements)
+
+
 def about(said, term):
-    """All that defines a term: what is said of it, and each axiom without a name that names it, such as one that says
-    which properties exclude each other. A shape without a name is no such axiom: it uses the term."""
+    """All that defines a term: what is said of it, and each axiom without a name that names it."""
     found, inner = block(said, term), {o for _, _, o in said}
     for root in {s for s, _, _ in said if isinstance(s, BNode)} - inner:
         axiom = block(said, root)
-        if any(term in t for t in axiom) and not is_shape(axiom):
+        if any(term in t for t in axiom) and is_axiom(axiom, term):
             found |= axiom
     return found
 
 
-def meaning(said, term):
-    """All that defines a term, without the marks and notes that a later release may add."""
-    return about({t for t in said if t[0] != term or t[1] not in MARKS}, term)
+def meaning(said, term, marks=()):
+    """What about() finds, as {(subject, predicate, object)} in words. Whatever has no name is written out in full,
+    because the name that it gets in one file says nothing in another. marks are left out."""
+    said = about({t for t in said if t[0] != term or t[1] not in marks}, term)
+
+    def words(node, inside=()):
+        if not isinstance(node, BNode):
+            return node.n3()
+        return "[...]" if node in inside else "[ " + " ; ".join(sorted(
+            f"{p.n3()} {words(o, (*inside, node))}" for s, p, o in said if s == node)) + " ]"
+
+    inner = {o for _, _, o in said}
+    return {(words(s), str(p), words(o)) for s, p, o in said if s not in inner or not isinstance(s, BNode)}
 
 
 def off(said, node):
@@ -387,17 +408,21 @@ class Facts:
             why += [f"it lists {t}" for t in sorted({URIRef(t) for t in consumer["terms"]} & self.gone)]
         else:
             said = self.packages.read(found)
-            why += self.listing(consumer, roots, said) + [f"it runs {line}" for line in self.users(found)]
+            uses, unread = self.users(found)
+            why += self.listing(consumer, roots, found) + [f"it runs {line}" for line in uses]
+            unseen = unread   # it is empty until here
             touched = runs or any(named & {None, *self.gone} for _, _, named in said)
             why += self.asking(consumer, self.packages.selected(roots), touched, asked)
         if why or unseen or runs:
             self.reasons[name], self.unseen[name] = why, unseen
             self.covers[name] = hashlib.sha256(json.dumps(
-                [why, sorted([m, v, self.packages.pin(m, v)] for m, v in found), asked], sort_keys=True).encode()
+                [self.plan["terms"], why, sorted([m, v, self.packages.pin(m, v)] for m, v in found),
+                 asked], sort_keys=True).encode()
             ).hexdigest()
 
-    def listing(self, consumer, roots, said):
+    def listing(self, consumer, roots, found):
         """What the terms in its record say, or leave open."""
+        said = self.packages.read(self.around(found))
         listed = {URIRef(t) for t in consumer["terms"]}
         out = [f"it lists {t}" + ("" if t in self.gone else ", which rests on it")
                for t in sorted(listed & rests_on(said, self.gone))]
@@ -409,12 +434,17 @@ class Facts:
                     out.append(f"it lists no term of {root[0]}, so nobody can say what of it it uses")
         return out
 
+    def around(self, found):
+        """These packages and every newest release: a manifest can fail to say what a package takes a term from."""
+        return {*found, *(here for here in self.packages.newest() if not self.packages.wrong(*here))}
+
     def users(self, found):
-        """What in these packages uses a term that is to be retired. The term's own definition stays, and so does
-        another deprecated term that names it. What names that one still rests on both."""
-        said = self.packages.read(found)
-        lost, kept, idle, out = {None, *self.gone}, set(), {}, set()
-        for here in found:
+        """(what in these packages uses a term that is to be retired, what in them nobody can read). The term's own
+        definition stays, and so does another deprecated term that names it. What names that one still rests on both."""
+        wide = self.around(found)
+        said = self.packages.read(wide)
+        lost, kept, idle, out, unread = {None, *self.gone}, set(), {}, set(), set()
+        for here in wide:
             all_ = self.packages.statements(*here)
             for term in self.gone if here[0] == self.plan["module"] else ():
                 kept |= {(here, t) for t in about(all_, term)} | {
@@ -433,11 +463,11 @@ class Facts:
             if (here, t) in kept or (here, t) in idle:
                 continue
             if None in named:
-                out.add((here, "the query of a shape cannot be read, so nobody can say what it uses"))
+                unread.add((here, "the query of a shape cannot be read, so nobody can say what it uses"))
             elif named & lost or t[0] in self.gone and t[1] not in MARKS:
                 user = t[0] if isinstance(t[0], URIRef) else "a shape or restriction"
                 out.add((here, f"{user} still uses a term that is to be retired"))
-        return [f"{module} {version}: {says}" for (module, version), says in sorted(out)]
+        return tuple([f"{' '.join(here)}: {says}" for here, says in sorted(x) if here in found] for x in (out, unread))
 
     def ask(self, entry, home, paths):
         """How a question is answered on these files, the terms that its query names, and those it fails without."""
@@ -515,20 +545,24 @@ def kept_and_marked(facts):
         yield from wrong
         return
     was = packages.statements(module, old["version"])
+    newest = {s for here in packages.newest() if not packages.wrong(*here) for s, _, _ in packages.statements(*here)}
     for name in plan["terms"]:
-        term, had = URIRef(name), about(was, URIRef(name))
+        term, had = URIRef(name), meaning(was, URIRef(name))
         if not had:
             yield f"{module} {old['version']} says nothing about {name}"
         successor = plan["replacement"].get("terms", {}).get(name)
         if "guidance" in plan["replacement"] and successor is None:
             yield f"the replacement names no successor for {name}"
+        if successor and URIRef(successor) not in newest:
+            yield f"no newest release of a module says anything about the successor {successor}"
         for version in later:
             all_ = packages.statements(module, version)
             says = about(all_, term)
-            if had - says:
-                yield (f"{module} {version} dropped or changed {len(had - says)} statements about {name}: an "
+            lost = had - meaning(all_, term)
+            if lost:
+                yield (f"{module} {version} dropped or changed {len(lost)} statements about {name}: an "
                        "identifier keeps its meaning")
-            added = {str(p) for _, p, _ in meaning(all_, term) - meaning(was, term)}
+            added = {p for _, p, _ in meaning(all_, term, MARKS) - meaning(was, term, MARKS)}
             if added:
                 yield (f"{module} {version} adds {', '.join(sorted(added))} to {name}: only marks and notes may be "
                        "added, or old records come to mean something else")
@@ -562,8 +596,7 @@ def told(facts):
         if day > facts.as_of:
             yield f"the notice to {name} is of a day to come"
         elif not told_in_time(day.toordinal(), plan["end_support"].toordinal(), plan["notice_days"],
-                              bool(why) and not left,
-                              facts.attested_since(name)):
+                              bool(why or facts.unseen[name]) and not left, facts.attested_since(name)):
             yield f"{name} was told on {day}, and it has to be {plan['notice_days']} days before the end"
     if facts.as_of < plan["end_support"]:
         yield f"support ends on {plan['end_support']}"
@@ -606,7 +639,8 @@ def nothing_new_uses_it(facts):
         found, problems = facts.packages.reach(root)
         lines |= dict.fromkeys(problems)
         if facts.gone and not problems:
-            lines |= dict.fromkeys(facts.users(found))
+            uses, unread = facts.users(found)
+            lines |= dict.fromkeys(uses + unread)
         if not facts.gone and facts.target in found:
             lines[f"{' '.join(root)} leads to {' '.join(facts.target)}"] = None
     return list(lines)
@@ -674,18 +708,18 @@ def main(argv=None):
     except SystemExit as exc:
         return 2 if exc.code else 0
     try:
-        path = Path(args.plan).resolve()
-        inputs = Inputs(path.parent)
-        plan, as_of = read_plan(inputs, path), getattr(args, "as_of", None) or date.today()
-        there, packages = listing(plan, path.parent), Packages(path.parent / plan["releases"], inputs)
+        home = Path(args.plan).resolve().parent
+        inputs = Inputs(home)   # it reads the plan by the path as given, and so notices when that leads elsewhere
+        plan, as_of = read_plan(inputs, args.plan), getattr(args, "as_of", None) or date.today()
+        there, packages = listing(plan, home), Packages(home / plan["releases"], inputs)
         if args.command == "digest":
-            print(digest_of(plan, args.stage, inputs, path.parent, sibling("ontology-validation", "check_answer"),
+            print(digest_of(plan, args.stage, inputs, home, sibling("ontology-validation", "check_answer"),
                             packages))
             return 0
         approvals = read_approvals(inputs, args.approvals) if args.approvals else {}
-        found = list(missing(Facts(plan, as_of, inputs, path.parent, packages), approvals, args.stage))
+        found = list(missing(Facts(plan, as_of, inputs, home, packages), approvals, args.stage))
         changed = [n for n, now in inputs.again().items() if now != inputs.found[n]]
-        changed += [os.path.relpath(p, path.parent) for p in sorted({*there} ^ {*listing(plan, path.parent)})]
+        changed += [os.path.relpath(p, home) for p in sorted({*there} ^ {*listing(plan, home)})]
         if changed:
             raise BadInput(f"{', '.join(changed)} changed while it was being read; run again")
     except (BadInput, OSError) as exc:
