@@ -9,4 +9,5 @@ contract = "contracts/cq1.toml"   # an answer contract of the ontology-validatio
 [[question]]
 id = "CQ2"
 text = "Which oven baked a loaf?"
-waits_for = "the oven module"     # no contract yet: a consumer that relies on this question is "unknown"
+waits_for = "the oven module"     # no contract yet: when a change reaches a consumer that names this
+                                  # question, that consumer is "unknown"

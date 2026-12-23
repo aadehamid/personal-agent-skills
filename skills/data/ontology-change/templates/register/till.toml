@@ -18,7 +18,7 @@ assumptions = [{ says = "A loaf has two fields.", question = "CQ1" }]
 
 # What must stay true for it: questions of the catalogue, and records of its own that must keep fitting the shapes.
 # Records are files relative to this one, each with its SHA-256; {} says that it supplies none. A record tests something
-# only when a shape looks at it.
+# only when a shape with a constraint looks at it.
 questions = ["CQ1"]
 records = {}
 

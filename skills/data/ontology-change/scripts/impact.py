@@ -24,10 +24,12 @@ It reads three kinds of TOML files (examples in templates/). Paths are relative 
 What it does:
   1. Resolves the exact packages of both sides from their manifests, with every package that asks for each one. A
      package that is missing, altered or not the pinned one, a cycle, an import that nothing here declares, and two
-     paths that ask for two versions are all left open; it never picks a version.
+     paths that ask for two versions are all left open; it never picks a version. The packages that a consumer uses
+     outside the two sides are looked up in the baseline's releases folder and get the same checks.
   2. Lists the terms that differ, and runs every question of the catalogue on both sides with the same data. A question
      tests a term when it fails on the baseline without that term; to name the term is not enough.
-  3. Checks each consumer's records against the shapes of both sides. A record that no shape looks at tests nothing.
+  3. Checks each consumer's records against the shapes of both sides. A record that no shape with a constraint looks at
+     tests nothing.
   4. Gives each consumer a state: "breaks" (an answer it relies on changed, or its records no longer fit), "unknown"
      (something about it is not settled, for example its record is out of date, a question has no contract, or it uses a
      changed term that none of its questions tests), "kept" (everything it relies on was tested and held), or "apart"
@@ -65,8 +67,9 @@ import rdflib
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.compare import to_canonical_graph
 from rdflib.graph import DATASET_DEFAULT_GRAPH_ID
-from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS
+from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SH, SKOS
 from rdflib.paths import Path as PropertyPath
+from pyshacl.constraints import ALL_CONSTRAINT_PARAMETERS
 from pyshacl.shapes_graph import ShapesGraph
 
 import assurance
@@ -80,6 +83,9 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 BLANK = re.compile(r"\b[nN][0-9a-f]{32}(b\d+)?\b")   # the name that rdflib gives a blank node, new in each run
 # What every release changes in its header, whatever else it changes.
 VERSION_FIELDS = {OWL.versionIRI, OWL.versionInfo, OWL.priorVersion, DCTERMS.requires, DCTERMS.issued, DCTERMS.modified}
+CONSTRAINTS = set(ALL_CONSTRAINT_PARAMETERS) - {SH.ignoredProperties, SH.qualifiedValueShape,
+                                                SH.qualifiedValueShapesDisjoint}
+ZERO_ASKS_NOTHING = {SH.minCount, SH.qualifiedMinCount, SH.minLength, SH.closed, SH.uniqueLang}   # or false
 WORDING = {RDFS.label, RDFS.comment, SKOS.prefLabel, SKOS.altLabel, SKOS.definition, SKOS.example, SKOS.note,
            SKOS.scopeNote, SKOS.editorialNote, SKOS.changeNote, SKOS.historyNote, DCTERMS.description}
 
@@ -302,8 +308,9 @@ class Side:
 
     def __init__(self, name, fields, home, inputs):
         self.name, self.inputs, self.open = name, inputs, []
-        self.packages, self.asked, self.files, self.shapes, self.edges = {}, {}, {}, {}, {}   # by module
-        self.unresolved = set()
+        self.packages, self.asked, self.files, self.shapes = {}, {}, {}, {}   # by module
+        self.requires = {}    # what each package requires: {(module, version): {module: version}}
+        self.unresolved, self.outside = set(), {}
         self.managed = "releases" in fields
         self.pinned = {}
         if self.managed:
@@ -350,70 +357,62 @@ class Side:
         return asks
 
     def resolve(self, roots):
-        """Follow the manifests from the named packages. Each package that asks for a version is kept, with one path
-        from the request to it."""
-        for module, pin in roots.items():
-            self.packages[module] = pin["version"]
-            self.asked[module] = [(pin["version"], ["the request"])]
-        waiting = sorted(roots)
+        """Follow the manifests from the named packages, through every version that is asked for. Each package that asks
+        for another one is kept, with one path from the request to it."""
+        path = {(module, pin["version"]): ["the request"] for module, pin in sorted(roots.items())}
+        pinned = {(module, pin["version"]): pin["manifest"] for module, pin in roots.items()}
+        waiting = list(path)
+        for module, version in waiting:
+            self.packages[module], self.asked[module] = version, [(version, ["the request"])]
         while waiting:
-            module = waiting.pop(0)
-            version = self.packages[module]
+            module, version = here = waiting.pop(0)
             asks = self.manifest(module, version)
+            self.requires[here] = asks or {}
             if asks is None:
-                by = " > ".join(self.asked[module][0][1])
-                self.open.append(f"{self.name}: unknown dependency {module} {version}, asked for by {by}: "
-                                 "there is no such package")
-                self.edges[module] = {}
-                continue
-            if module in roots and self.pinned[module, version] != roots[module]["manifest"]:
+                self.open.append(f"{self.name}: unknown dependency {module} {version}, asked for by "
+                                 f"{' > '.join(path[here])}: there is no such package")
+            elif pinned.get(here, self.pinned[here]) != self.pinned[here]:
                 self.open.append(f"{self.name}: {module} {version} is not the package that the request names; "
                                  "its manifest has another digest")
-            self.edges[module] = asks
-            for wanted, wanted_version in sorted(asks.items()):
-                self.asked.setdefault(wanted, []).append(
-                    (wanted_version, [*self.asked[module][0][1], f"{module} {version}"]))
-                if wanted not in self.packages:
-                    self.packages[wanted] = wanted_version
+            for wanted in sorted(self.requires[here].items()):
+                way = [*path[here], f"{module} {version}"]
+                self.asked.setdefault(wanted[0], []).append((wanted[1], way))
+                self.packages.setdefault(*wanted)
+                if wanted not in path:
+                    path[wanted] = way
                     waiting.append(wanted)
         self.unresolved = {m for m, asked in self.asked.items() if len({version for version, _ in asked}) > 1}
         for module in sorted(self.unresolved):
             ways = "; ".join(f"{version} by {' > '.join(path)}" for version, path in self.asked[module])
             self.open.append(f"{self.name}: two versions of {module} are asked for: {ways}. Release the packages that "
                              "ask for the older one again, or keep the deployments apart")
-        for module in sorted(self.packages):
-            beyond = self.beyond(module)
-            if module in beyond:
-                self.open.append(f"{self.name}: {module} requires itself, through {', '.join(sorted(beyond))}")
         if not self.open:
-            self.verify()
+            self.open.extend(f"{self.name}: {problem}" for problem in self.vet(self.requires))
+        if not self.open:
+            for module, version in self.packages.items():
+                folder = self.folder(module, version)
+                self.files[module], self.shapes[module] = [folder / f"{module}.ttl"], [folder / "shapes.ttl"]
 
     def beyond(self, module):
-        """Every module that this one requires, directly or through others."""
-        seen, waiting = set(), list(self.edges.get(module, {}))
-        while waiting:
-            found = waiting.pop()
-            if found not in seen:
-                seen.add(found)
-                waiting.extend(self.edges.get(found, {}))
-        return seen
+        """Every package that this module requires, directly or through others."""
+        return required((module, self.packages[module]), self.requires)
 
     def lookup(self, module, version):
-        """A package outside the selection and all that it requires, as the versions that are asked for by module. None
-        when one of them is not there."""
-        if not self.managed or not NAME.fullmatch(module) or not NAME.fullmatch(version):
-            return None
-        found, waiting = {}, [(module, version)]
-        while waiting:
-            name, wanted = waiting.pop()
-            if wanted in found.setdefault(name, set()):
-                continue
-            asks = self.manifest(name, wanted)
-            if asks is None:
-                return None
-            found[name].add(wanted)
-            waiting.extend(asks.items())
-        return found
+        """A package outside the selection with all that it requires, as {(module, version): {module: version}}, and
+        what is wrong with them. The first is None when one of them is not there."""
+        if (module, version) not in self.outside:
+            found, waiting = {}, [(module, version)]
+            while waiting and found is not None:
+                here = waiting.pop()
+                known = self.managed and all(map(NAME.fullmatch, here))
+                asks = self.manifest(*here) if known else None
+                if asks is None:
+                    found = None
+                elif here not in found:
+                    found[here] = asks
+                    waiting.extend(asks.items())
+            self.outside[module, version] = found, self.vet(found) if found else []
+        return self.outside[module, version]
 
     def lock_of(self, module):
         """What identifies one module's content on this side."""
@@ -423,31 +422,32 @@ class Side:
             return self.pinned.get((module, self.packages[module]))
         return sorted(self.inputs.digest(p) for p in [*self.files[module], *self.shapes[module]])
 
-    def verify(self):
-        """Each package is intact, passes its own check, and says the same in its header as in its manifest."""
-        checker = sibling("ontology", "check_packages")
-        versions, asked, imports, declared = {}, {}, {}, set()
-        for module, version in sorted(self.packages.items()):
-            folder = self.folder(module, version)
+    def vet(self, packages):
+        """What is wrong with a set of packages and what each requires: a circle, a package that is altered or fails its
+        own check, a header that differs from its manifest, or an import that none of them declares."""
+        circles = [(m, required((m, v), packages)) for m, v in sorted(packages) if (m, v) in required((m, v), packages)]
+        if circles:
+            return [f"{module} requires itself, through {', '.join(sorted({m for m, _ in through}))}"
+                    for module, through in circles]
+        checker, problems, about, declared = sibling("ontology", "check_packages"), [], {}, set()
+        for module, version in sorted(packages):
             failures = checker.check_package(str(self.releases), module, version)
-            failures = [BLANK.sub("a blank node", f.replace(str(self.releases), "releases")) for f in failures]
-            self.open.extend(f"{self.name}: {f}" for f in sorted(failures))
+            problems.extend(sorted(BLANK.sub("a blank node", f.replace(str(self.releases), "releases"))
+                                   for f in failures))
             if failures:
                 continue
-            self.files[module], self.shapes[module] = [folder / f"{module}.ttl"], [folder / "shapes.ttl"]
-            graph = load(self.files[module])
-            versions[module] = set(graph.objects(None, OWL.versionIRI))
-            asked[module] = set(graph.objects(None, DCTERMS.requires))
-            imports[module] = set(graph.objects(None, OWL.imports))
-            declared |= versions[module] | set(graph.subjects(RDF.type, OWL.Ontology))
-        for module in sorted(asked):
-            wanted = set().union(*(versions.get(m, set()) for m in self.edges[module]))
-            if asked[module] != wanted:
-                self.open.append(f"{self.name}: {module} {self.packages[module]} requires other versions in its header "
-                                 "than in its manifest")
-            for wanted in sorted(imports[module] - declared, key=str):
-                self.open.append(f"{self.name}: unknown dependency <{wanted}>: {module} {self.packages[module]} "
-                                 "imports it, and no package here declares it")
+            folder = self.folder(module, version)
+            graph, both = load([folder / f"{module}.ttl"]), load([folder / f"{module}.ttl", folder / "shapes.ttl"])
+            about[module, version] = (graph.objects(None, OWL.versionIRI), graph.objects(None, DCTERMS.requires),
+                                      both.objects(None, OWL.imports))
+            declared |= both.objects(None, OWL.versionIRI) | both.subjects(RDF.type, OWL.Ontology)
+        for (module, version), (_, asked, imports) in about.items():
+            direct = packages[module, version].items()
+            if all(d in about for d in direct) and asked != set().union(*(about[d][0] for d in direct)):
+                problems.append(f"{module} {version} requires other versions in its header than in its manifest")
+            problems.extend(f"unknown dependency <{wanted}>: {module} {version} imports it, and no package here "
+                            "declares it" for wanted in sorted(imports - declared, key=str))
+        return problems
 
     def lock(self):
         """Each package with every package that asks for it. A module that two versions are asked for has none."""
@@ -456,6 +456,17 @@ class Side:
                  **({"manifest": None if m in self.unresolved else self.pinned.get((m, v))} if self.managed else
                     {"files": {self.inputs.name(p): self.inputs.digest(p) for p in [*self.files[m], *self.shapes[m]]}})}
                 for m, v in sorted(self.packages.items())]
+
+
+def required(start, packages):
+    """Every package that one package requires, directly or through others."""
+    seen, waiting = set(), list(packages.get(start, {}).items())
+    while waiting:
+        found = waiting.pop()
+        if found not in seen:
+            seen.add(found)
+            waiting.extend(packages.get(found, {}).items())
+    return seen
 
 
 def needs(graph):
@@ -593,13 +604,25 @@ def contract(checker, entry, home, inputs):
     return path, fields, expected, digest
 
 
+def in_one_order(checker, fields):
+    """The rows of a query, sorted when the contract says that their order means nothing, so that no later step can
+    depend on it."""
+    def select(graph, query, variables):
+        rows = checker.select_rows(graph, query, variables)
+        if fields.get("order") != "as-listed":
+            rows.sort(key=lambda row: ["" if t is None else "_:" if isinstance(t, BNode) else t.n3() for t in row])
+        return rows
+    return select
+
+
 def answer(checker, entry, home, graph, inputs):
     """One question's result on one side, without the paths of this computer."""
     path, fields, expected, digest = contract(checker, entry, home, inputs)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            result = checker.evaluate(path, fields, expected, digest, graph.dataset, graph.named)
+            result = checker.evaluate(path, fields, expected, digest, graph.dataset, graph.named,
+                                      in_one_order(checker, fields))
             variables = fields.get("variables") or [fields["variable"]]
             reads = mentioned(checker.read_query(path.parent / fields["query"], variables)[0].algebra, set())
     except checker.Invalid as exc:
@@ -607,8 +630,6 @@ def answer(checker, entry, home, graph, inputs):
     observed = result["observed"]
     if observed is not None:
         observed = [[steady(c) for c in row] if isinstance(row, list) else steady(row) for row in observed]
-        if fields.get("order") != "as-listed":
-            observed.sort(key=lambda row: json.dumps(row))
     return ({"status": result["status"], "diagnostic": result["diagnostic"], "observed": observed},
             result["expected"], reads)
 
@@ -637,6 +658,24 @@ def ask_all(catalogue, home, sides, data, inputs, intended, terms):
     return found
 
 
+def can_fail(shape, rules, above=()):
+    """Whether a shape holds a constraint that some data could break, in itself or in a shape that it points to."""
+    if shape in above or (shape, SH.deactivated, Literal(True)) in rules:
+        return False
+    return any(can_fail(o, rules, (*above, shape)) if p in (SH.property, SH.node)
+               else p in CONSTRAINTS and not (p in ZERO_ASKS_NOTHING and not o.toPython())
+               for p, o in rules.predicate_objects(shape))
+
+
+def looked_at(record, data, rules):
+    """Whether a shape that can fail looks at a record: at one of its subjects, or at the object of one of its
+    statements through sh:targetObjectsOf."""
+    subjects = set(record.subjects())
+    return any(subjects & set(shape.focus_nodes(data))
+               or any((None, p, None) in record for p in rules.objects(shape.node, SH.targetObjectsOf))
+               for shape in ShapesGraph(rules).shapes if can_fail(shape.node, rules)) if len(rules) else False
+
+
 def records_fit(consumer, sides, inputs):
     """What each side's shapes say about a consumer's records, where an empty list means that they fit, and the
     records that no shape looks at."""
@@ -653,12 +692,11 @@ def records_fit(consumer, sides, inputs):
         rules = load(shapes).merged() if shapes else Graph()
         try:
             out[name] = [checker.describe(r) for r in checker.results(data, rules)] if len(rules) else []
-            seen = {node for shape in ShapesGraph(rules).shapes if not shape.deactivated
-                    for node in shape.focus_nodes(data)} if len(rules) else set()
+            seen = {path: looked_at(load([path]).merged(), data, rules) for path in paths}
         except Exception as exc:   # pySHACL rejects a malformed shape in several ways
             raise BadInput(f"{name}: its shapes cannot be applied: {exc}") from None
-        out["unseen"] += [f"no shape of the {name} looks at its records in {path.name}" for path in paths
-                          if not seen & set(load([path]).merged().subjects())]
+        out["unseen"] += [f"no shape of the {name} that could fail looks at its records in {path.name}"
+                          for path in paths if not seen[path]]
     return out
 
 
@@ -676,10 +714,11 @@ def reach(consumer, side, changed, independent):
     for module, use in sorted(consumer["uses"].items()):
         version = use["deployed"]
         if module in side.packages:
-            for name in {module} | side.beyond(module):
-                asked.setdefault(name, set()).add(side.packages[name])
+            beyond = {(module, side.packages[module])} | side.beyond(module)
+            for name, needed in beyond:
+                asked.setdefault(name, set()).add(needed)
             ways.extend([consumer["id"], module, *([target] if target != module else [])]
-                        for target in sorted(changed) if target == module or target in side.beyond(module))
+                        for target in sorted(changed & {name for name, _ in beyond}))
             if version != side.packages[module]:
                 gaps.append(f"it runs {module} {version}, and the baseline here is {side.packages[module]}")
             elif version not in use["supported"]:
@@ -687,17 +726,21 @@ def reach(consumer, side, changed, independent):
             continue
         if module in independent:
             continue
-        found = side.lookup(module, version)
+        found, problems = side.lookup(module, version)
         if found is None:
             gaps.append(f"unknown dependency {module} {version}: no package here, and the register does not say that "
                         "it is independent")
             continue
-        for name, versions in found.items():
-            asked.setdefault(name, set()).update(versions)
-        if found.keys() & set(changed):
-            ways.append([consumer["id"], module, *sorted(found.keys() & set(changed))])
-            gaps.append(f"it uses {module} {version}, which requires {', '.join(sorted(found.keys() & set(changed)))} "
-                        "and is not part of this assessment")
+        if version not in use["supported"]:
+            gaps.append(f"its record does not list {module} {version}, which it runs, as supported")
+        gaps.extend(f"of what it uses, {problem}" for problem in problems)
+        for name, needed in found:
+            asked.setdefault(name, set()).add(needed)
+        through = sorted(changed & {name for name, _ in found})
+        if through:
+            ways.append([consumer["id"], module, *through])
+            gaps.append(f"it uses {module} {version}, which requires {', '.join(through)} and is not part of this "
+                        "assessment")
     gaps.extend(f"two versions of {module} are asked for by what it uses: {' and '.join(sorted(versions))}"
                 for module, versions in sorted(asked.items()) if len(versions) > 1)
     return ways, gaps
@@ -708,9 +751,9 @@ def elsewhere(consumer, side):
     found = set()
     for module, use in consumer["uses"].items():
         if module not in side.packages:
-            for name, versions in (side.lookup(module, use["deployed"]) or {}).items():
-                files = [side.folder(name, version) / f"{name}.ttl" for version in sorted(versions)]
-                found |= described(load([p for p in files if p.is_file()]).statements())
+            packages, problems = side.lookup(module, use["deployed"])
+            if packages and not problems:
+                found |= described(load([side.folder(m, v) / f"{m}.ttl" for m, v in sorted(packages)]).statements())
     return found
 
 
@@ -866,7 +909,7 @@ def assess(path, as_of):
     for consumer in active:
         fit = records_fit(consumer, sides, inputs) if compared and consumer["records"] else None
         judged.append(judge(consumer, register, as_of, base, moved, touched, questions, fit, known, properties))
-    affected = moved | {m for m in base.packages if base.beyond(m) & moved}
+    affected = moved | {m for m in base.packages if moved & {name for name, _ in base.beyond(m)}}
     listed = coverage(register, active, affected & base.packages.keys(), as_of)
     for row in listed:
         if row["list"] in ("unknown", "stale"):

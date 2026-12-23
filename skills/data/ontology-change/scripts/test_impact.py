@@ -398,9 +398,44 @@ class Consumers(Bakery):
         path = self.write("register/loaf.ttl", PREFIXES + "b:loaf1 a b:Loaf ; b:price 3 .\n")
         self.edit("register/till.toml", ("records = {}", f'records = {{ "loaf.ttl" = "{sha(path)}" }}'))
         self.package("releases", "bread", "1.0.0", BREAD, SHAPES)
-        for shapes in ("", SHAPES.replace("b:Loaf ;", "b:Bun ;"), SHAPES + "b:LoafShape sh:deactivated true .\n"):
-            self.trial(BREAD + field("allergen"), "1.1.0-rc.1", shapes)
-            self.assertUnknown("no shape of the candidate looks at its records in loaf.ttl")
+        empty = "b:LoafShape a sh:NodeShape ; sh:targetClass b:Loaf "
+        for shapes in (
+            "",
+            SHAPES.replace("b:Loaf ;", "b:Bun ;"),
+            SHAPES + "b:LoafShape sh:deactivated true .\n",
+            empty + ".\n",
+            empty + "; sh:property [ sh:path b:price ; sh:minCount 0 ] .\n",
+            empty + "; sh:closed false ; sh:node b:LoafShape .\n",
+        ):
+            with self.subTest(shapes):
+                self.trial(BREAD + field("allergen"), "1.1.0-rc.1", shapes)
+                self.assertUnknown("no shape of the candidate that could fail looks at its records in loaf.ttl")
+
+    def test_a_shape_can_look_at_the_object_of_a_record(self):
+        path = self.write("register/loaf.ttl", PREFIXES + "b:loaf1 b:price 3 .\n")
+        self.edit("register/till.toml", ("records = {}", f'records = {{ "loaf.ttl" = "{sha(path)}" }}'))
+        shape = "b:PriceShape a sh:NodeShape ; sh:targetObjectsOf b:price ; sh:nodeKind sh:Literal .\n"
+        self.package("releases", "bread", "1.0.0", BREAD, shape)
+        self.trial(BREAD + field("allergen"), "1.1.0-rc.1", shape)
+        self.assertEqual(self.till(self.assess())["state"], "kept")
+        self.trial(BREAD + field("allergen"), "1.1.0-rc.1", shape.replace("b:price", "b:weight"))
+        self.assertUnknown("no shape of the candidate that could fail")
+
+    def test_a_package_outside_the_assessment_gets_the_same_checks(self):
+        self.edit("register/till.toml", ("[uses]", '[uses]\noven = { deployed = "3.0.0", supported = ["3.0.0"] }'))
+        self.package("releases", "oven", "3.0.0", f"<{B}oven> owl:imports <{B}grain/4.0.0> .\n")
+        self.assertUnknown(f"of what it uses, unknown dependency <{B}grain/4.0.0>: oven 3.0.0 imports it")
+        folder = self.package("releases", "oven", "3.0.0", "")
+        with open(folder / "oven.ttl", "a", encoding="utf-8") as f:
+            f.write(field("heat"))
+        self.assertUnknown("of what it uses, oven 3.0.0: oven.ttl does not match its manifest hash")
+        self.package("releases", "oven", "3.0.0", "", needs={"cake": "1.0.0"})
+        self.package("releases", "cake", "1.0.0", "", needs={"oven": "3.0.0"})
+        self.assertOpen("till: of what it uses, cake requires itself, through cake, oven")
+        self.package("releases", "oven", "3.0.0", "")
+        self.assertEqual(self.till(self.assess())["state"], "kept")
+        self.edit("register/till.toml", ('supported = ["3.0.0"]', 'supported = ["2.0.0"]'))
+        self.assertUnknown("its record does not list oven 3.0.0, which it runs, as supported")
 
     def test_a_consumer_that_nothing_tests_is_unknown(self):
         self.edit(
@@ -551,6 +586,10 @@ class Packages(Bakery):
     def test_a_managed_package_that_imports_something_unknown_is_open(self):
         self.trial(BREAD + field("allergen") + f"<{B}bread> owl:imports <{B}grain/4.0.0> .\n", "1.1.0-rc.1")
         self.assertOpen(f"candidate: unknown dependency <{B}grain/4.0.0>: bread 1.1.0-rc.1 imports it")
+        self.trial(BREAD + field("allergen"), "1.1.0-rc.1", f"<{B}s> owl:imports <{B}grain/5.0.0> .\n")
+        self.assertOpen(f"candidate: unknown dependency <{B}grain/5.0.0>: bread 1.1.0-rc.1 imports it")
+        self.trial(BREAD + field("allergen"), "1.1.0-rc.1", f"<{B}s> owl:imports <{B}bread> .\n")
+        self.assertEqual(self.assess()["verdict"], "keeps")
 
     def test_a_package_that_only_follows_needs_no_larger_step(self):
         self.package("releases", "shop", "2.0.0", SHOP, needs={"bread": "1.0.0"})
@@ -582,6 +621,22 @@ class Packages(Bakery):
         self.assertEqual([a["version"] for a in bread["asked_for"]], ["1.1.0-rc.1", "1.0.0"])
         self.assertIn("bread in no version", "\n".join(impact.lines(report)))
         self.assertEqual(self.till(report)["state"], "unknown")
+
+    def test_every_requested_version_is_followed(self):
+        for module, version, needs in (
+            ("cake", "1.0.0", {"grain": "1.0.0"}),
+            ("pie", "1.0.0", {"grain": "2.0.0"}),
+            ("grain", "1.0.0", {"flour": "1.0.0"}),
+            ("grain", "2.0.0", {"salt": "1.0.0"}),
+            ("flour", "1.0.0", None),
+            ("salt", "1.0.0", None),
+        ):
+            self.package("trial", module, version, "", needs=needs)
+        self.pins(baseline=("bread", "1.0.0"), candidate=[("cake", "1.0.0"), ("pie", "1.0.0")])
+        report = self.assertOpen("two versions of grain are asked for: 1.0.0 by the request > cake 1.0.0; 2.0.0 by")
+        found = {p["module"]: p["asked_for"] for p in report["packages"]["candidate"]}
+        self.assertEqual(found["salt"], [{"version": "1.0.0", "by": "the request > pie 1.0.0 > grain 2.0.0"}])
+        self.assertIn("trial/grain/2.0.0/grain.ttl", report["inputs"]["before"])
 
     def test_two_requirements_that_disagree_are_open(self):
         self.package("releases", "shop", "2.0.0", SHOP, needs={"bread": "1.0.0", "cake": "1.0.0"})
@@ -690,6 +745,10 @@ class Properties(Bakery):
                 self.assertEqual(impact.still_holds(self.home / "assessment.toml", path, DAY), [])
                 other.write(name, "2\n")
                 self.assertEqual(impact.still_holds(self.home / "assessment.toml", path, DAY), [f"{name} changed"])
+        path = self.home / "mode.json"
+        self.run_main("assess", self.home / "assessment.toml", "--as-of", DAY, "--report", path)
+        (other.root / "src/table.csv").chmod(0o755)
+        self.assertEqual(impact.still_holds(self.home / "assessment.toml", path, DAY), ["src/table.csv changed"])
 
     def test_a_use_that_rests_on_an_outdated_check_is_unknown(self):
         from test_assurance import CODE, SPLIT
@@ -753,6 +812,21 @@ class Reports(Bakery):
         self.query(QUERY + "SELECT ?field WHERE { ?field rdfs:domain b:Loaf } ORDER BY DESC(?field)")
         [question] = [q for q in self.assess()["questions"] if q["id"] == "CQ1"]
         self.assertEqual(question["candidate"]["observed"], [[f"<{B}{n}>"] for n in ("allergen", "price", "weight")])
+
+    def test_the_order_of_rows_decides_nothing(self):
+        # Two wrong rows for one expected row: whichever the checker saw first would name the difference.
+        self.write("contracts/cq1.toml", CQ1.replace(f"['<{B}weight>'], ", ""))
+        found = set()
+        for order in ("ASC", "DESC"):
+            self.query(
+                QUERY + 'SELECT ?field WHERE { { b:price rdfs:label "price"@en . BIND(b:price AS ?field) '
+                "FILTER NOT EXISTS { b:allergen ?p ?o } } UNION { b:allergen rdfs:label ?l . VALUES ?field "
+                f'{{ b:other "{B}price" }} }} }} ORDER BY {order}(isIRI(?field))'
+            )
+            [question] = [q for q in self.assess()["questions"] if q["id"] == "CQ1"]
+            self.assertEqual(question["result"], "changed")
+            found.add(json.dumps(question["candidate"]))
+        self.assertEqual(len(found), 1)
 
     def made_three_times(self):
         """The one report that three processes make of the same inputs."""

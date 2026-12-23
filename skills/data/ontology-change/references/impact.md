@@ -29,6 +29,7 @@ Done when `assess` runs without an input error.
 
 - **A consumer that is `apart`** uses no module that changes or requires a changed one, and names no changed term and no changed answer. What nothing tests about it is listed under `untested`. It does not hold up this change, and it will hold up the first change that reaches it.
 - **A question that waits for something** is listed as `untested`. It holds the result back only when a consumer that the change reaches names it.
+- **"No shape that could fail looks at its records"** means that the records test nothing. Give the consumer a question, or records that a shape with a constraint applies to.
 - **"None of its questions tests it"** means that a term changes and that no question of the consumer fails when the baseline loses that term. A query that only names the term does not test it. Give the consumer a question whose answer depends on the term.
 - **An unknown dependency** is a package, question, term or property that a record names and nobody can find. Ask its owner. Take it out of the record only when the owner says that it is no longer used.
 - **Two versions of one module** are never resolved by taking the higher one. Release the package that asks for the older version again, or let the owner of the deployments keep them apart. The report gives such a module no version, and names each package that asks for one.
@@ -42,7 +43,7 @@ A report holds while nothing that it read has changed. Run `check` before the pl
 
 Use this part when code around the ontology has properties that a model checker, a prover or a symbolic checker confirmed. A model that passed goes on passing after its code has changed, so its green result says nothing about the present code.
 
-1. Keep one map of the properties (`templates/verified.toml`): for each one the approved invariant, the functions that carry it out, the files the check depends on, the folders where code can affect it, the names of the state it protects, and the commit at which it was confirmed. Any checker will do. Keep the scope to folders of source code: a file there that git ignores cannot be compared, so it makes the property unknown.
+1. Keep one map of the properties (`templates/verified.toml`): for each one the approved invariant, the functions that carry it out, the files the check depends on, the folders where code can affect it, the names of the state it protects, and the commit at which it was confirmed. Any checker will do. Keep the scope to folders of source code: a link there, or a file that git ignores, cannot be compared, so it makes the property unknown.
 2. Name the properties that a consumer relies on in its record, and the map in the assessment. To look at the map alone:
 
    ```sh
@@ -50,7 +51,7 @@ Use this part when code around the ontology has properties that a model checker,
    ```
 
 3. For a **stale** property, compare the model with the code that changed, bring the model in line, and run the check again. For an **unknown** one, read the change that it names; if it cannot affect the property, the check still has to be run at the new commit before the map names that commit.
-4. Leave the approved invariant as it is. When the present code does not meet it, tell the person: the code is wrong, or whoever approved the invariant changes it in a recorded decision.
+4. Leave the approved invariant as it is. Every change of the file that states it is shown for its owner, because what the text means rests on the definitions around it. When the present code does not meet it, tell the person: the code is wrong, or whoever approved the invariant changes it in a recorded decision.
 
 Done when every property that an affected consumer relies on is `current`, or the plan says that this use has no assurance yet.
 

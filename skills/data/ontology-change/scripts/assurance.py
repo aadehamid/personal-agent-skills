@@ -10,8 +10,7 @@ The map (templates/verified.toml is an example) is a TOML file. Paths of code ar
   verified        "verified-properties/1"
   [[property]]    one table per property, with exactly these fields:
     id, says        a short name, and the property in plain words
-    invariant       the approved text of the property, in whole lines as the model or the contract states it. What
-                    follows it there up to the next empty line counts as part of it
+    invariant       the approved text of the property, in whole lines as the model or the contract states it
     invariant_file  the file that states it
     approved_in     where its approval is recorded
     symbols         the Python functions, methods or classes that carry it out: "src/ledger.py::Ledger.append"
@@ -26,16 +25,18 @@ The map (templates/verified.toml is an example) is a TOML file. Paths of code ar
 Each property gets one state:
   current   nothing in its scope, its symbols, its inputs or its invariant differs from the confirmed revision
   stale     something it names differs: a symbol changed, was renamed or is gone; an input such as the bounds changed;
-            another function now uses the protected state, or one stopped; or the approved invariant is not there
+            another function now uses the protected state, or one stopped; or the approved invariant is not there.
+            Every change of the file that states the invariant goes to its owner, because its meaning rests on it
   unknown   something else in its scope changed, or the comparison could not be made. This is never reported as current.
 A stale or unknown property gives no assurance until its check has been run again on the present code, with the model
 brought in line with the code first. If the code no longer meets the invariant, the code is wrong or the owner decides;
 changing the approved invariant until the check passes is not a repair.
 
-The script takes the outcome from the map. It checks that the saved output is the recorded file, and does not read what
-it says; whoever confirms a property does. It reads the code as it is now, committed or not. A file in scope that git
-ignores cannot be compared and makes the state unknown, except in a __pycache__ folder. The script does not see code
-outside the scope, or a use of the state through another name.
+The script takes the outcome from the map. It checks that the saved output is the recorded file, and does not read
+what it says; whoever confirms a property does. It reads the code as it is now, committed or not. A link in scope,
+and a file there that git ignores, cannot be compared and make the state unknown, except in a __pycache__ folder.
+Where git is told that the disk keeps no file modes (core.filemode false), the recorded modes are compared. The
+script does not see code outside the scope, or a use of the state through another name.
 
 Exit 0 when every property is current, 1 when any is stale, 3 when none is stale but any is unknown, 2 when the map or
 an argument is not valid.
@@ -166,7 +167,13 @@ class Checkout:
             raise BadInput(f"{root} is not a git checkout: {exc}") from None
         if top.resolve() != self.root.resolve():
             raise BadInput(f"{root} is not the root of its checkout")
-        self.read = {}   # every file read now, with its SHA-256
+        self.read = {}   # every file read now, with its SHA-256, and its mode when it is not a plain file
+        self.modes = git(self.root, "config", "--type=bool", "--default=true", "core.filemode").strip() == b"true"
+        self.index = {}
+        if not self.modes:   # git is told that this disk keeps no modes, so the recorded ones count
+            for row in git(self.root, "ls-files", "-sz").split(b"\0"):
+                info, _, path = row.partition(b"\t")
+                self.index[os.fsdecode(path)] = info[:6].decode()
 
     def require(self, commit):
         """Refuse a commit that this checkout does not hold or did not grow from."""
@@ -177,13 +184,20 @@ class Checkout:
         except Unavailable:
             raise Unavailable(f"revision {commit[:12]} is not in this checkout's history") from None
 
+    def mode(self, path):
+        full = self.root / path
+        return ("120000" if full.is_symlink() else self.index.get(path, "100644") if not self.modes
+                else "100755" if full.stat().st_mode & 0o100 else "100644")
+
     def now(self, path):
         """A file's bytes, or None when there is no such file."""
         full = self.root / path
-        if not full.is_file():
-            return None
-        data = full.read_bytes()
-        self.read[path] = hashlib.sha256(data).hexdigest()
+        data = full.read_bytes() if full.is_file() else None
+        if data is not None or full.is_symlink():
+            mode = self.mode(path)
+            self.read[path] = " ".join([hashlib.sha256(data or b"").hexdigest(),
+                                        *(["mode", mode] if mode != "100644" else []),
+                                        *(["to", os.readlink(full)] if full.is_symlink() else [])])
         return data
 
     def then(self, commit, path):
@@ -193,32 +207,36 @@ class Checkout:
             return None
 
     def differing(self, commit, scope):
-        """The paths in scope whose content or mode differs from the commit, and the ignored files, which cannot be
-        compared. Bytecode and the Finder's own files are left out."""
+        """The paths in scope whose content or mode differs from the commit, all paths now and then, and why others
+        cannot be compared. Bytecode and the Finder's own files are left out."""
         old, new = {}, {}
-        modes = git(self.root, "config", "--type=bool", "--default=true", "core.filemode").strip() == b"true"
         for row in git(self.root, "ls-tree", "-rz", "--full-tree", commit, "--", *scope).split(b"\0"):
             if row:
                 info, _, path = row.partition(b"\t")
                 mode, _, blob = info.decode().split()
                 old[os.fsdecode(path)] = mode, blob
         listed = git(self.root, "ls-files", "-zco", "--exclude-standard", "--", *scope).split(b"\0")
-        present = sorted({os.fsdecode(p) for p in listed if p and (self.root / os.fsdecode(p)).is_file()})
+        present = sorted({os.fsdecode(p) for p in listed if p})
+        links = [p for p in present if (self.root / p).is_symlink()]
+        present = [p for p in present if p not in links and (self.root / p).is_file()]
         if any("\n" in p for p in present):
             raise Unavailable("a file name in scope holds a line break")
         if present:
             ids = git(self.root, "hash-object", "--no-filters", "--stdin-paths",
                       stdin=b"".join(os.fsencode(p) + b"\n" for p in present)).split()
             for path, blob in zip(present, ids, strict=True):
-                mode = "100755" if (self.root / path).stat().st_mode & 0o100 else "100644"
-                new[path] = mode if modes else old.get(path, (mode,))[0], blob.decode()
+                new[path] = self.mode(path), blob.decode()
         ignored = [os.fsdecode(p) for p in
                    git(self.root, "ls-files", "-zoi", "--exclude-standard", "--", *scope).split(b"\0") if p]
         ignored = sorted(p for p in ignored if not {"__pycache__", ".DS_Store"} & set(p.split("/")))
-        for path in (*present, *ignored):
+        for path in (*present, *links, *ignored):
             self.now(path)
-        return (sorted(p for p in old.keys() | new.keys() if old.get(p) != new.get(p)), sorted(new),
-                ignored, sorted(old))
+        closed = [f"{path} is a link in scope, and what it points to is not compared" for path in links]
+        closed += [f"{path} is in scope but ignored by git, so it cannot be compared" for path in ignored[:SHOWN]]
+        if ignored[SHOWN:]:
+            closed.append(f"{len(ignored) - SHOWN} more files in scope are ignored by git")
+        differing = sorted(p for p in (old.keys() | new.keys()) - set(links) if old.get(p) != new.get(p))
+        return differing, sorted(new), sorted(old), closed
 
 
 # ---- the code ----------------------------------------------------------------------------
@@ -270,20 +288,14 @@ def users(tree, names):
     return found
 
 
-def statement(data, text):
-    """The lines from the text to the next blank line, or None when the file does not hold the text as whole lines."""
+def states(data, text):
+    """Whether a file holds a text as whole lines."""
     try:
         found = [line.strip() for line in (data or b"").decode("utf-8").splitlines()]
     except UnicodeDecodeError:
-        return None
-    wanted = [line.strip() for line in text.splitlines()]
-    for start in range(len(found)):
-        if found[start:start + len(wanted)] == wanted:
-            end = start + len(wanted)
-            while end < len(found) and found[end]:
-                end += 1
-            return found[start:end]
-    return None
+        return False
+    wanted = [line.strip() for line in text.strip().splitlines()]
+    return any(found[start:start + len(wanted)] == wanted for start in range(len(found)))
 
 
 def without_name(source, name):
@@ -317,18 +329,22 @@ def compare(prop, checkout, folder):
     commit = prop["revision"]
     try:
         checkout.require(commit)
-        differing, present, ignored, before = checkout.differing(commit, prop["scope"])
+        differing, present, before, closed = checkout.differing(commit, prop["scope"])
     except Unavailable as exc:
         return stale, [*unknown, f"no comparison: {exc}"]
     explained = set()
 
-    text, invariant = prop["invariant"].strip(), prop["invariant_file"]
-    old, new = (statement(data, text) for data in (checkout.then(commit, invariant), checkout.now(invariant)))
-    if old is None:
+    text, invariant = prop["invariant"], prop["invariant_file"]
+    old, new = checkout.then(commit, invariant), checkout.now(invariant)
+    owner = (f"Its approval is in {prop['approved_in']}: the owner decides on a change of the invariant, a passing "
+             "check does not")
+    if not states(old, text):
         stale.append(f"the approved invariant is not in {invariant} at the confirmed revision, so nothing confirmed it")
-    if new is None or old not in (None, new):
-        stale.append(f"{invariant} no longer states the approved invariant. Its approval is in {prop['approved_in']}: "
-                     "the owner decides on a change of the invariant, a passing check does not")
+    if not states(new, text):
+        stale.append(f"{invariant} no longer states the approved invariant. {owner}")
+    elif old != new:
+        stale.append(f"{invariant} still holds the approved text, and what the text means rests on the rest of that "
+                     f"file: look whether the change alters it. {owner}")
     for path in dict.fromkeys([*prop["inputs"], invariant]):
         old, new = checkout.then(commit, path), checkout.now(path)
         if old != new:
@@ -379,10 +395,7 @@ def compare(prop, checkout, folder):
     for path in differing:
         if path not in explained:
             unknown.append(f"{path} changed in scope" if path in present else f"{path} was removed from the scope")
-    unknown.extend(f"{path} is in scope but ignored by git, so it cannot be compared" for path in ignored[:SHOWN])
-    if ignored[SHOWN:]:
-        unknown.append(f"{len(ignored) - SHOWN} more files in scope are ignored by git")
-    return stale, unknown
+    return stale, unknown + closed
 
 
 def assess(data, where, root, folder):

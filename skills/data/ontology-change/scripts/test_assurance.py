@@ -238,9 +238,9 @@ class States(Checkout):
 
     def test_an_invariant_with_something_added_goes_to_the_owner(self):
         line = "NoLostOrder == written = Cardinality(book)"
-        for more in (" \\/ TRUE", "\n  \\/ TRUE"):
+        for more in (" \\/ TRUE", "\n  \\/ TRUE", "\n\n  \\/ TRUE"):
             self.write("model/Orders.tla", MODEL.replace(line, line + more))
-            self.assertStale("no longer states the approved invariant")
+            self.assertStale("docs/decisions/0007-orders.md: the owner decides")
             self.write("model/Orders.tla", MODEL)
         self.assertStale("nothing confirmed it", data=self.fill(invariant='"NoLostOrder == written"'))
 
@@ -248,10 +248,23 @@ class States(Checkout):
         for name, scope in (("src/orders.py", '["src"]'), ("model/Orders.cfg", '["src", "model"]')):
             (self.root / name).chmod(0o755)
             self.assertUnknown(f"{name} changed in scope", self.fill(scope=scope))
+            # A disk without modes shows any mode, so the recorded one counts there.
             self.git("config", "core.filemode", "false")
             self.assertEqual(self.assess(self.fill(scope=scope))["state"], "current")
+            self.git("update-index", "--chmod=+x", name)
+            self.assertUnknown(f"{name} changed in scope", self.fill(scope=scope))
+            self.git("update-index", "--chmod=-x", name)
             self.git("config", "core.filemode", "true")
             (self.root / name).chmod(0o644)
+
+    def test_a_link_in_scope_is_never_current(self):
+        (self.root / "same.py").write_bytes((self.root / "src/screen.py").read_bytes())
+        for target in ("../same.py", "../none.py", "../model"):
+            (self.root / "src/screen.py").unlink()
+            (self.root / "src/screen.py").symlink_to(target)
+            self.assertUnknown("src/screen.py is a link in scope, and what it points to is not compared")
+        self.commit = self.save()
+        self.assertUnknown("src/screen.py is a link in scope", self.fill())
 
     def test_another_change_in_scope_is_unknown_and_never_current(self):
         for name, text in (
