@@ -605,6 +605,12 @@ def read_candidates(report_path, sources):
     """The permitted original a report names, the digest it gives for it, its items, not yet checked, and the report
     file's own digest, or None when extraction was skipped."""
     raw, report = read_json(report_path, "report")
+    source, sha256, items = candidates_in(report, sources)
+    return source, sha256, items, hashlib.sha256(raw).hexdigest() if report.get("extraction") == "done" else None
+
+
+def candidates_in(report, sources):
+    """The permitted original that a report's data names, the digest it gives for it, and its items, not yet checked."""
     if not isinstance(report, dict) or report.get("candidates") != CANDIDATES_VERSION:
         raise Invalid(f"the report must say candidates = \"{CANDIDATES_VERSION}\"")
     named = report.get("source") if isinstance(report.get("source"), dict) else {}
@@ -617,16 +623,19 @@ def read_candidates(report_path, sources):
     if source["kind"] != "original":
         raise Invalid("the report's source is not an original document: offsets in a compiled copy or a transcript "
                       "record are not the original's")
-    done = report.get("extraction") == "done"
-    return source, named.get("sha256"), items, hashlib.sha256(raw).hexdigest() if done else None
+    return source, named.get("sha256"), items
 
 
 def replay(report_path, sources_path):
     """Check every item of a report against the file it names. Returns (exit code, lines to print)."""
-    sources = tc.read_sources(sources_path)
-    source, sha256, items, _ = read_candidates(report_path, sources)
+    return replay_data(read_json(report_path, "report")[1], tc.read_sources(sources_path))
+
+
+def replay_data(report, sources):
+    """replay, for a report that was read already."""
+    source, sha256, items = candidates_in(report, sources)
     code, lines = check_items(source, sha256, items, sources)
-    then = read_json(report_path, "report")[1]["source"].get("read_sha256")
+    then = report["source"].get("read_sha256")
     if code == 0 and then is None:
         return 1, [*lines, "UNCHECKED an earlier extract.py wrote this report, which does not say what could be "
                            "read then; run extract.py again"]

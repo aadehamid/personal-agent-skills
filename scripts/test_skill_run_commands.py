@@ -32,7 +32,7 @@ TEXT = {".md", ".py", ".sh", ".yaml", ".yml", ".ttl", ".html", ".json", ".toml",
 # These commands need tomllib directly or through a sibling module. Staged
 # skills run without the Home check script's UV_PYTHON default.
 TOML_MODULES = """check_request check_answer check_readiness verify_guards answer_set readiness
-                  compare_routes resume route trace_claim extract workbook reconcile terms reuse
+                  compare_routes resume route trace_claim extract score workbook reconcile terms reuse
                   views qualifiers identities conclusions release_gate deliver replay measure reader
                   claim_view impact assurance reading rollout watch""".split()
 TOML_SCRIPTS = {name + ".py" for name in TOML_MODULES}
