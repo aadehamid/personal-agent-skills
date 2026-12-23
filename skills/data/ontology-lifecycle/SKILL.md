@@ -51,8 +51,9 @@ also needs `ontology-discovery`. A `rollout` item needs `rdf-store` and `ontolog
 
 ## Closing a case after the repair
 
-1. **Read what is missing.** Run a scan. The case shows a `to close` line for each thing that still has to be shown. For
-   a use without `served_by`, propose the items that look at what it really reads: its store, each copy, each printed
+1. **Read what is missing.** Run a scan. The case shows a `to close` line for each thing that still has to be shown. A
+   line with `--gone` names a use, or an item that looked at one, that left the watch file: ask its holder whether that
+   copy ended, and pass `--gone` to `watch.py close` only after they say so. For a use without `served_by`, propose the items that look at what it really reads: its store, each copy, each printed
    form.
    Done when each `to close` line has a person who will provide it.
 2. **Renew the pins.** The items' owner approves what each one has to hold now: the new source, the new release, the new

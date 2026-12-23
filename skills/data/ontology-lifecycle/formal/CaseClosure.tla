@@ -28,27 +28,28 @@ VARIABLES
   first,      \* the first and the last day of the present run of good looks, or Never when there is none
   latest,
   trouble,    \* the day of the last trouble: the case was opened, reopened, or the consumer was found wrong
-  accepted,   \* the first day of the run that was accepted, or Never
+  accepted,   \* whether the present run of good looks is accepted. The script compares the numbers of the runs
   open,
   closings,   \* how often the case was closed
-  looks       \* only for the properties: the true days of all looks that were good and later than the last trouble
+  looks,      \* only for the properties: the true days of all looks that were good and later than the last trouble
+  unbroken    \* only for the properties: nothing went wrong, came late or went back in time since the last acceptance
 
-vars == <<now, held, written, file, first, latest, trouble, accepted, open, closings, looks>>
+vars == <<now, held, written, file, first, latest, trouble, accepted, open, closings, looks, unbroken>>
 
 Init ==
   /\ now = 1 /\ held = [d \in Days |-> FALSE] /\ written = {} /\ file = Never /\ first = Never /\ latest = Never
-  /\ trouble = 1 /\ accepted = Never /\ open = TRUE /\ closings = 0 /\ looks = {}
+  /\ trouble = 1 /\ accepted = FALSE /\ open = TRUE /\ closings = 0 /\ looks = {} /\ unbroken = FALSE
 
 NextDay ==
   /\ now < Last /\ now' = now + 1
   /\ \E b \in BOOLEAN : held' = [held EXCEPT ![now + 1] = b]
-  /\ UNCHANGED <<written, file, first, latest, trouble, accepted, open, closings, looks>>
+  /\ UNCHANGED <<written, file, first, latest, trouble, accepted, open, closings, looks, unbroken>>
 
 Write == /\ written' = written \cup {now}
-         /\ UNCHANGED <<now, held, file, first, latest, trouble, accepted, open, closings, looks>>
+         /\ UNCHANGED <<now, held, file, first, latest, trouble, accepted, open, closings, looks, unbroken>>
 
 Deliver == /\ \E d \in written : file' = d
-           /\ UNCHANGED <<now, held, written, first, latest, trouble, accepted, open, closings, looks>>
+           /\ UNCHANGED <<now, held, written, first, latest, trouble, accepted, open, closings, looks, unbroken>>
 
 (* What a look at the receipt gives: wrong, good, or good and too old to count. *)
 Seen == IF OwnDate THEN file ELSE now
@@ -57,6 +58,9 @@ Counts == ~Wrong /\ (AfterTrouble => Seen > trouble)
 CarriesOn == latest # Never /\ Seen >= latest /\ (NoGaps => Seen - latest <= Window)
 FirstAfter == IF ~Counts THEN Never ELSE IF CarriesOn THEN first ELSE Seen
 LatestAfter == IF Counts THEN Seen ELSE Never
+StillAccepted == accepted /\ (BindsAcceptance => Counts /\ CarriesOn)
+(* The same in plain facts, whatever the guards say. *)
+StillUnbroken == unbroken /\ ~Wrong /\ file > trouble /\ file >= latest /\ file - latest <= Window
 (* A look that proves a closed case wrong opens it again. *)
 Look ==
   /\ file # Never
@@ -64,17 +68,18 @@ Look ==
   /\ looks' = IF Wrong THEN {} ELSE IF file > trouble THEN looks \cup {file} ELSE looks
   /\ trouble' = IF Wrong THEN now ELSE trouble
 
-Scan == /\ Look /\ open' = (open \/ Wrong)
-        /\ UNCHANGED <<now, held, written, file, accepted, closings>>
+Scan == /\ Look /\ open' = (open \/ Wrong) /\ accepted' = StillAccepted /\ unbroken' = StillUnbroken
+        /\ UNCHANGED <<now, held, written, file, closings>>
 
 (* Somebody reports the old answer. *)
 Complain == /\ trouble' = now /\ open' = TRUE /\ first' = Never /\ latest' = Never /\ looks' = {}
-            /\ UNCHANGED <<now, held, written, file, accepted, closings>>
+            /\ accepted' = (accepted /\ ~BindsAcceptance) /\ unbroken' = FALSE
+            /\ UNCHANGED <<now, held, written, file, closings>>
 
 Fresh == now - LatestAfter <= Window
 
 Accept == /\ open /\ Look /\ Counts /\ (FreshAcceptance => Fresh)
-          /\ accepted' = FirstAfter
+          /\ accepted' = TRUE /\ unbroken' = TRUE
           /\ UNCHANGED <<now, held, written, file, open, closings>>
 
 Shown == Counts /\ Fresh /\ (Observes => LatestAfter - FirstAfter >= Need)
@@ -82,14 +87,15 @@ Shown == Counts /\ Fresh /\ (Observes => LatestAfter - FirstAfter >= Need)
 Close ==
   /\ open /\ closings < 2 /\ Look
   /\ AsksConsumer => Shown
-  /\ accepted # Never /\ (BindsAcceptance => accepted = FirstAfter)
+  /\ StillAccepted /\ accepted' = StillAccepted /\ unbroken' = StillUnbroken
   /\ open' = FALSE /\ closings' = closings + 1
-  /\ UNCHANGED <<now, held, written, file, accepted>>
+  /\ UNCHANGED <<now, held, written, file>>
 
 Next == NextDay \/ Write \/ Deliver \/ Scan \/ Complain \/ Accept \/ Close
 Spec == Init /\ [][Next]_vars
 
-TypeOK == /\ now \in Days /\ written \subseteq Days /\ {file, first, latest, accepted} \subseteq 0..Last
+TypeOK == /\ now \in Days /\ written \subseteq Days /\ {file, first, latest} \subseteq 0..Last
+          /\ {accepted, unbroken, open} \subseteq BOOLEAN
           /\ trouble \in Days /\ closings \in 0..2 /\ looks \subseteq Days
 
 Closes == open /\ ~open'
@@ -103,8 +109,8 @@ RepairWasObserved ==
                                     /\ \A d \in s..(e - 1) : \E l \in looks' : l > d /\ l <= d + Window]_vars
 (* Whoever accepted it could see that the consumer held it not long before. *)
 AcceptedWhatWasThere == [][Accept => \E d \in Days : Recent(d)]_vars
-(* The owner accepted it after the last trouble. *)
-AcceptedThisRepair == [][Closes => accepted > trouble]_vars
+(* The owner accepted it, and since then every look was good, in order and in time. *)
+AcceptedThisRun == [][Closes => unbroken']_vars
 StaleReopens == [][(trouble' = now /\ trouble' # trouble) => open']_vars
 
 (* These must fail: they show that a case is closed, opened again, and closed again. *)

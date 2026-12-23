@@ -5,6 +5,7 @@ Run: uv run --no-project --python=">=3.11" --with rdflib --with pyshacl --with p
 Without pyoxigraph the tests of a rollout skip; REQUIRE_STORE=1 makes that a failure. The model in formal/ needs
 tla2tools.jar 1.7.4 in TLA2TOOLS. Without it, it is skipped, which is not a pass; REQUIRE_TLC=1 makes that a failure.
 """
+import copy
 import itertools
 import json
 import os
@@ -205,6 +206,7 @@ class Closing(Library):
         self.stays("head has not accepted")
         self.accept()
         self.uses["reminders"]["observe_days"] = 1
+        self.assertIn("reminders: head has not accepted", str(self.status()["open_cases"][0]["to_close"]))
         self.stays("head has not accepted")
 
     def test_days_without_a_look_are_not_observed(self):
@@ -522,11 +524,155 @@ class Closing(Library):
         self.run_("scan")
         self.assertIn("letters is compared with what it was compared with", self.accept()[1])
 
+    def observed(self):
+        self.repair()
+        self.run_("scan")
+        self.assertEqual(self.accept()[0], 0)
+        self.days(2)
+
+    def ledger(self):
+        return [json.loads(line) for line in (self.dir / "watch.toml.cases.jsonl").read_text().splitlines()]
+
+    def test_a_run_that_starts_again_on_the_same_day_is_another_run(self):
+        self.repair()
+        first = self.clock
+        self.receipt("14 days", at=first)
+        self.run_("scan")
+        self.assertEqual(self.accept()[0], 0)
+        self.days(2)
+        review = self.status()["open_cases"][0]["review"]
+        self.receipt("14 days", at=first)   # the first receipt is delivered again
+        self.run_("scan")
+        self.receipt("14 days")
+        self.run_("scan")
+        self.assertEqual(self.status()["open_cases"][0]["good"]["van"]["first"], first.isoformat())
+        self.stays("head has not accepted")
+        self.stays("not what was reviewed", review=review)
+
+    def test_what_changed_and_was_put_back_ends_an_acceptance(self):
+        def pin():
+            self.items["letters"]["look"]["version"] += "!"
+
+        def owner():
+            self.uses["reminders"]["owner"] = "deputy"
+
+        def pace():
+            self.items["letters"]["every_days"] = 6
+
+        def use():
+            del self.uses["reminders"]
+            for item in self.items.values():
+                item["uses"] = ["shelves"]
+
+        def item():
+            del self.items["letters"]
+            self.uses["reminders"]["served_by"] = ["van"]
+
+        self.repair()
+        self.run_("scan")
+        for change in (pin, owner, pace, use, item):
+            for see in (("scan",), ("report", "--item", "plan", "--by", "reader", "--words", change.__name__, "--on",
+                                    "2026-12-14")):
+                with self.subTest(change.__name__, see=see[0]):
+                    self.receipt("14 days")
+                    self.run_("scan")
+                    self.assertEqual(self.accept()[0], 0)
+                    self.days(2)
+                    kept = copy.deepcopy((self.uses, self.items))
+                    change()
+                    self.clock -= timedelta(minutes=1)   # also when all of it is in the same second
+                    self.assertNotEqual(self.run_(*see)[0], 2)
+                    self.uses, self.items = kept
+                    self.clock -= timedelta(minutes=1)
+                    self.run_("scan")
+                    self.days(3)
+                    self.stays("reminders: head has not accepted")
+
+    def test_another_pace_starts_the_days_again(self):
+        self.repair()
+        self.run_("scan")
+        self.assertEqual(self.accept()[0], 0)
+        self.clock += 3 * DAY
+        self.receipt("14 days")
+        self.run_("scan")
+        review = self.status()["open_cases"][0]["review"]
+        self.items["letters"]["every_days"] = 1   # three days without a look are too long now
+        self.assertIn("letters was not looked at since its pin or its every_days changed",
+                      str(self.status()["open_cases"][0]["to_close"]))
+        self.stays("letters has to be found good for 2 days", review=review)
+        self.stays("not what was reviewed", review=review)
+
+    def test_an_item_that_is_taken_out_is_not_forgotten(self):
+        self.repair()
+        self.run_("scan")
+        del self.items["van"]
+        self.uses["reminders"]["served_by"] = ["letters"]
+        self.run_("scan")
+        self.assertEqual(self.accept()[0], 0)
+        self.days(2)
+        self.stays("reminders: van looked at what it reads while the case was open, and does so no longer")
+        code, out = self.act("close", "--gone", "reminders/van", by="steward")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.ledger()[-1]["gone"], ["reminders/van"])
+
+    def test_a_use_that_a_newer_case_took_over_is_not_forgotten(self):
+        self.items["policy"]["uses"] = "unknown"
+        self.uses["shelves"] |= {"served_by": ["plan"], "observe_days": 0}
+        self.run_("scan")
+        self.observed()
+        self.assertEqual(self.act("accept", "--use", "shelves", "--unchanged", "plan", by="head")[0], 0)
+        self.assertEqual(self.close()[0], 0)
+        del self.items["plan"], self.uses["shelves"]
+        self.items["policy"]["uses"] = ["reminders"]
+        self.write("policy.md", "A loan lasts at most 10 days.\n")
+        self.run_("scan")
+        self.run_("report", "--case", "C1", "--by", "reader", "--words", "Old labels.", "--on", "2026-12-17")
+        self.items["policy"]["look"]["sha256"] = self.sha("policy.md")
+        self.days(1)
+        case, = self.status()["open_cases"]
+        self.assertEqual(case["id"], "C2")
+        self.assertIn("shelves: this use is no longer in the watch file", str(case["to_close"]))
+
+    def test_an_item_that_only_the_older_case_relied_on_is_not_forgotten(self):
+        self.closed()
+        del self.items["van"]
+        self.uses["reminders"]["served_by"] = ["letters"]
+        self.write("policy.md", "A loan lasts at most 10 days.\n")
+        self.run_("scan")
+        self.assertNotIn("--gone reminders/van", str(self.status()["open_cases"][0]["to_close"]))
+        self.run_("report", "--case", "C1", "--by", "reader", "--words", "Old letter.", "--on", "2026-12-17")
+        self.assertIn("--gone reminders/van", str(self.status()["open_cases"][0]["to_close"]))
+
+    def test_an_older_ledger_still_names_the_uses_that_it_knew(self):
+        self.items["policy"]["uses"] = "unknown"
+        self.run_("scan")
+        events = self.ledger()
+        (self.dir / "watch.toml.cases.jsonl").unlink()
+        for event in events:
+            self.clock += timedelta(minutes=1)
+            watch.Ledger(self.dir / "watch.toml.cases.jsonl").add(
+                {k: v for k, v in event.items() if k in ("event", "found")})
+        del self.uses["shelves"], self.items["plan"]
+        self.repair()
+        self.run_("scan")
+        self.assertIn("shelves: this use is no longer", str(self.status()["open_cases"][0]["to_close"]))
+
+    def test_a_dismissal_that_was_given_twice_is_taken_back_whole(self):
+        (self.dir / "watch.toml.cases.jsonl").unlink()
+        self.run_("scan")
+        self.assertEqual(self.act("dismiss", by="steward")[0], 0)
+        self.run_("report", "--item", "policy", "--by", "reader", "--words", "Is it right?", "--on", "2026-12-14")
+        self.run_("scan")
+        self.assertEqual(self.act("dismiss", by="steward", case="C2")[0], 0)
+        self.run_("report", "--case", "C1", "--by", "reader", "--words", "It is 14 now.", "--on", "2026-12-14")
+        policy = self.look()[1]["items"]["policy"]
+        self.assertGreater(policy["changed"], policy["verified"])
+
     def test_status_says_what_is_missing_without_a_look(self):
         self.repair()
         self.run_("scan")
         self.items["van"]["look"]["holds"] = "10 days"
-        self.assertIn("reminders: van was not looked at since its pin changed",
+        self.assertIn("reminders: van was not looked at since its pin or its every_days changed",
                       self.status()["open_cases"][0]["to_close"])
         del self.items["policy"]
         self.assertIn("policy is no longer in the watch file, so it cannot be looked at",
@@ -702,12 +848,63 @@ class Bakery(Till or unittest.TestCase):
         self.assertEqual(self.status()[1]["at"], "unknown")
         self.ask("scan")
         found, = self.case()["findings"]
-        self.assertEqual((found["outcome"], found["says"]), ("differs", ["till: tablet is on the release before"]))
+        self.assertEqual((found["outcome"], found["says"]), ("differs", [
+            f"till: tablet does not hold release {self.pins['till'][:12]} (side of the rollout: before)"]))
+
+    def closed(self):
+        self.ask("scan")
+        self.write("rule.md", "Name the price and the allergens.\n")
+        self.ask("scan")
+        self.pins["rule"] = watch.file_digest(self.home / "rule.md")
+        self.moved()
+        self.nothing_done()
+        self.refresh("2.0.0")
+        self.pins["till"] = self.status()[1]["releases"]["after"]
+        self.ask("scan")
+        self.assertEqual(self.act("accept", "--use", "till", by="till owner")[0], 0)
+        self.clock += timedelta(days=1)
+
+    def test_a_copy_that_holds_something_else_altogether_contradicts_the_closing(self):
+        self.closed()
+        self.assertEqual(self.act("close", by="baker")[0], 0)
+        (self.home / "tablet").rename(self.home / "away")
+        self.ask("scan")
+        self.assertIsNone(self.case())   # a copy that cannot be read contradicts nothing
+        (self.home / "away").rename(self.home / "tablet")
+        self.write("viewer/index.html", "Neither the old nor the new page.\n")
+        self.ask("scan")
+        self.assertEqual(self.case()["reopened"][0]["why"], "store differs")
+
+    def test_a_side_that_cannot_be_read_proves_nothing_wrong(self):
+        self.ask("scan")
+        self.pins["till"] = "0" * 64
+        text = (self.home / "delivery-1.0.0.toml").read_text()
+        self.write("delivery-1.0.0.toml", "")
+        self.ask("scan")
+        self.assertEqual(self.case()["findings"][0]["outcome"], "unverified")
+        self.write("delivery-1.0.0.toml", text)
+        self.ask("scan")
+        self.assertEqual(self.case()["findings"][1]["outcome"], "differs")
+
+    def test_a_copy_that_is_taken_out_of_the_rollout_needs_another_acceptance(self):
+        self.ask("scan")
+        self.write("rule.md", "Name the price, please.\n")   # the store and the copies need no change for this
+        self.ask("scan")
+        self.pins["rule"] = watch.file_digest(self.home / "rule.md")
+        self.ask("scan")
+        self.assertEqual(self.act("accept", "--use", "till", "--unchanged", "store", by="till owner")[0], 0)
+        self.clock += timedelta(days=1)
+        text = (self.home / "rollout.toml").read_text()
+        self.write("rollout.toml", text[:text.index('[[copy]]\nid = "viewer"')])
+        code, out = self.act("close", by="baker")
+        self.assertEqual(code, 2)
+        self.assertIn("till owner has not accepted the repair as it is now", out)
 
     def test_a_store_on_another_release_or_with_a_repair_open_is_not_good(self):
         self.pins["till"] = "0" * 64
         self.ask("scan")
-        self.assertEqual(self.case()["findings"][0]["says"][0], "till: store is on the release before")
+        self.assertEqual(self.case()["findings"][0]["says"][0],
+                         "till: store does not hold release 000000000000 (side of the rollout: before)")
         self.moved()
         self.refresh("2.0.0")   # everything moved, and nobody said which decisions rested on the old release
         code, report = self.status()
@@ -743,16 +940,18 @@ class Model(Tlc):
                               self.tlc("CaseClosure.cfg", "INVARIANT TypeOK", f"INVARIANT {name}")[1])
 
     def test_each_guard_that_is_left_out_closes_a_case_wrongly(self):
-        acceptance = ("PROPERTY AcceptedWhatWasThere\n", "")   # left out, so that TLC goes on to the closing
-        for name, config, broken in (("OwnDate", "CaseClosure.cfg", r"RepairWas\w+"),
-                                     ("AsksConsumer", "CaseClosure.cfg", r"RepairWas\w+"),
-                                     ("Observes", "CaseClosure.cfg", "RepairWasObserved"),
-                                     ("NoGaps", "CaseClosure.cfg", "RepairWasObserved"),
-                                     ("AfterTrouble", "CaseClosureAtOnce.cfg", r"RepairWas\w+"),
-                                     ("BindsAcceptance", "CaseClosure.cfg", "AcceptedThisRepair")):
-            with self.subTest(name):
-                self.assertRegex(self.tlc(config, f"{name} = TRUE", f"{name} = FALSE", *acceptance)[1],
-                                 f"Action property {broken} is violated")
+        for name, config in (("OwnDate", "CaseClosure.cfg"), ("AsksConsumer", "CaseClosure.cfg"),
+                             ("Observes", "CaseClosure.cfg"), ("NoGaps", "CaseClosure.cfg"),
+                             ("AfterTrouble", "CaseClosureAtOnce.cfg")):
+            with self.subTest(name):   # without the properties about acceptance, so that TLC goes on to the closing
+                self.assertRegex(self.tlc(config, f"{name} = TRUE", f"{name} = FALSE",
+                                          "PROPERTY AcceptedWhatWasThere\n", "", "PROPERTY AcceptedThisRun\n", "")[1],
+                                 r"Action property RepairWas\w+ is violated")
+
+    def test_an_acceptance_of_another_run_would_close_a_case(self):
+        for change in ((), ("PROPERTY AcceptedWhatWasThere\n", "")):
+            self.assertIn("Action property AcceptedThisRun is violated",
+                          self.tlc("CaseClosure.cfg", "BindsAcceptance = TRUE", "BindsAcceptance = FALSE", *change)[1])
 
     def test_without_its_guard_somebody_accepts_what_they_could_not_see(self):
         for name in ("OwnDate", "AfterTrouble", "FreshAcceptance"):

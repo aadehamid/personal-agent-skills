@@ -46,9 +46,9 @@ A property ends in one of four ways. It is *in sync*. It was *updated*: the mode
 
 **Property.** A case closes only when every use it reaches was found with the repair after the last trouble, for the agreed days, and its owner accepted that repair. **Harm if it breaks:** everybody believes that the letters were corrected, and they still go out with the old rule.
 
-- TLC checks this on a model of one case and one consumer over six days, with up to two closings, over 429,518 states. A second configuration without observation has 662,653. Each of the seven guards is removed in turn, and each time somebody accepts or closes a case wrongly.
+- TLC checks this on a model of one case and one consumer over six days, with up to two closings, over 280,329 states. A second configuration without observation has 466,153. Each of the seven guards is removed in turn, and each time somebody accepts or closes a case wrongly.
 - CrossHair confirms the three pure rules: whether a look carries on an unbroken run of good looks, whether that run proves the repair, and when a case may be closed.
-- The tests deliver an old success after the reopening, and move a real store and its copies there and back.
+- The tests deliver an old success after the reopening, and move a real store and its copies there and back. The model has no watch file, so only the tests show what happens when a pin, a use or an item is changed, taken out or put back.
 
 The model assumes that a receipt is true. The models are kept in step with the script by hand.
 
@@ -58,6 +58,7 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - A change is unseen until the next scan. `status` reports the last looks and makes none.
 - It knows only what the watch file lists. Somebody states what is left out, and the script cannot check that statement or any other person's words.
 - It cannot tell whether a receipt or an acceptance is true. For an acceptance it checks the role, the day and what it is about. For a receipt it checks the date and the item, and it repeats the name in `by` as written.
+- It sees the watch file only when it runs. What was changed and put back between two runs leaves no trace.
 - It cannot find a consumer that no use names. A use without `served_by` keeps its cases open.
 - It does not retire a release or a term.
 - It calls a source changed when any byte differs, a new layout included. A person dismisses that once for each version.

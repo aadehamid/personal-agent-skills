@@ -372,6 +372,57 @@ class ThereAndBack(Till):
         self.assertStatus(1, "unknown", "stop", "under way")
         self.assertEqual(set(asked), {"no-cache"})
 
+    def test_a_part_on_neither_side_says_what_it_still_could_be(self):
+        """What cannot be read could be on either side. What was read and is another thing could not."""
+        def could(unit):
+            return next(u["could_be_on"] for u in self.status()[1]["units"] if u["unit"] == unit)
+
+        both = ["before", "after"]
+        self.assertEqual([could(u) for u in ("store", "tablet", "viewer")], [["before"]] * 3)
+        self.write("viewer/index.html", "Another page.")
+        self.assertEqual(could("viewer"), [])
+        self.edit("rollout.toml", ("viewer/index.html", "viewer/gone.html"))
+        self.assertEqual(could("viewer"), both)
+        self.edit("rollout.toml", ('holder = "counter staff"\nfiles = [', (
+            'holder = "counter staff"\nfiles = [{ at = "tablet/2.html", before = "viewer-1.0.0.html", '
+            'after = "viewer-2.0.0.html", shows_before = "2 fields", shows_after = "3 fields" }, ')))
+        self.assertEqual(could("tablet"), ["before"])   # one of its files cannot be read, and the other one is old
+        self.write("tablet/2.html", (self.home / "viewer-2.0.0.html").read_text())
+        self.assertEqual(could("tablet"), [])
+        self.server.broken = lambda *_: "before"
+        self.assertEqual(could("store"), ["before"])
+        self.server.broken = None
+        self.server.answer = lambda data: data.replace(b"price", b"wrong")
+        self.assertEqual(could("store"), [])
+        self.server.answer = None
+        self.server.stores["a"].update(f"DELETE WHERE {{ GRAPH ?g {{ <{B}price> ?p ?o }} }}")
+        self.assertEqual(could("store"), [])
+        with self.changed("delivery-2.0.0.toml", "fresh_days = 30", "fresh_days = 0"):   # the new side cannot be read
+            self.assertEqual((could("store"), could("tablet")), (["after"], ["after"]))
+            with self.changed("delivery-1.0.0.toml", "fresh_days = 30", "fresh_days = 0"):
+                self.assertEqual((could("store"), could("tablet")), (both, both))
+        self.write("current.json", "{")
+        self.assertEqual(could("store"), both)
+        (self.home / "current.json").unlink()
+        self.assertEqual(could("store"), both)
+
+    def test_two_looks_that_differ_rule_out_only_what_both_rule_out(self):
+        def look(on, could):
+            return [{"unit": "store", "on": on, "could_be_on": could}], []
+
+        with mock.patch.object(rollout, "look_once", side_effect=[look(0, 0), look(1, 1)]):
+            unit, = rollout.look_all(None, None, None)[0]
+        self.assertEqual((unit["on"], unit["could_be_on"]), (0, 1))
+
+    def test_an_answer_that_was_not_approved_rules_the_side_out(self):
+        record = json.loads((self.home / "current.json").read_text())
+        record["current"]["answers"] = []
+        self.write("current.json", json.dumps(record))
+        self.server.answer = lambda data: data.replace(b"price", b"wrong")
+        self.assertEqual(self.status()[1]["units"][0]["could_be_on"], [])
+        self.server.answer = lambda data: b"no reply that one can read"
+        self.assertEqual(self.status()[1]["units"][0]["could_be_on"], ["before"])
+
     def test_the_files_of_one_copy_are_on_one_side(self):
         self.edit(
             "rollout.toml",
