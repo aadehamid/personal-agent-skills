@@ -74,6 +74,8 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - It does not find a consumer that nobody registered, before a retirement or after it. It judges a consumer by the terms, the releases and the questions in its record, and by the packages that these lead to. What the record leaves out stays unseen.
 - It finds a term in statements, datatypes, and the queries of shapes and questions. It does not judge whether a statement that names the term does harm: a person decides that for each one, and says whether it passes a use on. It does not see through a query that puts an IRI together while it runs, and it does not look into the code or the data of a consumer.
 - It compares what a release says about a term itself. A new statement about another term, an equivalent or a broader one, can still change what a reasoner concludes about it. The review of that other change has to see this.
+- It judges the answers of the past and of a consumer with `check_answer.py`, as every contract is judged. That takes `001` and `1` for the same number. Whether a later release keeps a statement is compared as it is written.
+- For the retirement of a whole release it reads what each consumer runs, and none of their questions.
 - It takes the end of a consumer as a fact of the past. A retired record needs no newer attestation; the statement that the register is complete has to cover a consumer that came back.
 - It deletes and archives nothing. The retention rule is recorded, and nothing checks that somebody follows it.
 - It calls a source changed when any byte differs, a new layout included. A person dismisses that once for each version.

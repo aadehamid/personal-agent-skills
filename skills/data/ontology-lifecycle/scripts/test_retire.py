@@ -360,7 +360,7 @@ class Terms(Plan):
         self.let()
         self.allowed()
         self.package("releases", "shop", "1.0.0", shape + names % ("urn:x:", B), needs={"bread": "2.0.0"})
-        self.allowed()   # the same two terms
+        self.refused(f"NO shop 1.0.0: {B}Check still names {PRICE}")   # the same two terms, each in the other place
         self.package("releases", "shop", "1.0.0", shape + names % (B, "urn:y:"), needs={"bread": "2.0.0"})
         self.refused(f"NO shop 1.0.0: {B}Check still names {PRICE}")
 
@@ -417,6 +417,14 @@ class Terms(Plan):
         self.package("releases", "shop", "1.0.0", "")
         self.asks(f"VALUES ?field {{ <{B}net> }} ?field a ?o", B + "net")
         self.refused(f"it asks RUN, which needs {B}net")
+        self.asks(f"VALUES ?field {{ <{NEW}> }} ?field a ?o MINUS {{ ?field <{B}net> ?p }}", NEW)
+        self.refused(f"it asks RUN, which needs {B}net")   # it names it, and gets the same answer without it
+        self.asks(f'?field <{LABEL}> "Net"@en', B + "net")
+        self.package("releases", "bread", "2.0.0", new + 'b:net rdfs:label "Net"@en .\n')
+        self.write("retirement.toml", plan)
+        self.repin()
+        self.let("net")
+        self.refused(f"it asks RUN, which needs {B}net")   # it finds it by its label
         self.edit("register/till.toml", ('questions = ["RUN"]', "questions = []"))
         self.allowed()
         self.moved("shop", "", "net")
@@ -429,6 +437,31 @@ class Terms(Plan):
         self.allowed()
         self.package("releases", "market", "1.0.0", shape % ("Yours", ""), needs={"shop": "1.0.0"})
         self.refused("NO market 1.0.0: the query of a shape cannot be read")
+
+    def test_a_query_takes_its_prefixes_from_the_release_that_it_is_in(self):
+        """shop 2.0.0 gives the prefix another meaning, and market still leads to shop 1.0.0."""
+        shape = "b:Check a sh:NodeShape ; sh:sparql [ sh:select 'SELECT $this { $this q:price ?p }' ; " \
+                "sh:prefixes b:Names ] . b:Names sh:declare b:Q%s .\n"
+        q = 'b:Q%s sh:prefix "q" ; sh:namespace "%s" .\n'
+        self.package("releases", "shop", "1.0.0", shape % "" + q % ("", B))
+        self.package("releases", "shop", "2.0.0", shape % "" + q % ("", "urn:x:"))
+        self.allowed()
+        self.package("releases", "market", "1.0.0", "", needs={"shop": "1.0.0"})
+        for _ in range(3):
+            self.refused(f"NO shop 1.0.0: {B}Check still names {PRICE}")
+        self.package("releases", "shop", "1.0.0", q % ("", B) + "b:Names sh:declare b:Q .\n")
+        self.package("releases", "market", "1.0.0", shape % "", needs={"shop": "1.0.0"})
+        self.refused(f"NO market 1.0.0: {B}Check still names {PRICE}")   # it takes them from what it requires
+        self.package("releases", "shop", "2.0.0", shape % ", b:R" + q % ("", "urn:x:") + q.replace("Q", "R") % ("", B))
+        self.refused("NO shop 2.0.0: the query of a shape cannot be read", only=False)   # one prefix with two meanings
+
+    def test_each_thing_without_a_name_has_to_be_let_stay(self):
+        record = "[] b:price 17 .\n"
+        self.package("releases", "shop", "1.0.0", record)
+        self.let()
+        self.allowed()
+        self.package("releases", "shop", "1.0.0", record * 2)
+        self.refused("NO shop 1.0.0: something without a name still names ", only=False)
 
     def test_a_dependency_that_cannot_be_read_is_named(self):
         self.package("releases", "shop", "1.0.0", "", needs={"grain": "1.0.0"})
@@ -529,7 +562,7 @@ class Terms(Plan):
             self.package("releases", "bread", "1.0.0", BREAD + old)
             self.package("releases", "bread", "2.0.0", BREAD + MARKED + field("listPrice") + new)
             self.repin()
-            self.refused(*says, "deprecated", only=False) if says else self.allowed()
+            self.refused(*says, "deprecated", only=False) if says else self.allowed("unsupported")
 
         code = 'b:price b:code "%s"^^<http://www.w3.org/2001/XMLSchema#integer> .\n'
         two(code % "001", code % "001")
@@ -545,6 +578,23 @@ class Terms(Plan):
         two("b:price owl:deprecated false .\n", "")   # what it was before the mark
         two("", "[] a owl:AllDisjointProperties ; owl:members ( b:weight b:listPrice ) .\n")   # about others
         two("b:price skos:historyNote \"Old.\"@en .\n", "", "bread 2.0.0 dropped or changed 1 statements")
+        note = 'b:price skos:historyNote [ rdfs:label "%s"@en ] .\n'
+        two(note % "2020", note % "2020" + note % "2026")
+        two(note % "2020", note % "2026", "bread 2.0.0 dropped or changed 1 statements")
+        # an axiom without a name, also when something leads to it or when it names the term as a datatype
+        apart = "b:List b:entry _:x . _:x a owl:AllDisjointProperties ; owl:members ( b:%s b:weight ) .\n"
+        two(apart % "price", apart % "listPrice", "bread 2.0.0 dropped or changed")
+        denied = '[] a owl:NegativePropertyAssertion ; owl:targetValue "3"^^b:price .\n'
+        two(denied, denied)
+        two(denied, "", "bread 2.0.0 dropped or changed")
+        yes = MARKED.replace("true", '"1"^^<http://www.w3.org/2001/XMLSchema#boolean>')
+        self.package("releases", "bread", "2.0.0", BREAD + yes + field("listPrice"))
+        self.package("releases", "bread", "1.0.0", BREAD)
+        self.repin()
+        self.allowed()
+        self.package("releases", "bread", "2.0.0", BREAD + yes.replace("boolean", "integer") + field("listPrice"))
+        self.repin()
+        self.refused(f"bread 2.0.0 does not mark {PRICE} as deprecated")
 
     def test_a_successor_has_to_be_there(self):
         self.package("releases", "bread", "2.0.0", BREAD + MARKED)
@@ -704,8 +754,8 @@ class Terms(Plan):
         for name, because in (("KEPT", ""), ("GONE", f"it asks GONE, which needs {PRICE}"),
                               ("NAMED", f"it asks NAMED, which needs {PRICE}"),
                               ("WRONG", "it asks WRONG, which what it runs does not answer as agreed"),
-                              ("CQ2", "it asks CQ2, which has no contract"),
-                              ("CQ7", "it asks CQ7, which has no contract")):
+                              ("CQ2", "what till uses cannot be looked at: it asks CQ2, which has no contract"),
+                              ("CQ7", "what till uses cannot be looked at: it asks CQ7, which has no contract")):
             self.edit("register/till.toml", (asks, asks := f'questions = ["{name}"]'))
             with self.subTest(name):
                 self.refused(because) if because else self.allowed()
@@ -782,24 +832,24 @@ class Terms(Plan):
     def test_nobody_accepts_a_query_that_cannot_be_read(self):
         query = "SELECT $this { $this q:x ?p }"
         self.moved("shop", f"b:Check a sh:NodeShape ; sh:sparql [ sh:select '{query}' ] .\n", "pays")
-        self.refused("what till runs cannot be looked at: shop 1.0.0: the query of a shape cannot be read")
+        self.refused("what till uses cannot be looked at: shop 1.0.0: the query of a shape cannot be read")
         self.edit("register/till.toml", (f'"{B}pays"', f'"{PRICE}"'))
         self.accept()
-        self.refused("what till runs cannot be looked at: shop 1.0.0: the query of a shape cannot be read")
+        self.refused("what till uses cannot be looked at: shop 1.0.0: the query of a shape cannot be read")
 
     def test_a_late_notice_will_not_do_when_nobody_can_look(self):
         self.edit("retirement.toml", ("told_on = 2026-10-20", "told_on = 2026-10-22"))
         self.allowed("unsupported")
         with open(self.home / "register/till.toml", "a") as f:
             f.write('shop = { deployed = "0.9.0", supported = ["0.9.0"] }\n')
-        self.refused("has to be 30 days before the end", "unsupported")
+        self.refused("has to be 30 days before the end", "unsupported", only=False)
 
     def test_nobody_accepts_what_cannot_be_looked_at(self):
         self.edit("register/till.toml", (f'"{NEW}"', f'"{PRICE}"'))
         with open(self.home / "register/till.toml", "a") as f:
             f.write('shop = { deployed = "0.9.0", supported = ["0.9.0"] }\n')
         self.accept()
-        self.refused("what till runs cannot be looked at: there is no package shop 0.9.0")
+        self.refused("what till uses cannot be looked at: there is no package shop 0.9.0")
 
     def test_a_question_of_the_history_can_rest_on_a_datatype(self):
         self.package("releases", "bread", "1.0.0", BREAD + f'b:Receipt b:total "3"^^<{PRICE}> .\n')
@@ -841,11 +891,23 @@ class Terms(Plan):
     def test_what_a_consumer_runs_has_to_be_there_to_be_looked_at(self):
         with open(self.home / "register/till.toml", "a") as f:
             f.write('shop = { deployed = "0.9.0", supported = ["0.9.0"] }\n')
-        self.refused("what till runs cannot be looked at: there is no package shop 0.9.0")
+        self.refused("what till uses cannot be looked at: there is no package shop 0.9.0")
         self.edit("register/till.toml", ('bread = { deployed = "2.0.0", supported = ["2.0.0"] }\n', ""))
-        self.refused("what till runs cannot be looked at: there is no package shop 0.9.0")   # also when it runs no more
+        self.refused("what till uses cannot be looked at: there is no package shop 0.9.0")   # also when it runs no more
         self.untold()
-        self.refused("till was not told", "unsupported")
+        self.refused("till was not told", "unsupported", only=False)
+
+    def test_what_cannot_be_looked_at_stops_the_end_of_support_too(self):
+        with open(self.home / "register/till.toml", "a") as f:
+            f.write('market = { deployed = "1.0.0", supported = ["1.0.0"] }\n')
+        self.package("releases", "market", "1.0.0", "", needs={"shop": "1.0.0"})
+        self.package("releases", "market", "2.0.0", "")
+        self.package("releases", "shop", "1.0.0", "", needs={"helper": "1.0.0"})
+        self.package("releases", "shop", "2.0.0", "")
+        self.refused("what till uses cannot be looked at: there is no package helper 1.0.0", "unsupported", only=False)
+        self.allowed("deprecated")   # that rests on the module alone
+        self.edit("register/till.toml", ('status = "active"  ', 'retired_on = 2026-11-01\nstatus = "retired"  '))
+        self.allowed()   # whoever is gone runs nothing
 
     def test_the_owner_answers_for_what_the_consumer_runs_and_not_for_a_newest_release(self):
         self.package("releases", "shop", "1.0.0", "b:pays rdfs:subPropertyOf b:price .\n", needs={"bread": "1.0.0"})
@@ -1050,6 +1112,11 @@ class Release(Plan):
     def test_a_package_says_the_same_in_its_header_and_in_its_manifest(self):
         self.package("releases", "shop", "1.0.0", "", header={"bread": "1.0.0"})
         self.refused("NO shop 1.0.0 requires other versions in its header than in its manifest")
+        said = f"b:receipt dcterms:requires <{B}bread/2.0.0> .\n"   # a record, and no header
+        self.package("releases", "shop", "1.0.0", said, needs={"bread": "2.0.0"}, header={"paper": "1.0.0"})
+        self.refused("NO shop 1.0.0 requires other versions in its header than in its manifest")
+        self.package("releases", "shop", "1.0.0", "b:receipt dcterms:requires b:paper .\n", needs={"bread": "2.0.0"})
+        self.allowed()
 
 
 if __name__ == "__main__":

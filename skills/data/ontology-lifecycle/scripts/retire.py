@@ -37,12 +37,12 @@ unsupported  maintenance ends. It needs all of the above, and
     one will do for a consumer that attested since then that it does not rely on the subject. An accepted risk replaces
     no notice, and only a consumer that had left by end_support needs none
   - end_support has come
+  - all that a consumer runs and asks can be looked at. Nobody can accept what cannot
   - its own approval
 retired      active use ends. It needs all of the above, and
   - retire_on has come, and it is not before end_support
   - no consumer that runs the module relies on the subject, and each one attested its record after its notice. Or the
-    owner of a consumer accepted exactly the reliance that the check lists, until a day that has not passed. Nobody can
-    accept what a consumer runs and nobody can look at
+    owner of a consumer accepted exactly the reliance that the check lists, until a day that has not passed
   - a register whose statement that all users are listed is not out of date, and no user record that is
   - no newest release of a module relies on the subject, itself or through a package that it leads to
   - the history questions, answered as agreed by the old release with the packages that it selects. For each term, one
@@ -52,8 +52,7 @@ retired      active use ends. It needs all of the above, and
 A consumer relies on a term when one of these holds, whether it runs the module or not:
   - its record names the term, or one that passes a use of it on, or no term of what it runs of the module
   - a package that it runs, or that one of these leads to, uses the term
-  - a question in its record fails without the term, on what it runs, or names it or one that passes a use of it on, or
-    has no contract
+  - a question in its record names the term or one that passes a use of it on, or fails without it, on what it runs
 A package uses a term when any of its statements names it: as subject, predicate, object or datatype, or in the query
 of a shape. Only marks, pointers such as dcterms:replaces, and what the term's own module says of the term itself are
 no use; a term that is itself a shape is a use until it is switched off. The script does not judge whether another
@@ -62,10 +61,12 @@ statement does harm. It lists each thing that names the term, with a digest, and
 property that is defined by the term passes a use on; a list of old terms does not. What passes a use on then counts as
 the term does. The digest is of all that the package says of the thing, and not of the version. So it holds for a later
 release that says the same, and for a consumer that runs one. A query that puts an IRI together while it runs is not
-seen through. It relies on a release when a package that it runs leads to it. A package leads to every one that its
-manifest requires, and so on. All of them have to pass the check of the ontology skill, and to require the same in the
-header as in the manifest. A consumer has left when its record says that it is retired since a day that has come, and
-was attested on that day or later. That is a fact of the past, so it needs no newer attestation.
+seen through. It relies on a release when a package that it runs leads to it; its questions are not read for that.
+Answers are judged by check_answer.py of the ontology-validation skill, which takes "001" and "1" for the same number.
+A package leads to every one that its manifest requires, and so on. All of them have to pass the check of the ontology
+skill, and to require the same in the header as in the manifest. A consumer has left when its record says that it is
+retired since a day that has come, and was attested on that day or later. That is a fact of the past, so it needs no
+newer attestation.
 
 Exit 0: the stage may be in force, and the last line says "may be". 1: something is missing; each NO line says what.
 2: an input or argument is not valid.
@@ -75,6 +76,7 @@ import hashlib
 import json
 import os
 import sys
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -251,9 +253,10 @@ class Packages:
         return self.problems[module, version]
 
     def header_agrees(self, module, version):
-        """Whether the header requires what the manifest requires."""
+        """Whether the header requires what the manifest requires. Another record may use the same words."""
         def said(package, p):
-            return impact.load([self.folder / package[0] / package[1] / f"{package[0]}.ttl"]).objects(None, p)
+            graph = impact.load([self.folder / package[0] / package[1] / f"{package[0]}.ttl"])
+            return {o for s in graph.subjects(RDF.type, OWL.Ontology) for o in graph.objects(s, p)}
 
         return said((module, version), DCTERMS.requires) == set().union(
             *(said(d, OWL.versionIRI) for d in self.asks(module, version).items()))
@@ -276,10 +279,12 @@ class Packages:
         return list(found), [p for wrong in found.values() for p in wrong]
 
     def selected(self, roots):
-        """The files that are loaded together for these packages, {module: version}: of each module only the highest
+        """The packages that are loaded together for these ones, {module: version}: of each module only the highest
         release counts, as the ontology skill selects it."""
-        chosen = self.checker.closure(str(self.folder), roots)
-        return [self.folder / m / v / name for m, v in sorted(chosen.items()) for name in (f"{m}.ttl", "shapes.ttl")]
+        return sorted(self.checker.closure(str(self.folder), roots).items())
+
+    def files(self, roots):
+        return [self.folder / m / v / name for m, v in self.selected(roots) for name in (f"{m}.ttl", "shapes.ttl")]
 
     def newest(self):
         """The newest release of each module, and a newer candidate when there is one."""
@@ -303,29 +308,28 @@ class Packages:
                 (o, p, s) for s, p, o in said if p in BOTH_WAYS and not isinstance(o, Literal)}
         return self.graphs[module, version]
 
-    def read(self, found):
-        """What these packages say, as {(package, owner): (its statements, what they name)}. A query names what it names
-        after its prefixes are applied, and None when it cannot be read. A mark or a pointer names nothing, and an
-        owner that a package only marks or points to has no names there at all."""
-        key = tuple(sorted(found))
-        if key not in self.named:
-            links, out = {}, {}
-            for here in key:
+    def read(self, module, version):
+        """What a package says, as {owner: (what its statements name, its queries with their prefixes)}. A query names
+        what it names after its prefixes are applied, and None when it cannot be read. The prefixes come from what is
+        loaded with this package, and from no other release. A mark or a pointer names nothing."""
+        if (module, version) not in self.named:
+            links, above, out = {}, {}, {}
+            for here in self.selected({module: version}):
                 for s, p, o in self.statements(*here):
                     links.setdefault((s, p), set()).add(o)
-            for here in key:
-                said, above = self.statements(*here), {}
-                for s, _, o in said:
-                    if isinstance(o, BNode):
-                        above.setdefault(o, set()).add(s)
-                for t in said:
-                    for owner in owners(t[0], above):
-                        of, named = out.setdefault((here, owner), (set(), set()))
-                        of.add(t)
-                        if t[1] not in MARKS | POINTERS:
-                            named |= names(t, links)
-            self.named[key] = out
-        return self.named[key]
+            for s, _, o in self.statements(module, version):
+                if isinstance(o, BNode):
+                    above.setdefault(o, set()).add(s)
+            for s, p, o in self.statements(module, version):
+                bound = prefixes(s, links) if p in QUERIES and isinstance(o, Literal) else {}
+                for owner in owners(s, above):
+                    named, queries = out.setdefault(owner, (set(), set()))
+                    if p not in MARKS | POINTERS:
+                        named |= names(p, o, bound)
+                    if p in QUERIES:
+                        queries.add((str(o), str(sorted(bound.items()))))
+            self.named[module, version] = out
+        return self.named[module, version]
 
 
 def owners(node, above):
@@ -342,15 +346,15 @@ def owners(node, above):
     return found or {min(seen)}
 
 
-def names(statement, links):
-    s, p, o = statement
+def names(p, o, bound):
     if not isinstance(o, Literal):
         return {p, o}
-    return {p, o.datatype} - {None} | (query_names(str(o), prefixes(s, links)) if p in QUERIES else set())
+    return {p, o.datatype} - {None} | (query_names(str(o), bound) if p in QUERIES else set())
 
 
 def prefixes(node, links):
-    """The prefixes that a query of a shape may use: what its sh:prefixes declares, there or in what that imports."""
+    """The prefixes that a query of a shape may use: what its sh:prefixes declares, there or in what that imports. One
+    that is declared in two ways stands for None: nobody can say what it means."""
     out, seen, waiting = {}, set(), list(links.get((node, SH.prefixes), ()))
     while waiting:
         here = waiting.pop()
@@ -358,12 +362,15 @@ def prefixes(node, links):
             seen.add(here)
             waiting += links.get((here, OWL.imports), ())
             for d in links.get((here, SH.declare), ()):
-                for prefix in links.get((d, SH.prefix), ()):
-                    out |= {str(prefix): str(ns) for ns in links.get((d, SH.namespace), ())}
+                for prefix in map(str, links.get((d, SH.prefix), ())):
+                    for ns in map(str, links.get((d, SH.namespace), ())):
+                        out[prefix] = ns if out.get(prefix, ns) == ns else None
     return out
 
 
 def query_names(text, bound):
+    if None in bound.values():
+        return {None}
     try:
         return set(map(URIRef, impact.mentioned(translateQuery(parseQuery(text), initNs=bound).algebra, set())))
     except Exception:   # the parser raises many kinds; whatever it is, nobody can say what the query names
@@ -390,11 +397,11 @@ def is_shape(statements):
 def meaning(said, term):
     """All that gives a term its meaning: what is said of it apart from marks and notes, and each axiom without a name
     that names it."""
-    found, inner = block({t for t in said if t[0] != term or t[1] not in MARKS}, term), {o for _, _, o in said}
-    for root in {s for s, _, _ in said if isinstance(s, BNode)} - inner:
+    found = block({t for t in said if t[0] != term or t[1] not in MARKS}, term)
+    for root in {s for s, p, o in said if isinstance(s, BNode) and (
+            p in AXIOMS or p == RDF.type and o in NAMELESS)}:
         axiom = block(said, root)
-        if any(term in t for t in axiom) and any(
-                s == root and (p in AXIOMS or p == RDF.type and o in NAMELESS) for s, p, o in axiom):
+        if any(term in (*t, getattr(t[2], "datatype", None)) for t in axiom):
             found |= axiom
     return found
 
@@ -489,7 +496,9 @@ class Facts:
             why += self.listing(consumer, roots) + uses
             unseen = self.unread(found)   # it is empty until here
             touched = runs or bool(uses)
-            why += self.asking(consumer, self.packages.selected(roots), touched, asked)
+            unseen += [f"it asks {q}, which has no contract in the catalogue" for q in consumer["questions"]
+                       if "contract" not in self.questions.get(q, {})]
+            why += self.asking(consumer, self.packages.files(roots), touched, asked)
         if why or unseen or runs or name in self.told:
             self.reasons[name], self.unseen[name] = why, unseen
             self.covers[name] = hashlib.sha256(json.dumps(
@@ -513,27 +522,28 @@ class Facts:
     def mentions(self, found):
         """Whatever in these packages names a term that is to be retired, or one that passes a use of it on, as (what
         letting it stay covers, package, owner, words). Only the module's own description of the term is none, unless it
-        is a shape that still checks. This covers all that its package says of the owner, and not the version."""
-        out = []
-        for (here, owner), (said, named) in self.packages.read(found).items():
+        is a shape that still checks. This covers all that its package says of the owner, and how many things without a
+        name are described like that. It does not cover the version."""
+        listed, alike = [], Counter()
+        for here, owner, named, queries in ((h, o, *v) for h in found for o, v in self.packages.read(*h).items()):
             home, hit = self.standing_in.get(owner) == here[0], sorted(named & {*self.standing_in} - {None})
             own = home and owner in self.gone
             more = named and owner in self.standing_in and not home   # another module says more of it than a mark
             if own and off(self.packages.statements(*here), owner) or not (own or hit or more):
                 continue
             content = to_canonical_graph(graph_of(block(self.packages.statements(*here), owner)))
-            key = json.dumps([here[0], sorted(" ".join(x.n3() for x in t) for t in content),
-                              sorted(n for n in named if isinstance(n, URIRef))])
+            said = json.dumps([here[0], sorted(" ".join(x.n3() for x in t) for t in content), sorted(queries)])
             name = owner if isinstance(owner, URIRef) else "something without a name"
             says = ("is itself a shape that still checks" if own else f"still names {', '.join(hit)}" if hit else
                     "gets more said about it here than a mark")
-            out.append((hashlib.sha256(key.encode()).hexdigest(), here, owner, f"{' '.join(here)}: {name} {says}"))
-        return sorted(out, key=lambda m: (m[3], m[0]))
+            listed.append((said, here, owner, f"{' '.join(here)}: {name} {says}"))
+            alike[said, here] += 1
+        return sorted(((hashlib.sha256(f"{alike[said, here]} {said}".encode()).hexdigest(), here, *more)
+                       for said, here, *more in listed), key=lambda m: (m[3], m[0]))
 
     def unread(self, found):
         return [f"{' '.join(here)}: the query of a shape cannot be read, so nobody can say what it uses"
-                for here in sorted({here for (here, _), (_, named) in self.packages.read(found).items()
-                                    if None in named})]
+                for here in sorted(set(found)) if any(None in n for n, _ in self.packages.read(*here).values())]
 
     def ask(self, entry, home, paths):
         """How a question is answered on these files, the terms that its query names, and those it fails without."""
@@ -541,7 +551,7 @@ class Facts:
         named = {t for t in self.standing_in if str(t) in reads}
         if result["status"] != "pass":
             return result, named, set()
-        return result, named, {t for t in self.gone if impact.answer(
+        return result, named, {t for t in self.standing_in if impact.answer(
             self.checker, entry, home, impact.load(paths).without(t), self.inputs)[0]["status"] != "pass"}
 
     def asking(self, consumer, paths, touched, asked):
@@ -549,7 +559,6 @@ class Facts:
         for name in consumer["questions"]:
             entry = self.questions.get(name, {})
             if "contract" not in entry:
-                yield f"it asks {name}, which has no contract in the catalogue, so nobody can say what that rests on"
                 continue
             asked[name] = [self.inputs.digest(p) for p in contract_files(self, entry, self.catalogue.parent)]
             result, named, fails = self.ask(entry, self.catalogue.parent, paths)
@@ -600,7 +609,7 @@ def kept_and_marked(facts):
     newest = {here: packages.statements(*here) for here in packages.newest() if not packages.wrong(*here)}
     for name in plan["terms"]:
         term, had = URIRef(name), meaning(was, URIRef(name))
-        notes = {t for t in block(was, term) if t[0] == term and t[1] in MARKS - {OWL.deprecated, DCTERMS.modified}}
+        notes = block({t for t in was if t[0] != term or t[1] in MARKS - {OWL.deprecated, DCTERMS.modified}}, term)
         if not had | notes:
             yield f"{module} {old['version']} says nothing about {name}"
         successor = plan["replacement"].get("terms", {}).get(name)
@@ -614,7 +623,7 @@ def kept_and_marked(facts):
         for version in later:
             all_ = packages.statements(module, version)
             says, has = {t for t in all_ if t[0] == term}, meaning(all_, term)
-            lost = in_words(had | notes) - in_words(has | says)
+            lost = in_words(had | notes) - in_words(has | block(all_, term))
             if lost:
                 yield (f"{module} {version} dropped or changed {len(lost)} statements about {name}: an "
                        "identifier keeps its meaning")
@@ -627,7 +636,8 @@ def kept_and_marked(facts):
                        "or two became one")
             if versions.index(version) < versions.index(new["version"]):
                 continue
-            if {o for _, p, o in says if p == OWL.deprecated} != {Literal(True)}:
+            marks = [getattr(o, "value", None) for _, p, o in says if p == OWL.deprecated]
+            if not marks or any(mark is not True for mark in marks):
                 yield f"{module} {version} does not mark {name} as deprecated"
             if successor and says_yes(all_, URIRef(successor), OWL.deprecated):
                 yield f"{module} {version} marks the successor {successor} as deprecated too"
@@ -646,6 +656,8 @@ def told(facts):
             yield f"{notice['evidence']} is empty"
     for name, why in facts.reasons.items():
         left = name not in facts.there
+        if not left:
+            yield from (f"what {name} uses cannot be looked at: {problem}" for problem in facts.unseen[name])
         if left and facts.consumers[name]["retired_on"] <= plan["end_support"]:
             continue   # it was gone before support ended
         if name not in facts.told:
@@ -678,7 +690,6 @@ def nobody_left(facts):
     for name, why in facts.reasons.items():
         if name not in facts.there:
             continue
-        yield from (f"what {name} runs cannot be looked at: {problem}" for problem in facts.unseen[name])
         risk, owner = risks.get(name), facts.there[name]["owner_role"]
         against = [] if risk is None else [says for bad, says in (
             (risk["by"] != owner, f"only {owner} may accept it"),
@@ -710,7 +721,7 @@ def history(facts):
     _, wrong = facts.packages.reach(facts.target)
     if wrong:
         return wrong
-    paths, proven = facts.packages.selected(dict([facts.target])), set()
+    paths, proven = facts.packages.files(dict([facts.target])), set()
     for entry in facts.plan["history"]:
         entry = {"id": entry["question"], "contract": entry["contract"]}
         result, _, fails = facts.ask(entry, facts.home, paths)
