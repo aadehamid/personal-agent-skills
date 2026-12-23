@@ -189,6 +189,7 @@ class Delivery:
                           **{k: data[k] for k in ("consumer", "fresh_days", "if_not_current")}}
         except OSError as exc:
             raise rs.BadInput(f"cannot read a question's query: {exc}") from None
+        self.queries = self.terms["questions"][1::2]   # the digest of each question's query, in the same order
 
 
 def file_graphs(path, named):
@@ -235,7 +236,7 @@ def answers(delivery, dataset, slot=None):
     Each result also holds what status needs to ask the store the same question again."""
     ca, (merged, named) = checker(), rdflib_views(dataset)
     out = []
-    for path, fields, expected, sha in delivery.questions:
+    for (path, fields, expected, sha), query_sha in zip(delivery.questions, delivery.queries):
         scoped, asked = fields.get("graph_scope") == "named", {}
 
         def ask(graph, query, variables):
@@ -246,6 +247,8 @@ def answers(delivery, dataset, slot=None):
             return [[row.get(Variable(v)) for v in variables] for row in rows]
         try:
             r = ca.evaluate(path, fields, expected, sha, named if scoped else merged, scoped, ask)
+            if r["query_sha256"] != query_sha:   # the checker reads the query each time it asks
+                raise rs.BadInput(f"the query of {path} changed after the delivery was read; run it again")
             result = {k: r.get(k) for k in RESULT}
         except ca.Invalid as exc:
             if not slot:

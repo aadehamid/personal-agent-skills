@@ -24,8 +24,8 @@ stop_when = ["The till rejects a loaf that it sold yesterday."]
 # Each question whose answer differs between the two sides, with the reason. {} says that every answer stays.
 answers_to_change = { CQ1 = "The till reads the allergen field from this release on." }
 
-# Written by the script; do not edit it. And the file that says what cannot be switched back (consequences.toml).
-journal = "journal.json"
+# The file that says what cannot be switched back. The script keeps its journal beside this file, as
+# <name of this file>.journal.json; do not edit that one, and do not rename this one before the rollout is finished.
 consequences = "consequences.toml"
 
 # Both are delivery files of the rdf-store skill, with one record and the same two slots.

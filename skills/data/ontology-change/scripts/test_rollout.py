@@ -111,6 +111,21 @@ record = "current.json"
             ),
         )
 
+    def changed(self, name, old, new):
+        """The file with this change, for the length of one block."""
+
+        @contextlib.contextmanager
+        def block():
+            before = (self.home / name).read_text()
+            self.edit(name, (old, new))
+            yield
+            self.write(name, before)
+
+        return block()
+
+    def current_slot(self):
+        return json.loads((self.home / "current.json").read_text())["current"]["slot"]
+
     def refresh(self, version, *only):
         for name, source in (
             ("tablet/bread.ttl", f"releases/bread/{version}/bread.ttl"),
@@ -186,7 +201,7 @@ complete = {{ {SAID}, on = {deliver.now().date()} }}
         self.assertEqual(code, 1, out)
         self.assertIn(part, out)
         if not touched:
-            self.assertFalse((self.home / "journal.json").exists())
+            self.assertFalse((self.home / "rollout.journal.json").exists())
             self.assertEqual(len(self.server.stores["b"]), 0)
 
 
@@ -251,6 +266,61 @@ class ThereAndBack(Till):
         (self.home / "current.json").unlink()
         self.assertIn("has no record", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
 
+    def test_the_store_answers_the_approved_questions_and_not_only_the_recorded_ones(self):
+        self.moved()
+        self.nothing_done()
+        self.tool("back")
+        self.refresh("1.0.0")
+        self.assertStatus(0, "before", "use", "restored")
+        record = json.loads((self.home / "current.json").read_text())
+        record["current"]["answers"] = []
+        self.write("current.json", json.dumps(record))
+        self.assertStatus(0, "before", "use", "restored")
+        self.server.answer = lambda data: data.replace(b"price", b"wrong")
+        self.assertIn("answer CQ1 as approved", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
+
+    def test_a_record_that_names_another_store_counts_for_nothing(self):
+        text = (self.home / "current.json").read_text()
+        self.write("current.json", text.replace("/a/data", "/b/data"))
+        self.assertIn("names a slot that", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
+
+    def test_what_changes_during_the_look_is_on_no_side(self):
+        self.moved()
+        self.nothing_done()
+        real, done = rollout.read_copy, []
+
+        def meanwhile(at, home):  # the store goes back, and a refresh of the move arrives late
+            if not done:
+                done.append(at)
+                with mock.patch.object(rollout, "read_copy", real):
+                    self.assertEqual(self.tool("back")[0], 0)
+                self.refresh("2.0.0")
+            return real(at, home)
+
+        with mock.patch.object(rollout, "read_copy", meanwhile):
+            why = str(self.assertStatus(1, "unknown", "stop", "under way")["why"])
+        self.assertIn("store changed while it was looked at", why)
+        self.assertIn("another run wrote to the journal", why)
+        self.assertStatus(1, "partial", "stop", "under way")
+
+    def test_a_page_that_breaks_off_is_not_read(self):
+        class Short(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "115")
+                self.end_headers()
+                self.wfile.write(b"<p>A loaf has 2")
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Short)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.edit("rollout.toml", ("viewer/index.html", f"http://127.0.0.1:{server.server_address[1]}/"))
+        self.assertIn("could not be read", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
+
     def test_a_copy_can_be_read_from_an_address(self):
         served, asked = {"/": (self.home / "viewer-1.0.0.html").read_bytes()}, []
 
@@ -312,7 +382,7 @@ class Approved(Till):
                 self.edit(name, (old, new))
                 code, out = self.move()
                 self.assertEqual((code, "REFUSED" in out), (1, True), out)
-                self.assertFalse((self.home / "journal.json").exists())
+                self.assertFalse((self.home / "rollout.journal.json").exists())
                 self.assertEqual(len(self.server.stores["b"]), 0)
                 self.write(name, before)
         for version in ("1.0.0", "2.0.0"):  # another store behind the same slot
@@ -339,6 +409,32 @@ class Approved(Till):
             self.assertEqual(self.move()[0], 0)
         self.assertNotIn("cost", str(list(self.server.stores["b"])))
         self.assertIn("changed after its approval", str(self.status()[1]["why"]))
+
+    def test_a_query_that_changes_after_the_approval_is_not_asked(self):
+        self.approve()
+        real = rollout.check_approval
+
+        def later(*args):
+            answer = real(*args)
+            self.write("contracts/cq1.rq", QUERY + "SELECT ?field { VALUES ?field { b:weight b:price b:allergen } }")
+            return answer
+
+        with mock.patch.object(rollout, "check_approval", later):
+            self.assertRefused("changed after the delivery was read", self.move(), touched=True)
+        self.assertEqual((len(self.server.stores["b"]), self.current_slot()), (0, "a"))
+
+    def test_a_rollout_file_that_changes_after_the_move_hides_nothing(self):
+        self.moved()
+        self.refresh("2.0.0")
+        self.held_invoice()
+        self.tool("back")
+        self.refresh("1.0.0")
+        self.assertStatus(3, "before", "use", "repair open")
+        self.write("none.toml", (self.home / "consequences.toml").read_text().split("[[consequence]]")[0])
+        with self.changed("rollout.toml", 'consequences = "consequences.toml"', 'consequences = "none.toml"'):
+            self.assertIn("before side changed", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
+            self.assertRefused("(rollout changed)", self.tool("back"), touched=True)
+        self.assertStatus(3, "before", "use", "repair open")
 
     def test_an_approval_counts_for_its_rollout_its_role_and_its_days(self):
         day = deliver.now().date()
@@ -376,8 +472,14 @@ class Approved(Till):
         self.edit("viewer-1.0.0.html", ("2 fields", "2 old fields"))
         self.assertRefused("(copies changed)", self.tool("back"), touched=True)
         self.edit("viewer-1.0.0.html", ("2 old fields", "2 fields"))
-        (self.home / "releases/bread/2.0.0/bread.ttl").unlink()
+        new = self.home / "releases/bread/2.0.0/bread.ttl"
+        self.nothing_done()
+        new.write_text("@prefix invalid remainder")
+        self.assertIn("cannot be read", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
         self.write("consequences.toml", "not toml")
+        self.assertEqual(self.tool("back")[0], 0)
+        self.assertEqual(self.current_slot(), "a")
+        new.unlink()
         self.assertEqual(self.tool("back")[0], 0)
 
 
@@ -387,18 +489,6 @@ class Plans(Till):
         self.assertEqual(code, 1, out)
         self.assertIn(part, out)
         self.assertNotIn("READY for", out)
-
-    def changed(self, name, old, new):
-        """The file with this change, for the length of one block."""
-
-        @contextlib.contextmanager
-        def block():
-            before = (self.home / name).read_text()
-            self.edit(name, (old, new))
-            yield
-            self.write(name, before)
-
-        return block()
 
     def test_each_answer_that_differs_has_its_reason(self):
         reason = 'answers_to_change = { CQ1 = "The till reads the allergen field from this release on." }'
@@ -424,6 +514,13 @@ class Plans(Till):
                     self.assertNotReady("CQ2 is named in answers_to_change and keeps its answer")
         with self.changed("contracts/cq1-2.toml", f", ['<{B}allergen>']", ""):
             self.assertNotReady("the files of the after side do not answer CQ1")
+
+    def test_two_contracts_with_one_name_are_refused(self):
+        self.write("contracts/price.toml", CQ1)
+        questions = 'questions = ["contracts/cq1.toml"'
+        with self.changed("delivery-1.0.0.toml", questions, questions + ', "contracts/price.toml"'):
+            code, out = self.tool("plan")
+            self.assertEqual((code, "two contracts are named CQ1" in out), (2, True), out)
 
     def test_each_file_of_a_copy_shows_its_side(self):
         for old, new, part in (
@@ -475,7 +572,7 @@ class Plans(Till):
         self.refresh("1.0.0")
         code, out = self.tool("status", "--report", self.home / "rehearsal-status.json")
         self.assertEqual(code, 0, out)
-        (self.home / "journal.json").unlink()
+        (self.home / "rollout.journal.json").unlink()
         self.edit(
             "rollout.toml", ('environment = "rehearsal"', 'environment = "live"\nrehearsal = "rehearsal-status.json"')
         )
@@ -485,6 +582,7 @@ class Plans(Till):
         for change, part in (
             ({}, None),
             ({"went_over": False}, "did not go"),
+            ({"went_over": "false"}, "did not go"),
             ({"verdict": "moved"}, "did not go"),
             ({"environment": "live"}, "did not go"),
             ({"releases": {**good["releases"], "after": "x"}}, "was of other releases"),
@@ -550,7 +648,7 @@ class Interrupted(Till):
             self.assertStatus(1, "partial", "stop", "under way")
             self.server.stores["b"].clear()
             self.write("current.json", record)
-            (self.home / "journal.json").unlink()
+            (self.home / "rollout.journal.json").unlink()
         self.assertGreater(stop, 5)
         self.assertGreater(halves, 0)
 
@@ -605,7 +703,7 @@ class Interrupted(Till):
         self.moved()
         self.edit("viewer-1.0.0.html", ("2 fields", "2 fields now"))
         self.approve()
-        self.assertRefused("has begun from another before side", self.move(), touched=True)
+        self.assertRefused("has begun with another before side", self.move(), touched=True)
 
     def test_a_rollout_that_takes_too_long_is_escalated(self):
         self.moved()
@@ -633,7 +731,7 @@ class Interrupted(Till):
         real = rollout.check_approval
 
         def meanwhile(*args):
-            self.write("journal.json", '{"journal": "rollout-journal/1", "events": []}')
+            self.write("rollout.journal.json", '{"journal": "rollout-journal/1", "events": []}')
             return real(*args)
 
         with mock.patch.object(rollout, "check_approval", meanwhile):
@@ -642,7 +740,7 @@ class Interrupted(Till):
 
     def test_nothing_goes_back_before_it_went(self):
         self.assertEqual(self.tool("back")[0], 2)
-        self.write("journal.json", "{}")
+        self.write("rollout.journal.json", "{}")
         self.assertEqual(self.tool("status")[0], 2)
 
 
@@ -691,6 +789,18 @@ class Consequences(Till):
         self.held_invoice()
         [row] = self.assertStatus(0, "after", "use", "moved")["consequences"]
         self.assertEqual(row["state"], "stands")
+
+    def test_an_entry_of_a_day_to_come_settles_nothing(self):
+        self.held_invoice()
+        day = deliver.now().date()
+        for recorded, code in ((day, 3), (day + timedelta(1), 2)):
+            with self.changed(
+                "corrections.toml",
+                "from = 2026-04-01\nrecorded = 2026-07-01",
+                f"from = 2026-04-01\nrecorded = {recorded}",
+            ):
+                found, out = self.tool("status")
+                self.assertEqual((found, "a day to come" in out), (code, code == 2), out)
 
     def test_an_answer_that_is_not_settled_goes_to_its_owner(self):
         self.edit(

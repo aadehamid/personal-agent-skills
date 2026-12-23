@@ -47,13 +47,13 @@ Done when the approval holds the person's own words about this digest.
 | `repair open` | Everything is in place, and something that was done is not put right. | Its owner repairs it. See below. |
 | `moved`, `restored` | Store, copies and consequences are all as asked. | Keep the report. |
 
-`the consumer: stop` is an order for as long as it stands, whatever the verdict. A version number that looks right changes nothing: the script compares contents and asks the questions again.
+`the consumer: stop` is an order for as long as it stands, whatever the verdict. So is any exit code but 0 and 3, for example when a file cannot be read. A program that asks `status` goes by the exit code. A version number that looks right changes nothing: the script compares contents and asks the questions again.
 
 ## Go back
 
 Go back when a stop condition is met, when the consumer's owner asks, or when `under way` lasts longer than the plan allows and nobody can say when it ends. `status` then names the role to tell.
 
-`back` needs no new approval. It needs the old side exactly as it was approved, so leave those files alone until the rollout is finished. It works also when the new side is damaged. A rollout that was taken back is over: plan a new one to try again.
+`back` needs no new approval. It needs the old side and `rollout.toml` exactly as they were approved, so leave those files, their names and the journal beside them alone until the rollout is finished. It works also when the new side is damaged or cannot be read. A rollout that was taken back is over: plan a new one to try again.
 
 When the store's own copy of the old release is damaged, `back` cannot load into the slot in use. Load the old delivery into the other slot with `deliver.py`; `status` accepts the old release in either slot.
 
@@ -62,7 +62,7 @@ When the store's own copy of the old release is damaged, `back` cannot load into
 A payment, a notice or a report that went out stays out after `back`. For each one, a ledger of the `ontology` skill's `conclusions.py` gives two answers for the day that counted: by what was known then, and by all that is recorded now.
 
 - **Same answer:** the action stands.
-- **Another answer:** the action needs a repair by its owner, with evidence, dated on or after the day on which the new answer was recorded. Leave the old entry in the ledger. It shows why the action was right by what was known.
+- **Another answer:** the action needs a repair by its owner, with evidence, dated on or after the day from which the ledger gives the new answer. Leave the old entry in the ledger. It shows why the action was right by what was known.
 - **No settled answer:** its owner decides, and the ledger gets the entry that settles it.
 
 ## What always holds, and what holds only if people act
@@ -83,4 +83,4 @@ Tell the person which of these depend on somebody, by role. The model in `formal
 - A copy that is not listed is not looked at. A page can be right at its address and old in somebody's browser.
 - The script cannot check who wrote an approval, or whether the statement that a list is complete is true.
 - One person runs the steps. Two runs at once are refused only when one of them has already written to the journal.
-- `status` says what was there when it looked. Ask it again before each use that matters.
+- `status` says what was there when it looked. It looks twice and counts what was the same both times, so it misses only a thing that changed there and back in between. Ask it again before each use that matters.

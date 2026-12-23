@@ -621,6 +621,12 @@ class Input(Base):
         with mock.patch.object(rs, "pack", later):
             self.assertEqual((self.load("1.0.0", "a")[0], self.server.seen), (2, []))
 
+    def test_a_query_that_changes_after_the_delivery_was_read_is_not_asked(self):
+        delivery = deliver.Delivery(self.dir / "delivery-1.0.0.toml", True)
+        self.write("q.rq", (self.dir / "q.rq").read_text(encoding="utf-8") + "# another word\n")
+        with self.assertRaisesRegex(deliver.rs.BadInput, "changed after the delivery was read"):
+            deliver.answers(delivery, delivery.dataset)
+
     def test_a_blank_node_in_two_graphs_is_refused_before_any_request(self):
         self.write("two.nq", "_:x <e:p> <e:o> <e:g1> .\n_:x <e:p> <e:o> <e:g2> .\n")
         self.delivery("1.0.0", files=["two.nq"])

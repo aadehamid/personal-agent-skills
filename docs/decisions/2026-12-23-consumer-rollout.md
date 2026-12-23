@@ -18,9 +18,11 @@ The owner had approved that old and new answers are compared, that recovery is r
 The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
 
 - **One script on top of `deliver.py` moves one consumer.** `rollout.py` has four commands: `plan`, `move`, `back` and `status`. It loads nothing itself and restates no check of the store.
-- **An approval binds one digest over everything it rests on:** both releases, the terms, the answer contracts, the slots, every copy's files, the assessment and the rehearsal. `move` reads the files once, compares them with the approval, and loads what it read.
+- **An approval binds one digest over everything it rests on:** the rollout file, both releases, the terms, the answer contracts and queries, the slots, every copy's files, the assessment and the rehearsal. `move` reads the files once, compares them with the approval, and loads what it read.
 - **The way back needs no new approval, only the old side unchanged.** Asking again would cost time when it matters most.
-- **The consumer's gate is `status`, and it looks at things, not at version numbers.** The store has to give the approved answers, and each copy has to be the approved file byte for byte. A copy that is old, foreign or unreadable stops the consumer and prevents the verdict "restored".
+- **The consumer's gate is `status`, and it looks at things, not at version numbers.** The store has to give the approved answers to the approved questions, whatever its own record says, and each copy has to be the approved file byte for byte. A copy that is old, foreign or unreadable stops the consumer and prevents the verdict "restored".
+- **`status` looks twice.** Reading a store and several copies takes time. What was the same in both looks was so at one moment, and anything else counts as unknown.
+- **The journal has a fixed place beside the rollout file, and that file may not change after the move.** Otherwise an edit could point `status` at an empty list of consequences.
 - **The script writes to no copy.** It names who has to refresh it.
 - **A live move needs a rehearsal of the same two releases that went there and came back,** on a record of its own.
 - **A consequence is settled only by evidence.** The dated ledger gives the answer as known then and the answer now. If they agree, the action stands. If they differ, its owner's repair has to be on record. Someone states that the list is complete, as of the last step.
