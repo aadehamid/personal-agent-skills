@@ -2,8 +2,8 @@
 
 Coordinates ontology work. `route.py` routes a request to the one skill that serves it, with exactly the
 actions its grants allow. `budget.py` holds billable work within the cost owner's limits, and `compare_routes.py`
-chooses a route for a task from held-out results. `resume.py` keeps the project resumable on any POSIX host
-(Linux or macOS).
+chooses a route for a task from held-out results. `reader.py` answers agents and applications from the graphs and
+passages that each may read. `resume.py` keeps the project resumable on any POSIX host (Linux or macOS).
 
 A request (new work, a read-only review, a change or an incident) names who asks, who owns the outcome, the
 pinned targets and each grant with who gave it. `route.py` checks it against an authority roster (who may grant
@@ -43,6 +43,13 @@ needs only the Python standard library: no network, no memory store and no conve
 | `formal/Budget.tla` | The TLA+ model of workers sharing one allowance; each action is one ledger operation. |
 | `formal/Budget.cfg` | The model with an atomic reservation: TLC finds no error. |
 | `formal/BudgetBroken.cfg` | The model with the reservation split into a read and a write: TLC finds two workers overspending. |
+| `scripts/reader.py` | The reading service: puts an access file (`ontology-access/1`) in force and answers each caller from what it permits, on 127.0.0.1. Needs rdflib and owlrl, and the ontology-discovery skill beside this one for passages. Its docstring holds the format, the interfaces and the replies. |
+| `scripts/test_reader.py` | Tests on the running service, the replay of the model's three counterexamples, the TLC model check, and two contracts CrossHair checks (`one_role_at_a_time` and `premises_up_to_three`). |
+| `templates/access.toml` | A commented access file to copy. |
+| `formal/Access.tla` | The TLA+ model of two callers, changing permissions and kept answers. |
+| `formal/Access.cfg` | The model with every safeguard: TLC finds no error. |
+| `formal/AccessNoLastLook.cfg`, `formal/AccessOneKey.cfg`, `formal/AccessNoLock.cfg` | The model with one safeguard off: TLC finds a closed answer that leaves. |
+| `formal/AccessServed.cfg` | Checks that the model does serve a permitted caller: TLC finds the steps that lead there. |
 | `scripts/resume.py` | Reads and checks the record (`ontology-project/1`), hashes every artifact it names, writes the report (`ontology-project-resume/1`) and the memory summary (`ontology-project-summary/1`), and compares a summary from a memory store with the records. Its docstring holds the formats and exit codes. |
 | `scripts/project_state.py` | The pure assessment: which results are stale and why, the baseline, the next action's status, and the reconciliation of a memory summary. No file access, clock or network. |
 | `scripts/test_resume.py` | The tests, and `stale_up_to_three`, the bounded contract CrossHair checks. |
@@ -97,6 +104,45 @@ locality limits (checked by the tests), or a file system whose flock does not wo
 is not a pass. The tests refuse a jar whose sha256 is not the pin in `SOURCES.md`. CI installs that jar
 and sets `REQUIRE_TLC=1`, which turns a missing jar into a failure.
 
+## How a withdrawn permission takes effect
+
+A role gives a purpose, an interface and graphs or sources together. A caller may read a graph for a purpose
+through an interface only when one of its roles gives all three, and a graph of conclusions only when the caller
+may read every graph that it was drawn from. CrossHair confirms both rules over all paths, for two roles and for
+three graphs with every pattern of `derived_from` (`test_reader.one_role_at_a_time` and
+`test_reader.premises_up_to_three`).
+
+Each answer is built from the permitted graphs alone and kept under exactly those graphs. Before it leaves, the
+access file in force is read again under a shared lock that is held until the answer is handed over. `apply` takes
+that lock alone. So a withdrawal takes effect when `apply` returns.
+
+The model, `formal/Access.tla`, has two callers who ask the same question and up to three changes of permission.
+TLC 1.7.4 checks that no answer leaves for a caller who may not read, at that moment, everything it was built from
+(7,677 distinct states, no error). With one safeguard off, TLC finds a closed answer that leaves, and
+`test_reader.Order` replays each case on the running service, with and without the safeguard:
+
+| Safeguard off | What TLC finds |
+|---|---|
+| The last look at the permission | The permission is withdrawn while the answer is built, and the answer leaves. |
+| The permitted graphs in the key | One caller's kept answer is found by another caller with the same question. |
+| The lock | The permission is withdrawn between the last look and the handing over. |
+
+The model covers the order of these steps only. It is no proof that access is closed everywhere. It leaves out:
+
+- whoever can read the graph files, the state folder, the service's memory or another store directly, and any
+  process of the same user;
+- an answer that was delivered earlier, and copies made of it;
+- how long an answer takes, which may tell a caller something about the size of the permitted graphs or about
+  whether an answer was kept;
+- several hosts: the lock needs one POSIX host whose file system supports flock;
+- what a permitted graph itself says about a closed one. A passage that repeats six words of a closed source, or
+  its id, title or path, is refused, and that refusal can tell a caller that something is closed. Search and query
+  do not compare texts.
+
+One query is worked out at a time, so a slow one makes other callers wait. It does not hold up `apply`. rdflib's
+SPARQL client sends its default graph's name unless it is opened with `Dataset(store, default_union=True)`; without
+that, the answer is empty.
+
 ## How staleness is decided
 
 A check records the digest of each input it ran on and, for each check it runs after, the run digest of the run
@@ -137,6 +183,12 @@ of 5,000 checks does not reach Python's recursion limit.
   over a cheaper model, exclude a route below each bar, exact answers included, with no accepted task even when
   the bar allows none, or with held-out tasks from one domain, stop when none qualifies, and refuse malformed
   inputs, one task in two domains among them.
+- Reading service added on 2026-12-22. Decided in `docs/decisions/2026-12-22-governed-reader.md`. The tests warm
+  the kept answers, withdraw a role and ask again through query, conclusions, search, passages and export, with a
+  caller who keeps the role as the control; compare every refusal byte by byte; compare a closed graph and source
+  with ones that never existed; use rdflib's own SPARQL client as a second consumer; refuse FROM, SERVICE and
+  updates without a connection; hold a caller who does not read to the time limit; and check that a suggestion
+  writes one file in the intake folder and changes nothing else.
 - Routing added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-request-routing.md`. The tests
   route each kind to its own entry point, fall back from ontology-discovery to ontology for new work, stop an
   incident while ontology-lifecycle is missing and still route a review, refuse an edit, approval, release or
@@ -183,5 +235,8 @@ of 5,000 checks does not reach Python's recursion limit.
   - Entry point still to build: ontology-lifecycle (an incident stops until it is installed).
     ontology-validation and ontology-discovery ship specialist entries.
   - The tools profile is written by hand. A helper that lists what a host has installed would remove that step.
-  - `formal/Budget.tla` is kept in step with `budget.py` by hand. CI runs TLC on the model, but nothing checks
-    that the model still matches the code: when the ledger operations change, update the model with them.
+  - `formal/Budget.tla` and `formal/Access.tla` are kept in step with `budget.py` and `reader.py` by hand. CI runs
+    TLC on the models, but nothing checks that a model still matches the code: when the operations change, update
+    the model with them.
+  - The reading service holds its graphs in memory and listens on 127.0.0.1 only. A use from other hosts needs a
+    proxy with TLS in front of it, and a large graph needs a store with the same decision in front.
