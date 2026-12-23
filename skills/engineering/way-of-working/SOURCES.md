@@ -233,3 +233,9 @@ the versions and commands a project actually uses before applying them.
 - For graph claims, use the W3C recommendations for
   [SHACL](https://www.w3.org/TR/shacl/), [OWL 2 Direct Semantics](https://www.w3.org/TR/owl2-direct-semantics/)
   and [SPARQL 1.1 Query](https://www.w3.org/TR/sparql11-query/).
+
+## 7. Checking verification evidence (2026-12-22)
+
+- The [Draft 2020-12 validator in jsonschema 4.26.0](https://github.com/python-jsonschema/jsonschema/blob/a7277432b0f7bcd0551f6e589d30457017125df4/jsonschema/validators.py#L812)
+  checks the structure of each record. The local checker validates the
+  declared obligations, evidence and Git revisions separately.

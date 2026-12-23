@@ -166,6 +166,10 @@ Missing evidence, next action and responsible owner
 - Report maintenance independently as `in sync`, `updated`, `bug` or `blocked`.
   Flag drift separately. An updated model can still expose a defect.
 
+For a project that wants to check these records mechanically, see
+[structured evidence](verification-evidence.md#check-a-candidate). Keep
+the project's existing controls.
+
 ## Maintain coverage
 
 Before each affected change, compare the last verified landed revision with

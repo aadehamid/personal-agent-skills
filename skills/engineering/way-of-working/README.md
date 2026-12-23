@@ -17,6 +17,9 @@ tests how agents use the guidance. Agents start in `SKILL.md`.
 | `references/before-push.md` | agent, before every push | The six checks, the independent-review command and how to handle its findings, plus proving a new check fails. |
 | `references/guardrails.md` | agent, when a project lacks them, before a one-off count script, when changing pure-Python contracts, or when creating/maintaining formal verification | The order to build the guardrails in, the shared deterministic tool, the one check script run by CI and a pre-push hook, conditional CrossHair symbolic checks for pure Python, optional `pstack` formal-verification workflows, and the split between mechanical rules and judgement rules. |
 | `references/formal-verification.md` | agent, before design, when verified behavior changes and before claiming completion | How to choose a check, demonstrate that it catches a fault, state its limits and keep the evidence current. |
+| `references/verification-evidence.md` | agent, if a project wants a structured verification record | How to check evidence, review and changes to inputs. |
+| `schemas/verification-evidence.json` | record producers and reviewers | JSON Schema for plans, results and reviews. |
+| `scripts/verification_evidence.py` | agent or CI, on request | Checks the record against the plan, Git inputs, artifacts and independent review. |
 | `references/documents.md` | agent, when writing project docs | One place per meaning, method vs record, moving approved text, handover notes. |
 | `references/tools.md` | agent, when locating helper skills or checking verifier support | Where to look, how to check versions and permissions, and which tools can start downloads. |
 | `references/fast-path.md` | agent, before a small, low-risk change | The second path: which changes qualify, and how no-mistakes takes one to an open pull request. How `path-ledger.py` compares the two paths. |

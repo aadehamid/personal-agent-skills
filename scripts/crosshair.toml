@@ -259,3 +259,13 @@ target = [
     'post: (__return__ is True) == (0 < assessed == scheduled and assessed - passed <= (0 if strict else scheduled // 10))',
     'post: (__return__ is False) == (assessed - passed > (0 if strict else scheduled // 10))',
 ]
+
+['skills/engineering/way-of-working/scripts/verification_evidence.py']
+acceptable = [
+    '(method: str, required: bool, outcome: str) -> bool',
+    'post: not __return__ or outcome not in ("FAILED", "COUNTEREXAMPLE_FOUND")',
+    'post: (__return__ and outcome == "PROVED") == (method == "proof" and outcome == "PROVED")',
+    'post: (outcome != "VERIFIED_WITHIN_BOUNDS") or (__return__ == (method in ("model", "symbolic")))',
+    'post: (outcome != "TESTED") or (__return__ == (method in ("test", "behavior", "semantic")))',
+    'post: (outcome not in ("INCONCLUSIVE", "TIMEOUT", "UNSUPPORTED", "BLOCKED", "NOT_RUN", "NOT_APPLICABLE")) or (__return__ == (not required))',
+]

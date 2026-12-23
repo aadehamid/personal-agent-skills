@@ -1,0 +1,9 @@
+{
+  "format": "verification-results/1",
+  "runs": {
+    "REPLY/symbolic": {
+      "outcome": "PROVED",
+      "detail": "Invalid example. Missing execution, revision and fingerprint."
+    }
+  }
+}

@@ -121,6 +121,13 @@ Use the [reading exercise](scripts/fixtures/way-of-working/README.md) to
 compare how agents handle verification decisions. Run it separately from
 CI. The regular checks test the links, fixtures and score calculation.
 
+## Check a verification record
+
+[Run the evidence example](scripts/fixtures/way-of-working/evidence/README.md)
+to compare a plan with local checks and an independent review. The
+[optional format](skills/engineering/way-of-working/references/verification-evidence.md)
+can sit alongside a project's existing reports.
+
 ## Stage portable ontology skills
 
 Use Python 3.11 or later for the ontology tools. If uv picks an older
