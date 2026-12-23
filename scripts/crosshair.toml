@@ -204,6 +204,25 @@ reading_rule = [
     'post: (__return__ == "to confirm") == (own > 0)',
 ]
 
+['skills/data/ontology-lifecycle/scripts/test_retire.py']
+ground_rule = [
+    '(kinds: list[str]) -> bool',
+    'pre: len(kinds) <= 3 and all(k in ("replaced", "inactive") for k in kinds)',
+    'post: __return__ == ("replaced" in kinds)',
+]
+settled_rule = [
+    '(uses_it: bool, attested_after_notice: bool, risk_accepted: bool) -> bool',
+    'post: not __return__ or risk_accepted or not uses_it',
+    'post: not __return__ or risk_accepted or attested_after_notice',
+    'post: __return__ or not risk_accepted',
+    'post: __return__ or uses_it or not attested_after_notice',
+]
+notice_rule = [
+    '(told: int, end: int, needed: int) -> bool',
+    'pre: needed >= 0',
+    'post: __return__ == (told + needed <= end)',
+]
+
 ['skills/data/ontology-lifecycle/scripts/test_watch.py']
 carry_rule = [
     '(last: int, seen: int, same_pin: bool, allowed: int) -> bool',

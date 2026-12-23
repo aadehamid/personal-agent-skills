@@ -147,7 +147,7 @@ echo "== ontology-change skill scripts =="
 echo
 echo "== ontology-lifecycle skill scripts =="
 (cd skills/data/ontology-lifecycle/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_RDFLIB=1 REQUIRE_SPACY=1 uv run --no-project --with rdflib --with spacy==3.8.21 python -m unittest -q test_watch)
-(cd skills/data/ontology-lifecycle/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_STORE=1 uv run --no-project --with rdflib --with pyshacl --with pyoxigraph python -m unittest -q test_closing)
+(cd skills/data/ontology-lifecycle/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_STORE=1 uv run --no-project --with rdflib --with pyshacl --with pyoxigraph python -m unittest -q test_closing test_retire test_rehearsal)
 
 echo
 echo "== ontology-to-lpg skill scripts =="

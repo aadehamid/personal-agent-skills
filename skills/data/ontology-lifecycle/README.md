@@ -13,9 +13,13 @@ This README is for people. Agents read `SKILL.md`.
 | `SKILL.md` | the agent | How to handle an incident and how to set up what is watched. |
 | `scripts/watch.py` | the agent | Looks at every watched item, keeps the ledger of cases, and gives each use a state. Its docstring holds the file format and the exit codes. |
 | `templates/watch.toml` | the project | What is watched, for which uses, who acts, and what stops on its own. |
+| `scripts/retire.py` | the agent | Says whether a term or a release may be deprecated, lose support or be retired today, and what is missing. |
+| `templates/retirement.toml` | the project | The plan of a retirement: why, what to use instead, who was told, who accepted a risk, and which questions the old release must still answer. |
 | `formal/MissedChange.tla`, `formal/MissedChange.cfg`, `formal/MissedChangeFound.cfg` | a maintainer | The model of lost messages, failed looks and dismissals: what always holds, and when a change is found in the end. |
 | `formal/CaseClosure.tla`, `formal/CaseClosure.cfg`, `formal/CaseClosureAtOnce.cfg` | a maintainer | The model of closing and reopening one case, with receipts that are late or delivered again. |
 | `scripts/test_closing.py` | the check script | The tests of closing and reopening, in a library and in a bakery with a real store. They also run the second model. |
+| `scripts/test_retire.py` | the check script | The tests of the retirement check, on real packages and a real register. |
+| `scripts/test_rehearsal.py` | the check script | The whole life of a module in a bakery and in a clinic: a missed change, a repair, stale output, a false alarm, an exception and a retirement. |
 | `scripts/test_watch.py` | the check script | The tests. They also run the model, and `terms.py` itself with spaCy and rdflib. |
 | `scripts/check_request.py` | the agent | Checks a request when an incident starts without the coordinator. |
 | `scripts/request.py` | `check_request.py` | A byte-identical copy of ontology-engineering's `request.py`. The repository's `scripts/test_shared_request.py` keeps it equal to the master. |
@@ -50,6 +54,11 @@ A property ends in one of four ways. It is *in sync*. It was *updated*: the mode
 - CrossHair confirms the three pure rules: whether a look carries on an unbroken run of good looks, whether that run proves the repair, and when a case may be closed.
 - The tests deliver an old success after the reopening, and move a real store and its copies there and back. The model has no watch file, and a look takes no time in it. So only the tests show what happens when a pin, a use or an item is changed, taken out or put back, and when a look takes long. Two tests change the rollout file and the watch file before each single read that a command makes, and put it back before each later one.
 
+**Property.** A term or a release counts as retired only while every registered consumer is gone or its owner accepted the risk, no live package uses it, and its history still answers. **Harm if it breaks:** something that is still used is switched off, or old records come to mean something else.
+
+- `retire.py` keeps no state between runs, so it has no TLA+ model. CrossHair confirms its three pure rules: what counts as a ground (for up to three grounds), when a consumer stands in the way, and whether a notice was long enough.
+- The tests break each condition in turn and see the retirement refused.
+
 The model assumes that a receipt is true. The models are kept in step with the script by hand.
 
 ## What it does not do
@@ -62,7 +71,8 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - A command judges by one version of the watch file and of the files that its pins name. When one of them changes before the command writes, the command starts again, three times at most, and then refuses. An edit that comes after its last look counts for the next command.
 - A store and its copies have no common moment at which a program could read them all. A look reads each of them twice. It misses only what goes wrong and right again between its reads.
 - It cannot find a consumer that no use names. A use without `served_by` keeps its cases open.
-- It does not retire a release or a term.
+- It does not find a consumer that nobody registered, before a retirement or after it. It counts a consumer as a user by the terms, the releases and the history questions in its record. What the record leaves out stays unseen.
+- It deletes and archives nothing. The retention rule is recorded, and nothing checks that somebody follows it.
 - It calls a source changed when any byte differs, a new layout included. A person dismisses that once for each version.
 - For `terms`, it says that a line holds no known term. It cannot say that the line holds a missing one. It trusts that `terms.py` wrote the report, and checks that the report is about the present files.
 - It cannot compare lines of a document that may not be read here. It counts them, and sends each new version of such a document to a person.

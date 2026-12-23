@@ -3,9 +3,10 @@ name: ontology-lifecycle
 description: >-
   Watches what a released ontology rests on and handles an incident: finds a source, checked code, exception, checker or
   vocabulary that changed without notice, opens one case for it, stops the uses it reaches under rules approved in
-  advance, names who has to act, and closes the case once every consumer holds the repair. Use when someone asks whether an upstream source changed, whether a use of the
+  advance, names who has to act, and closes the case once every consumer holds the repair. Also checks whether a term or
+  a release may be deprecated, lose support or be retired. Use when someone asks whether an upstream source changed, whether a use of the
   ontology may go on, or what is overdue; reports that a source or an answer looks wrong; wants to set up what is
-  watched; or wants to dismiss a false alarm, close a case or open one again. Not for changing the ontology (ontology-change), checking a candidate's
+  watched; or wants to dismiss a false alarm, close a case or open one again; or asks whether a term or an old release can be retired. Not for changing the ontology (ontology-change), checking a candidate's
   answers (ontology-validation) or finding terms in a new document (ontology-discovery).
 ---
 
@@ -17,7 +18,7 @@ proof**: only an item that was compared in time supports a use.
 
 The script needs Python 3.11 or later, macOS or Linux, and the `ontology-change` skill beside this one. A `terms` item
 also needs `ontology-discovery`. A `rollout` item needs `rdf-store` and `ontology-validation`, and
-`--with rdflib --with pyoxigraph` in each command below. If uv picks an older interpreter, set `UV_PYTHON` for this session.
+`--with rdflib --with pyoxigraph` in each command below. `retire.py` needs `ontology` and `ontology-validation`. If uv picks an older interpreter, set `UV_PYTHON` for this session.
 
 ## Handling an incident
 
@@ -74,6 +75,26 @@ also needs `ontology-discovery`. A `rollout` item needs `rdf-store` and `ontolog
 
 A lesson about the method, such as a scan that ran too seldom, is a separate proposal to this skill. Keep names, texts
 and evidence of the project out of it.
+
+## Retiring a term or a release
+
+*Deprecated* discourages new use, *unsupported* ends maintenance, *retired* ends active use. Each stage has its own
+approval. **A quiet usage log is never the only ground**: it shows that nobody was seen.
+
+1. **Write the plan.** Copy `templates/retirement.toml` into the project and fill it in with the owner's words: the
+   grounds with evidence, the replacement or why there is none, the days, and what may be kept.
+   Done when `retire.py digest retirement.toml --stage deprecated` prints a digest.
+2. **Deprecate.** The new release marks the term and keeps every statement about it. `ontology-change` builds it.
+3. **Tell every registered consumer,** and add a `[[notice]]` for each one with the day.
+4. **Ask before each stage.** Run
+   `uv run --no-project --python=">=3.11" --with rdflib --with pyshacl python scripts/retire.py check retirement.toml --stage <stage> --approvals approvals.toml`.
+   Each `NO` line names what is missing. A consumer that stays needs its own owner's acceptance of the risk, with a last
+   day. Then show the approver the plan and what `retire.py digest` prints for the stage, and write down their
+   approval.
+   Done when the check exits 0 for the stage.
+5. **Keep asking.** Add a `checker` item to the watch file that runs this check for `retired` and looks for
+   `may be retired`. A consumer that comes back then opens a case.
+   Done when a scan finds the item the same.
 
 ## Setting up what is watched
 

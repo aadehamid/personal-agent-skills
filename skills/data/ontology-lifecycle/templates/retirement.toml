@@ -1,0 +1,54 @@
+# A plan to retire terms, or one whole release (read by scripts/retire.py, whose docstring explains every field). Paths are
+# relative to this file. An approval covers what its stage rests on, with the files named there: a changed notice makes the
+# approvals of the end of support and of the retirement stale, and leaves the approval of the deprecation.
+retirement = "ontology-retirement/1"
+id = "retire-price"
+asked_by = "bread steward"
+approver = "bakery owner"           # the ontology owner: only this role approves a stage
+releases = "releases"               # the folder with every package, as the ontology skill builds them
+register = "register"               # the consumer register that ontology-change reads
+module = "bread"
+# The last release in which the terms were in use, by the SHA-256 of its manifest, and the present one that deprecates them.
+before = { version = "1.0.0", manifest = "0000000000000000000000000000000000000000000000000000000000000000" }
+now = { version = "2.0.0", manifest = "0000000000000000000000000000000000000000000000000000000000000000" }
+terms = ["https://id.example.org/bakery/price"]      # [] retires the whole release named in before
+notice_days = 30                                      # from the last notice to the end of support
+end_support = 2026-11-20
+retire_on = 2026-12-20
+# What may be kept of the old release and its records, for how long, and who allowed it.
+retention = { words = "Keep every release and its records for ten years.", allowed_by = "records officer", on = 2026-10-01 }
+
+# Why. A quiet usage log ("inactive") may be one ground, and never the only one.
+# kind: "replaced", "wrong", "duplicate", "scope-ended" or "inactive"
+[[ground]]
+kind = "replaced"
+words = "The price list of the till holds prices with their currency."
+evidence = "decision.md"
+
+# Either what to use instead, per term, with the file that explains the move:
+[replacement]
+guidance = "moving.md"
+terms = { "https://id.example.org/bakery/price" = "https://id.example.org/bakery/listPrice" }
+# or, when there is nothing:   none_because = "Nobody sells by the piece any more."
+
+# One per consumer that was told. Every registered user needs one.
+[[notice]]
+consumer = "till"
+told_on = 2026-10-15
+by = "bread steward"
+evidence = "notice.md"
+
+# A consumer that goes on using it. Its owner accepts that until a day. Without this it has to be gone from the register.
+# [[accepted_risk]]
+# consumer = "till"
+# by = "till owner"
+# on = 2026-12-01
+# until = 2027-06-30
+# words = "Old receipts are printed from it until June."
+
+# Questions that the old release must still answer, each with its answer contract. For each term, one of them has to fail
+# when the term is taken out, or it proves nothing about the term. Use the question's name in the consumers' records: who
+# still lists such a question there still relies on the term.
+[[history]]
+question = "CQ1"
+contract = "contracts/cq1.toml"
