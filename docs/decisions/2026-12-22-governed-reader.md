@@ -19,7 +19,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - **A role counts by itself.** Its purpose, interface and graphs belong together, and two roles never combine.
 - **The permitted graphs are chosen first and the answer is built from them alone.** Counts, conclusions and empty answers then say nothing about a closed graph.
 - **A graph of conclusions is closed with any graph it was drawn from.**
-- **A withdrawal takes effect when the `apply` command returns.** Each answer is checked again under a lock just before it is handed over, and kept answers are filed under the graphs they were built from.
+- **A withdrawal takes effect when the `apply` command returns.** Each answer or error is checked again under a lock just before it is handed over, and kept answers are filed under the graphs they were built from.
 - **Every refusal is the same.** An unknown caller, a withdrawn role, and a source that is closed or missing get one reply.
 - **Passages follow the sources record of the ontology-discovery skill.** What it marks as restricted stays closed whatever a role says.
 - **A suggested edit becomes a file in the intake folder** and changes nothing.
@@ -31,7 +31,8 @@ The design below is the agent's, made under a standing delegation from the owner
 - An answer that was delivered before a withdrawal cannot be called back.
 - The service loads its graphs into memory and works out one query at a time. It suits a reviewed ontology and its evidence, not a large operational store.
 - It listens on one host only. Other hosts need a proxy with TLS.
-- A changed graph file gives no answer until a new access file names its digest.
+- The service never answers from content that the access file does not name. When a graph file changes, what was loaded before goes on answering, and the new content is not used until a new access file names its digest.
+- A passage is not shown while a closed source cannot be read, because nobody can then tell whether the passage repeats it.
 
 ## Alternatives considered
 

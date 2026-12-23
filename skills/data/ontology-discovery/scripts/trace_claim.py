@@ -199,15 +199,18 @@ def read_regular(path, limit):
     return raw
 
 
-def read_toml(path, what):
-    """The TOML file's data. An error gives only the kind of fault and its place, never the file's words: a TOML
-    message can quote a key, and a file system message the path."""
+def read_toml(path, what, sha256=None):
+    """The TOML file's data, from the one reading that has this digest when one is given. An error gives only the kind
+    of fault and its place, never the file's words: a TOML message can quote a key, and a file system message the
+    path."""
     try:
         raw = read_regular(path, INPUT_LIMIT)
     except OSError:
         raise Invalid(f"cannot read the {what}: the file is missing or cannot be opened") from None
     except ValueError:
         raise Invalid(f"cannot read the {what}: it is not a regular file of at most {INPUT_LIMIT} bytes") from None
+    if sha256 is not None and hashlib.sha256(raw).hexdigest() != sha256:
+        raise Invalid(f"cannot read the {what}: it is not the version expected (its sha256 differs)")
     try:
         return tomllib.loads(raw.decode("utf-8"))
     except UnicodeDecodeError:
@@ -269,8 +272,8 @@ def inside(base, relative, where):
     return real
 
 
-def read_sources(path):
-    data = read_toml(path, "sources record")
+def read_sources(path, sha256=None):
+    data = read_toml(path, "sources record", sha256)
     fields(data, "the sources record", ("sources", "source"))
     if data["sources"] != SOURCES_VERSION:
         raise Invalid(f"the sources record must say sources = \"{SOURCES_VERSION}\"")

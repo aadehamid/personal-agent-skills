@@ -24,7 +24,8 @@ combine into a permission that neither gives.
 A caller sends its secret as "Authorization: Bearer <secret>" to http://127.0.0.1:<port>/<purpose>/<interface>:
   query     the SPARQL 1.1 Protocol: SELECT, ASK, CONSTRUCT and DESCRIBE. GRAPH reaches each graph the caller may
             read, and the default graph is all of them together
-  infer     the same over these graphs with the RDFS conclusions that follow from them alone
+  infer     the same with RDFS conclusions: in each graph those that follow from it alone, and in the default graph
+            those that follow from all of them together
   search    ?text=     the literals that hold the text
   excerpt   ?source=&first=&last=    these lines of a source, as recorded
   export    every graph the caller may read, as N-Quads
@@ -40,8 +41,10 @@ back. A caller who reads slowly is cut off after 5 seconds, so apply never waits
 
 HTTP status 403 has one body for every refusal: an unknown caller, purpose or interface, a withdrawn role, and a
 source that is closed or does not exist. 400 is a request that cannot be answered, and 503 a file that is not the one
-that the access file names; both only for a caller who has the permission. If the access file in force cannot be read,
-everybody is refused.
+that the access file names; both only for a caller who has the permission. A graph that was loaded with the named
+digest goes on answering when its file changes later. A passage gets 503 also when a closed source cannot be read,
+because nobody can then tell whether the passage repeats it; the reply does not say which file it was. If the access
+file in force cannot be read, everybody is refused.
 
 Exit 0: done. Exit 1: in force, but a file it names is missing or another one, so answers from it are not available.
 Exit 2: an argument or the access file is not valid; what was in force still is.
@@ -230,7 +233,7 @@ class Policy:
         if not any(purpose in r["purposes"] and interface in r["interfaces"] for r in roles):
             raise Refused
         graphs = without_closed(reach(roles, purpose, interface, "graphs"), self.derived_from)
-        return View(who, tuple(sorted((g, self.graphs[g][1]) for g in graphs)),
+        return View(who, tuple(sorted((g, self.graphs[g][1], self.graphs[g][0]) for g in graphs)),
                     tuple(sorted(reach(roles, purpose, interface, "sources"))), self.sources and self.sources[1])
 
     def files(self):
@@ -258,7 +261,7 @@ class View(tuple):
 
     def covers(self):
         """A name for these graphs that says nothing about any other."""
-        return hashlib.sha256(json.dumps(self.graphs).encode()).hexdigest()
+        return hashlib.sha256(json.dumps([entry[:2] for entry in self.graphs]).encode()).hexdigest()
 
 
 # ---- the boundary ------------------------------------------------------------------------
@@ -365,6 +368,14 @@ def parts(node):
             yield from parts(part)
 
 
+def conclude(graph):
+    """Add what follows by RDFS from the graph alone."""
+    owlrl.DeductiveClosure(owlrl.RDFS_Semantics, axiomatic_triples=False, datatype_axioms=False).expand(graph)
+    for triple in list(graph):   # RDFS alone also concludes facts about texts and numbers
+        if isinstance(triple[0], Literal):
+            graph.remove(triple)
+
+
 def as_json(value):
     return (json.dumps(value, ensure_ascii=False, indent=1) + "\n").encode()
 
@@ -394,15 +405,21 @@ class Reader:
         return policy
 
     def answer(self, secret, purpose, interface, request, hand_over):
-        """Build the answer, look at the permission again, and hand the answer over while nothing can change."""
-        for _ in range(10):
+        """Build the answer or the error, look at the permission again, and hand it over while nothing can change."""
+        while True:   # once, and once more after each change that this caller's view did not survive
             policy = self.current()
             view = policy.view(secret, purpose, interface)
-            built = None if interface == "suggest" else self.build(policy, view, interface, request)
+            try:
+                given = request()
+                built = None if interface == "suggest" else self.build(policy, view, interface, given)
+            except (Unusable, Unavailable) as exc:   # tells of the view too, so it waits for the same last look
+                built = exc
             with handing_over(self.state):
                 if self.current().view(secret, purpose, interface) == view:
-                    return hand_over(built or self.suggest(policy, view, purpose, request))
-        raise Unavailable
+                    try:
+                        return hand_over(built or self.suggest(policy, view, purpose, given))
+                    except (Unusable, Unavailable) as exc:
+                        return hand_over(exc)
 
     def build(self, policy, view, interface, request):
         """The answer from what the view permits, kept under exactly that."""
@@ -413,8 +430,8 @@ class Reader:
                 self.kept.move_to_end(key)
                 return self.kept[key]
         with self.one_at_a_time:
-            named = {sha for _, sha in policy.graphs.values()}
-            self.loaded = {sha: graph for sha, graph in self.loaded.items() if sha in named}
+            named = {(iri, sha, name) for iri, (name, sha) in policy.graphs.items()}
+            self.loaded = {key: graph for key, graph in self.loaded.items() if key in named}
             media, body, keep = getattr(self, interface)(policy, view, **self.arguments(interface, request))
         built = media, body, view.covers()
         if keep:
@@ -467,38 +484,38 @@ class Reader:
             chosen = bool(default or named)
             dataset = Dataset(default_union=not chosen)
             together = dataset.default_graph
-            for iri, sha in view.graphs:
-                graph = self.graph(policy, iri, sha)
+            for entry in view.graphs:
+                iri, graph = entry[0], self.graph(policy, *entry)
                 if not chosen or iri in named:
+                    own = dataset.graph(URIRef(iri))   # there even when it is empty
                     for triple in graph:
-                        dataset.graph(URIRef(iri)).add(triple)
+                        own.add(triple)
+                    if infer:
+                        conclude(own)
                 if iri in default or infer and not chosen:
                     for triple in graph:
                         together.add(triple)
             if infer:
-                owlrl.DeductiveClosure(owlrl.RDFS_Semantics, axiomatic_triples=False,
-                                       datatype_axioms=False).expand(together)
-                for triple in list(together):   # RDFS alone also concludes facts about texts and numbers
-                    if isinstance(triple[0], Literal):
-                        together.remove(triple)
+                conclude(together)
             self.datasets[key] = dataset
             while len(self.datasets) > 4:
                 self.datasets.popitem(last=False)
         return self.datasets[key]
 
-    def graph(self, policy, iri, sha):
-        if sha not in self.loaded:
-            name = policy.graphs[iri][0]
+    def graph(self, policy, iri, sha, name):
+        # The name of a graph completes the relative names in its file, and the file's ending says how to read it.
+        key = iri, sha, name
+        if key not in self.loaded:
             data, graph = policy.read(name, sha), Graph()
             try:
                 graph.parse(data=data, format=FORMATS[Path(name).suffix], publicID=iri)
             except Exception:
                 raise Unavailable from None
-            self.loaded[sha] = graph
-        return self.loaded[sha]
+            self.loaded[key] = graph
+        return self.loaded[key]
 
     def listed(self, view):
-        return {"covers": view.covers(), "graphs": [{"graph": g, "sha256": sha} for g, sha in view.graphs],
+        return {"covers": view.covers(), "graphs": [{"graph": g, "sha256": sha} for g, sha, _ in view.graphs],
                 "note": NOTE}
 
     def about(self, policy, view):
@@ -508,11 +525,11 @@ class Reader:
         wanted, found = text.casefold(), []
         if not wanted.strip():
             raise Unusable
-        for iri, sha in view.graphs:
-            for s, p, o in self.graph(policy, iri, sha):
+        for entry in view.graphs:
+            for s, p, o in self.graph(policy, *entry):
                 if isinstance(o, Literal) and wanted in str(o).casefold():
                     found.append({"subject": str(s) if isinstance(s, URIRef) else None, "property": str(p),
-                                  "text": str(o), "language": o.language, "graph": iri})
+                                  "text": str(o), "language": o.language, "graph": entry[0]})
         found.sort(key=lambda f: json.dumps(f, sort_keys=True))
         return "application/json", as_json({**self.listed(view), "found": found[:FOUND_LIMIT],
                                             "more": len(found) > FOUND_LIMIT}), True
@@ -525,8 +542,7 @@ class Reader:
             raise Refused
         tc, (first, last) = discovery(), (int(first), int(last))
         try:
-            sources = tc.read_sources(str(policy.folder / policy.sources[0]))
-            policy.read(*policy.sources)   # what was read is the file that the access file names
+            sources = tc.read_sources(str(policy.folder / policy.sources[0]), policy.sources[1])
             for sid, s in sources.items():   # what this caller may not read is restricted for this caller
                 s["restricted"] = s["restricted"] or sid not in view.sources
             s = sources.get(source)
@@ -552,9 +568,9 @@ class Reader:
 
     def export(self, policy, view):
         dataset = Dataset()
-        for iri, sha in view.graphs:
-            for triple in self.graph(policy, iri, sha):
-                dataset.graph(URIRef(iri)).add(triple)
+        for entry in view.graphs:
+            for triple in self.graph(policy, *entry):
+                dataset.graph(URIRef(entry[0])).add(triple)
         lines = sorted(line for line in dataset.serialize(format="nquads").splitlines() if line)
         return "application/n-quads", "".join(line + "\n" for line in lines).encode(), True
 
@@ -631,12 +647,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if scheme != "Bearer" or self.command not in methods.get(interface, ("GET",)):
                 raise Refused
             reader = self.server.reader
-            reader.current().view(secret, purpose, interface)   # refuse before the request itself is looked at
-            if not fits:
-                raise Unusable
-            reader.answer(secret, purpose, interface, self.request_fields(interface, url.query, body),
-                          lambda built: self.reply(200, *built))
-        except (Refused, Unusable, Unavailable) as exc:
+
+            def request():
+                if not fits:
+                    raise Unusable
+                return self.request_fields(interface, url.query, body)
+
+            def hand_over(built):
+                if isinstance(built, Exception):
+                    self.reply(built.status, "application/json", built.body)
+                else:
+                    self.reply(200, *built)
+            reader.answer(secret, purpose, interface, request, hand_over)
+        except Refused as exc:
             with contextlib.suppress(OSError):
                 self.reply(exc.status, "application/json", exc.body)
         except OSError:   # the caller went away or read too slowly

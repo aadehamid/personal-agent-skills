@@ -49,7 +49,7 @@ needs only the Python standard library: no network, no memory store and no conve
 | `formal/Access.tla` | The TLA+ model of two callers, changing permissions and kept answers. |
 | `formal/Access.cfg` | The model with every safeguard: TLC finds no error. |
 | `formal/AccessNoLastLook.cfg`, `formal/AccessOneKey.cfg`, `formal/AccessNoLock.cfg` | The model with one safeguard off: TLC finds a closed answer that leaves. |
-| `formal/AccessServed.cfg` | Checks that the model does serve a permitted caller: TLC finds the steps that lead there. |
+| `formal/AccessServed.cfg` | Checks that the model hands a permitted answer over: TLC finds the steps that end with it. |
 | `scripts/resume.py` | Reads and checks the record (`ontology-project/1`), hashes every artifact it names, writes the report (`ontology-project-resume/1`) and the memory summary (`ontology-project-summary/1`), and compares a summary from a memory store with the records. Its docstring holds the formats and exit codes. |
 | `scripts/project_state.py` | The pure assessment: which results are stale and why, the baseline, the next action's status, and the reconciliation of a memory summary. No file access, clock or network. |
 | `scripts/test_resume.py` | The tests, and `stale_up_to_three`, the bounded contract CrossHair checks. |
@@ -112,13 +112,13 @@ may read every graph that it was drawn from. CrossHair confirms both rules over 
 three graphs with every pattern of `derived_from` (`test_reader.one_role_at_a_time` and
 `test_reader.premises_up_to_three`).
 
-Each answer is built from the permitted graphs alone and kept under exactly those graphs. Before it leaves, the
-access file in force is read again under a shared lock that is held until the answer is handed over. `apply` takes
+Each answer is built from the permitted graphs alone and kept under exactly those graphs. Before it leaves, as an
+answer or as an error, the access file in force is read again under a shared lock that is held until the answer is handed over. `apply` takes
 that lock alone. So a withdrawal takes effect when `apply` returns.
 
 The model, `formal/Access.tla`, has two callers who ask the same question and up to three changes of permission.
 TLC 1.7.4 checks that no answer leaves for a caller who may not read, at that moment, everything it was built from
-(7,677 distinct states, no error). With one safeguard off, TLC finds a closed answer that leaves, and
+(13,188 distinct states, no error). With one safeguard off, TLC finds a closed answer that leaves, and
 `test_reader.Order` replays each case on the running service, with and without the safeguard:
 
 | Safeguard off | What TLC finds |
@@ -138,6 +138,11 @@ The model covers the order of these steps only. It is no proof that access is cl
 - what a permitted graph itself says about a closed one. A passage that repeats six words of a closed source, or
   its id, title or path, is refused, and that refusal can tell a caller that something is closed. Search and query
   do not compare texts.
+
+A graph that was loaded with the named digest goes on answering when its file changes later: it is still the approved
+content. Until a new access file names the new digest, anything that has to be read again gives 503. A passage gives
+503 also when a closed source cannot be read or has changed, because nobody can then tell whether the passage repeats
+it. The reply does not say which file it was, but a caller may guess.
 
 One query is worked out at a time, so a slow one makes other callers wait. It does not hold up `apply`. rdflib's
 SPARQL client sends its default graph's name unless it is opened with `Dataset(store, default_union=True)`; without
@@ -187,7 +192,8 @@ of 5,000 checks does not reach Python's recursion limit.
   the kept answers, withdraw a role and ask again through query, conclusions, search, passages and export, with a
   caller who keeps the role as the control; compare every refusal byte by byte; compare a closed graph and source
   with ones that never existed; use rdflib's own SPARQL client as a second consumer; refuse FROM, SERVICE and
-  updates without a connection; hold a caller who does not read to the time limit; and check that a suggestion
+  updates without a connection; withdraw a role while an error is being found; give a graph a new name; conclude
+  inside each named graph and across all of them; hold a caller who does not read to the time limit; and check that a suggestion
   writes one file in the intake folder and changes nothing else.
 - Routing added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-request-routing.md`. The tests
   route each kind to its own entry point, fall back from ontology-discovery to ontology for new work, stop an

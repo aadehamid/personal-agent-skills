@@ -266,11 +266,14 @@ class Order(Case):
         real = getattr(*where)
 
         def wait(*args, **kwargs):
-            value = real(*args, **kwargs) if where[1] == "build" else None
-            if not reached.is_set():
-                reached.set()
-                go.wait(20)
-            return value if where[1] == "build" else real(*args, **kwargs)
+            try:
+                return real(*args, **kwargs) if where[1] == "build" else None
+            finally:
+                if not reached.is_set():
+                    reached.set()
+                    go.wait(20)
+                if where[1] != "build":
+                    real(*args, **kwargs)
         patch = mock.patch.object(*where, wait)
         patch.start()
         self.addCleanup(patch.stop)
@@ -296,11 +299,34 @@ class Order(Case):
                 self.callers["agent"] = ["buyer"]
                 self.apply()
 
+    def test_a_revocation_while_an_error_is_found(self):
+        """An error tells of the view too: here, that one of its files is another one."""
+        (self.dir / "contracts.ttl").write_text("# another file", encoding="utf-8")
+        for query, status in ((SELECT, 503), ("SELECT", 400)):
+            with self.subTest(status=status):
+                self.assertEqual(self.ask("client", "query", query=query)[0], status)
+                finish = self.paused((self.reader, "build"), query=query)
+                self.callers["agent"] = []
+                self.change()
+                self.assertEqual(finish(), self.refusal())
+                self.callers["agent"] = ["buyer"]
+                self.change()
+
+    def change(self):
+        """Put new roles in force with the digests that are in force, whatever the files hold now."""
+        found = [sha for _, sha in reader.Policy(*reader.in_force(self.state)).graphs.values()]
+        self.revision += 1
+        text = self.access()
+        for (_, file, _), sha256 in zip(self.graphs, found):
+            text = text.replace(sha((self.dir / file).read_bytes()), sha256)
+        (self.dir / "access.toml").write_text(text, encoding="utf-8")
+        reader.apply(self.dir / "access.toml", self.state)
+
     def test_without_the_last_look_that_answer_leaves(self):
         def answer(secret, purpose, interface, request, hand_over):
             policy = self.reader.current()
             view = policy.view(secret, purpose, interface)
-            return hand_over(self.reader.build(policy, view, interface, request))
+            return hand_over(self.reader.build(policy, view, interface, request()))
         with mock.patch.object(self.reader, "answer", answer):
             finish = self.paused((self.reader, "build"), query=SELECT)
             self.revoke()
@@ -473,6 +499,36 @@ class Refusals(Case):
         self.reader.kept.clear()
         self.assertEqual(self.ask("agent", "excerpt", source="notes", first="1", last="1")[0], 503)
 
+    def test_a_loaded_graph_goes_on_answering_from_the_approved_file(self):
+        self.ask("agent", "query", query=SELECT)
+        (self.dir / "contracts.ttl").write_text("# another file", encoding="utf-8")
+        self.assertIn("mill7", self.ask("agent", "query", query=f"SELECT ?s {{ ?s <{B}endsOn> ?day }}")[2])
+        self.reader.loaded.clear()
+        self.assertEqual(self.ask("agent", "export")[0], 503)
+
+    def test_a_closed_source_that_cannot_be_read_stops_every_passage(self):
+        notes = {"source": "notes", "first": "1", "last": "1"}
+        (self.dir / "letter.txt").unlink()
+        closed = self.ask("waiter", "excerpt", **notes)
+        self.assertEqual(closed[0], 503)
+        (self.dir / "letter.txt").write_text(LETTER, encoding="utf-8")
+        self.assertEqual(self.ask("waiter", "excerpt", **notes)[0], 200)
+        self.reader.kept.clear()
+        (self.dir / "notes.txt").write_text("another file", encoding="utf-8")
+        self.assertEqual(self.ask("waiter", "excerpt", **notes), closed)
+
+    def test_the_sources_record_is_read_once(self):
+        """A record that is swapped between two readings could be checked in one form and used in another."""
+        real, seen = reader.discovery().read_regular, []
+
+        def once(path, limit):
+            seen.append(Path(path).name)
+            return real(path, limit)
+        with mock.patch.object(reader.discovery(), "read_regular", once), \
+                mock.patch.object(reader.Policy, "read", side_effect=AssertionError("a second reading")):
+            self.assertEqual(self.ask("agent", "excerpt", source="notes", first="1", last="1")[0], 200)
+        self.assertEqual(seen.count("sources.toml"), 1)
+
     def test_an_unreadable_access_file_refuses_everybody(self):
         self.ask("agent", "query", query=SELECT)
         for damage in ("", "{}", '{"state": "ontology-access-state/1", "folder": "/", "content": "x"}', "[" * 99999):
@@ -527,6 +583,45 @@ class Answers(Case):
         self.assertNotIn("mill7", self.ask("agent", "infer", query=KIND, **{"default-graph-uri": MENU})[2])
         literal = self.ask("agent", "infer", query="ASK { ?s ?p ?o FILTER(isLiteral(?s)) }")[2]
         self.assertIn('"boolean": false', literal)
+
+    def test_each_named_graph_has_its_own_conclusions(self):
+        def inside(graph, who="agent", **fields):
+            query = f"ASK {{ GRAPH <{graph}> {{ <{B}mill7> a <{B}SupplierUnderReview> }} }}"
+            return json.loads(self.ask(who, "infer", query=query, **fields)[2])["boolean"]
+        self.assertEqual([inside(CONTRACTS), inside(MENU), inside(CONTRACTS, "waiter")], [True, False, False])
+        self.assertTrue(inside(CONTRACTS, **{"named-graph-uri": CONTRACTS}))
+        # The type is in one graph and the subclass in another: only both together give the conclusion.
+        parts = FILES["contracts.ttl"].splitlines(keepends=True)
+        (self.dir / "contracts.ttl").write_text(PREFIXES + parts[0], encoding="utf-8")
+        (self.dir / "menu.ttl").write_text(PREFIXES + parts[1], encoding="utf-8")
+        self.apply()
+        self.assertEqual([inside(CONTRACTS), inside(MENU)], [False, False])
+        self.assertIn("mill7", self.ask("agent", "infer", query=KIND)[2])
+
+    def test_a_graph_with_a_new_name_is_read_again(self):
+        (self.dir / "menu.ttl").write_text('<item> <urn:p> "Open loaf" .', encoding="utf-8")
+        self.apply()
+        query = "SELECT ?s { ?s <urn:p> ?o }"
+        self.assertIn(B + "menu/item", self.ask("waiter", "query", query=query)[2])
+        new = B + "card/1"
+        self.graphs[0] = (new, "menu.ttl", [])
+        for role in ("buyer", "server"):
+            self.roles[role][2][0] = new
+        self.apply()
+        for interface, fields in (("query", {"query": query}), ("infer", {"query": query}), ("export", {}),
+                                  ("search", {"text": "loaf"})):
+            body = self.ask("waiter", interface, **fields)[2]
+            self.assertIn(B + "card/item", body)
+            self.assertNotIn(B + "menu/item", body)
+
+    def test_an_empty_graph_is_still_a_graph(self):
+        (self.dir / "menu.ttl").write_text("# nothing yet\n", encoding="utf-8")
+        self.apply()
+        for interface in ("query", "infer"):
+            found, fewer = (json.loads(self.ask(who, interface, query="SELECT ?g { GRAPH ?g {} }")[2])
+                            for who in ("agent", "waiter"))
+            self.assertEqual({row["g"]["value"] for row in found["results"]["bindings"]}, {MENU, CONTRACTS})
+            self.assertEqual({row["g"]["value"] for row in fewer["results"]["bindings"]}, {MENU})
 
     def test_an_export_holds_each_value_as_written(self):
         status, headers, body = self.ask("agent", "export")
@@ -714,7 +809,7 @@ class Model(unittest.TestCase):
     def test_nothing_closed_leaves(self):
         code, out, _ = self.tlc("Access.cfg")
         self.assertEqual(code, 0, out)
-        self.assertIn("7677 distinct states found, 0 states left on queue", out)
+        self.assertIn("13188 distinct states found, 0 states left on queue", out)
 
     def test_each_safeguard_is_needed(self):
         for config, steps in (
@@ -729,7 +824,7 @@ class Model(unittest.TestCase):
 
     def test_a_permitted_caller_is_served(self):
         code, out, found = self.tlc("AccessServed.cfg")
-        self.assertEqual((code, found), (12, ["Ask", "Make", "Keep", "Look"]), out)
+        self.assertEqual((code, found), (12, ["Ask", "Make", "Keep", "Look", "Hand"]), out)
 
 
 if __name__ == "__main__":
