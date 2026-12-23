@@ -72,7 +72,8 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - A store and its copies have no common moment at which a program could read them all. A look reads each of them twice. It misses only what goes wrong and right again between its reads.
 - It cannot find a consumer that no use names. A use without `served_by` keeps its cases open.
 - It does not find a consumer that nobody registered, before a retirement or after it. It judges a consumer by the terms, the releases and the questions in its record, and by the packages that these lead to. What the record leaves out stays unseen.
-- It finds a term in statements, datatypes, and the queries of shapes and questions. It does not look into the code or the data of a consumer.
+- It finds a term in statements, datatypes, and the queries of shapes and questions, also through other deprecated terms. It does not see through a query that puts an IRI together while it runs, and it does not look into the code or the data of a consumer.
+- It takes the end of a consumer as a fact of the past. A retired record needs no newer attestation; the statement that the register is complete has to cover a consumer that came back.
 - It deletes and archives nothing. The retention rule is recorded, and nothing checks that somebody follows it.
 - It calls a source changed when any byte differs, a new layout included. A person dismisses that once for each version.
 - For `terms`, it says that a line holds no known term. It cannot say that the line holds a missing one. It trusts that `terms.py` wrote the report, and checks that the report is about the present files.

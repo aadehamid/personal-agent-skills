@@ -85,7 +85,7 @@ approval. **A quiet usage log is never the only ground**: it shows that nobody w
    grounds with evidence, the replacement or why there is none, the days, and what may be kept.
    Done when `retire.py digest retirement.toml --stage deprecated` prints a digest.
 2. **Deprecate.** The new release marks the term and keeps every statement about it. `ontology-change` builds it.
-3. **Tell everyone who runs the module,** also who moved already, and add a `[[notice]]` for each one with the day.
+3. **Tell everyone who runs the module or relies on the subject,** also who moved already, and add a `[[notice]]` for each one with the day.
 4. **Ask before each stage.** Run
    `uv run --no-project --python=">=3.11" --with rdflib --with pyshacl python scripts/retire.py check retirement.toml --stage <stage> --approvals approvals.toml`.
    Each `NO` line names what is missing. For a consumer that still relies on the subject, show its owner the reasons in
