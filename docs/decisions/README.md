@@ -42,5 +42,6 @@ skipped question as agreement is recorded here.
 | 2026-12-22 | [Checking a use's answers in a property graph](2026-12-22-projection-answers.md) | Decided |
 | 2026-12-22 | [Calculating a derived measure again](2026-12-22-derived-measure.md) | Decided |
 | 2026-12-22 | [Reading only what a caller may](2026-12-22-governed-reader.md) | Decided |
+| 2026-12-22 | [Letting a reader challenge a rule](2026-12-22-reader-review.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.

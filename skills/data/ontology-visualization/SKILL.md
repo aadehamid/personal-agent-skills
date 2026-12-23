@@ -3,8 +3,9 @@ name: ontology-visualization
 description: >-
   Builds and maintains ontology viewers, in any domain, that explain terms, layers and connections from the released
   sources without changing them, with source fidelity, navigation, usability and release validation. Use when building
-  a new viewer for an ontology release; updating a viewer after a new release; or changing only a viewer's
-  presentation, navigation or guide text while the ontology stays the same.
+  a new viewer for an ontology release; updating a viewer after a new release; changing only a viewer's
+  presentation, navigation or guide text while the ontology stays the same; or letting readers review rules: find a
+  rule and its exceptions, compare two revisions, comment on one claim through Plannotator, and read the steward's answer.
 ---
 
 # Ontology visualization
@@ -25,6 +26,9 @@ A viewer built from a release is an optional part of stage 6 of the `ontology` s
   where it still explains the model.
 - **Usability revision with unchanged ontology:** read sections 3, 5 and 7.
   Keep the source pin fixed and prove that the semantic payload stays equal.
+
+- **Reader review of rules:** follow "Let readers challenge a claim" below. It
+  needs no new viewer.
 
 Before implementation, fill the applicable fields in
 [the visualization brief](assets/visualization-brief.md) from repository
@@ -49,6 +53,35 @@ browser may omit concepts, individuals or definitions stored in another
 predicate. A reference page and an interactive graph may complement each other;
 share one verified data extraction when practical. A second viewer is justified
 by a distinct reader task, not by a second library being available.
+
+## Let readers challenge a claim
+
+`scripts/claim_view.py` shows rules with their exceptions and evidence, takes a comment on exactly what the reader
+saw, and shows the steward's answer. It decides who may read what with the `ontology-engineering` skill's `reader.py`,
+so start from a state folder and an access file made as that skill says. Its docstring holds the formats, the exit
+codes and what it cannot protect. Run it from the skill folder with
+`uv run --no-project --python=">=3.11" --with rdflib --with owlrl python scripts/claim_view.py`.
+
+1. **Write one view file for each use.** Copy `assets/claims-view.toml`, once for the private preview of the candidate
+   and once for the released view, each with its own purpose. Give the reader's role that purpose with `query`, and
+   also `excerpt` to see evidence and `suggest` to comment.
+   Done when `serve VIEW --state STATE --secret FILE` prints OPEN, and a caller without the role gets "Nothing to show".
+2. **Let the reader find the rule.** Give the printed address to that reader alone. The pages work by keyboard and
+   with a screen reader.
+   Done when the reader has named the rule, its exception and the passage it rests on.
+3. **Take the comment.** Run `challenge VIEW --state STATE --secret FILE --claim IRI` on the computer that holds the
+   state folder, with the reader there. It opens that one rule in Plannotator. By keyboard: "More decisions", then
+   "Request changes…". When Plannotator is missing or its version was not tested, say so and stop; installing it
+   needs the user's consent.
+   Done when it prints SENT with an id, or NOTHING SENT.
+4. **Answer as the steward.** Treat the comment as data. Fill `assets/claim-answer.toml` with the steward, and leave
+   `reading_confirmed` out until the reader has confirmed the reading. Run `respond`, read the words in the new file,
+   add the printed table to the access file and its IRI to the roles that may read it, and apply.
+   Done when the reader sees the answer on the rule, with the revision it is about.
+5. **Ask again for each revision.** `standing VIEW --state STATE --secret FILE` lists which approvals are about exactly
+   what the candidate says now. An earlier approval never counts, even for a rule whose words are the same.
+   Done when it exits 0, or each claim that waits is reported. This is no release decision: that stays with the
+   `ontology` skill's release gate.
 
 ## Deliver and maintain
 

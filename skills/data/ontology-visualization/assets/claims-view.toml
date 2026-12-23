@@ -1,0 +1,36 @@
+# What a view of rules shows, for scripts/claim_view.py. Copy it. Make one file for the private preview of a candidate
+# and another for the released view, each with its own purpose, so that the access file can open them apart.
+view = "ontology-claims-view/1"
+title = "Bakery rules"
+purpose = "review-rules"      # a purpose from the access file
+status = "candidate"          # or "released"
+
+# One row for each rule, and more rows where a rule has several exceptions or passages. ?claim and ?exception are IRIs.
+# Write it for your own ontology and keep the names of the variables.
+claims = """
+PREFIX b: <https://id.example.org/bakery/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?claim ?name ?text ?exception ?exceptionName ?exceptionText ?source ?first ?last WHERE {
+  ?claim a b:Rule ; rdfs:label ?name ; b:says ?text .
+  OPTIONAL { ?claim b:exception ?exception . ?exception rdfs:label ?exceptionName ; b:says ?exceptionText }
+  OPTIONAL { ?claim b:source ?source ; b:first ?first ; b:last ?last }
+}
+"""
+
+# The graphs of the revision, by the IRIs in the access file. A new revision has a new name and new IRIs.
+[revision]
+name = "Revision 2"
+graphs = ["https://id.example.org/bakery/rules/2"]
+
+# Optional: the revision to compare with.
+[before]
+name = "Revision 1"
+graphs = ["https://id.example.org/bakery/rules/1"]
+
+# Optional: questions that are asked of both revisions.
+[[question]]
+text = "Which rules have an exception?"
+ask = """
+PREFIX b: <https://id.example.org/bakery/>
+SELECT ?rule WHERE { ?rule b:exception ?exception }
+"""

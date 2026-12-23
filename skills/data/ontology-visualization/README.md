@@ -19,6 +19,11 @@ A viewer built from a release is an optional part of stage 6, the knowledge grap
 `ontology` skill's `references/stages.md`. It reads the release and never
 changes it.
 
+It also carries a small viewer for reviewing rules, `scripts/claim_view.py`. A
+reader finds a rule and its exceptions, compares two revisions, and comments on
+one rule in Plannotator. A steward's answer then appears on that rule, with the
+revision it is about. See "Reader review" below.
+
 ## Files
 
 | Path | Reader | Purpose |
@@ -26,6 +31,10 @@ changes it.
 | `SKILL.md` | Agent | Entry point and routing for a new viewer or an update. |
 | `references/playbook.md` | Agent and person | The method from reader tasks through construction, validation, delivery and later releases. |
 | `assets/visualization-brief.md` | Agent and person | A project brief to record scope, source and acceptance evidence. |
+| `assets/claims-view.toml` | Agent and person | The view file of `claim_view.py` to copy: which rules, which revision, which questions. |
+| `assets/claim-answer.toml` | Steward | A steward's answer to one comment, to copy. |
+| `scripts/claim_view.py` | Agent and person | Shows rules with their exceptions and evidence, sends a comment on one claim, writes the steward's answer and says which approvals count. Needs rdflib and owlrl, and the ontology-engineering and ontology-discovery skills beside this one. |
+| `scripts/test_claim_view.py` | Maintainer | Its tests, with a stand-in for Plannotator and an optional run of the real one. |
 | `agents/openai.yaml` | Skill host | Display metadata and a suggested invocation. |
 | `SOURCES.md` | Person and maintainer | Sources, provenance, limitations and update instructions. |
 | `evals/README.md` | Evaluator | Behavioral tasks and assessment criteria. |
@@ -38,7 +47,61 @@ changes it.
 | `evals/fixtures/v1/workflow.ttl` | Evaluator and test tools | Guided paths, stage order, shared parents and a cyclic hierarchy. |
 | `README.md` | Person | This overview and current status. |
 
+## Reader review
+
+`claim_view.py` runs inside `reader.py`, the reading service of the
+ontology-engineering skill. Both use one access file, so a view shows only what
+that caller may query and quote.
+
+**What a comment is tied to.** The claim, a digest of its words, exceptions and
+evidence, the revision's name, and the digest of each graph. An approval counts
+only while all of that is what the reader would see now. A new revision needs new
+approvals, also for rules whose words did not change. An approval that came with
+words waits for the steward.
+
+**When a withdrawal takes effect.** When `reader.py apply` returns, no page that
+it closed leaves a view. A page is made of several answers, so the view looks at
+every permission again, under the same lock, just before the page leaves. A
+comment that was being written when the permission went is not sent.
+
+**What Plannotator gets.** One rule on one page, in a temporary folder that is
+removed afterwards. Its sharing, history, update checks and daily usage message
+are off for that run. Version 0.29.19 is accepted, because its answers were tried;
+another version is refused until somebody runs the test below with it and adds it
+to `TESTED`.
+
+```bash
+cd scripts
+REAL_PLANNOTATOR="$(command -v plannotator)" uv run --no-project --python=">=3.11" --with rdflib --with owlrl \
+  python -m unittest test_claim_view
+```
+
+**What it does not do:**
+
+- A page on the screen stays there until the reader leaves it. The browser's
+  history keeps its address, which names the claim, and its title.
+- With scripts switched off, a browser may show a kept page when the reader goes
+  back. The pages work without scripts otherwise.
+- Plannotator's own window keeps the rule on the screen until it is closed, and it
+  has features that send text away, such as asking an AI.
+- Whoever has the printed address and works on the same computer reads as that
+  caller.
+- The comparison is of words and of the answers to the view's questions. It does
+  not judge whether other words mean something else.
+- The words of a comment go into the answer as they are. The steward checks that
+  they quote nothing that readers of the answer may not see.
+- An approval says who agreed, not that they still have the role.
+
 ## Status
+
+Reader review was added on 2026-12-22 and decided in
+`docs/decisions/2026-12-22-reader-review.md`. In Chrome, a rule and its exception
+were found and a comment was written and sent in Plannotator with the keyboard
+alone, and the accessibility tree held every heading, label and link. Nobody who
+uses a screen reader has tried it yet. The same trial found that Chrome's Back
+button brought back a page after the permission was withdrawn; the pages now empty
+themselves when the reader leaves.
+
 
 The three initial behavioral tasks passed on neutral Catalog and Lending fixtures on
 2026-11-07: a first build, an ontology release update and an additive

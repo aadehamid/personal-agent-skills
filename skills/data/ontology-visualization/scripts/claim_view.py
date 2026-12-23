@@ -1,0 +1,683 @@
+#!/usr/bin/env python3
+"""Show a reader each rule with its exceptions, take a comment on exactly what they read, and show the answer.
+
+Run: uv run --no-project --python=">=3.11" --with rdflib --with owlrl python claim_view.py <command> ...
+
+  serve <view.toml> --state <folder> --secret <file> [--port N]
+        Show the view on 127.0.0.1 until stopped, for the one caller whose secret this is.
+  challenge <view.toml> --state <folder> --secret <file> --claim <IRI> [--plannotator <program>]
+        Open one claim in Plannotator, and send what the reader says of it to the intake folder.
+  respond <answer.toml> --comment <file in the intake folder> --out <new file.ttl>
+        Write a steward's answer as a graph, and print the table that the access file needs for it.
+  standing <view.toml> --state <folder> --secret <file>
+        Say for each claim which comments and approvals are about what it says now.
+
+It works inside the ontology-engineering skill's reader.py: the state folder, the access file and the secrets are the
+same, and each page is built from what that caller may query and quote for the view's purpose. A page leaves only
+after one more look at the permission, under the lock that reader.py's apply takes. So once apply returns, no page
+that it closed leaves the view. A page that a browser already shows stays until the reader leaves it; going back to it
+asks again, unless the browser runs no scripts.
+
+The view file (assets/claims-view.toml, contract ontology-claims-view/1):
+  view, title, purpose
+  status     "candidate" or "released". Every page of a candidate says that it is a private preview
+  claims     a SPARQL SELECT that gives ?claim ?name ?text, and where there is one ?exception ?exceptionName
+             ?exceptionText, and ?source ?first ?last for the lines of a recorded source that it rests on
+  revision   name and graphs (IRIs): what the view shows
+  before     optional, the same: the revision to compare it with
+  question   optional tables, text and ask (a SPARQL SELECT or ASK): asked of both revisions
+A caller who may not read every graph of the revision gets nothing at all, because a part could mislead.
+
+A comment is tied to the claim, a digest of its words, exceptions and evidence, the revision, and the digest of each
+graph. An approval counts only while all of that is what the caller sees now, and only when it came without words.
+It says that this person agrees with this claim. It releases nothing.
+
+Plannotator shows one claim at a time, so its answer cannot belong to another. It runs with a data folder of its own
+that is removed afterwards, and with sharing, history, update checks and its usage message off. Its page has other
+features that can send text away, such as asking an AI; those stay the reader's choice.
+
+Exit 0: done (standing: every claim is approved as it is now, and no comment on it waits). Exit 1: standing found
+something that waits, or the reader closed Plannotator without an answer. Exit 2: refused or not valid; nothing was
+recorded.
+"""
+import argparse
+import base64
+from datetime import date
+import hashlib
+import html
+import json
+import logging
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+import tomllib
+import urllib.parse
+
+from rdflib import Graph, Literal, Namespace, RDF, URIRef
+from rdflib.namespace import DCTERMS, XSD
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "ontology-engineering" / "scripts"))
+import reader  # noqa: E402
+from reader import Invalid, Refused, Unavailable, Unusable, table, tables, text, texts  # noqa: E402
+
+VIEW, COMMENT, ANSWER = "ontology-claims-view/1", "ontology-claim-comment/1", "ontology-claim-answer/1"
+OA, RV = Namespace("http://www.w3.org/ns/oa#"), Namespace("urn:ontology-review:")
+TESTED = ("0.29.19",)   # the Plannotator versions whose answers were tried
+AGREED = "No objection."   # what an approval without words says in the intake folder
+DECISIONS = {"accepted": "Accepted", "rejected": "Rejected", "needs-evidence": "Needs more evidence"}
+ANSWERS = f"""PREFIX oa: <{OA}> PREFIX dcterms: <{DCTERMS}> PREFIX rv: <{RV}>
+SELECT ?comment ?claim ?words ?by ?revision ?digest ?steward ?authority ?decision ?reason ?reading ?confirmed ?change
+  ?on WHERE {{ GRAPH ?g {{
+  ?comment rv:claim ?claim ; oa:bodyValue ?words ; dcterms:creator ?by ; rv:revision ?revision ;
+    rv:claimDigest ?digest .
+  ?answer oa:hasTarget ?comment ; oa:motivatedBy oa:replying ; oa:bodyValue ?reason ; dcterms:creator ?steward ;
+    rv:authority ?authority ; rv:decision ?decision ; rv:reading ?reading ; dcterms:created ?on .
+  OPTIONAL {{ ?answer rv:readingConfirmed ?confirmed }} OPTIONAL {{ ?answer rv:change ?change }} }} }}"""
+
+
+# ---- the view file -----------------------------------------------------------------------
+
+class View:
+    def __init__(self, path):
+        try:
+            raw = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+            raise Invalid("the view file cannot be read, or is not TOML") from None
+        table(raw, "the view file", ("view", "title", "purpose", "status", "claims", "revision"),
+              ("before", "question"))
+        if raw["view"] != VIEW:
+            raise Invalid(f"view must be {VIEW!r}")
+        if raw["status"] not in ("candidate", "released"):
+            raise Invalid("status must be 'candidate' or 'released'")
+        self.title, self.claims = text(raw["title"], "title"), text(raw["claims"], "claims")
+        self.purpose, self.candidate = text(raw["purpose"], "purpose", reader.NAME), raw["status"] == "candidate"
+        self.revision = self.one(raw["revision"], "revision")
+        self.before = self.one(raw["before"], "before") if "before" in raw else None
+        if self.before and (self.before[0] == self.revision[0] or self.before[1] == self.revision[1]):
+            raise Invalid("before must be another revision, with another name and other graphs")
+        self.questions = []
+        for q in tables(raw, "question") if "question" in raw else []:
+            table(q, "a question", ("text", "ask"))
+            self.questions.append((text(q["text"], "a question's text"), text(q["ask"], "a question's ask")))
+
+    @staticmethod
+    def one(raw, where):
+        table(raw, where, ("name", "graphs"))
+        graphs = tuple(sorted(texts(raw["graphs"], f"{where}'s graphs", reader.IRI)))
+        if not graphs:
+            raise Invalid(f"{where} names no graph")
+        return text(raw["name"], f"{where}'s name"), graphs
+
+
+# ---- claims ------------------------------------------------------------------------------
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def gather(rows):
+    """The rows of the claims query as {claim: name, text, exceptions, evidence}."""
+    claims = {}
+    for row in rows:
+        def said(name):
+            return row[name]["value"] if name in row else None
+        if row.get("claim", {}).get("type") != "uri" or not said("name") or not said("text"):
+            raise Invalid("the claims query must give ?claim as an IRI, ?name and ?text in every row")
+        claim = claims.setdefault(said("claim"), {"name": said("name"), "text": said("text"), "exceptions": {},
+                                                  "evidence": set()})
+        if (claim["name"], claim["text"]) != (said("name"), said("text")):
+            raise Invalid("the claims query gives one claim two names or two texts")
+        if "exception" in row:
+            found = {"name": said("exceptionName"), "text": said("exceptionText")}
+            if row["exception"]["type"] != "uri" or not all(found.values()):
+                raise Invalid("an exception needs ?exception as an IRI, ?exceptionName and ?exceptionText")
+            if claim["exceptions"].setdefault(said("exception"), found) != found:
+                raise Invalid("the claims query gives one exception two names or two texts")
+        elif said("exceptionName") or said("exceptionText"):
+            raise Invalid("the claims query gives an exception without its IRI")
+        if any(name in row for name in ("source", "first", "last")):
+            if not all(said(name) for name in ("source", "first", "last")):
+                raise Invalid("evidence needs ?source, ?first and ?last")
+            claim["evidence"].add((said("source"), said("first"), said("last")))
+    for claim in claims.values():
+        claim["evidence"] = sorted(claim["evidence"])
+    return dict(sorted(claims.items(), key=lambda item: (item[1]["name"].casefold(), item[0])))
+
+
+def counts(decision, words, about, now):
+    """Whether a comment approves the claim as it is now: an approval without words, of exactly this."""
+    return decision == "approved" and not words and about == now
+
+
+def differences(old, new, before, after):
+    """What changed in one claim between two revisions, as sentences. An empty list: nothing did."""
+    if old is None:
+        return [f"This rule is new in {after}. It says: “{new['text']}”"]
+    if new is None:
+        return [f"{after} no longer has this rule. {before} said: “{old['text']}”"]
+    out = []
+    if old["text"] != new["text"]:
+        out.append(f"The rule has other words. {before} said: “{old['text']}” {after} says: “{new['text']}”")
+    if old["name"] != new["name"]:
+        out.append(f"Its name changed from “{old['name']}” to “{new['name']}”. A new name alone does not change a "
+                   "rule.")
+    for iri in sorted(old["exceptions"].keys() | new["exceptions"].keys()):
+        was, now = old["exceptions"].get(iri), new["exceptions"].get(iri)
+        if was is None:
+            out.append(f"There is a new exception, “{now['name']}”: “{now['text']}”")
+        elif now is None:
+            out.append(f"The exception “{was['name']}” is gone, so the rule now covers those cases too. "
+                       f"{before} said: “{was['text']}”")
+        elif was != now:
+            named = "" if was["name"] == now["name"] else f", under the name “{was['name']}”"
+            out.append(f"The exception “{now['name']}” is different. {before} said{named}: “{was['text']}” "
+                       f"{after} says: “{now['text']}”")
+    if old["evidence"] != new["evidence"]:
+        out.append("It rests on other passages than before.")
+    return out
+
+
+class Revision:
+    """One revision as this caller may read it now."""
+
+    def __init__(self, viewer, policy, views, name, graphs):
+        self.viewer, self.policy, self.views, self.name, self.iris = viewer, policy, views, name, graphs
+        self.graphs = [[iri, sha] for iri, sha, _ in views["query"].graphs if iri in graphs]
+        if len(self.graphs) != len(graphs):
+            raise Refused
+        self.claims = gather(self.rows(viewer.view.claims))
+
+    def rows(self, query):
+        found = self.viewer.ask(self.policy, self.views, query, self.iris)
+        return found["results"]["bindings"] if "results" in found else [{"answer": {"value": str(found["boolean"])}}]
+
+    def passages(self, iri):
+        """The evidence of a claim that this caller may read. None stands for a passage that cannot be shown."""
+        out = []
+        for source, first, last in self.claims[iri]["evidence"]:
+            try:
+                if not self.views["excerpt"]:
+                    raise Refused
+                built = self.viewer.build(self.policy, self.views["excerpt"], "excerpt",
+                                          {"source": source, "first": first, "last": last})
+                out.append((source, first, last, json.loads(built[1])))
+            except (Refused, Unusable, Unavailable):
+                out.append(None)
+        return out
+
+    def about(self, iri):
+        """What a comment on this claim is tied to."""
+        return {"comment": COMMENT, "claim": iri, "claim_sha256": digest(self.claims[iri]), "revision": self.name,
+                "graphs": self.graphs, "evidence": [[*p[:3], p[3]["sha256"]] for p in self.passages(iri) if p]}
+
+
+# ---- the pages ---------------------------------------------------------------------------
+
+STYLE = """body{font:1.05rem/1.6 system-ui,sans-serif;max-width:46rem;margin:0 auto;padding:1rem;color:#1c1c1e;
+background:#fff}a{color:#0b4f9e}a:focus-visible,input:focus-visible,button:focus-visible,main:focus-visible{outline:3px
+solid #0b4f9e;outline-offset:2px}.skip{position:absolute;left:-99rem}.skip:focus{position:static}.note{border:2px solid
+#7a4b00;padding:.5rem .8rem}blockquote{margin:.5rem 0;padding-left:1rem;border-left:4px solid #6b6b70}code{
+overflow-wrap:anywhere}li{margin:.4rem 0}input,button{font:inherit;padding:.4rem .6rem}nav a{margin-right:1rem}"""
+# A browser can keep a page for its Back button although the page says no-store. So a page empties itself when the
+# reader leaves it, and asks for itself again when the browser brings it back.
+SCRIPT = ("addEventListener('pagehide',()=>document.body.replaceChildren());"
+          "addEventListener('pageshow',e=>{if(e.persisted)location.reload()})")
+esc = html.escape
+
+
+def pinned(content):
+    return "'sha256-" + base64.b64encode(hashlib.sha256(content.encode()).digest()).decode() + "'"
+
+
+POLICY = (f"default-src 'none'; style-src {pinned(STYLE)}; script-src {pinned(SCRIPT)}; form-action 'self'; "
+          "base-uri 'none'")
+
+
+def quote(lines):
+    return "<blockquote>" + "<br>".join(esc(line) for line in lines) + "</blockquote>"
+
+
+def page(view, title, body, links=(), closed=False):
+    """A whole page: landmarks, one h1, headings in order, links and a form. It works without its one script."""
+    said = "" if closed else f"{'Candidate' if view.candidate else 'Released'} {view.revision[0]}"
+    note = ("<p class=\"note\"><strong>Private preview.</strong> "
+            f"This is {esc(view.revision[0])}, a candidate. It is not released.</p>" if view.candidate else
+            f"<p>Released view of {esc(view.revision[0])}.</p>") if not closed else ""
+    nav = "".join(f'<a href="{esc(href)}">{esc(words)}</a>' for href, words in links)
+    return ("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+            f"<meta http-equiv=\"Content-Security-Policy\" content=\"{POLICY}\">"
+            "<meta name=\"referrer\" content=\"no-referrer\"><meta name=\"viewport\" content=\"width=device-width\">"
+            f"<title>{esc(' - '.join(p for p in (title, said) if p))}</title>"
+            f"<style>{STYLE}</style><script>{SCRIPT}</script></head><body>"
+            "<a class=\"skip\" href=\"#main\">Skip to the content</a>"
+            f"<header>{note}{f'<nav aria-label={chr(34)}Views{chr(34)}>{nav}</nav>' if nav else ''}</header>"
+            f"<main id=\"main\" tabindex=\"-1\"><h1>{esc(title)}</h1>{body}</main></body></html>\n").encode("utf-8")
+
+
+def claim_body(claim, passages, level=2):
+    """The rule, its exceptions and its evidence, the same for the view and for Plannotator."""
+    h = f"h{level}"
+    parts = [f"<p>{esc(claim['text'])}</p><{h}>Exceptions</{h}>"]
+    if claim["exceptions"]:
+        parts.append("<ul>" + "".join(f"<li><strong>{esc(x['name'])}</strong>: {esc(x['text'])}</li>"
+                                      for _, x in sorted(claim["exceptions"].items())) + "</ul>")
+    else:
+        parts.append("<p>This revision records no exception. That does not show that there is none.</p>")
+    parts.append(f"<{h}>Evidence</{h}>")
+    for p in passages:
+        parts.append(f"<p>Source {esc(p[0])}, lines {esc(p[1])} to {esc(p[2])}:</p>{quote(p[3]['text'])}" if p else
+                     "<p>A passage that this rule rests on cannot be shown to you.</p>")
+    if not passages:
+        parts.append("<p>This revision names no passage for this rule.</p>")
+    return "".join(parts)
+
+
+class Viewer(reader.Reader):
+    """reader.py's service for one caller and one view, with pages made of several of its answers."""
+
+    def __init__(self, state, view, secret):
+        super().__init__(state)
+        self.view, self.secret = view, secret
+
+    def views(self, policy):
+        """What the caller may query and quote now. Without the first there is no page."""
+        out = {"query": policy.view(self.secret, self.view.purpose, "query"), "excerpt": None}
+        try:
+            out["excerpt"] = policy.view(self.secret, self.view.purpose, "excerpt")
+        except Refused:
+            pass
+        return out
+
+    def whole(self, make, hand_over=lambda built: built):
+        """Make something of several answers, look at every permission again, and hand it over while nothing can
+        change. It is made again when a permission changed meanwhile."""
+        while True:
+            policy = self.current()
+            views = self.views(policy)
+            try:
+                built = make(policy, views)
+            except (Refused, Unusable, Unavailable, Invalid) as exc:
+                built = exc
+            with reader.handing_over(self.state):
+                if self.views(self.current()) == views:
+                    if isinstance(built, Refused):
+                        raise built
+                    return hand_over(built)
+
+    def ask(self, policy, views, query, graphs=()):
+        request = {"query": query, "accept": "", **({"default-graph-uri": tuple(graphs)} if graphs else {})}
+        media, body, _ = self.build(policy, views["query"], "query", request)
+        if "json" not in media:
+            raise Invalid("the view file's queries must be SELECT or ASK")
+        return json.loads(body)
+
+    def shown(self, policy, views):
+        return Revision(self, policy, views, *self.view.revision)
+
+    def answers(self, policy, views):
+        found = self.ask(policy, views, ANSWERS)["results"]["bindings"]
+        rows = [{k: v["value"] for k, v in row.items()} for row in found]
+        return sorted(rows, key=lambda row: (row["on"], row["comment"], row["reason"]))
+
+    # Each page is made from the policy and views that whole() looks at again.
+
+    def index(self, find=""):
+        def make(policy, views):
+            revision, wanted = self.shown(policy, views), find.casefold().strip()
+            found = {iri: c for iri, c in revision.claims.items() if wanted in " ".join(
+                [c["name"], c["text"], *(v for x in c["exceptions"].values() for v in x.values())]).casefold()}
+            total = len(revision.claims)
+            items = "".join(
+                f"<li><a href=\"claim?{esc(urllib.parse.urlencode({'id': iri}))}\">{esc(c['name'])}</a>: "
+                f"{esc(c['text'])} "
+                f"({len(c['exceptions']) or 'no'} exception{'' if len(c['exceptions']) == 1 else 's'})</li>"
+                for iri, c in found.items())
+            said = f"{len(found)} of {total} rules hold “{esc(find)}”." if wanted else f"{total} rules."
+            return page(self.view, self.view.title,
+                        "<form method=\"get\" action=\"./\"><label for=\"find\">Find a rule or an exception</label> "
+                        f"<input id=\"find\" name=\"find\" type=\"search\" value=\"{esc(find)}\"> <button>Find</button>"
+                        "</form>"
+                        f"<h2>Rules</h2><p>{said}</p>{f'<ul>{items}</ul>' if items else ''}", self.links())
+        return make
+
+    def claim(self, iri):
+        def make(policy, views):
+            revision = self.shown(policy, views)
+            if iri not in revision.claims:
+                raise Refused
+            claim, about = revision.claims[iri], revision.about(iri)
+            answers = [self.answer_body(row, about) for row in self.answers(policy, views) if row["claim"] == iri]
+            graphs = "".join(f"<li><code>{esc(g)}</code>, SHA-256 <code>{sha}</code></li>"
+                             for g, sha in about["graphs"])
+            return page(self.view, claim["name"], claim_body(claim, revision.passages(iri)) +
+                        "<h2>Comments and answers</h2>" +
+                        ("".join(answers) or "<p>No answered comment that you may read is about this rule.</p>") +
+                        "<h2>What you are reading</h2>"
+                        f"<p>{esc(revision.name)} of <code>{esc(iri)}</code>. Digest of this rule: "
+                        f"<code>{about['claim_sha256']}</code></p><ul>{graphs}</ul>"
+                        "<p>To comment on this rule or to agree with it, run <code>claim_view.py challenge</code> with "
+                        "the identifier above.</p>", self.links())
+        return make
+
+    @staticmethod
+    def answer_body(row, about):
+        when = f"This is about {esc(row['revision'])}"
+        if row["digest"] != about["claim_sha256"]:
+            when += (", where this rule was different. It says nothing of the rule as it is now: comment again if you "
+                     "still disagree")
+        elif row["revision"] != about["revision"]:
+            when += ", which says the same of this rule"
+        confirmed = (f"{esc(row['by'])} confirmed this reading ({esc(row['confirmed'])})." if "confirmed" in row else
+                     f"{esc(row['by'])} has not confirmed this reading.")
+        change = f"<p>What follows: {esc(row['change'])}</p>" if "change" in row else ""
+        return (f"<h3>{esc(DECISIONS.get(row['decision'], row['decision']))}: comment by {esc(row['by'])}</h3>"
+                f"<p>{when}.</p>"
+                f"<p>{esc(row['by'])} said, as Plannotator passed it on:</p>{quote(row['words'].splitlines())}"
+                f"<p>The steward understood: {esc(row['reading'])} {confirmed}</p>"
+                f"<p>{esc(row['steward'])} answered on {esc(row['on'])}, as {esc(row['authority'])}: "
+                f"{esc(row['reason'])}</p>{change}")
+
+    def changes(self):
+        def make(policy, views):
+            if not self.view.before:
+                raise Refused
+            new, old = self.shown(policy, views), Revision(self, policy, views, *self.view.before)
+            same, parts = 0, []
+            for iri in sorted(new.claims.keys() | old.claims.keys()):
+                found = differences(old.claims.get(iri), new.claims.get(iri), old.name, new.name)
+                same += not found
+                if found:
+                    name = (new.claims.get(iri) or old.claims[iri])["name"]
+                    parts.append(f"<h3>{esc(name)}</h3><ul>{''.join(f'<li>{esc(s)}</li>' for s in found)}</ul>")
+            asked = "".join(f"<h3>{esc(words)}</h3>{self.asked(old, new, query)}"
+                            for words, query in self.view.questions)
+            return page(self.view, f"What changed from {old.name} to {new.name}",
+                        f"<h2>Rules</h2><p>{len(parts)} changed, {same} the same. This compares words. Whether other "
+                        f"words mean something else is for a person to say.</p>{''.join(parts)}"
+                        f"<h2>Questions asked of both</h2>{asked or '<p>The view names no question.</p>'}",
+                        self.links())
+        return make
+
+    @staticmethod
+    def asked(old, new, query):
+        got = []
+        for revision in (old, new):
+            try:
+                rows = revision.rows(query)
+                got.append(sorted(", ".join(v["value"] for _, v in sorted(row.items())) for row in rows))
+            except (Unusable, Unavailable, Invalid):
+                return "<p>This could not be tested.</p>"
+        def said(rows):
+            return esc("; ".join(rows)) or "nothing found"
+        if got[0] == got[1]:
+            return f"<p>The answer is the same: {said(got[1])}.</p>"
+        return f"<p>The answer changed. {esc(old.name)}: {said(got[0])}. {esc(new.name)}: {said(got[1])}.</p>"
+
+    def links(self):
+        changes = [("changes", f"What changed since {self.view.before[0]}")] if self.view.before else []
+        return [("./", "All rules"), *changes]
+
+
+# ---- the transport -----------------------------------------------------------------------
+
+CLOSED = "<p>There is nothing here that you may read. The page may not exist, or it may be closed to you.</p>"
+
+
+class Handler(reader.Handler):
+    server_version = "claims"
+
+    def respond(self):
+        self.close_connection = True
+        viewer, url = self.server.reader, urllib.parse.urlsplit(self.path)
+        try:
+            try:
+                _, key, name = url.path.split("/") if url.path.count("/") == 2 else ("", "", "")
+                if self.command != "GET" or not secrets.compare_digest(key.encode(), self.server.key.encode()):
+                    raise Refused
+                given = dict(urllib.parse.parse_qsl(url.query))
+                if name == "":
+                    make = viewer.index(given.get("find", ""))
+                elif name == "claim":
+                    make = viewer.claim(given.get("id", ""))
+                elif name == "changes":
+                    make = viewer.changes()
+                else:
+                    raise Refused
+                viewer.whole(make, self.show)
+            except Refused:
+                self.reply(403, "text/html; charset=utf-8", page(viewer.view, "Nothing to show", CLOSED, closed=True))
+        except OSError:   # the browser went away
+            pass
+
+    def show(self, built):
+        if isinstance(built, Exception):
+            self.reply(503, "text/html; charset=utf-8", page(self.server.reader.view, "Not available", "<p>This page "
+                       "cannot be made now. Ask whoever runs the view.</p>", closed=True))
+        else:
+            self.reply(200, "text/html; charset=utf-8", built)
+
+    do_GET = do_POST = respond
+
+
+class Server(reader.Server):
+    def __init__(self, viewer, port):
+        super().__init__(viewer, port)
+        self.RequestHandlerClass, self.key = Handler, secrets.token_urlsafe(32)
+
+
+# ---- Plannotator -------------------------------------------------------------------------
+
+def plannotator(program, content, title):
+    """What the reader says of one page in Plannotator: (decision, words). The page and its copies are removed."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("PLANNOTATOR_") or k in ("PLANNOTATOR_BROWSER", "PLANNOTATOR_PORT")}
+    try:
+        with tempfile.TemporaryDirectory(prefix="claim-") as folder:
+            env |= {"PLANNOTATOR_DATA_DIR": str(Path(folder) / "data"), "PLANNOTATOR_SHARE": "disabled",
+                    "PLANNOTATOR_UPDATE_CHECK": "0", "PLANNOTATOR_AUTO_UPDATE": "0", "NO_ANON_PING": "1",
+                    "PLANNOTATOR_ANNOTATE_HISTORY": "0", "PLANNOTATOR_FEEDBACK_HISTORY": "0", "PLANNOTATOR_JINA": "0"}
+            said = subprocess.run([program, "--version"], capture_output=True, text=True, env=env, timeout=30).stdout
+            version = said.split()[-1] if said.split() else "none"
+            if version not in TESTED:
+                raise Invalid(f"this Plannotator says version {version[:40]!r}; tested: {', '.join(TESTED)}")
+            shown, result = Path(folder) / "claim.html", Path(folder) / "answer.json"
+            shown.write_bytes(content)
+            subprocess.run([program, "annotate", str(shown), "--gate", "--json", "--title", title, "--result-file",
+                            str(result)], stdout=subprocess.DEVNULL, env=env, check=True)
+            if shown.read_bytes() != content:
+                raise Invalid("the page changed while Plannotator showed it, so its answer is not used")
+            found = json.loads(result.read_bytes())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise Invalid("Plannotator did not run to its end or gave no answer that can be read") from None
+    decision, words = (found.get("decision"), found.get("feedback", "")) if isinstance(found, dict) else (None, "")
+    if decision not in ("approved", "annotated", "dismissed") or not isinstance(words, str) or \
+            decision == "annotated" and not words.strip():
+        raise Invalid("Plannotator gave an answer that this tool does not know")
+    return decision, words.strip()
+
+
+def challenge(viewer, iri, program):
+    def make(policy, views):
+        policy.view(viewer.secret, viewer.view.purpose, "suggest")   # before the reader writes anything
+        revision = viewer.shown(policy, views)
+        if iri not in revision.claims:
+            raise Refused
+        claim = revision.claims[iri]
+        title = f"{claim['name']} ({'candidate ' if viewer.view.candidate else ''}{revision.name})"
+        return revision.about(iri), title, (
+            f"<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>{esc(title)}</title></head><body>"
+            f"<main><h1>{esc(title)}</h1>{claim_body(claim, revision.passages(iri))}</main></body></html>\n").encode()
+    made = viewer.whole(make)
+    if isinstance(made, Exception):
+        raise made
+    about, title, content = made
+    decision, words = plannotator(program, content, title)
+    if decision == "dismissed":
+        print("NOTHING SENT: closed without an answer")
+        return 1
+    viewer.whole(make)   # refused when the claim was closed to the caller meanwhile
+    given = {"about": json.dumps({**about, "decision": decision}, ensure_ascii=False),
+             "change": words or AGREED,
+             "reason": "The text as Plannotator returned it." if words else "Approved without words."}
+    sent = viewer.answer(viewer.secret, viewer.view.purpose, "suggest", lambda: {"body": json.dumps(given)},
+                         lambda built: built)
+    if isinstance(sent, Exception):
+        raise sent
+    print(f"SENT {json.loads(sent[1])['received']}: {decision}, about {about['revision']}")
+    return 0
+
+
+# ---- the steward -------------------------------------------------------------------------
+
+def read_comment(path):
+    """A comment from the intake folder: (suggestion, what it is about, decision, words), or None for another one."""
+    try:
+        raw = json.loads(Path(path).read_bytes())
+        about = json.loads(raw["about"])
+        if raw["suggestion"] != reader.SUGGESTION or about["comment"] != COMMENT:
+            return None
+        decision = about.pop("decision")
+        graphs = about["graphs"]
+        ok = (about.keys() == {"comment", "claim", "claim_sha256", "revision", "graphs", "evidence"} and
+              all(isinstance(v, str) for v in (raw["id"], raw["from"], raw["change"], about["claim"],
+                                               about["claim_sha256"], about["revision"], decision)) and
+              graphs and all(isinstance(iri, str) and isinstance(sha, str) for iri, sha in graphs))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return None
+    if not ok:
+        return None
+    return raw, about, decision, "" if (decision, raw["change"]) == ("approved", AGREED) else raw["change"]
+
+
+def respond(answer, comment, out):
+    found = read_comment(comment)
+    if not found:
+        raise Invalid("the comment file is not a comment that challenge sent")
+    raw, about, _, _ = found
+    try:
+        said = tomllib.loads(Path(answer).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+        raise Invalid("the answer file cannot be read, or is not TOML") from None
+    needed = ("answer", "comment", "steward", "authority", "reading", "decision", "reason", "on")
+    table(said, "the answer file", needed, ("reading_confirmed", "change"))
+    if said["answer"] != ANSWER or said["comment"] != raw["id"]:
+        raise Invalid(f"answer must be {ANSWER!r}, and comment the id of this comment")
+    if type(said["on"]) is not date:
+        raise Invalid("on must be a date, such as 2027-01-31")
+    if said["decision"] not in DECISIONS:
+        raise Invalid(f"decision must be among {', '.join(DECISIONS)}")
+    if said["decision"] == "accepted" and "change" not in said:
+        raise Invalid("an accepted comment needs change: the change request that follows from it")
+    graph, this = Graph(), URIRef(f"urn:ontology-suggestion:{raw['id']}")
+    reply = URIRef(f"urn:ontology-answer:{raw['id']}")
+    graph.bind("oa", OA)
+    graph.bind("rv", RV)
+    for p, o in ((RDF.type, OA.Annotation), (RV.claim, URIRef(about["claim"])), (OA.hasTarget, URIRef(about["claim"])),
+                 (OA.bodyValue, Literal(raw["change"])), (DCTERMS.creator, Literal(raw["from"])),
+                 (RV.revision, Literal(about["revision"])), (RV.claimDigest, Literal(about["claim_sha256"]))):
+        graph.add((this, p, o))
+    for p, o in ((RDF.type, OA.Annotation), (OA.hasTarget, this), (OA.motivatedBy, OA.replying),
+                 (DCTERMS.created, Literal(said["on"].isoformat(), datatype=XSD.date))):
+        graph.add((reply, p, o))
+    for name, p in (("reason", OA.bodyValue), ("steward", DCTERMS.creator), ("authority", RV.authority),
+                    ("decision", RV.decision), ("reading", RV.reading), ("reading_confirmed", RV.readingConfirmed),
+                    ("change", RV.change)):
+        if name in said:
+            graph.add((reply, p, Literal(text(said[name], name))))
+    data = graph.serialize(format="turtle", encoding="utf-8")
+    reader.write_new(out, data)
+    print(f"[[graph]]\niri = \"{reply}\"\nfile = {json.dumps(Path(out).name)}\n"
+          f"sha256 = \"{hashlib.sha256(data).hexdigest()}\"\n"
+          f"derived_from = {json.dumps([iri for iri, _ in about['graphs']])}")
+    return 0
+
+
+def standing(viewer):
+    def make(policy, views):
+        revision = viewer.shown(policy, views)
+        now = {iri: revision.about(iri) for iri in revision.claims}
+        answered = {row["comment"].rpartition(":")[2] for row in viewer.answers(policy, views)}
+        readable = {(iri, sha) for iri, sha, _ in views["query"].graphs}
+        if not policy.intake:
+            raise Invalid("the access file has no intake folder")
+        found, closed = {iri: {"approved_by": [], "waiting": [], "earlier": []} for iri in now}, 0
+        for path in sorted((policy.folder / policy.intake).glob("*.json")):
+            comment = read_comment(path)
+            if not comment:
+                continue
+            raw, about, decision, words = comment
+            iri = about["claim"]
+            if iri not in found or not readable.issuperset(map(tuple, about["graphs"])):
+                closed += 1
+                continue
+            entry = {"id": raw["id"], "from": raw["from"], "revision": about["revision"], "decision": decision}
+            if counts(decision, words, about, now[iri]):
+                found[iri]["approved_by"].append(entry)
+            elif not words or raw["id"] in answered:
+                found[iri]["earlier"].append(entry)
+            else:   # words that nobody answered wait, whatever the revision
+                found[iri]["waiting"].append(entry)
+        return {"revision": revision.name, "graphs": revision.graphs, "claims": found, "not_shown": closed,
+                "note": "An approval is one person's agreement with one claim of this exact revision. It releases "
+                        "nothing. earlier: approvals of something else, and answered comments."}
+    made = viewer.whole(make)
+    if isinstance(made, Exception):
+        raise made
+    print(json.dumps(made, ensure_ascii=False, indent=1))
+    return 0 if made["claims"] and all(c["approved_by"] and not c["waiting"] for c in made["claims"].values()) else 1
+
+
+# ---- the command line --------------------------------------------------------------------
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("serve", "challenge", "standing"):
+        command = commands.add_parser(name)
+        command.add_argument("view")
+        command.add_argument("--state", required=True)
+        command.add_argument("--secret", required=True)
+        if name == "serve":
+            command.add_argument("--port", type=int, default=13041)
+        if name == "challenge":
+            command.add_argument("--claim", required=True)
+            command.add_argument("--plannotator", default="plannotator")
+    command = commands.add_parser("respond")
+    command.add_argument("answer")
+    command.add_argument("--comment", required=True)
+    command.add_argument("--out", required=True)
+    args = parser.parse_args(argv)
+    logging.getLogger("rdflib").setLevel(logging.CRITICAL)   # its messages can hold values
+    try:
+        if args.command == "respond":
+            return respond(args.answer, args.comment, args.out)
+        viewer = Viewer(args.state, View(args.view), Path(args.secret).read_text(encoding="utf-8").strip())
+        if args.command == "challenge":
+            return challenge(viewer, args.claim, args.plannotator)
+        if args.command == "standing":
+            return standing(viewer)
+        first = viewer.whole(viewer.index())   # a view file that cannot work says so here, not in the browser
+        if isinstance(first, Exception):
+            raise first
+        with Server(viewer, args.port) as server:
+            print(f"OPEN http://127.0.0.1:{server.server_address[1]}/{server.key}/", flush=True)
+            server.serve_forever()
+    except KeyboardInterrupt:
+        return 0
+    except Refused:
+        print("ERROR refused: this caller may not do this here, or there is no such claim", file=sys.stderr)
+    except (Unusable, Unavailable):
+        print("ERROR a query of the view cannot be answered, or a file is not the one that the access file names",
+              file=sys.stderr)
+    except Invalid as exc:
+        print(f"ERROR {exc}", file=sys.stderr)
+    except (OSError, OverflowError, UnicodeDecodeError) as exc:
+        print(f"ERROR {getattr(exc, 'strerror', None) or 'the system refused'}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

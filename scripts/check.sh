@@ -157,7 +157,8 @@ else
 fi
 
 echo
-echo "== ontology-visualization fixtures =="
+echo "== ontology-visualization skill scripts and fixtures =="
+(cd skills/data/ontology-visualization/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with rdflib --with owlrl python -m unittest -q test_claim_view)
 # The evaluation tasks build viewers from these Turtle files, so each must parse and hold triples. The skill's
 # README lists the fixtures in its file table; a listed fixture that is missing fails, so a deleted file is caught.
 (cd skills/data/ontology-visualization/evals/fixtures/v1 && uv run --no-project --with rdflib python3 - <<'PY'
