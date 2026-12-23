@@ -412,7 +412,7 @@ def read_query(path, variables):
     """The translated query, what its parse tree uses, and the SHA-256 of the bytes parsed.
 
     The uses are dataset (GRAPH, FROM or FROM NAMED, by the presence runner's test), from (FROM or FROM NAMED),
-    service (SERVICE) and ordered (a top-level ORDER BY).
+    service (SERVICE), ordered (a top-level ORDER BY) and star (SELECT *, whose variables have no order).
     """
     try:
         data = Path(path).read_bytes()
@@ -420,7 +420,8 @@ def read_query(path, variables):
         # The tests read the parse tree, so they run before translateQuery, which rewrites the tree it is given.
         uses = {"dataset": uses_dataset(parsed), "from": contains(parsed, {"DatasetClause"}),
                 # CompValue.get returns the key's own name for a missing key, so test membership instead.
-                "service": uses_service(parsed), "ordered": "orderby" in parsed[1]}
+                "service": uses_service(parsed), "ordered": "orderby" in parsed[1],
+                "star": "projection" not in parsed[1]}
         query = translateQuery(parsed)
     except Invalid:
         raise

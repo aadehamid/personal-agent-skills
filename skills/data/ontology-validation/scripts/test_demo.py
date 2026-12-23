@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -191,6 +192,93 @@ class Switch(Case):
         self.assertIn("another query of count", self.ask("count", "--demo", code=1))
         self.assertIn("another query of count", self.ask("differences", "--demo", code=1))
 
+    def test_a_query_that_changes_while_the_question_is_answered(self):
+        """Saved for a moment by a colleague: what runs is what was checked."""
+        self.run_("on", "session.toml")
+        changed, real = COUNT.replace("?o a :Order", "?o :received ?r"), demo.ca.read_query
+        for first, second in ((changed, COUNT), (COUNT, changed)):
+            (self.dir / "count.rq").write_text(first)
+
+            def read_query(path, variables):
+                out = real(path, variables)
+                if Path(path).parent == self.dir:
+                    (self.dir / "count.rq").write_text(second)
+                return out
+            with mock.patch.object(demo.ca, "read_query", read_query):
+                if first == COUNT:
+                    self.assertEqual(self.ask("count", "--demo")["rows"], [[f'"3"^^<{INTEGER}>']])
+                else:
+                    self.assertIn("another query of count", self.ask("count", "--demo", code=1))
+
+    def test_a_question_without_an_expected_answer_is_asked_as_it_is_now(self):
+        self.run_("on", "session.toml")
+        (self.dir / "differences.rq").write_text(COUNT)
+        self.assertEqual(self.ask("differences", "--demo")["rows"], [[f'"3"^^<{INTEGER}>']])
+
+    def test_a_file_that_appears_while_the_pack_is_checked_is_kept(self):
+        switch, real = self.dir / "session.toml.demo-on", demo.check
+        for text, words in (("my notes", "not a switch"), (None, "somebody else")):
+            def check(*args):
+                switch.write_text(text or "x")
+                return real(*args)
+            state = demo.Session.state if text else lambda session: None
+            with self.subTest(text), mock.patch.object(demo, "check", check), mock.patch.object(demo.Session, "state", state):
+                self.assertIn(words, self.run_("on", "session.toml", code=2))
+            self.assertEqual(switch.read_text(), text or "x")
+            switch.unlink()
+
+    def test_a_switch_that_was_interrupted(self):
+        before = self.tree()
+        for command in ("on", "off"):
+            (self.dir / "session.toml.demo-on").write_bytes(b"")
+            self.assertIn("run on again", self.ask("count", "--demo", code=1))
+            self.run_(command, "session.toml")
+        self.assertEqual(self.tree(), before)
+        with mock.patch.object(demo.json, "dumps", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_("on", "session.toml")
+        self.assertLessEqual(set(self.tree()) - set(before), {"session.toml.demo-on"})
+
+    def test_off_without_the_model(self):
+        self.run_("on", "session.toml")
+        (self.dir / "model.ttl").unlink()
+        self.assertIn("OFF, model only\ncannot read the model", self.run_("off", "session.toml"))
+        self.assertFalse((self.dir / "session.toml.demo-on").exists())
+
+    def test_blank_nodes_have_the_same_names_in_every_export(self):
+        (self.dir / "model.ttl").write_text(MODEL + ":Order rdfs:subClassOf [ a owl:Restriction ], [ a owl:Class ] .\n")
+        (self.dir / "differences.rq").write_text("SELECT ?s ?o WHERE { ?s ?p ?o }")
+        self.pack()
+        self.run_("on", "session.toml")
+        first = self.ask("differences", "--demo")
+        self.assertIn("_:b1", str(first))
+        for _ in range(4):
+            self.assertEqual(self.ask("differences", "--demo"), first)
+
+    def test_blank_nodes_of_two_files(self):
+        for name in ("a.ttl", "b.ttl"):
+            (self.dir / name).write_text(MODEL + "".join(f"[] rdfs:label '{name}{i}' .\n" for i in range(3)))
+        self.session(model="'a.ttl', 'b.ttl'", questions=(("differences", "model"),))
+        (self.dir / "differences.rq").write_text("SELECT ?s ?o WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?o "
+                                                 "FILTER isBlank(?s) }")
+        self.assertEqual({json.dumps(self.ask("differences")["rows"]) for _ in range(12)},
+                         {json.dumps([[f"_:b{k * 3 + i + 1}", f'"{name}{i}"'] for k, name in enumerate(("a.ttl", "b.ttl"))
+                                      for i in range(3)])})
+
+    def test_rows_that_the_query_leaves_open_are_the_same_every_time(self):
+        """Ties after ORDER BY, and which rows LIMIT keeps, each in a process of its own."""
+        more = "".join(f":C{i} a owl:Class ; rdfs:subClassOf [ rdfs:label 'x{i}' ] .\n" for i in range(30))
+        (self.dir / "model.ttl").write_text(MODEL + more)
+        for query in ("SELECT ?s ?k WHERE { ?s a ?k } ORDER BY ?k", "SELECT * WHERE { ?s ?p ?o } ORDER BY ?p",
+                      "SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 9", "SELECT ?s ?o WHERE { ?s rdfs:label ?o } LIMIT 9"):
+            query = "PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> " + query
+            (self.dir / "differences.rq").write_text(query)
+            self.pack()
+            self.run_("on", "session.toml")
+            said = {subprocess.run([sys.executable, "-W", "ignore", demo.__file__, "ask", str(self.dir / "session.toml"),
+                                    "differences", "--demo"], capture_output=True, check=True,
+                                   env={**os.environ, "PYTHONHASHSEED": str(seed)}).stdout for seed in range(1, 5)}
+            self.assertEqual(len(said), 1, query)
+
     def test_two_sessions_have_their_own_demonstration(self):
         self.pack(RECORDS.replace("8", "7"), folder="other")
         self.session("[demo]\npack = 'other'\n", "other.toml")
@@ -217,6 +305,9 @@ class Switch(Case):
 
     def test_a_contract_that_changes_while_it_is_read(self):
         with mock.patch.object(demo.ca, "read_contract", lambda path, real=demo.ca.read_contract: (*real(path)[:2], "0" * 64)):
+            self.assertIn("changed while it was read", self.run_("on", "session.toml", code=1))
+        real = demo.ca.evaluate
+        with mock.patch.object(demo.ca, "evaluate", lambda *args: {**real(*args), "query_sha256": "0" * 64}):
             self.assertIn("changed while it was read", self.run_("on", "session.toml", code=1))
 
     def test_a_model_of_two_files_wherever_they_lie(self):
@@ -290,6 +381,10 @@ class Switch(Case):
         (self.dir / "model.ttl").write_text(MODEL + f"<{SPACE}order-9> a :Order .\n")
         self.pack()
         self.assertIn("model itself holds", self.run_("on", "session.toml", code=1))
+        (self.dir / "model.n3").write_text(MODEL + "@prefix x: <https://demo.example/> . x:short-delivery\\/order-1 a :Order .\n")
+        self.session(model="'model.n3'")
+        self.pack(model=demo.Model([self.dir / "model.n3"]).sha256)
+        self.assertIn("model itself holds", self.run_("on", "session.toml", code=1))
 
     def test_an_export_is_new_and_labelled(self):
         self.run_("on", "session.toml")
@@ -341,6 +436,14 @@ class Packs(Case):
         (self.dir / "pack/records.ttl").rename(self.dir / "elsewhere.ttl")
         (self.dir / "pack/records.ttl").symlink_to(self.dir / "elsewhere.ttl")
         self.assertIn("is a link", self.run_("on", "session.toml", code=2))
+        (self.dir / "shared").mkdir()
+        (self.dir / "elsewhere.ttl").rename(self.dir / "shared/records.ttl")
+        (self.dir / "pack/data").symlink_to(self.dir / "shared")
+        (self.dir / "pack/demo.toml").write_text(good.replace("'records.ttl'", "'data/records.ttl'"))
+        self.assertIn("lies behind one", self.run_("on", "session.toml", code=2))
+        (self.dir / "pack/data").unlink()
+        (self.dir / "shared").rename(self.dir / "pack/data")
+        self.run_("on", "session.toml")
 
     def test_files_that_are_not_valid(self):
         good, session = (self.dir / "pack/demo.toml").read_text(), (self.dir / "session.toml").read_text()
@@ -398,8 +501,28 @@ class Live(Case):
         self.assertEqual(len(self.asked), 1)
         self.serve(body=self.reply(["difference", "order"], {"difference": (2, INTEGER), "order": ("x", None)}, {"order": ("y", None)}))
         self.assertEqual(self.ask("differences", session="live.toml")["rows"], [['"x"', f'"2"^^<{INTEGER}>'], ['"y"', None]])
-        self.serve(body=self.reply(["orders"]))
-        self.assertEqual(self.ask("count", session="live.toml")["rows"], [])
+        self.serve(body=self.reply(["order", "difference"]))
+        self.assertEqual(self.ask("differences", session="live.toml")["rows"], [])
+        self.serve(body=self.reply(["order", "difference"], {"order": ("z", None)}, {"order": ("a", None)}))
+        self.assertEqual(self.ask("differences", session="live.toml")["rows"], [['"a"', None], ['"z"', None]])
+        for query in ("SELECT (MAX(?o) AS ?orders) WHERE { ?k ?p ?o }",
+                      "SELECT * WHERE { { SELECT (COUNT(?o) AS ?orders) WHERE { ?o ?p ?k } } }"):
+            (self.dir / "count.rq").write_text(query)
+            self.serve(body=self.reply(["orders"]))
+            self.assertIn("unavailable", self.ask("count", session="live.toml", code=1))
+        for query, rows in (("SELECT ?k (COUNT(?o) AS ?orders) WHERE { ?o a ?k } GROUP BY ?k", ()),
+                            ("SELECT (COUNT(?o) AS ?orders) WHERE { ?o a ?k } HAVING (COUNT(?o) > 9)", ()),
+                            ("SELECT (MAX(?o) AS ?orders) WHERE { ?k ?p ?o }", ({},)),
+                            ("SELECT ?orders WHERE { { SELECT (COUNT(?o) AS ?n) (MAX(?o) AS ?orders) WHERE { ?o ?p ?k } } }", ({},))):
+            with self.subTest(query):
+                (self.dir / "count.rq").write_text(query)
+                self.serve(body=self.reply(["orders", "k"] if "?k (" in query else ["orders"], *rows))
+                self.assertEqual(len(self.ask("count", session="live.toml")["rows"]), len(rows))
+
+    def test_a_proxy_is_not_used(self):
+        self.serve()
+        with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""}):
+            self.assertEqual(self.ask("count", session="live.toml")["rows"], [[f'"41"^^<{INTEGER}>']])
 
     def reply(self, names, *rows):
         return json.dumps({"head": {"vars": names}, "results": {"bindings": [{
@@ -419,7 +542,10 @@ class Live(Case):
                                        (302, None, "/elsewhere"), (303, None, "/elsewhere"), (200, b'{"head"', None), (200, self.reply(["other"], {"other": (42, INTEGER)}), None),
                                        (200, self.reply(["orders"], {"orders": ("unknown", INTEGER)}), None),
                                        (200, self.reply(["orders"], {"orders": (1, INTEGER), "x": (1, INTEGER)}), None),
-                                       (200, self.reply(["orders", "x"], {"orders": (1, INTEGER)}), None)):
+                                       (200, self.reply(["orders", "x"], {"orders": (1, INTEGER)}), None),
+                                       (200, self.reply(["orders"]), None), (200, self.reply(["orders"], {}), None),
+                                       (200, self.reply(["orders"], {"orders": ("forty one", None)}), None),
+                                       (200, self.reply(["orders"], *[{"orders": (1, INTEGER)}] * 2), None)):
             with self.subTest(status=status, body=body):
                 self.serve(status, body, location)
                 self.assertIn("unavailable", self.ask("count", session="live.toml", code=1))
@@ -465,6 +591,13 @@ class Scan(Case):
                 ("label.csv", "synthetic demonstration: Short-Delivery,2", "the label"), ("note.txt", note.upper(), "a text of the pack"),
                 ("note.json", json.dumps(note).replace("b", "\\u0062"), "a text of the pack"),
                 ("split.ttl", "@prefix x: <https://demo.example/> . x:short-delivery\\/order-1 a x:Y .", "the namespace"),
+                ("split.n3", "@prefix x: <https://demo.example/> . x:short-delivery\\/order-1 a x:Y .", "the namespace"),
+                ("base.xml", """<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+                    xml:base="https://demo.example/x"><rdf:Description rdf:about="short-delivery/order-1"><rdf:value>1</rdf:value>
+                    </rdf:Description></rdf:RDF>""", "the namespace"),
+                ("page-wide.html", "<p>Pallet of <em>blue</em> heron feeders</p>".encode("utf-16"), "a text of the pack"),
+                ("page.md", "Write \"@context\" and http://www.w3.org/1999/02/22-rdf-syntax-ns# in a <file>.", None),
+                ("plain.xml", "<a>nothing</a>", None), ("sheet.xml", '<worksheet><c r="A1"><v>0</v></c></worksheet>', None),
                 ("wide.bin", b"\0" + b"\0" + note.encode("utf-16-le"), "a text of the pack"),
                 ("page.html", f"<p>{note.replace(' ', '&#32;')}</p>", "a text of the pack"),
                 ("https___demo", "", None), ("synthetic demonstration: short-delivery.txt", "", "the label"),
@@ -489,6 +622,12 @@ class Scan(Case):
             z.writestr("deep/index.js", f"var x = '{SPACE}order-1'")
         with zipfile.ZipFile(self.dir / "release.zip", "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("inner.zip", inner.getvalue())
+        for place in ("archive", "entry"):
+            with zipfile.ZipFile(self.dir / "comment.zip", "w") as z:
+                info = zipfile.ZipInfo("notes.txt")
+                info.comment, z.comment = (RULE.encode(), b"") if place == "entry" else (b"", RULE.encode())
+                z.writestr(info, "nothing")
+            self.assertIn("a made-up rule", self.scan(self.dir / "comment.zip", code=1))
         self.assertIn("release.zip!inner.zip!deep/index.js: the namespace", self.scan(self.dir / "release.zip", code=1))
         with contextlib.closing(sqlite3.connect(self.dir / "memory.db")) as db, db:
             db.execute("CREATE TABLE facts (text)")
@@ -503,6 +642,8 @@ class Scan(Case):
         (out / "a.gz").write_bytes(gzip.compress(SPACE.encode()))
         (out / "a.bz2").write_bytes(b"BZh91AY no zero byte in it")
         (out / "b.zip").write_bytes(b"PK\x03\x04broken")
+        (out / "empty.zip").write_bytes(b"")
+        (out / "part.xlsx").write_bytes(b"PK")
         (out / "c.ttl").write_text("not turtle <")
         (out / "d").symlink_to(self.dir / "pack")
         (out / "e.txt").symlink_to(self.dir / "nowhere")
@@ -516,7 +657,7 @@ class Scan(Case):
         self.addCleanup((out / "k").chmod, 0o700)
         (out / "g.png").write_bytes(b"\x89PNG" + b"a" * 9000 + b"\0")
         said = self.scan(out, code=1)
-        for name in ("a.gz", "a.bz2", "b.zip", "c.ttl", "d", "e.txt", "f.pdf", "g.png", "h.txt", "i.jsonld", "j.json", "k"):
+        for name in ("empty.zip", "part.xlsx", "a.gz", "a.bz2", "b.zip", "c.ttl", "d", "e.txt", "f.pdf", "g.png", "h.txt", "i.jsonld", "j.json", "k"):
             self.assertIn(f"TRACE {name}: UNREAD", said)
         self.assertIn("a.gz: UNREAD, compressed", said)
         for name in ("i.jsonld", "j.json", "l.json"):
@@ -533,6 +674,27 @@ class Scan(Case):
         said = self.scan(top, code=1)
         self.assertIn("TRACE Synthetic demonstration: short-delivery: the label", said)
         self.assertIn("TRACE synthetic demonstration: short-delivery 2: the label", said)
+        (self.dir / "clean").mkdir()
+        (self.dir / "clean/notes.txt").write_text("nothing")
+        (self.dir / "linked").mkdir()
+        (self.dir / "linked/synthetic demonstration: short-delivery").symlink_to(self.dir / "clean")
+        self.assertIn(": the label", self.scan(self.dir / "linked/synthetic demonstration: short-delivery", code=1))
+        (self.dir / "clean").rename(self.dir / "synthetic demonstration: short-delivery 2")
+        (self.dir / "plain").symlink_to(self.dir / "synthetic demonstration: short-delivery 2")
+        self.assertIn(": the label", self.scan(self.dir / "plain", code=1))
+
+    def test_only_with_the_model_that_the_pack_was_made_for(self):
+        """A model that took over a text of the pack would hide that text."""
+        (self.dir / "copy.ttl").write_text(MODEL + ':Order rdfs:comment "Pallet of blue heron feeders" .\n')
+        self.assertIn("copy.ttl: a text of the pack", self.scan(self.dir / "copy.ttl", code=1))
+        shutil.copy(self.dir / "copy.ttl", self.dir / "model.ttl")
+        self.assertIn("not the model that the pack was made for", self.scan(self.dir / "copy.ttl", code=2))
+
+    def test_a_time_is_no_text(self):
+        time = '"2026-12-23T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>'
+        self.pack(RECORDS + f"d:order-4 :at {time} .\n")
+        (self.dir / "release.ttl").write_text(MODEL + f"<https://purchasing.example/terms> :issued {time} .\n")
+        self.scan(self.dir / "release.ttl", code=0)
 
     def test_a_model_that_writes_a_shared_text_in_another_way(self):
         (self.dir / "model.ttl").write_text(MODEL.replace("Purchase order", 'Purchase \\"order\\"'))

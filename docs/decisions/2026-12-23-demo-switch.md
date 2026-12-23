@@ -28,8 +28,9 @@ The design below is the agent's, made under a standing delegation from the owner
 - The scan does not find a paraphrase, a number on its own or encoded text. The person who makes up a rule has to write its wording in the pack.
 - The words "synthetic demonstration" alone are no trace. A project's memory may well say that demonstrations exist; the first trial on a real memory did.
 - A picture is reported as unread, so a release with pictures needs a person's look at each of them.
-- A live source is taken at its word. The tool cannot tell whether somebody loaded a demonstration into it, or which version of the ontology it holds.
+- A live source is taken at its word. The tool checks only that an answer has the shape the question asks for: its variables, values that fit their type, and one row with a number for a count. It cannot tell whether somebody loaded a demonstration into it, or which version of the ontology it holds.
 - The tool has no viewer of its own. The viewers in the other skills show the ontology without records.
+- The scan runs with the ontology that the pack was made for. With a later version, a text that somebody copied from the pack into the ontology would count as the ontology's own.
 - An ontology file with an IRI that is not written in full is refused, because its meaning changes with its place.
 - Checking before every answer costs a second reading of the pack and the ontology. For a demonstration that is small enough.
 
