@@ -6,6 +6,31 @@ shorter_reply = [
     'post: __return__ == (1 <= words <= ORIGINAL_REPITCH_WORDS - 1)',
 ]
 
+['skills/data/ontology-change/scripts/test_assurance.py']
+state_rule = [
+    '(stale: bool, unknown: bool) -> str',
+    'post: (__return__ == "current") == (not stale and not unknown)',
+    'post: (__return__ == "stale") == stale',
+    'post: __return__ in ("stale", "unknown", "current")',
+]
+
+['skills/data/ontology-change/scripts/test_impact.py']
+consumer_rule = [
+    '(reached: bool, broken: bool, gaps: bool) -> str',
+    'post: (__return__ == "breaks") == broken',
+    'post: __return__ != "kept" or (reached and not broken and not gaps)',
+    'post: __return__ != "apart" or not (reached or broken or gaps)',
+    'post: __return__ in ("breaks", "unknown", "kept", "apart")',
+]
+class_rule = [
+    '(proposed: int, structure: int, meaning_kept: bool, broken: bool, unsettled: bool) -> int',
+    'pre: 0 <= proposed <= 2 and 0 <= structure <= 2',
+    'post: __return__ >= proposed and __return__ >= structure',
+    'post: __return__ == 2 or not (broken or unsettled or not meaning_kept)',
+    'post: __return__ in (proposed, structure, 2)',
+    'post: __return__ != 2 or broken or unsettled or not meaning_kept or 2 in (proposed, structure)',
+]
+
 ['skills/data/ontology-engineering/scripts/test_resume.py']
 stale_up_to_three = [
     '(d0: bool, d1: bool, d2: bool, e10: bool, e20: bool, e21: bool) -> int',

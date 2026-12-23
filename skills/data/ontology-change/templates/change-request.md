@@ -30,6 +30,7 @@ Copy this file for each request and keep the filled copy outside the released pa
 - **Mappings affected:** each mapping to another vocabulary that names an affected term.
 - **Modules that pin an affected module:** each module whose manifest lists one under `depends_on`, with the version it pins.
 - **Competency questions affected:** each question, its registered query files, and what the change does to it.
+- **Impact report:** the path of the report of `scripts/impact.py`, its verdict, each consumer that breaks or is unknown, and what was agreed with its owner.
 - **Stores and viewers to update:** each store or viewer that holds the release.
 - **Store-load rehearsal:** for each store, the record release.md, "Schedule the store-load rehearsal", asks for, or why there is none.
 - **Plan accepted:** the person's words and the date.

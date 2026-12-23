@@ -43,5 +43,6 @@ skipped question as agreement is recorded here.
 | 2026-12-22 | [Calculating a derived measure again](2026-12-22-derived-measure.md) | Decided |
 | 2026-12-22 | [Reading only what a caller may](2026-12-22-governed-reader.md) | Decided |
 | 2026-12-22 | [Letting a reader challenge a rule](2026-12-22-reader-review.md) | Decided |
+| 2026-12-22 | [Showing what a change would break](2026-12-22-change-impact.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.

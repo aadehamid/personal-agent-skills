@@ -1,0 +1,44 @@
+# One proposed change, read by scripts/impact.py. Fill it from the request (change-request.md) and keep it outside the
+# released packages. Paths are relative to this file. The assessment applies nothing.
+assessment = "change-assessment/1"
+request = "CR-1"
+
+# "direct" from the person who asks, or "maintenance" when a maintenance check found the need.
+came_from = "direct"
+asked_by = "counter staff"
+go_ahead = { role = "bakery owner", words = "Look into the allergen field.", on = 2026-12-20, recorded_in = "requests/CR-1.md" }
+
+# The class of step 3 and its meaning-change test: "yes" when every answer given under the old meaning is still right,
+# "no", or "not-sure". The script raises the class where the evidence asks for it and never lowers it.
+class = "minor"
+meaning_kept = "yes"
+
+# The questions whose answers this change is meant to change. All others must stay as they are.
+answers_to_change = []
+
+# The one register of consumers (a folder) and the one catalogue of questions.
+register = "register"
+questions = "questions.toml"
+
+# Optional, together: the map of formally checked properties, and the checkout that holds their code.
+# verified = "verified.toml"
+# repository = "../.."
+
+# Data that both sides answer the questions with, so that a difference comes from the change alone.
+data = {}
+
+# Take each package line from: impact.py pin releases/bread/1.0.0
+[baseline]
+releases = "releases"
+packages.bread = { version = "1.0.0", manifest = "0000000000000000000000000000000000000000000000000000000000000000" }
+
+# A trial candidate, built in a copy of the releases folder. It is not a release.
+[candidate]
+releases = "trial"
+packages.bread = { version = "1.1.0-rc.1", manifest = "0000000000000000000000000000000000000000000000000000000000000000" }
+
+# For an ontology that somebody else publishes, either side can name files instead (impact.py pin <file>):
+# [baseline]
+# outside = "bread"
+# version = "2026-05"
+# files = { "outside/bread.ttl" = "0000000000000000000000000000000000000000000000000000000000000000" }
