@@ -24,6 +24,9 @@ reader finds a rule and its exceptions, compares two revisions, and comments on
 one rule in Plannotator. A steward's answer then appears on that rule, with the
 revision it is about. See "Reader review" below.
 
+For colleagues who were not there, `scripts/guide.py` builds a teaching guide
+from the decisions and the evidence themselves. See "Teaching guide" below.
+
 ## Files
 
 | Path | Reader | Purpose |
@@ -35,6 +38,9 @@ revision it is about. See "Reader review" below.
 | `assets/claim-answer.toml` | Steward | A steward's answer to one comment, to copy. |
 | `scripts/claim_view.py` | Agent and person | Shows rules with their exceptions and evidence, sends a comment on one claim, writes the steward's answer and says which approvals count. Needs rdflib and owlrl, and the ontology-engineering and ontology-discovery skills beside this one. |
 | `scripts/test_claim_view.py` | Maintainer | Its tests, with a stand-in for Plannotator and an optional run of the real one. |
+| `assets/teaching-guide.toml` | Agent and person | The guide file of `guide.py` to copy: sources, runs, paths and models. |
+| `scripts/guide.py` | Agent and person | Builds a teaching guide and says whether it is still current. Needs Python 3.11 or later and nothing else. |
+| `scripts/test_guide.py` | Maintainer | Its tests, with output that TLC 1.7.4 gave. |
 | `agents/openai.yaml` | Skill host | Display metadata and a suggested invocation. |
 | `SOURCES.md` | Person and maintainer | Sources, provenance, limitations and update instructions. |
 | `evals/README.md` | Evaluator | Behavioral tasks and assessment criteria. |
@@ -105,7 +111,40 @@ REAL_PLANNOTATOR="$(command -v plannotator)" uv run --no-project --python=">=3.1
   even that there are any.
 - An approval says who agreed, not that they still have the role.
 
+## Teaching guide
+
+A guide that somebody writes by hand slowly becomes wrong: a decision is
+replaced, a planned review reads like a finished one, a picture of a model looks
+like a proof. `guide.py` keeps the author's explanation apart from what a file
+shows, and stops when a file changed.
+
+| The guide says | Because |
+|---|---|
+| "a decision", or "not decided" | The source's own status says so. A replaced or withdrawn one is refused. |
+| Checked, Reviewed, or Shown on made-up material | The author names a run of that kind, and its evidence is unchanged. |
+| Not done | The author gives the reason. Each path counts these steps, and says when no review was carried out. |
+| The rule breaks | TLC's output names that rule, and its steps are in the table. |
+| No break found in this small model | TLC finished with no state left. The config stands beside it. |
+| Stopped early, Out of date, or Not run | TLC did not finish; the model, its config or its code changed; there is no output. |
+
+A thing that is not for the guide's audience stops the guide, and so does a phrase
+from the list of hidden ones. The message names the phrase by its number only.
+
+**What it does not do:**
+
+- It takes the author's word that an explanation is right, that a run was a check, a
+  review or a demonstration, that its evidence shows the stated result, and that TLC's
+  output came from this model and config.
+- It finds hidden phrases as they are written, not a paraphrase.
+- It says that a source changed, and not whether the change matters.
+- The chart is Mermaid, which the reader's program draws. The table says the same
+  without it.
+
 ## Status
+
+The teaching guide was added on 2026-12-23 and decided in
+`docs/decisions/2026-12-23-teaching-guide.md`. No person outside the work has tried a
+guide built with it yet.
 
 Reader review was added on 2026-12-22 and decided in
 `docs/decisions/2026-12-22-reader-review.md`. In Chrome, a rule and its exception

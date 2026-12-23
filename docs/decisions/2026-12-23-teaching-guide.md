@@ -1,0 +1,38 @@
+# Teaching how an ontology was made, from its own decisions and evidence
+
+Status: Decided  
+Date: 2026-12-23  
+Answers: [2026-12-23-teaching-guide-answers.md](2026-12-23-teaching-guide-answers.md)
+
+## Context
+
+Colleagues who join later have to learn how a rule was decided, checked, released and taken back. A guide written by hand explains that well on its first day. Later a decision is replaced, a planned review reads like a finished one, or a picture of a checked model is taken for a proof. Nothing in the text shows it.
+
+The harm is a colleague who takes something for decided, reviewed or proved that is not, or who sees something that was not meant for them.
+
+## Decision
+
+The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
+
+- **The guide is built from a small file and never edited.** `guide.py` reads the author's explanations, the sources and the evidence, and writes one Markdown file. A second command says whether that file is still what its sources give.
+- **The tool writes the words that carry weight.** Whether a source is a decision comes from the source's own status. Whether a step was done comes from a named run with its evidence. What a model shows comes from TLC's output.
+- **A quote is one or more whole sentences** below a named heading, word for word. Part of a sentence is refused, because it can drop the "unless" of a rule.
+- **Every path has evidence, approval and recovery.** Each path says how many steps were done on real material, shown on made-up material, not done, or only explained. It says when no review was carried out.
+- **Five things can be said of a model:** the rule breaks, no break in this small model, stopped early, out of date, and not run. The bounds, what is taken for granted and what is not covered always stand beside them.
+- **A chart is a picture and no evidence.** The steps of a counterexample are in a table, so that a reader who cannot see the chart loses nothing.
+- **What is not for the audience stops the guide.** Leaving it out silently would mislead the reader about what is there.
+- **It belongs to ontology-visualization,** beside the view in which readers review rules.
+
+## Consequences
+
+- Any change of a source stops the guide, also a corrected spelling. Somebody has to read it again.
+- The author is still trusted: that an explanation is right, that a run was of the named kind and shows the stated result, and that TLC's output came from the named model and config.
+- A difference between a model and its code is reported as out of date. Which of them is wrong is for a person to find out.
+- A good guide still needs a reader. The skill asks for one person who uses exactly this guide without help, and for a note when nobody has.
+
+## Alternatives considered
+
+- **A page written by hand, with links to the decisions.** A link still works when the decision behind it was replaced.
+- **A guide written anew by a language model each time.** Two readers would get two explanations, and nobody could check either once.
+- **An interactive page.** It would need a program to keep up to date, and the text already works in every viewer of Markdown.
+- **Taking the result from the chart.** A chart can be drawn from any run, or from none.

@@ -34,6 +34,14 @@ instructions that are installed with it. The settings that switch off its sharin
 history, update checks and usage message were read in the program itself. For a
 new version, look at these again and run the test that the README names.
 
+## TLC
+
+`guide.py` reads the output of TLC, the model checker for TLA+, and includes none of
+its code. The lines it looks for were read in the output of
+[version 1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) on
+2026-12-23: a finished run, a broken invariant with its steps, and an invariant that
+the first state breaks. For another version, run these three again and compare.
+
 ## Viewer design references
 
 [Horoi](https://github.com/kvistgaard/horoi/tree/33caa8cc916e7efb767a5c2831216ff1cb11c509)

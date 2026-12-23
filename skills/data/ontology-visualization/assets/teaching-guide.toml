@@ -1,0 +1,70 @@
+# A teaching guide for scripts/guide.py. Copy it, then replace every text, date and digest.
+# Each path starts at the folder of this file. Print a digest with: shasum -a 256 FILE
+guide = "ontology-guide/1"
+title = "How a lending rule is made"
+summary = "One question, from the first evidence to an approval and back."
+audience = "colleague"
+made = 2026-12-23
+# hidden = "hidden.txt"          # one name or phrase on each line that must not appear in the guide
+
+[[source]]                       # a decision, or another text to quote
+id = "loan-days"
+title = "How long a loan lasts"
+revision = "policy 4"
+path = "policy.md"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+readers = ["colleague"]          # who may see it; without this guide's audience the guide stops
+
+[[run]]                          # something that was really done
+id = "rehearsal"
+kind = "demonstration"           # check or review on real material; demonstration on made-up material
+subject = "a made-up library"
+date = 2026-12-22
+by = "the lending team"
+result = "the earlier release gave its old answers again."
+path = "rehearsal.txt"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+readers = ["colleague"]
+
+[[path]]
+id = "build"
+title = "A new build"
+question = "How many days may a reader keep a book?"
+
+[[path.step]]
+title = "Find the rule"
+text = "Look for the policy before anybody writes a term."
+stage = "evidence"               # work, evidence, approval or recovery; a path needs the last three
+source = "loan-days"
+under = "Decision"               # the heading in the source
+quote = "A loan lasts 21 days unless a holiday falls on the last day."   # whole sentences, word for word
+
+[[path.step]]
+title = "Ask for the approval"
+text = "The owner of the policy says whether the model means the same."
+stage = "approval"
+open = "The owner has not been asked."   # why a step was not done; leave out run then
+
+[[path.step]]
+title = "Go back"
+text = "Put the earlier release in place and ask the same questions again."
+stage = "recovery"
+run = "rehearsal"
+
+[[model]]                        # optional: a TLA+ model that TLC checked
+id = "copies"
+title = "Two desks and one copy"
+rule = "OneLoan"                 # the invariant, as the config names it
+means = "One copy is never lent twice at the same time."
+spec = { path = "Lending.tla", sha256 = "0000000000000000000000000000000000000000000000000000000000000000" }
+config = { path = "Lending.cfg", sha256 = "0000000000000000000000000000000000000000000000000000000000000000" }
+# Leave out output when TLC was not run. TLC's whole output, unchanged:
+output = { path = "tlc.txt", sha256 = "0000000000000000000000000000000000000000000000000000000000000000" }
+# chart = { path = "chart.mmd", sha256 = "..." }        # a Mermaid picture of that run
+# code = [{ path = "lending.py", sha256 = "..." }]      # the program that the model describes
+assumptions = ["Both desks see the same register."]
+gaps = ["More than two desks."]
+readers = ["colleague"]
+
+[model.actions]                  # each action of a counterexample, in words
+Lend = "a desk lends the copy"

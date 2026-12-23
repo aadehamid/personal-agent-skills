@@ -4,8 +4,10 @@ description: >-
   Builds and maintains ontology viewers, in any domain, that explain terms, layers and connections from the released
   sources without changing them, with source fidelity, navigation, usability and release validation. Use when building
   a new viewer for an ontology release; updating a viewer after a new release; changing only a viewer's
-  presentation, navigation or guide text while the ontology stays the same; or letting readers review rules: find a
-  rule and its exceptions, compare two revisions, comment on one claim through Plannotator, and read the steward's answer.
+  presentation, navigation or guide text while the ontology stays the same; letting readers review rules: find a rule
+  and its exceptions, compare two revisions, comment on one claim through Plannotator, and read the steward's answer; or
+  teaching colleagues how an ontology was decided, checked and changed, with quoted decisions and a model's
+  counterexample in plain words.
 ---
 
 # Ontology visualization
@@ -29,6 +31,7 @@ A viewer built from a release is an optional part of stage 6 of the `ontology` s
 
 - **Reader review of rules:** follow "Let readers challenge a claim" below. It
   needs no new viewer.
+- **Teaching guide:** follow "Teach how the work is done" below. It needs no viewer.
 
 Before implementation, fill the applicable fields in
 [the visualization brief](assets/visualization-brief.md) from repository
@@ -84,6 +87,31 @@ codes and what it cannot protect. Run it from the skill folder with
    what the candidate says now. An earlier approval never counts, even for a rule whose words are the same.
    Done when it exits 0, or each claim that waits is reported. This is no release decision: that stays with the
    `ontology` skill's release gate.
+
+## Teach how the work is done
+
+`scripts/guide.py` builds a Markdown guide for people who were not there. It quotes each decision from its source, and
+it writes the words "a decision", "not done", "shown on made-up material" and "the rule breaks" itself, from pinned
+files. Its docstring holds the format, the exit codes and what it takes your word for. Run it from the skill folder with
+`uv run --no-project --python=">=3.11" python scripts/guide.py`.
+
+1. **Choose the paths with the audience in mind.** One path for each kind of work they will meet, such as a new build,
+   an update and a review that changes nothing. Start each from a business question. Write down now what a reader must
+   be able to answer afterwards.
+   Done when each path has a step for evidence, for approval and for recovery, and the reader's questions are written.
+2. **Fill a copy of `assets/teaching-guide.toml`.** Quote whole sentences. Open the evidence of each run before you
+   write its result, and write only what that file shows. A step that nobody did gets `open` with the reason.
+   An example may explain a rule; an exception comes only from a quoted source.
+   Done when `build` prints BUILT.
+3. **Add a checked model where the order of events matters.** Give TLC's whole output, with the model, the config and the
+   code it describes. Put each action in words the audience uses.
+   Done when the guide names the bounds, what is taken for granted and what is not covered.
+4. **Watch a reader use exactly this guide.** Ask them the questions from step 1 without helping. Include where a
+   decision stands, which step was not done, and what the model does not prove. Note what they get wrong or miss. A reader who is an agent does not replace a person.
+   Done when they have answered and what misled them is corrected, or the guide is delivered with the note that no person has tried it.
+5. **Run `check` before each use and after each release.** On STALE, read what changed, correct the explanation, and only
+   then the digest.
+   Done when it prints CURRENT.
 
 ## Deliver and maintain
 
