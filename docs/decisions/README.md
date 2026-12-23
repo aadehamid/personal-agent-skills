@@ -48,5 +48,6 @@ skipped question as agreement is recorded here.
 | 2026-12-23 | [Finding a change that nobody reported](2026-12-23-missed-change.md) | Decided |
 | 2026-12-23 | [Closing a case only when every consumer holds the repair](2026-12-23-case-closure.md) | Decided |
 | 2026-12-23 | [Retiring a term or a release without losing its history](2026-12-23-retirement.md) | Decided |
+| 2026-12-23 | [Staging a release candidate that holds nothing private or undeclared](2026-12-23-release-candidate.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.
