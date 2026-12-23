@@ -14,6 +14,18 @@ stale_up_to_three = [
     'post: bool(__return__ & 4) == (d2 or (e20 and bool(__return__ & 1)) or (e21 and bool(__return__ & 2)))',
 ]
 
+['skills/data/ontology-engineering/scripts/test_reader.py']
+one_role_at_a_time = [
+    '(p0: bool, i0: bool, g0: bool, p1: bool, i1: bool, g1: bool) -> bool',
+    'post: __return__ == ((p0 and i0 and g0) or (p1 and i1 and g1))',
+]
+premises_up_to_three = [
+    '(h0: bool, h1: bool, h2: bool, e10: bool, e20: bool, e21: bool) -> int',
+    'post: bool(__return__ & 1) == h0',
+    'post: bool(__return__ & 2) == (h1 and (h0 or not e10))',
+    'post: bool(__return__ & 4) == (h2 and (h0 or not e20) and (bool(__return__ & 2) or not e21))',
+]
+
 ['skills/data/ontology-engineering/scripts/test_route.py']
 new_work_never_widens = [
     '(index: int, requested: bool, granted: bool, valid: bool) -> bool',

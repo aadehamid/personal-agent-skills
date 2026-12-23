@@ -1,0 +1,50 @@
+# Who may read what, for scripts/reader.py. Paths are relative to this file. Copy it and keep it beside the release.
+# Raise the revision with each change, then run: reader.py apply access.toml --state <folder>
+access = "ontology-access/1"
+revision = 1
+
+# Each graph with its file. Whatever no role names is closed.
+[[graph]]
+iri = "https://id.example.org/bakery/menu/1"
+file = "menu.ttl"
+sha256 = "replace with the 64 hex digits of the file (shasum -a 256 menu.ttl)"
+
+[[graph]]
+iri = "https://id.example.org/bakery/contracts/1"
+file = "contracts.ttl"
+sha256 = "replace with the 64 hex digits of the file"
+
+# A file of conclusions is closed to whoever may not read everything that they were drawn from.
+# [[graph]]
+# iri = "https://id.example.org/bakery/conclusions/1"
+# file = "conclusions.ttl"
+# sha256 = "..."
+# derived_from = ["https://id.example.org/bakery/menu/1", "https://id.example.org/bakery/contracts/1"]
+
+# Optional: the sources record of the ontology-discovery skill, for the excerpt interface. What it marks as
+# restricted stays closed to everybody, whatever a role says.
+# [sources]
+# file = "sources.toml"
+# sha256 = "..."
+
+# Optional: a folder that exists, for suggested edits.
+# intake = "intake"      (write this line above the first table)
+
+# Purposes are your own words. Interfaces: query, infer, search, excerpt, export, about, suggest.
+[[role]]
+name = "menu-reader"
+purposes = ["answer-customers"]
+interfaces = ["query", "search", "about"]
+graphs = ["https://id.example.org/bakery/menu/1"]
+
+[[role]]
+name = "contract-reader"
+purposes = ["plan-purchases"]
+interfaces = ["query", "infer", "search", "export", "about"]
+graphs = ["https://id.example.org/bakery/menu/1", "https://id.example.org/bakery/contracts/1"]
+
+# A caller's secret comes from: reader.py token --out <new file>. Only its SHA-256 stands here.
+[[caller]]
+id = "purchasing-assistant"
+token_sha256 = "replace with the line that reader.py token printed"
+roles = ["contract-reader"]
