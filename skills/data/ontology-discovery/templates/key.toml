@@ -1,0 +1,28 @@
+# The answer key for one held-out document (contract ontology-key/1), for score.py. Somebody other than the person
+# who approves the patterns writes it, before any result is seen. List every term, claim and exception, also those
+# in restricted lines: score.py counts those apart.
+key = 'ontology-key/1'
+task = 'policy-1'                 # the held-out task in the metering file
+domain = 'credit'
+source = 'S1'                     # the id in sources.toml
+sha256 = '0000000000000000000000000000000000000000000000000000000000000000'   # of the document
+written_by = 'the second reviewer'
+
+# term: the words themselves. claim: the whole sentence, with its final punctuation. exception: from the word that
+# introduces it to the end of the sentence. line is where it starts; nth, which one on that line (1 if left out).
+[[item]]
+label = 'term'
+line = 2
+text = 'secured loan'
+
+[[item]]
+label = 'claim'
+line = 2
+text = 'A secured loan needs two approvals, unless the board waives it.'
+
+# critical: missing it would hurt somebody or cost money. Only an exception can be critical.
+[[item]]
+label = 'exception'
+line = 2
+text = 'unless the board waives it.'
+critical = true

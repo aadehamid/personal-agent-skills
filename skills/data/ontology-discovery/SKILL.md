@@ -17,7 +17,8 @@ description: >-
 
 You propose; people decide. You read sources the owner permits, propose a claim in your own words, and prove each
 word you quote from them. `scripts/trace_claim.py` opens every cited passage and writes the review packet.
-`scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules. `scripts/qualifiers.py`
+`scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules, and `scripts/score.py`
+measures what it finds and misses against a key written by hand. `scripts/qualifiers.py`
 lists what limits each claim. `scripts/workbook.py`
 reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` puts a clause beside a cell,
 `scripts/terms.py` finds approved vocabulary terms in a document, `scripts/reuse.py` compares a term with existing
@@ -48,7 +49,15 @@ set `UV_PYTHON` to a compatible version for this session.
    place in the original file. Check it with `--replay <report> --sources sources.toml`, again whenever the sources
    record changes. Exit 3 means spaCy or its language data is missing: say so, and continue by hand from step 8.
    When the report says a person with access must check the candidates, say so before anyone shares them.
-   Done when the report exists and replays with exit 0, or exit 3 is reported.
+   The rules find only the wordings they list. On eight documents they had not seen, they found every term but only
+   9 of 22 exceptions, so read all permitted text for exceptions yourself, also where nothing was found.
+   Before anyone relies on the candidates without that reading, measure them: somebody other than the patterns'
+   approver fills `templates/key.toml` for documents the patterns were not written from, before the first run. Then run
+   `uv run --no-project --python=">=3.11" python scripts/score.py <report>.json --sources sources.toml --key key.toml --report <new-file>.json`
+   Its exit 1 means an exception was missed. ontology-engineering's `compare_routes.py` decides whether a route
+   qualifies, from the `[[attempt]]` that `--route` prints.
+   Done when the report exists and replays with exit 0, or exit 3 is reported, and you have read the permitted text
+   for exceptions.
 3. **Read a workbook, when one is evidence.** Copy `templates/workbook-profile.toml`, fill in the sheet, its key
    column and the columns to read, and have someone who knows the sheet review it. Then run
    `uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/workbook.py --sources sources.toml --profile workbook-profile.toml --report <new-file>.json`
