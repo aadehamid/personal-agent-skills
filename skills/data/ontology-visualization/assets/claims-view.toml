@@ -8,10 +8,12 @@ status = "candidate"          # or "released"
 # One row for each rule, and more rows where a rule has several exceptions or passages. ?claim and ?exception are IRIs.
 # Write it for your own ontology and keep the names of the variables. Each part that a rule may lack stands in an
 # OPTIONAL of its own, so that a rule or an exception whose words are missing stops the view and is not left out.
+# ?passage is the node that holds one source with its first and last line. Without it, two passages of one rule would
+# be read as four.
 claims = """
 PREFIX b: <https://id.example.org/bakery/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-SELECT ?claim ?name ?text ?exception ?exceptionName ?exceptionText ?source ?first ?last WHERE {
+SELECT ?claim ?name ?text ?exception ?exceptionName ?exceptionText ?passage ?source ?first ?last WHERE {
   ?claim a b:Rule .
   OPTIONAL { ?claim rdfs:label ?name }
   OPTIONAL { ?claim b:says ?text }
@@ -20,9 +22,12 @@ SELECT ?claim ?name ?text ?exception ?exceptionName ?exceptionText ?source ?firs
     OPTIONAL { ?exception rdfs:label ?exceptionName }
     OPTIONAL { ?exception b:says ?exceptionText }
   }
-  OPTIONAL { ?claim b:source ?source }
-  OPTIONAL { ?claim b:first ?first }
-  OPTIONAL { ?claim b:last ?last }
+  OPTIONAL {
+    ?claim b:evidence ?passage
+    OPTIONAL { ?passage b:source ?source }
+    OPTIONAL { ?passage b:first ?first }
+    OPTIONAL { ?passage b:last ?last }
+  }
 }
 """
 

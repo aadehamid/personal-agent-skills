@@ -64,7 +64,8 @@ it closed leaves a view. A page is made of several answers, so the view looks at
 every permission again, under the same lock, just before the page leaves. The
 same holds when a rule goes to Plannotator and when a comment goes to the intake
 folder. A comment is sent only while the reader may still read everything they
-saw and it still says the same; otherwise the tool prints their words back.
+saw and it still says the same. If it is not sent, the tool prints the reader's
+words back.
 
 **What Plannotator gets.** One rule on one page, in a temporary folder that is
 removed afterwards. Its sharing, history, update checks and daily usage message
@@ -97,7 +98,9 @@ REAL_PLANNOTATOR="$(command -v plannotator)" uv run --no-project --python=">=3.1
   they quote nothing that readers of the answer may not see.
 - Comments and answers belong to the exact content of their graphs. When a graph
   gets other content under the same IRI, the view and `standing` no longer show
-  them. Give each revision its own IRIs.
+  them. Give each revision its own IRIs. `reader.py` knows a graph's premises by IRI
+  alone, so it still serves such an answer to a direct query until its table is
+  taken out of the access file.
 - `standing` says nothing of comments on graphs that its caller may not read, not
   even that there are any.
 - An approval says who agreed, not that they still have the role.

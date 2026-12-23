@@ -31,10 +31,10 @@ TOLD = "A loaf that is sliced at the counter needs no label when the buyer is to
 GONE = "A loaf that is sliced at the counter needs no label."
 SECRETS = {name: f"secret-of-{name}" for name in ("reader", "steward", "customer")}
 CLAIMS = f"""PREFIX b: <{B}> PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-SELECT ?claim ?name ?text ?exception ?exceptionName ?exceptionText ?source ?first ?last WHERE {{
+SELECT ?claim ?name ?text ?exception ?exceptionName ?exceptionText ?passage ?source ?first ?last WHERE {{
   ?claim a b:Rule ; rdfs:label ?name ; b:says ?text .
   OPTIONAL {{ ?claim b:exception ?exception . ?exception rdfs:label ?exceptionName ; b:says ?exceptionText }}
-  OPTIONAL {{ ?claim b:source ?source ; b:first ?first ; b:last ?last }} }}"""
+  OPTIONAL {{ ?claim b:evidence ?passage . ?passage b:source ?source ; b:first ?first ; b:last ?last }} }}"""
 # Stands in for Plannotator: does what the plan beside it says, and notes what it was given.
 STAND_IN = """#!{python}
 import json, os, pathlib, subprocess, sys
@@ -63,7 +63,7 @@ def sha(data):
 def rules(counter=TOLD, more=""):
     return f"""@prefix b: <{B}> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 b:nut-label a b:Rule ; rdfs:label "Nut label" ; b:says "Every loaf that contains nuts carries a nut label." ;
-  b:exception b:counter-sale ; b:source "notes" ; b:first "2" ; b:last "3" .
+  b:exception b:counter-sale ; b:evidence [ b:source "notes" ; b:first "2" ; b:last "3" ] .
 b:counter-sale rdfs:label "Counter sale" ; b:says "{counter}" .
 b:day-old a b:Rule ; rdfs:label "Day-old bread" ; b:says "Bread from the day before is sold at half price." .
 {more}"""
@@ -371,10 +371,57 @@ class Revocation(Case):
                 command = [sys.executable, str(Path(reader.__file__)), "apply", str(self.dir / "later.toml"),
                            "--state", str(self.state)]
                 code, out, err = self.challenge({"decision": "annotated", "feedback": "Why?"}, meanwhile=command)
-                self.assertEqual((code, out), (2, ""))
+                self.assertEqual((code, out), (2, "NOTHING SENT. You wrote:\nWhy?\n"))
                 self.assertIn("refused", err)
                 self.assertTrue((self.dir / "seen.json").exists())
                 self.assertEqual(self.comments(), [])
+
+    def once_while(self, method, change):
+        """Do something once while a page is made: after the first look at the permissions, before the last."""
+        original, done = getattr(claim_view.Viewer, method), []
+
+        def step(viewer, *args):
+            found = original(viewer, *args)
+            if not done:
+                done.append(1)
+                change()
+            return found
+        return mock.patch.object(claim_view.Viewer, method, step)
+
+    def test_plannotator_does_not_start_when_only_the_right_to_comment_went(self):
+        self.separate_roles()
+
+        def withdraw():
+            self.callers["reader"].remove("suggest")
+            self.apply()
+        with self.once_while("shown", withdraw):
+            self.assertEqual(self.challenge({"decision": "approved"})[0], 2)
+        self.assertFalse((self.dir / "seen.json").exists())
+
+    def test_standing_reads_the_intake_folder_that_is_in_force(self):
+        for claim in (NUT, DAY, RYE):
+            self.challenge({"decision": "approved"}, claim=claim)
+        self.assertEqual(self.standing()[0], 0)
+        (self.dir / "fresh").mkdir()
+        access = self.access
+
+        def move():
+            self.access = lambda: access().replace('intake = "intake"', 'intake = "fresh"')
+            self.apply()
+        with self.once_while("answers", move):
+            code, found = self.standing()
+        self.assertEqual((code, [len(c["approved_by"]) for c in found["claims"].values()]), (1, [0, 0, 0]))
+
+    def test_a_link_does_not_name_a_closed_revision(self):
+        server = self.serve()
+        self.assertEqual(self.get(server, "changes")[0], 200)
+        self.roles["reviewer"][2].remove(B + "rules/1")
+        self.apply()
+        self.assertEqual(self.get(server, "changes")[0], 403)
+        for name, fields in (("", {}), ("claim", {"id": NUT})):
+            status, page = self.get(server, name, **fields)
+            self.assertEqual(status, 200)
+            self.assertNotIn("Revision 1", page)
 
     def test_plannotator_does_not_start_for_who_may_not_comment(self):
         self.roles["reviewer"][1].remove("suggest")
@@ -454,13 +501,33 @@ class Comments(Case):
         about = json.loads(raw["about"])
         for wrong in ({"evidence": 42}, {"evidence": [["notes", "2"]]}, {"evidence": [42]}, {"decision": "nonsense"},
                       {"decision": ["annotated"]}, {"graphs": []}, {"graphs": [[B + "rules/2", "x"]]}, {"graphs": None},
-                      {"claim_sha256": "x"}, {"claim": 1}, {"revision": ""}, {"comment": "x"}, {"more": 1}):
+                      {"claim_sha256": "x"}, {"claim": 1}, {"revision": ""}, {"comment": "x"}, {"more": 1},
+                      {"graphs": about["graphs"] * 2}):
             with self.subTest(wrong):
                 comment.write_text(json.dumps({**raw, "about": json.dumps({**about, **wrong})}))
                 self.assertEqual(self.respond(comment)[0], 2)
                 self.assertEqual(list(self.dir.glob("answer-*")), [])
+        for name in raw:
+            for wrong in ({k: v for k, v in raw.items() if k != name}, {**raw, name: " "}, {**raw, name: 1}):
+                with self.subTest(name=name, wrong=wrong.get(name)):
+                    comment.write_text(json.dumps(wrong))
+                    self.assertEqual(self.respond(self.dir / "intake" / comment.name, comment=raw["id"])[0], 2)
+        for wrong in ({"more": "x"}, {"received_at": "today"}, {"received_at": "2027-01-31"}, {"purpose": "a b"},
+                      {"id": "x"}):
+            with self.subTest(wrong):
+                comment.write_text(json.dumps({**raw, **wrong}))
+                self.assertEqual(self.respond(comment)[0], 2)
+        self.assertEqual(list(self.dir.glob("answer-*")), [])
         comment.write_text(json.dumps(raw))
         self.assertEqual(self.respond(comment)[0], 0)
+
+    def test_a_claim_that_no_comment_can_name_is_not_shown(self):
+        self.write("rules2.ttl", rules(GONE, '<mailto:> a b:Rule ; rdfs:label "Odd" ; b:says "Odd." .'))
+        self.apply()
+        self.assertEqual(self.challenge({"decision": "annotated", "feedback": "Why?"}, claim="mailto:")[0], 2)
+        self.assertEqual(self.comments(), [])
+        viewer = self.viewer()
+        self.assertIsInstance(viewer.whole(viewer.index()), claim_view.Invalid)
 
     def test_an_approval_without_words_is_not_answered(self):
         self.challenge({"decision": "approved"})
@@ -656,6 +723,21 @@ class Standing(Case):
         self.assertEqual((code, len(entry["approved_by"]), entry["waiting"]), (0, 1, []))
         self.assertEqual([e["id"] for e in entry["earlier"]], [waiting])
 
+    def test_an_answer_answers_only_the_words_that_it_quotes(self):
+        self.approve("preview.toml", NUT, DAY, RYE)
+        self.challenge({"decision": "annotated", "feedback": "Line one\r\n\t\"two\" \\ three\r\n"})
+        waiting = self.standing()[1]["claims"][NUT]["waiting"][0]["id"]
+        comment = self.dir / "intake" / f"{waiting}.json"
+        self.respond(comment)
+        self.assertEqual(self.standing()[0], 0)
+        raw = json.loads(comment.read_text())
+        about = json.loads(raw["about"])
+        for wrong in ({"change": "Another question"}, {"from": "steward"},
+                      {"about": json.dumps({**about, "claim": DAY, "evidence": []})}):
+            with self.subTest(wrong):
+                comment.write_text(json.dumps({**raw, **wrong}))
+                self.assertEqual(self.standing()[0], 1)
+
     def test_what_the_steward_may_not_read_leaves_no_trace(self):
         self.roles["reviewer"][2].remove(B + "rules/2")
         self.apply()
@@ -842,6 +924,32 @@ class Pages(Case):
                 self.write("rules2.ttl", whole.replace(part, ""))
                 self.apply()
                 self.assertIsInstance(viewer.whole(viewer.index()), claim_view.Invalid)
+
+    def test_the_lines_of_two_passages_are_never_paired(self):
+        template = Path(claim_view.__file__).parent.parent / "assets" / "claims-view.toml"
+        claims = claim_view.tomllib.loads(template.read_text())["claims"]
+        two = ' ; b:evidence [ b:source "notes" ; b:first "1" ; b:last "1" ], [ b:source "notes" ; b:first "3" ; ' \
+              'b:last "3" ] .\n'
+        whole = (self.dir / "rules2.ttl").read_text()
+        one = next(line for line in whole.splitlines() if "b:evidence" in line)
+        self.write("rules2.ttl", whole.replace(one, one.split(" ; b:evidence")[0] + two))
+        self.apply()
+        for query in (CLAIMS, claims):
+            viewer = self.viewer(self.view("two.toml", claims=query).name)
+            page = Outline(viewer.whole(viewer.claim(NUT)).decode()).words
+            self.assertIn("lines 1 to 1:", page)
+            self.assertIn("lines 3 to 3:", page)
+            self.assertEqual(page.count(", lines "), 2)
+        flat = CLAIMS.replace("?claim b:evidence ?passage . ?passage b:source",
+                              "?claim a b:Rule . BIND(?claim AS ?passage) ?claim b:evidence/b:source").replace(
+            "b:first ?first", "b:evidence/b:first ?first").replace("b:last ?last", "b:evidence/b:last ?last")
+        viewer = self.viewer(self.view("flat.toml", claims=flat).name)
+        self.assertIn("one passage two sources, or two", str(viewer.whole(viewer.index())))
+        self.write("rules2.ttl", whole)
+        self.apply()
+        self.assertIn(b"lines 2 to 3:", viewer.whole(viewer.claim(NUT)))   # one passage has nothing to be mixed with
+        viewer = self.viewer(self.view("none.toml", claims=CLAIMS.replace("Text ?passage", "Text")).name)
+        self.assertIn("evidence needs ?passage", str(viewer.whole(viewer.index())))
 
     def test_claims_queries_that_would_mislead(self):
         double = CLAIMS.replace("rdfs:label ?name ;", "rdfs:label|b:says ?name ;")

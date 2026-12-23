@@ -22,7 +22,8 @@ The view file (assets/claims-view.toml, contract ontology-claims-view/1):
   view, title, purpose
   status     "candidate" or "released". Every page of a candidate says that it is a private preview
   claims     a SPARQL SELECT that gives ?claim ?name ?text, and where there is one ?exception ?exceptionName
-             ?exceptionText, and ?source ?first ?last for the lines of a recorded source that it rests on
+             ?exceptionText, and ?passage ?source ?first ?last for the lines of a recorded source that it rests
+             on. ?passage is the node that holds the other three, so that lines of two passages are never paired
   revision   name and graphs (IRIs): what the view shows
   before     optional, the same: the revision to compare it with
   question   optional tables, text and ask (a SPARQL SELECT or ASK): asked of both revisions
@@ -47,7 +48,8 @@ Exit 2: refused or not valid; nothing was recorded.
 """
 import argparse
 import base64
-from datetime import date
+import contextlib
+from datetime import date, datetime
 import hashlib
 import html
 import json
@@ -71,6 +73,7 @@ from reader import Invalid, Refused, Unavailable, Unusable, table, tables, text,
 
 VIEW, COMMENT, ANSWER = "ontology-claims-view/1", "ontology-claim-comment/1", "ontology-claim-answer/1"
 OA, RV = Namespace("http://www.w3.org/ns/oa#"), Namespace("urn:ontology-review:")
+ASKED = "urn:ontology-suggestion:"
 TESTED = ("0.29.19",)   # the Plannotator versions whose answers were tried
 # How a comment stands in the intake folder: what Plannotator said, and for an approval without words this tool's own.
 SENT = ("approved", "approved with words", "annotated")
@@ -143,7 +146,8 @@ def tied(about):
             about.keys() == {"comment", "claim", "claim_sha256", "revision", "graphs", "evidence"} and
             about["comment"] == COMMENT and each([[about["claim"], about["claim_sha256"], about["revision"]]],
                                                  reader.IRI, sha, some) and
-            about["graphs"] and each(about["graphs"], reader.IRI, sha) and isinstance(about["evidence"], list) and
+            about["graphs"] and each(about["graphs"], reader.IRI, sha) and
+            len({iri for iri, _ in about["graphs"]}) == len(about["graphs"]) and isinstance(about["evidence"], list) and
             each([e for e in about["evidence"] if e is not None], some, number, number, sha)):
         raise ValueError("not what a comment is tied to")
     return about
@@ -155,10 +159,11 @@ def gather(rows):
     for row in rows:
         def said(name):
             return row[name]["value"] if name in row else None
-        if row.get("claim", {}).get("type") != "uri" or not said("name") or not said("text"):
+        if row.get("claim", {}).get("type") != "uri" or not reader.IRI.fullmatch(said("claim")) or \
+                not said("name") or not said("text"):
             raise Invalid("the claims query must give ?claim as an IRI, ?name and ?text in every row")
         claim = claims.setdefault(said("claim"), {"name": said("name"), "text": said("text"), "exceptions": {},
-                                                  "evidence": set()})
+                                                  "evidence": {}})
         if (claim["name"], claim["text"]) != (said("name"), said("text")):
             raise Invalid("the claims query gives one claim two names or two texts")
         if "exception" in row:
@@ -169,12 +174,14 @@ def gather(rows):
                 raise Invalid("the claims query gives one exception two names or two texts")
         elif said("exceptionName") or said("exceptionText"):
             raise Invalid("the claims query gives an exception without its IRI")
-        if any(name in row for name in ("source", "first", "last")):
-            if not all(said(name) for name in ("source", "first", "last")):
-                raise Invalid("evidence needs ?source, ?first and ?last")
-            claim["evidence"].add((said("source"), said("first"), said("last")))
+        if any(name in row for name in ("passage", "source", "first", "last")):
+            place = said("source"), said("first"), said("last")
+            if not said("passage") or not all(place):
+                raise Invalid("evidence needs ?passage, ?source, ?first and ?last")
+            if claim["evidence"].setdefault(said("passage"), place) != place:   # or lines would be paired by chance
+                raise Invalid("the claims query gives one passage two sources, or two first or last lines")
     for claim in claims.values():
-        claim["evidence"] = sorted(claim["evidence"])
+        claim["evidence"] = sorted(set(claim["evidence"].values()))
     return dict(sorted(claims.items(), key=lambda item: (item[1]["name"].casefold(), item[0])))
 
 
@@ -262,8 +269,12 @@ class Revision:
 
     def about(self, iri):
         """What a comment on this claim is tied to."""
-        return {"comment": COMMENT, "claim": iri, "claim_sha256": digest(self.claims[iri]), "revision": self.name,
-                "graphs": self.graphs, "evidence": [p and [*p[:3], p[3]["sha256"]] for p in self.passages(iri)]}
+        about = {"comment": COMMENT, "claim": iri, "claim_sha256": digest(self.claims[iri]), "revision": self.name,
+                 "graphs": self.graphs, "evidence": [p and [*p[:3], p[3]["sha256"]] for p in self.passages(iri)]}
+        try:
+            return tied(about)   # the same check that reads a comment, so none is sent that nobody can read
+        except ValueError:
+            raise Invalid("the view gives a claim that a comment cannot be tied to") from None
 
 
 # ---- the pages ---------------------------------------------------------------------------
@@ -336,12 +347,13 @@ class Viewer(reader.Reader):
         self.view, self.secret = view, secret
 
     def views(self, policy):
-        """What the caller may query and quote now. Without the first there is no page."""
-        out = {"query": policy.view(self.secret, self.view.purpose, "query"), "excerpt": None}
-        try:
-            out["excerpt"] = policy.view(self.secret, self.view.purpose, "excerpt")
-        except Refused:
-            pass
+        """All that an answer can rest on: what the caller may query, quote and send now, and where comments are.
+        Without the first there is no page."""
+        out = {"query": policy.view(self.secret, self.view.purpose, "query"), "excerpt": None, "suggest": None,
+               "intake": policy.intake and policy.folder / policy.intake}
+        for interface in ("excerpt", "suggest"):
+            with contextlib.suppress(Refused):
+                out[interface] = policy.view(self.secret, self.view.purpose, interface)
         return out
 
     def whole(self, make, hand_over=lambda built: built):
@@ -481,7 +493,7 @@ class Viewer(reader.Reader):
                 f"{esc(new.name)}: {esc(said(got[1], whole))}.</p>")
 
     def links(self):
-        changes = [("changes", f"What changed since {self.view.before[0]}")] if self.view.before else []
+        changes = [("changes", "What changed since the revision before")] if self.view.before else []
         return [("./", "All rules"), *changes]
 
 
@@ -581,7 +593,8 @@ def annotate(program, folder, open_page):
 
 def challenge(viewer, iri, program):
     def make(policy, views):
-        policy.view(viewer.secret, viewer.view.purpose, "suggest")   # before the reader writes anything
+        if not views["suggest"]:   # before the reader writes anything
+            raise Refused
         revision = viewer.shown(policy, views)
         if iri not in revision.claims:
             raise Refused
@@ -622,10 +635,14 @@ def challenge(viewer, iri, program):
         policy = viewer.current()
         return viewer.suggest(policy, policy.view(viewer.secret, viewer.view.purpose, "suggest"), viewer.view.purpose,
                               {"body": json.dumps(note)})
-    sent = viewer.whole(make, send)
+    wrote = f" You wrote:\n{words}" if words else ""
+    try:
+        sent = viewer.whole(make, send)
+    except (Refused, Unusable, Unavailable, Invalid):
+        print(f"NOTHING SENT.{wrote}")
+        raise
     if sent is None:
-        print("NOTHING SENT: what you read is no longer what the view shows. Read the rule again. You wrote:\n"
-              f"{note['change']}")
+        print(f"NOTHING SENT: what you read is no longer what the view shows. Read the rule again.{wrote}")
         return 1
     print(f"SENT {json.loads(sent[1])['received']}: {decision}, about {about['revision']}")
     return 0
@@ -639,9 +656,11 @@ def read_comment(path):
         raw = json.loads(Path(path).read_bytes(), object_pairs_hook=once)
         about = json.loads(raw["about"], object_pairs_hook=once)
         decision = about.pop("decision")
-        if raw["suggestion"] != reader.SUGGESTION or decision not in SENT or not tied(about) or \
-                not re.fullmatch("[0-9a-f]{32}", raw["id"]) or \
-                not all(isinstance(raw[name], str) for name in ("from", "change", "reason")):
+        if raw.keys() != {"suggestion", "id", "from", "purpose", "received_at", "about", "change", "reason"} or \
+                not all(isinstance(value, str) and value.strip() for value in raw.values()) or \
+                raw["suggestion"] != reader.SUGGESTION or decision not in SENT or not tied(about) or \
+                not re.fullmatch("[0-9a-f]{32}", raw["id"]) or not reader.NAME.fullmatch(raw["purpose"]) or \
+                not datetime.fromisoformat(raw["received_at"]).tzinfo:
             return None
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
@@ -671,7 +690,7 @@ def respond(answer, comment, out):
         raise Invalid(f"decision must be among {', '.join(DECISIONS)}")
     if said["decision"] == "accepted" and "change" not in said:
         raise Invalid("an accepted comment needs change: the change request that follows from it")
-    graph, this = Graph(), URIRef(f"urn:ontology-suggestion:{raw['id']}")
+    graph, this = Graph(), URIRef(ASKED + raw["id"])
     reply = URIRef(f"urn:ontology-answer:{raw['id']}")
     graph.bind("oa", OA)
     graph.bind("rv", RV)
@@ -691,7 +710,8 @@ def respond(answer, comment, out):
     reader.write_new(out, data)
     print(f"[[graph]]\niri = \"{reply}\"\nfile = {json.dumps(Path(out).name)}\n"
           f"sha256 = \"{hashlib.sha256(data).hexdigest()}\"\n"
-          f"derived_from = {json.dumps([iri for iri, _ in about['graphs']])}")
+          f"derived_from = {json.dumps([iri for iri, _ in about['graphs']])}\n"
+          "# Take this table out when one of those graphs gets other content: reader.py knows them by IRI alone.")
     return 0
 
 
@@ -699,12 +719,12 @@ def standing(viewer):
     def make(policy, views):
         revision = viewer.shown(policy, views)
         now = {iri: revision.about(iri) for iri in revision.claims}
-        answered = {row["comment"].rpartition(":")[2] for row in viewer.answers(policy, views)}
+        answered = [(row["comment"], row["by"], row["words"], row["about"]) for row in viewer.answers(policy, views)]
         readable = {(iri, sha) for iri, sha, _ in views["query"].graphs}
-        if not policy.intake:
+        if not views["intake"]:
             raise Invalid("the access file has no intake folder")
         found, others = {iri: {"approved_by": [], "waiting": [], "earlier": []} for iri in now}, {}
-        for path in sorted((policy.folder / policy.intake).glob("*.json")):
+        for path in sorted(views["intake"].glob("*.json")):
             comment = read_comment(path)
             if not comment or not readable.issuperset(map(tuple, comment[1]["graphs"])):
                 continue
@@ -714,14 +734,15 @@ def standing(viewer):
             entry = {"id": raw["id"], "from": raw["from"], "revision": about["revision"], "decision": decision}
             if counts(decision, words, about, now.get(iri)):
                 entries["approved_by"].append(entry)
-            elif not words or raw["id"] in answered:
+            elif not words or (ASKED + raw["id"], raw["from"], words, about) in answered:
                 entries["earlier"].append(entry)
             else:   # words that nobody answered wait, whatever the revision
                 entries["waiting"].append(entry)
         return {"revision": revision.name, "graphs": revision.graphs, "claims": found, "claims_not_here": others,
                 "note": "An approval is one person's agreement with one claim of this exact revision. It releases "
                         "nothing. earlier: approvals of something else, and answered comments. This says nothing of "
-                        "comments on graphs that this caller may not read."}
+                        "comments on graphs that this caller may not read, and passes over a file in the intake "
+                        "folder that is not a whole comment."}
 
     def hand_over(made):
         if isinstance(made, Exception):
