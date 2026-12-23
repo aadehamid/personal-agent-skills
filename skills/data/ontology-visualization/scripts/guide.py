@@ -12,10 +12,11 @@ The guide file (assets/teaching-guide.toml, contract ontology-guide/1):
   hidden       optional; a file with one name or phrase on each line that must not appear in the guide
   [[source]]   a decision or another text to quote: id, title, revision, path, sha256, readers
   [[run]]      something that was really done: id, kind ("check", "review", or "demonstration", which is one on
-               made-up material), subject, date, by, result, path and sha256 of its evidence, readers
+               made-up material), complete (false when it stopped before its end), subject, date, by, result, path and
+               sha256 of its evidence, readers
   [[path]]     id, title and question, the business question that it starts from. Its [[path.step]] tables have a
                title, a text, a stage ("work", "evidence", "approval" or "recovery"), and
-                 source, under, quote   optional: whole sentences below that heading, as written there, with their marks
+                 source, under, quote   optional: whole sentences below that heading, word for word
                  run                    optional: the run that shows this step
                  open                   optional, instead of run: why it was not done
                Each path has a step for evidence, one for approval and one for recovery.
@@ -29,14 +30,15 @@ list this guide's audience stops the guide: leaving it out unseen would mislead.
 
 What the tool says itself, and the author cannot:
   whether a source is a decision: only when each status it gives, at its top or below a heading "Status", says decided,
-  approved or accepted, with nothing but a date after it. A superseded, withdrawn or rejected one is refused
-  whether a step was done, on real or on made-up material, or not at all: from run and open
+  approved or accepted, with nothing but a date after it. One that is a draft or pending is shown as not clearly
+  decided. A superseded, withdrawn or rejected one is refused, and so is a status that the tool does not know
+  whether a step was done, on real or on made-up material, or not at all: from run, complete and open
   what TLC found: from its output. It says one of: the rule breaks, with each step; no break in this small model; no
   result, because of another problem; stopped early; out of date, when the model, a module, the config or the code has
   changed since; not run
 A sentence after a colon, and a cell of a table, cannot be quoted on their own.
 The sentences of the author stay apart from the quotes. The tool takes the author's word for four things: that they
-explain a quote well, that a run has this kind and that its evidence shows this result, that the TLC output came from
+explain a quote well, that a run has this kind, was completed and has this result, that the TLC output came from
 this model with this config, and that a chart shows this model.
 
 Exit 0: built, or still the same. Exit 1: a source or an evidence file changed, a heading or a quote is not there, or
@@ -63,8 +65,10 @@ except ImportError:
 GUIDE = "ontology-guide/1"
 STAGES = ("work", "evidence", "approval", "recovery")
 KINDS = {"check": "Checked", "review": "Reviewed", "demonstration": "Shown on made-up material"}
-DEAD = set("""superseded withdrawn rejected replaced deprecated obsolete retired revoked cancelled canceled void expired
-              inactive abandoned archived historical""".split())
+DEAD = set("""superseded withdrawn rejected replaced deprecated obsolete retired revoked rescinded repealed annulled
+              overturned reversed suspended lapsed declined cancelled canceled void expired inactive abandoned archived
+              historical""".split())
+PENDING = set("draft proposed proposal pending open undecided awaiting review tentative provisional".split())
 MONTHS = ("jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?"
           "|dec(ember)?")
 FINDINGS = {
@@ -72,21 +76,23 @@ FINDINGS = {
     "out of date": "**Out of date.** {changed} changed since this result was written down, so the result no longer "
                    "counts, and is left out. A difference between model and code is no bug by itself: find out first "
                    "which of them is wrong.",
-    "breaks": "**The rule breaks.** TLC found the steps below. Whether the real code does the same is a separate "
-              "question, which only a run of that code answers.",
-    "no break": "**No break found in this small model.** TLC looked at every one of the {states} states that its "
-                "config allows. This is no proof for more or larger values than the ones under Bounds.",
-    "another problem": "**No result for this rule.** TLC reported another problem: {why} Until that is settled, this "
+    "breaks": "**The rule breaks in this model.** TLC found the steps below. {program}",
+    "no break": "**No break found in this small model.** {looked} This is no proof for more or larger values "
+                "than the ones under Bounds.",
+    "another problem": "**No result for this rule.** There is another problem: {why} Until that is settled, this "
                        "run says nothing about the rule.",
     "stopped early": "**Stopped early.** TLC did not look at every state, so it says nothing about the rest. {why}"}
 
 
 READING = {
+    "bold": "**Bold words inside the text** are the tool's. The author cannot write in bold, so a count or a result "
+            "without a bold word before it is only the author's sentence.",
     "quote": "A line with a bar at its left is quoted word for word from the text named below it.",
     "check": "**Checked** and **Reviewed**: somebody did this on real material. The text names who, and the result.",
     "demonstration": "**Shown on made-up material**: it was tried with invented examples. It shows that the way of "
                      "working can work, and says nothing about real data.",
     "open": "**Not done**: nobody has done this yet, and nobody knows the result.",
+    "begun": "**Begun, not finished**: somebody started this and stopped, so it settles nothing yet.",
     None: "**Explained only**: the text says how it works, and names no occasion on which it was done.",
     "sha256": "**sha256** and the characters after it are the fingerprint of a file. When the file changes, the "
               "fingerprint changes, and this guide has to be built again.",
@@ -119,6 +125,15 @@ def finding(ran, current, broken, failed, finished, left):
 
 # Reading the guide file.
 
+def trimmed(value):
+    """A value of the guide file without spaces around its texts, so that every later use sees the same text."""
+    if isinstance(value, dict):
+        return {key: trimmed(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [trimmed(item) for item in value]
+    return value.strip() if isinstance(value, str) else value
+
+
 def table(value, where, needed, optional=()):
     if not isinstance(value, dict):
         raise Invalid(f"{where} must be a table")
@@ -132,7 +147,7 @@ def table(value, where, needed, optional=()):
 def words(value, where):
     if not isinstance(value, str) or not value.strip() or not value.isprintable():
         raise Invalid(f"{where} must be a line of text")
-    return value.strip()
+    return value
 
 
 def listed(value, where, each=words):
@@ -159,7 +174,7 @@ class Guide:
     def __init__(self, path):
         self.dir = Path(path).resolve().parent
         try:
-            data = tomllib.loads(Path(path).read_text("utf-8"))
+            data = trimmed(tomllib.loads(Path(path).read_text("utf-8")))
         except (OSError, ValueError) as exc:
             raise Invalid(f"cannot read {Path(path).name}: {exc}") from None
         if data.get("guide") != GUIDE:
@@ -170,16 +185,22 @@ class Guide:
         self.audience, self.made = words(data["audience"], "audience"), day(data["made"], "made")
         terms = table(data.get("terms", {}), "terms", (), data.get("terms", {}))
         self.terms = [(words(key, "terms"), words(value, f"terms: {key}")) for key, value in terms.items()]
+        own = {flat(label.strip(".")) for text in (*READING.values(), *FINDINGS.values())
+               for label in re.findall(r"\*\*(.+?)\*\*", text)}
+        if taken := [key for key, _ in self.terms if flat(key) in own]:
+            raise Invalid(f"terms: {taken[0]} is a word of the tool, which the guide explains itself")
         self.used = set()
         self.hidden = self.phrases(data["hidden"]) if "hidden" in data else []
         self.sources = self.things(data, "source", ("title", "revision", "path", "sha256"))
-        self.runs = self.things(data, "run", ("kind", "subject", "date", "by", "result", "path", "sha256"))
+        self.runs = self.things(data, "run", ("kind", "complete", "subject", "date", "by", "result", "path", "sha256"))
         self.models = self.things(data, "model", ("title", "rule", "means", "spec", "config", "assumptions", "gaps"),
                                   ("modules", "output", "chart", "code", "actions"))
         self.paths = self.things(data, "path", ("title", "question", "step"), readers=False)
         for name, run in self.runs.items():
             if words(run["kind"], f"run {name}: kind") not in KINDS:
                 raise Invalid(f"run {name}: kind must be one of {', '.join(KINDS)}")
+            if not isinstance(run["complete"], bool):
+                raise Invalid(f"run {name}: complete must be true or false")
             if day(run["date"], f"run {name}: date") > self.made:
                 raise Invalid(f"run {name} has a later date than the guide")
 
@@ -249,58 +270,95 @@ def flat(text):
     return " ".join("".join(c for c in text if unicodedata.category(c) != "Cf").split()).casefold()
 
 
+CODE = "\ue000", "\ue001"      # stand around the words of a `code span`
+UNSEEN = "\ufffc"             # stands for a picture or a piece of HTML, which no quote may contain
+
+
+def parsed(text):
+    return MarkdownIt("commonmark").enable("table").parse(text)
+
+
+def seen(children):
+    """What a reader sees of a paragraph: its words without marks, link targets and comments."""
+    out = []
+    for part in children:
+        content = re.sub("[\ue000\ue001\ufffc]", "\ufffd", part.content)
+        if part.type == "code_inline":
+            out.append(CODE[0] + content + CODE[1])
+        elif part.type in ("softbreak", "hardbreak"):
+            out.append("\n")
+        elif part.type in ("html_inline", "image"):
+            out.append(UNSEEN)
+        else:
+            out.append(content)
+    return "".join(out)
+
+
 def pieces(text):
-    """The parts of a Markdown paragraph, each with whether it is `code`."""
-    at = 0
-    for m in re.finditer(r"(?s)(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", text):
-        yield from ((False, text[at:m.start()]), (True, m[0]))
-        at = m.end()
-    yield False, text[at:]
+    """The parts of a text from seen(), each with whether it was code."""
+    for n, part in enumerate(re.split("[\ue000\ue001]", text)):
+        yield n % 2 == 1, part
 
 
 def squash(text):
-    """A text with one space for each gap, except inside `code`, where a second space can matter."""
-    return "".join(part.replace("\n", " ") if code else re.sub(r"\s+", " ", part)
+    """A text with one space for each gap, except inside code, where a second space can matter."""
+    return "".join(CODE[0] + part + CODE[1] if code else re.sub(r"\s+", " ", part)
                    for code, part in pieces(unicodedata.normalize("NFC", text))).strip()
+
+
+def inline(text):
+    """A line that the author wrote, read as the sources are."""
+    return squash(seen(MarkdownIt("commonmark").parseInline(text)[0].children))
 
 
 @dataclass
 class Block:
     """One heading, paragraph or table cell of a Markdown text."""
-    text: str            # as it was written, with its marks
-    depth: int = 0       # the level of a heading
-    words: str = ""      # the words of a heading, without marks
-    led: bool = False    # what stands before it ends with a colon, so it means nothing without that
-    cell: tuple = ()     # table, row and column
+    text: str              # what a reader sees, from seen()
+    depth: int = 0         # the level of a heading
+    led: bool = False      # it cannot be quoted: a line that ends with a colon leads to it, or it is a footnote or HTML
+    quoted: bool = False   # it stands in a quotation or in HTML, so it does not say what the source's own status is
+    cell: tuple = ()       # table, row and column
 
 
 def blocks(text):
-    found, lead, leads, table_no, row, column = [], "", [], 0, 0, 0
-    tokens = MarkdownIt("commonmark").enable("table").parse(text)
+    found, lead, leads, quotes, table_no, row, column = [], "", [], 0, 0, 0, 0
+    tokens = parsed(text)
     for before, token in zip([None, *tokens], tokens):
-        if token.type in ("bullet_list_open", "ordered_list_open"):
+        if token.type in ("bullet_list_open", "ordered_list_open", "blockquote_open"):
             leads.append(lead)
-        elif token.type in ("bullet_list_close", "ordered_list_close"):
+            quotes += token.type == "blockquote_open"
+        elif token.type in ("bullet_list_close", "ordered_list_close", "blockquote_close"):
             leads.pop()
+            quotes -= token.type == "blockquote_close"
         elif token.type == "table_open":
             table_no, row = table_no + 1, 0
         elif token.type == "tr_open":
             row, column = row + 1, 0
-        elif token.type in ("fence", "code_block", "html_block", "hr"):
+        elif token.type in ("fence", "code_block", "hr"):
+            lead = ""
+        elif token.type == "html_block":
+            found.append(Block(re.sub(r"(?s)<!--.*?(-->|\Z)|<[^>]*>", " ", token.content).strip(), led=True,
+                               quoted=True))
             lead = ""
         elif token.type == "inline" and before.type in ("th_open", "td_open"):
             column, lead = column + 1, ""
-            found.append(Block(token.content, cell=(table_no, row, column)))
-        elif token.type == "inline" and before.type == "heading_open":
-            shown = "".join(part.content or " " for part in token.children if part.type in
-                            ("text", "code_inline", "softbreak", "hardbreak", "text_special"))
-            found.append(Block(token.content, depth=int(before.tag[1:]), words=squash(shown)))
+            found.append(Block(seen(token.children), quoted=quotes > 0, cell=(table_no, row, column)))
+        elif token.type == "inline" and before.type == "heading_open" and not leads:
+            found.append(Block(seen(token.children), depth=int(before.tag[1:])))
             lead = ""
+        elif token.type == "inline" and before.type == "heading_open":
+            leads[-1] = ":"      # a heading inside a list or a quotation names only what stands in there
         elif token.type == "inline":
-            ends = [one.rstrip(" *_").endswith(":") for one in (lead, *leads)]
-            found.append(Block(token.content, led=any(ends)))
-            lead = token.content
+            shown = seen(token.children)
+            led = shown.startswith("[^") or any(one.rstrip().endswith(":") for one in (lead, *leads))
+            found.append(Block(shown, led=led, quoted=quotes > 0))
+            lead = shown
     return found
+
+
+def bare(text):
+    return " ".join(re.sub("[\ue000\ue001]", "", text).split())
 
 
 def section(text, under):
@@ -309,7 +367,7 @@ def section(text, under):
     for block in blocks(front(text)[1]):
         if block.depth and block.depth <= level:
             level = 0
-        if block.depth and block.words == squash(under):
+        if block.depth and bare(squash(block.text)) == bare(inline(under)):
             found, level = [*found, []], block.depth
         elif level and not block.depth:
             found[-1].append(block)
@@ -323,12 +381,17 @@ SHORT = set("""al approx art ca cf co corp dept dr ed eq etc excl fig figs inc i
 
 
 def edges(text):
-    """Where the sentences of a paragraph start and end. A full stop that may belong to a short form ends nothing."""
-    starts, ends = {0}, {len(text)} if re.search(r"[.!?][\"')*_\u201d]*$", text) else set()
-    for mark in re.finditer(r"([.!?])([\"')*_\u201d]*) (?=[\"'(*_\u201c]*(\w))", text):
+    """Where the sentences of a paragraph start and end. A full stop that may belong to a short form ends nothing, and
+    nothing starts or ends inside code, brackets or quotation marks."""
+    starts, ends = {0}, {len(text)} if re.search(r"[.!?][\"')\u201d]*$", text) else set()
+    code = [range(m.start(), m.end()) for m in re.finditer("\ue000[^\ue001]*\ue001", text)]
+    for mark in re.finditer(r"([.!?])([\"')\u201d]*) (?=[\"'(\u201c]*(\w))", text):
         word = re.search(r"((?:\w\.)*\w*)$", text[:mark.start()])[1]
         short = mark[1] == "." and (len(word) == 1 and word.isalpha() or "." in word or word.casefold() in SHORT)
-        if mark[3].isupper() and not short:
+        before = text[:mark.end() - 1]
+        inside = (before.count("(") > before.count(")") or before.count("\u201c") > before.count("\u201d")
+                  or before.count('"') % 2 or any(mark.start() in one for one in code))
+        if mark[3].isupper() and not short and not inside:
             ends.add(mark.end() - 1)
             starts.add(mark.end())
     return starts, ends
@@ -336,15 +399,17 @@ def edges(text):
 
 def holds(found, quote):
     """Whether the words stand there as whole sentences, so that a quote cannot drop the "unless" of its rule."""
-    quote = squash(quote)
     for block in found:
         text = squash(block.text)
         starts, ends = edges(text)
-        if not block.led and not block.cell and any(m.start() in starts and m.start() + len(quote) in ends for m in
-                                                    re.finditer(f"(?={re.escape(quote)})", text)):
-            return True
+        if not block.led and not block.cell and any(
+                m.start() in starts and m.start() + len(quote) in ends
+                for m in re.finditer(f"(?={re.escape(quote)})", text)):
+            return UNSEEN not in quote
     return False
 
+
+# Whether a source is in force.
 
 def front(text):
     """The lines of YAML at the top of a file, if it has them, and the text after them."""
@@ -352,51 +417,74 @@ def front(text):
     return (top[1] or "", text[top.end():]) if top else ("", text)
 
 
-def stated(text, always=False):
-    """What each "Status:" in some lines says, with the lines that it goes on in. With always, the text is a status."""
-    said, going = [], always
-    if always:
-        said.append("")
+GONE = "|".join(sorted(DEAD))
+FIELD = re.compile("[^\\w\ue000]*" r"(\w[\w -]{0,30}?)\s*:(?!//)(.*)$")
+NOTICE = re.compile(rf"\W*({GONE})\b(\W*$|\s+(by|in|on|since|with|as|\d))"             # a line that opens with it
+                    rf"|.*\b(this|it)\b( [\w-]+){{0,4}} (is|was|been) (\w+ )?({GONE})\b"    # "This policy was replaced"
+                    rf"|.*[\[(]\s*({GONE})\b", re.I)                                        # "Loan rule (withdrawn)"
+NOTHING = ("", "none", "null", "no", "false", "n/a", "-", "~", "[]", "nobody", "nothing")
+
+
+def stated(text, always=False, yaml=False):
+    """What some lines say of a status, each with the lines that it goes on in. With always, the text is a status. In
+    yaml, only a line that starts at the margin names something."""
+    said, going = [""] if always else [], always
     for line in text.split("\n"):
-        named = re.match(r"[*_ \t]*(?:\w+ )?status[*_ ]*:(.*)$", line, re.I)
-        if named:
-            said.append(named[1])
+        named = None if yaml and re.match(r"[\s#]", line) else FIELD.match(line)
+        key = re.split(r"[ _-]", named[1].casefold()) if named else [""]
+        if named and key[-1] == "status" and (len(key) == 1 or key[:-1] in (["decision"], ["current"], ["document"],
+                                                                            ["policy"], ["record"])):
+            said.append(named[2])
             going = True
-        elif re.match(r"[*_ \t]*\w[\w ]{0,30}[*_ ]*:", line):
+        elif named:
             going = False
+            if key[0] in DEAD and named[2].strip(" *_`\"'").casefold() not in NOTHING:
+                said.append(line)
         elif going:
             said[-1] += " " + line
-    return [" ".join(one.split()).strip(" *_`\"'") for one in said]
+        elif not yaml and NOTICE.match(line):
+            said.append(line)
+    said = [bare(one).strip(" *_`\"'") for one in said]
+    return said if said != [""] or not always else []
 
 
 def standing(text):
     """What a source says of its own status: at its top, before a second heading, or below a heading "Status"."""
     top, body = front(text)
-    said, headings, below, table = stated(top), 0, False, {}
+    said, headings, below, table = stated(top, yaml=True), 0, False, {}
     for block in blocks(body):
         if block.depth:
-            headings, below = headings + 1, block.words.strip(" :").casefold() == "status"
-            said += stated(block.words)
-        elif block.cell:
+            headings, below = headings + 1, bare(block.text).strip(" :").casefold() == "status"
+            said += [one for one in stated(block.text) if headings == 1 or re.search(r":| by ", block.text)]
+        elif block.cell and (below or headings < 2):
             table[block.cell] = block.text
-        else:
-            first = re.match(r"\W*(\w*)", block.text)[1].casefold()
-            if below or headings < 2:
-                said += stated(block.text, below or first in DEAD)
+        elif below or headings < 2:
+            told = stated(block.text, below)
+            joined = " ".join(block.text.split())
+            told += [joined] if NOTICE.match(joined) else []
+            said += [one for one in told if not block.quoted or dead(one)]      # a quotation can warn, and never decide
     for (number, row, column), text in table.items():
-        if text.strip(" *_:").casefold() == "status":
-            said += ["in a table: " + table.get(place, "") for place in
-                     ((number, row, column + 1), (number, row + 1, column))]
+        if bare(text).strip(" :").casefold() == "status":
+            said += ["in a table: " + bare(table[place]) for place in
+                     ((number, row, column + 1), (number, row + 1, column)) if table.get(place)]
     if not said:
         return "a source without a status, so no recorded decision"
     for one in said:
-        if set(re.findall(r"\w+", one.casefold())) & DEAD or "no longer" in one.casefold():
-            raise Stale(f"it may no longer be in force: {one}")
-    dated = rf"(decided|approved|accepted)(\W+(\d+(st|nd|rd|th)?|on|in|since|{MONTHS})\b)*\W*"
-    for one in said:
-        if not re.fullmatch(dated, one, re.I):
-            return f"not clearly decided: {one or 'its status is empty'}"
+        if dead(one):
+            raise Stale(f"it may no longer be in force: {bare(one)}")
+    gap = r"[\s.,;:()/-]"
+    dated = rf"(decided|approved|accepted)({gap}+(\d+(st|nd|rd|th)?|on|in|since|{MONTHS})\b)*{gap}*"
+    unclear = [one for one in said if not re.fullmatch(dated, one, re.I)]
+    for one in unclear:
+        if not set(re.findall(r"\w+", one.casefold())) & PENDING and not re.search(r"\bnot (yet|decided)\b", one, re.I):
+            raise Stale(f"cannot tell from its status whether it is in force: {one or 'it is empty'}")
+    if unclear:
+        return f"not clearly decided: {unclear[0]}"
     return "a decision" if said[0].isalpha() else f"a decision: {said[0]}"
+
+
+def dead(text):
+    return bool(set(re.findall(r"[^\W_]+", text.casefold())) & DEAD) or "no longer" in text.casefold()
 
 
 # What TLC said.
@@ -416,13 +504,12 @@ def config_text(text, where):
     return "\n".join(line.rstrip() for line in text.splitlines() if line.strip())
 
 
-def checked_rules(config):
-    """The invariants that a TLC config names."""
-    sections = re.split(r"\b(CONSTANTS?|SPECIFICATION|INIT|NEXT|INVARIANTS?|PROPERTY|PROPERTIES|CONSTRAINTS?"
-                        r"|ACTION_CONSTRAINTS?|SYMMETRY|VIEW|CHECK_DEADLOCK|ALIAS|POSTCONDITION)\b",
-                        re.sub(STRING, '""', config))
-    return {name for word, body in zip(sections[1::2], sections[2::2]) if word.startswith("INVARIANT")
-            for name in body.split()}
+def config_parts(config):
+    """What a TLC config names, as pairs of a keyword and the names after it."""
+    parts = re.split(r"\b(CONSTANTS?|SPECIFICATION|INIT|NEXT|INVARIANTS?|PROPERTY|PROPERTIES|CONSTRAINTS?"
+                     r"|ACTION_CONSTRAINTS?|SYMMETRY|VIEW|CHECK_DEADLOCK|ALIAS|POSTCONDITION)\b",
+                     re.sub(STRING, '""', config))
+    return [(word, body.split()) for word, body in zip(parts[1::2], parts[2::2])]
 
 
 def variables(state):
@@ -442,18 +529,18 @@ class Output:
         if others != set(modules):
             raise Invalid(f"{where}: modules must name exactly the other files that TLC read: "
                           + (", ".join(sorted(others)) or "none"))
-        broken = re.findall(r"(?m)^Error: Invariant (\w+) is violated", text)
-        if broken and rule not in broken:
-            raise Invalid(f"{where}: the output is about the rule {broken[0]}, not {rule}")
-        self.broken = bool(broken)
+        self.broken = rule in re.findall(r"(?m)^Error: Invariant (\w+) is violated", text)
         self.finished = "Model checking completed. No error has been found." in text
         counts = re.search(r"(?m)^\d[\d,]* states generated.*?, (\d[\d,]*) distinct states found, "
                            r"(\d[\d,]*) states? left on queue\.$", text)
         self.states, left = counts.groups() if counts else ("?", None)
         self.left = None if left is None else int(left.replace(",", ""))
-        errors = [e for e in re.findall(r"(?m)^Error: (.*)$", text) if not e.startswith("Invariant ")]
+        errors = [e for e in re.findall(r"(?m)^Error: (.*)$", text) if not e.startswith(f"Invariant {rule} ")]
+        if self.states == "0":
+            errors.append("the model has no possible start, so there was nothing to look at.")
         self.failed = bool(errors)
         self.why = errors[0] if errors else f"{left} states were still waiting." if left else ""
+        self.why += "." if self.why and not self.why.endswith(".") else ""
         self.trace = self.steps(text, rule, where) if self.broken else []
 
     @staticmethod
@@ -464,29 +551,29 @@ class Output:
         trace = [("", variables(at_once[1]))] if at_once else \
             [(action, variables(state)) for _, action, state in STATE.findall(told)]
         numbers = re.findall(r"(?m)^State (\d+):", told)
-        if not trace or not at_once and numbers != [str(n) for n in range(1, len(trace) + 1)]:
+        whole = at_once or numbers == [str(n) for n in range(1, len(trace) + 1)]
+        if not trace or not whole or not all(values for _, values in trace):
             raise Invalid(f"{where}: cannot read every step to the broken rule in the output")
         return trace
 
 
 # Writing.
 
-MARKS = r"([\\`*_\[\]<>|~&$#+=.)-])"
-
-
-def plain(text, keep_code=False):
-    """A text as Markdown that shows exactly these words."""
-    parts = pieces(squash(text)) if keep_code else [(False, " ".join(text.split()))]
-    text = "".join(part if code else re.sub(r"([\\`*_\[\]<>|~&$])", r"\\\1", part) for code, part in parts)
+def plain(text):
+    """A text as Markdown that shows exactly these words, with the code in a text from seen() as code."""
+    text = text if CODE[0] in text else " ".join(text.split())
+    text = "".join(code_span(part) if code else re.sub(r"([\\`*_\[\]<>|~&$])", r"\\\1", part)
+                   for code, part in pieces(text))
     return re.sub(r"^(\d+)([.)])", r"\1\\\2", re.sub(r"^([#+=-])", r"\\\1", text))
 
 
-def code_span(text):
-    """A text in code type, also inside a table."""
+def code_span(text, cell=False):
+    """A text in code type. In a cell of a table, a bar needs a mark before it."""
     text = text.replace("\n", " ")
     marks = "`" * (1 + max((len(run) for run in re.findall(r"`+", text)), default=0))
-    space = " " if text[:1] == "`" or text[-1:] == "`" else ""
-    return (marks + space + text + space + marks).replace("|", "\\|")
+    space = " " if "`" in (text[:1], text[-1:]) or text.strip() and text[:1] == text[-1:] == " " else ""
+    text = marks + space + text + space + marks
+    return text.replace("|", "\\|") if cell else text
 
 
 def fenced(text, kind=""):
@@ -505,7 +592,7 @@ def step_text(guide, step, where, earlier):
     out, index = [plain(words(step["text"], f"{where}: text"))], None
     if "source" in step:
         source = guide.cited("source", guide.sources, step["source"], where)
-        under, quote = words(step["under"], f"{where}: under"), words(step["quote"], f"{where}: quote")
+        under, quote = words(step["under"], f"{where}: under"), inline(words(step["quote"], f"{where}: quote"))
         text = guide.quoted(source, f"source {source['id']}")
         try:
             what = standing(text)
@@ -514,25 +601,26 @@ def step_text(guide, step, where, earlier):
         except Stale as exc:
             raise Stale(f"{where}: source {source['id']}: {exc}") from None
         title, revision = (plain(words(source[key], f"source {source['id']}: {key}")) for key in ("title", "revision"))
-        out += [f"> {plain(quote, keep_code=True)}",
-                f"Quoted from *{title}*, below \"{plain(under)}\" ({plain(what)}; {revision}; "
+        out += [f"> {plain(quote)}",
+                f"**Quoted** from *{title}*, below \"{plain(under)}\" ({plain(what)}; {revision}; "
                 f"sha256 {source['sha256'][:12]})."]
-        index = (title, plain(under), plain(what), revision, code_span(source["path"]))
+        index = (title, plain(under), plain(what), revision, code_span(source["path"], cell=True))
     if "run" in step:
         run = guide.cited("run", guide.runs, step["run"], where)
         guide.pinned(run, f"run {run['id']}")
         subject, by, result = (plain(words(run[key], f"run {run['id']}: {key}")) for key in ("subject", "by", "result"))
+        label = KINDS[run["kind"]] if run["complete"] else READING["begun"].split("**")[1]
         if run["id"] in earlier:
-            out.append(f"**{KINDS[run['kind']]}**, in the same run as step {earlier[run['id']]}.")
+            out.append(f"**{label}**, in the same run as step {earlier[run['id']]}.")
         else:
-            out.append(f"**{KINDS[run['kind']]}** on {run['date']} by {by}: {subject}. Result: {result} "
+            out.append(f"**{label}** on {run['date']} by {by}: {subject}. Result: {result} "
                        f"(evidence: {code_span(run['path'])}, sha256 {run['sha256'][:12]}).")
-        done = run["kind"]
+        done = run["kind"] if run["complete"] else "begun"
     elif "open" in step:
         out.append(f"**Not done.** {plain(words(step['open'], f'{where}: open'))} Nothing here says how it would end.")
         done = "open"
     else:
-        out.append("*Explained only: this step has no result of its own.*")
+        out.append("**Explained only.** This step has no result of its own.")
         done = None
     return out, index, done
 
@@ -549,7 +637,7 @@ def path_text(guide, path):
     for n, step in enumerate(path["step"], 1):
         body, quoted, how = step_text(guide, step, f"{where}, step {n}", earlier)
         if "run" in step:
-            earlier.setdefault(step["run"].strip(), n)
+            earlier.setdefault(step["run"], n)
         title = plain(words(step["title"], f"{where}, step {n}: title"))
         parts += [f"### {n}. {title}", *body]
         done.append(how)
@@ -557,8 +645,10 @@ def path_text(guide, path):
             index.append((title, *quoted))
     real, shown = sum(how in ("check", "review") for how in done), done.count("demonstration")
     reviewed = "review" in done
-    counted = (f"Of {len(done)} steps, {real} {'was' if real == 1 else 'were'} done on real material, {shown} shown on "
-               f"made-up material, {done.count('open')} not done and {done.count(None)} explained only."
+    begun = f", {done.count('begun')} begun and not finished" if "begun" in done else ""
+    counted = (f"**Counted by the tool:** Of {len(done)} steps, {real} {'was' if real == 1 else 'were'} done on real "
+               f"material, {shown} shown on made-up material{begun}, {done.count('open')} not done "
+               f"and {done.count(None)} explained only."
                + ("" if reviewed else " None of them is a finished review."))
     return [f"## {plain(words(path['title'], f'{where}: title'))}",
             f"**The question:** {plain(words(path['question'], f'{where}: question'))}", counted, *parts], index, done
@@ -591,7 +681,7 @@ def model_text(guide, model):
     config = config_text(read["config"], where)
     output = None
     if "output" in read and not changed:
-        if rule not in checked_rules(config):
+        if rule not in {name for word, names in config_parts(config) if word.startswith("INVARIANT") for name in names}:
             raise Invalid(f"{where}: the config does not name {rule} as an invariant, so TLC never checked it")
         if re.search(rf"(?<!\w){re.escape(rule)}\s*<-", config):
             raise Invalid(f"{where}: the config puts something else in the place of {rule}")
@@ -599,8 +689,17 @@ def model_text(guide, model):
                         [Path(entry["path"]).stem for entry in modules], rule, where)
     found = finding("output" in read, not changed, *((output.broken, output.failed, output.finished, output.left)
                                                      if output else (False, False, False, None)))
-    said = FINDINGS[found].format(changed=" and ".join([*changed[:1], *(name.lower() for name in changed[1:])]),
-                                  states=output.states if output else "", why=plain(output.why) if output else "")
+    grouped = [word for word, _ in config_parts(config) if word in ("VIEW", "SYMMETRY")]
+    states = output.states if output else ""
+    looked = (f"The config has a {grouped[0]}, which makes TLC treat different states as the same one. It looked at "
+              f"{states} groups of states, and only at one state of each. A break in another state of a group can go "
+              "unseen." if grouped else f"TLC looked at every one of the {states} states that its config allows.")
+    said = FINDINGS[found].format(looked=looked,
+                                  changed=" and ".join([*changed[:1], *(name.lower() for name in changed[1:])]),
+                                  why=plain(output.why) if output else "",
+                                  program="Whether the program does the same is a separate question, which only a run "
+                                  "of the program answers." if code else "No program is named here, so this is no bug "
+                                  "in any program: it shows what would go wrong in one that worked this way.")
     out = [f"## {plain(words(model['title'], f'{where}: title'))}",
            f"**The rule:** {plain(words(model['means'], f'{where}: means'))} In the model it is called {plain(rule)}.",
            said]
@@ -611,12 +710,12 @@ def model_text(guide, model):
                 raise Invalid(f"{where}: actions has no words for {action}")
             before = output.trace[n - 1][1] if n else {}
             rows.append(f"| {n} | {plain(actions[action]) if n else 'The start'} | " + ("; ".join(
-                code_span(f"{key} = {value}") for key, value in values.items() if value != before.get(key))
+                code_span(f"{key} = {value}", cell=True) for key, value in values.items() if value != before.get(key))
                 or "nothing") + " |")
         out.append("\n".join(rows))
     if "chart" in read and found in ("breaks", "no break"):
-        out += ["The chart is a picture of the steps and no evidence. Whoever cannot see it finds the same in the text "
-                "above. The word \"bug\" in a chart means that the model breaks the rule.",
+        out += ["**The chart** is a picture of the steps and no evidence. Whoever cannot see it finds the same in the "
+                "text above. The word \"bug\" in this chart means that the model breaks the rule.",
                 fenced(read["chart"], "mermaid")]
     out += ["**Bounds.** The config that the author names for this model:", fenced(config)]
     for key, name in (("assumptions", "What the model takes for granted"), ("gaps", "What it does not cover")):
@@ -624,9 +723,15 @@ def model_text(guide, model):
     pins = [("model", model["spec"]), ("config", model["config"]), *(("module", entry) for entry in modules),
             *([("TLC output", model["output"])]
             if "output" in model else []), *(("code", entry) for entry in code)]
-    out.append("Files: " + ", ".join(f"{name} sha256 {entry['sha256'][:12]}" for name, entry in pins)
-               + ("." if code else ". No code is named, so nothing says that a program does the same."))
+    out.append("**Files:** " + ", ".join(f"{name} sha256 {entry['sha256'][:12]}" for name, entry in pins)
+               + ("." if code else ". No program is named."))
     return out
+
+
+def visible(text):
+    """Every word that a reader of a Markdown text sees, also when only a part of a word is code, bold or a link."""
+    return " ".join(bare(seen(token.children)) if token.type == "inline" else re.sub(r"<[^>]*>", " ", token.content)
+                    for token in parsed(text) if token.content)
 
 
 def build(path):
@@ -642,7 +747,7 @@ def build(path):
     index = sorted({(what, title, under, revision, file, f"{plain(entry['title'])}: {step}")
                     for (_, rows, _), entry in zip(paths, guide.paths.values())
                     for step, title, under, what, revision, file in rows})
-    said = {"sha256", *(["quote"] if index else []), *(["model", "drift"] if models else []),
+    said = {"bold", "sha256", *(["quote"] if index else []), *(["model", "drift"] if models else []),
             *(how for _, _, done in paths for how in done)}
     said = {"check" if key == "review" else key for key in said}
     parts = [f"# {plain(guide.title)}", plain(guide.summary),
@@ -650,7 +755,7 @@ def build(path):
              "decide nothing. A tool wrote the labels, the counts and the results of models, from the files it names.",
              "## How to read this guide", "\n".join(
                  "- " + READING[key] for key in READING if key in said),
-             *(["**Words used here:**", "\n".join(f"- **{plain(term)}**: {plain(means)}"
+             *(["**Words used here:**", "\n".join(f"- {plain(term)}: {plain(means)}"
                                                   for term, means in guide.terms)] if guide.terms else []),
              *(part for body, _, _ in paths for part in body), *(part for body in models for part in body)]
     if index:
@@ -660,7 +765,7 @@ def build(path):
                for what, title, under, revision, file, used in index)]),
                   "Each file is named as seen from the folder in which this guide was made."]
     text = "\n\n".join(parts) + "\n"
-    shown = flat(text) + "\n" + flat(re.sub(MARKS.replace("(", r"\\(", 1), r"\1", text))   # as written, and as read
+    shown = flat(text) + "\n" + flat(visible(text))
     leaks = [n for n, phrase in enumerate(guide.hidden, 1) if phrase in shown]
     if leaks:
         raise Invalid(f"the guide would show hidden phrase {', '.join(map(str, leaks))}")
@@ -672,10 +777,14 @@ def build(path):
 def run(args):
     text = build(args.guide)
     if args.command == "build":
+        made = False
         try:
             with open(args.out, "x", encoding="utf-8", newline="\n") as f:
+                made = True
                 f.write(text)
         except OSError as exc:
+            if made:
+                Path(args.out).unlink(missing_ok=True)      # half a guide would look like a whole one
             raise Invalid(f"cannot write {args.out}: {type(exc).__name__}; the guide goes into a new file") from None
         print(f"BUILT {args.out}\nsha256 {digest(text.encode())}")
         return 0

@@ -121,13 +121,18 @@ config or its code changed, it leaves out the result and says so.
 
 | The guide says | Because |
 |---|---|
-| "a decision", or "not clearly decided" | Every status that the source gives says decided, approved or accepted, with at most a date. Anything else is shown with its words, and a replaced or withdrawn one is refused. |
+| "a decision", or "not clearly decided" | Every status that the source gives says decided, approved or accepted, with at most a date. A draft or pending one is shown with its words. A replaced or withdrawn one is refused, and so is a status that the tool does not know. |
 | Checked, Reviewed, or Shown on made-up material | The author names a run of that kind, and its evidence is unchanged. |
+| Begun, not finished | The author says that the run stopped before its end. A review like that does not count as a finished one. |
 | Not done | The author gives the reason. Each path counts these steps, and says when none of them is a finished review. |
-| The rule breaks | TLC's output names that rule, and its steps are in the table. |
-| No break found in this small model | TLC finished with no state left and no other problem. The config stands beside it. |
-| No result for this rule | TLC reported something else, such as a deadlock. |
+| The rule breaks in this model | TLC's output names that rule, and its steps are in the table. Without a named program, the guide adds that this is no bug in any. |
+| No break found in this small model | TLC finished with no state left and no other problem. The config stands beside it. When the config joins states with VIEW or SYMMETRY, the guide says that a break can go unseen. |
+| No result for this rule | TLC reported something else, such as a deadlock or another broken rule, or the model has no possible start. |
 | Stopped early, Out of date, or Not run | TLC did not finish; the model, its config or its code changed; there is no output. |
+
+Only the tool writes in bold inside the text, and the guide says so at its start. A
+sentence of the author that looks like a count or a result therefore stands without the
+bold word.
 
 A thing that is not for the guide's audience stops the guide, and so does a phrase
 from the list of hidden ones. The message names the phrase by its number only.
@@ -135,10 +140,11 @@ from the list of hidden ones. The message names the phrase by its number only.
 **What it does not do:**
 
 - It takes the author's word that an explanation is right, that a run was a check, a
-  review or a demonstration, that its evidence shows the stated result, and that TLC's
-  output came from this model and config.
-- It would rather refuse a quote than cut one. A sentence after a colon, a cell of a
-  table, and a sentence that ends in a short form such as "etc." cannot be quoted alone.
+  review or a demonstration, that it was completed, that its evidence shows the stated
+  result, and that TLC's output came from this model and config.
+- It would rather refuse a quote than cut one. A sentence after a colon, inside brackets
+  or quotation marks, in a footnote or in a cell of a table, and one that ends in a short
+  form such as "etc." cannot be quoted alone.
   It cannot see that the next sentence takes something back.
 - It reads a status only at the top of a source and below a heading "Status". A source
   that says elsewhere that it was replaced is not noticed.

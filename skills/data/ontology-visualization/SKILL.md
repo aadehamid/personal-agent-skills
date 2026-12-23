@@ -100,7 +100,8 @@ files. Its docstring holds the format, the exit codes and what it takes your wor
    be able to answer afterwards.
    Done when each path has a step for evidence, for approval and for recovery, and the reader's questions are written.
 2. **Fill a copy of `assets/teaching-guide.toml`.** Quote whole sentences. Open the evidence of each run before you
-   write its result, and write only what that file shows. A step that nobody did gets `open` with the reason.
+   write its result, and write only what that file shows. Set `complete = false` for one
+   that stopped before its end. A step that nobody did gets `open` with the reason.
    Explain in `terms` each word that this audience does not use at work.
    An example may explain a rule; an exception comes only from a quoted source.
    Done when `build` prints BUILT.

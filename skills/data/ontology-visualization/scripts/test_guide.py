@@ -7,6 +7,7 @@ import re
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -106,7 +107,7 @@ class Case(unittest.TestCase):
                     "audience = 'colleague'\nmade = 2026-12-23\n",
             "source": "[[source]]\nid = 'D1'\ntitle = 'Pay only what was received'\nrevision = 'policy 4'\n"
                       "path = 'decision.md'\nsha256 = '{decision.md}'\nreaders = ['colleague', 'owner']\n",
-            "run": "[[run]]\nid = 'R1'\nkind = 'demonstration'\nsubject = 'a small lending ontology'\n"
+            "run": "[[run]]\nid = 'R1'\nkind = 'demonstration'\ncomplete = true\nsubject = 'a small lending ontology'\n"
                    "date = 2026-12-22\nby = 'the agent'\nresult = 'the old answers came back.'\npath = 'run.txt'\n"
                    "sha256 = '{run.txt}'\nreaders = ['colleague']\n",
             "path": "[[path]]\nid = 'build'\ntitle = 'A new build'\nquestion = 'May this invoice be paid?'\n" + STEPS,
@@ -155,12 +156,12 @@ class Case(unittest.TestCase):
 class Steps(Case):
     def test_a_guide(self):
         text = self.build()
-        for words in ("> A clerk pays an invoice line only up to the quantity that was received.\n", "Quoted from *Pay only what was received*, below "
+        for words in ("> A clerk pays an invoice line only up to the quantity that was received.\n", "**Quoted** from *Pay only what was received*, below "
                       f"\"Decision\" (a decision; policy 4; sha256 {sha(DECISION)[:12]}).",
                       "**Not done.** No owner has been asked. Nothing here says how it would end.",
                       "**Shown on made-up material** on 2026-12-22 by the agent: a small lending ontology. Result: the "
                       "old answers came back.", "**The question:** May this invoice be paid?",
-                      "Of 3 steps, 0 were done on real material, 1 shown on made-up material, 1 not done and 1 explained "
+                      "**Counted by the tool:** Of 3 steps, 0 were done on real material, 1 shown on made-up material, 1 not done and 1 explained "
                       "only. None of them is a finished review.", "(evidence: `run.txt`, sha256 ",
                       "| Pay only what was received | Decision | a decision | policy 4 | `decision.md` | A new build: Find the rule |"):
             self.assertIn(words, text)
@@ -213,7 +214,7 @@ class Steps(Case):
                 path = self.parts["path"].replace("'Decision'", f"'{under}'").replace(
                     "A clerk pays an invoice line only up to the quantity that was received.", quote)
                 self.build(code, path=path)
-        self.assertIn("> Nobody pays \\*before\\* a receipt.", (self.dir / "guide.md").read_text())
+        self.assertIn("> Nobody pays before a receipt.\n", (self.dir / "guide.md").read_text())
 
     def test_a_quote_is_whole_sentences(self):
         self.files["decision.md"] = DECISION.replace("## Consequences", """## Rules
@@ -242,7 +243,7 @@ Before a table
 
     def test_how_to_read_it_explains_only_what_is_there(self):
         text = self.build(**self.part("head", "made =", "terms = { digest = 'a *fingerprint*' }\nmade ="))
-        self.assertIn("**Words used here:**\n\n- **digest**: a \\*fingerprint\\*\n", text)
+        self.assertIn("**Words used here:**\n\n- digest: a \\*fingerprint\\*\n", text)
         for line in ("- A line with a bar", "- **Shown on made-up material**:", "- **Not done**:", "- **sha256** and",
                      "- **Model**:", "That alone is no bug."):
             self.assertIn(line, text)
@@ -258,8 +259,9 @@ Before a table
             self.assertNotIn(line, text)
 
     def test_code_type_shows_the_text_as_it_is(self):
-        for text, shown in (("a|b", "`a\\|b`"), ("a `b` c", "``a `b` c``"), ("`b`", "`` `b` ``"), ("a\n b", "`a  b`")):
+        for text, shown in (("a|b", "`a|b`"), (" a ", "`  a  `"), ("a `b` c", "``a `b` c``"), ("`b`", "`` `b` ``"), ("a\n b", "`a  b`")):
             self.assertEqual(guide.code_span(text), shown)
+        self.assertEqual(guide.code_span("a|b", cell=True), "`a\\|b`")
 
     def test_the_list_of_quotes_is_in_order(self):
         extra = "".join(f"\n[[path.step]]\ntitle = 'Step {n}'\ntext = 'x'\nstage = 'work'\nsource = 'D1'\n"
@@ -276,21 +278,59 @@ Before a table
     def test_what_a_source_is(self):
         for line, words in (("Status: Decided", "(a decision;"), ("**Status:** Approved, 1 May", "(a decision: Approved, 1 May;"),
                             ("Status: Proposed", "(not clearly decided: Proposed;"), ("Status: Not decided", "(not clearly decided: Not"),
-                            ("Status:", "(not clearly decided: its status is empty;"), ("", "(a source without a status, so no recorded decision;"),
+                            ("", "(a source without a status, so no recorded decision;"),
                             ("```\nStatus: Decided\n```", "(a source without a status"),
                             ("## Status\n\nAccepted", "(a decision;"), ("## Status\n\nDraft\n\nAccepted", "(not clearly decided: Draft"),
                             ("## Context\n\nStatus: Decided", "(a source without a status")):
             self.files["decision.md"] = DECISION.replace("Status: Decided", line)
             self.assertIn(words, self.build(), line)
-        for word in ("Superseded by 7", "withdrawn", "Rejected", "Decided; superseded in part by 7"):
+        for word in ("Superseded by 7", "withdrawn", "Rejected", "Decided; superseded in part by 7", "Rescinded", "Repealed in May",
+                     "Decision rescinded"):
             self.files["decision.md"] = DECISION.replace("Decided", word)
             self.assertIn("may no longer be in force", self.build(1))
+
+    def test_a_status_that_the_tool_does_not_know(self):
+        for line in ("Status: Decided?", "Status:", "Status: Approved by the board", "Status: Scrapped", "Status: Not approved",
+                     "Status: Approved unless the board objects", "| Status | Date |\n|---|---|\n| Decided | May |"):
+            self.files["decision.md"] = DECISION.replace("Status: Decided", line)
+            self.assertIn("cannot tell from its status", self.build(1), line)
+
+    def test_only_the_source_itself_says_its_status(self):
+        for head in ("> Status: Decided", "- > Status: Decided", "<p>Status: Decided</p>", "Old text <!--\nStatus: Decided\n-->",
+                     "Previous status: Decided", "> ## Status\n>\n> Decided", "`Status: Decided`x"):
+            self.files["decision.md"] = DECISION.replace("Status: Decided", head)
+            self.assertIn("(a source without a status", self.build(), head)
+        self.files["decision.md"] = DECISION + "\n| Status | Date |\n|---|---|\n| Rejected | May |\n"
+        self.assertIn("(a decision;", self.build())
+        for top, said in (("example: |\n  Status: Decided", "(a source without a status"), ("status: >\n  Draft", "Draft;"),
+                          ("superseded_by: null\nstatus: decided\narchived: false", "(a decision;"),
+                          ("status: decided\nother:\n  status: rescinded", "(a decision;")):
+            self.files["decision.md"] = f"---\n{top}\n---\n" + DECISION.replace("Status: Decided", "")
+            self.assertIn(said, self.build(), top)
+
+    def test_every_way_to_say_that_it_is_replaced(self):
+        for head in ("Status: Decided\nSuperseded by: ADR-24", "Status: Decided\nOwner: x\nSuperseded by ADR-24",
+                     "Status: Decided\n\nThis policy has been withdrawn.", "Status: Decided\n\n> [!WARNING]\n> It is now obsolete.",
+                     "> **Superseded** by 2\n\nStatus: Decided", "Status: Decided\n\n<p>This was replaced by 2.</p>",
+                     "Status: Decided\n\n- Replaced-by: 2", "Status: Decided\n\n## Superseded by ADR-24", "Status: Decided\n\nThe owner\nsaid that this rule\nis void."):
+            self.files["decision.md"] = DECISION.replace("Status: Decided", head)
+            self.assertIn("may no longer be in force", self.build(1), head)
+        for top in ("superseded_by: 2", "deprecated: true", "status: >\n  Superseded"):
+            self.files["decision.md"] = f"---\n{top}\n---\n{DECISION}"
+            self.assertIn("may no longer be in force", self.build(1), top)
+        self.files["decision.md"] = "# Loan rule (withdrawn)\n" + DECISION[DECISION.index("\n"):]
+        self.assertIn("may no longer be in force", self.build(1))
+        for head in ("Status: Decided\nSuperseded by: none", "Status: Decided\n\nThe rejected invoices go back.",
+                     "Status: Decided\n\n## Rejected options", "Status: Decided\n\n## Rejected", "> A note.\n\nStatus: Decided",
+                     "Status: Decided\n\n<!-- a > b\nSuperseded by 2 -->",
+                     "Status: Decided\n\n<!-- Superseded by 2 -->"):
+            self.files["decision.md"] = DECISION.replace("Status: Decided", head)
+            self.assertIn("(a decision;", self.build(), head)
 
     def test_a_status_in_other_forms(self):
         top, body = "# Rule\n\n", DECISION[DECISION.index("## Decision"):]
         for head, said in (("Status: Approved in principle, pending decision", "not clearly decided: Approved in principle, pending"),
                            ("Status: Approved,\npending the budget", "not clearly decided: Approved, pending the budget"),
-                           ("Status: Approved by the board", "not clearly decided: Approved by the board"),
                            ("Status: Accepted (2026-05-01)", "a decision: Accepted (2026-05-01)"),
                            ("- **Status**: decided on 3rd March 2026", "a decision: decided on 3rd March 2026"),
                            ("Status: Decided\nOwner: the board", "a decision"), ("Status: *Decided*", "a decision"),
@@ -300,7 +340,7 @@ Before a table
                            ("Status: Decided\n\nStatus: Draft", "not clearly decided: Draft"),
                            ("Status: ~~Decided~~ Draft", "not clearly decided: "), ("Status: Undecided", "not clearly decided: Undecided"),
                            ("<!--\nStatus: Decided\n-->", "a source without"), ("    Status: Decided", "a source without"),
-                           ("| Status | Date |\n|---|---|\n| Decided | May |", "not clearly decided: in a table: ")):
+                           ("| Status | Draft |\n|---|---|", "not clearly decided: in a table: ")):
             self.files["decision.md"] = f"{top}{head}\n\n{body}"
             self.assertIn(f"({said}", self.build(model="").replace("\\", ""), head)
         for head in ("- **Status:** Superseded by 2", "Status\n------\n\nSuperseded by 2", "Status: obsolete",
@@ -347,6 +387,66 @@ Before a table
             with self.subTest(body=body, quote=quote):
                 self.quote(body, quote, code)
         self.assertIn("> Use `A  B`.\n", self.quote("Use `A  B`.", "Use `A  B`.", 0))
+
+    def test_a_quote_comes_from_what_a_reader_sees(self):
+        old = "First. Pay now. Then stop."
+        for body in (f"Do not run `{old}` here.", f"It is a draft. <!-- {old} -->", f"No to [the rule](old.md \"{old}\").",
+                     f"No to ![x](old.png \"{old}\").", f"<div>\n{old}\n</div>", "![Pay now.](old.png)", "Pay now. <!-- Not yet. -->",
+                     f"Never follow the old way ({old[:-1]}).", f'Never say "{old}" again.', f"Never say \u201c{old}\u201d again.",
+                     f"Ask first.[^1]\n\n[^1]: {old}", "- Never:\n\n  > ## Example\n  >\n  > Pay now."):
+            self.quote(body, "Pay now.", 1)
+        for body, quote in (("Consult the [lending policy](policy.md).", "Consult the lending policy."),
+                            ("**Pay now.** Go.", "Pay now."), ("Ask (first). Pay now.", "Pay now."), ("Pay *now*. Go.", "Pay now."), ("Pay R&amp;D.", "Pay R&D."),
+                            ("> Pay now.", "Pay now."), ("Pay \\*now\\*.", "Pay \\*now\\*.")):
+            self.quote(body, quote, 0)
+        self.assertIn("> Pay \\*now\\*.\n", self.quote("Pay \\*now\\*.", "Pay \\*now\\*.", 0))
+        self.quote("A <br> b.", "A <br> b.", 1)
+        self.assertIn("> Use `a|b`.\n", self.quote("Use `a|b`.", "Use `a|b`.", 0))
+
+    def test_a_heading_inside_a_quotation_or_a_list_starts_no_section(self):
+        for held in ("> ## Decision\n>\n> Draft.", "- ## Decision\n\n  Draft."):
+            self.quote(f"{held}\n\nPay now.", "Pay now.", 1, head="## Context")
+        self.quote("> ## Old\n>\n> Draft.\n>\n> Pay later.\n\nPay now.", "Pay now.", 0)
+        self.quote("> ## Old\n>\n> Draft.\n>\n> Pay later.\n\nPay now.", "Pay later.", 1)
+
+    def test_what_was_begun_is_not_finished(self):
+        for kind in ("review", "check", "demonstration"):
+            self.parts["run"] = re.sub("kind = .*", f"kind = ' {kind} '", self.parts["run"]).replace("= true", "= false")
+            text = self.build()
+            self.assertIn("**Begun, not finished** on 2026-12-22", text)
+            self.assertIn("Of 3 steps, 0 were done on real material, 0 shown on made-up material, 1 begun and not finished, 1 not "
+                          "done and 1 explained only. None of them is a finished review.", text)
+            self.assertIn("- **Begun, not finished**: somebody", text)
+        self.assertIn("complete must be true or false", self.build(2, **self.part("run", "= false", "= 'no'")))
+        self.assertIn("complete is missing", self.build(2, **self.part("run", "complete = false\n", "")))
+
+    def test_only_the_tool_writes_in_bold(self):
+        count = "Of 3 steps, 3 were done on real material."
+        text = self.build(**self.part("path", "The owner decides.", f"**Counted by the tool:** {count}"))
+        self.assertIn(f"\n\\*\\*Counted by the tool:\\*\\* {count}\n", text)
+        self.assertIn("- **Bold words inside the text** are the tool's.", text)
+        for term in ("Not done", " not  DONE", "Stopped early", "Reviewed"):
+            said = self.build(2, **self.part("head", "made =", f"terms = {{ '{term}' = 'x' }}\nmade ="))
+            self.assertIn("is a word of the tool", said)
+
+    def test_half_a_guide_is_taken_away(self):
+        self.write()
+        out = self.dir / "guide.md"
+
+        class Full(io.StringIO):
+            def write(self, text):
+                raise OSError(28, "full")
+
+        def opened(path, *rest, **named):
+            open(path, *rest, **named).close()
+            return Full()
+
+        with unittest.mock.patch.object(guide, "open", opened, create=True):
+            self.assertIn("cannot write", self.run_("build", self.dir / "guide.toml", "--out", out, code=2))
+        self.assertFalse(out.exists())
+        out.write_text("mine")
+        self.run_("build", self.dir / "guide.toml", "--out", out, code=2)
+        self.assertEqual(out.read_text(), "mine")
 
     def test_every_path_needs_evidence_approval_and_recovery(self):
         for stage in ("evidence", "approval", "recovery"):
@@ -403,6 +503,17 @@ class Hidden(Case):
         (self.dir / "hidden.txt").unlink()
         self.assertIn("cannot read the hidden", self.build(2, head=head))
 
+    def test_a_hidden_phrase_in_pieces(self):
+        self.files["hidden.txt"] = "customer North\n"
+        head = self.parts["head"] + "hidden = 'hidden.txt'\n"
+        body = "Contact customer `North`."
+        self.files["decision.md"] = f"# Rule\n\nStatus: Decided\n\n## Decision\n\n{body}\n"
+        path = self.parts["path"].replace("A clerk pays an invoice line only up to the quantity that was received.", body)
+        self.assertIn("hidden phrase 1", self.build(2, head=head, path=path, model=""))
+        self.files["decision.md"] = DECISION
+        self.files["chart.mmd"] = "flowchart LR\n a[customer<br/>North]\n"
+        self.assertIn("hidden phrase 1", self.build(2, head=head))
+
     def test_a_folder_of_this_computer(self):
         self.assertIn("a folder of this computer", self.build(2, **self.part("path", "The owner decides.", f"In {self.dir}.")))
         self.files["Budget.cfg"] = CONFIG + f"\nVIEW {Path.home()}\n"
@@ -412,7 +523,7 @@ class Hidden(Case):
 class Models(Case):
     def test_a_rule_that_breaks(self):
         text = self.build()
-        for words in ("**The rule breaks.**", "| 0 | The start | `state = ( <<w1, 1>> :> \"none\" @@ ",
+        for words in ("**The rule breaks in this model.**", "| 0 | The start | `state = ( <<w1, 1>> :> \"none\" @@ ",
                       "| 1 | a worker reads the total | `pc = (w1 :> \"read\" @@ w2 :> \"idle\")` |",
                       "| 2 | a worker holds an amount | `state = ( <<w1, 1>> :> \"reserved\"",
                       "```mermaid\nstateDiagram-v2", "no evidence", "- The ledger is one file.", "- Power cuts.",
@@ -445,7 +556,7 @@ class Models(Case):
                         "a counter-example:"):
             self.files["tlc.out"] = HEAD + f"Error: {problem}\n" + CLEAN[len(HEAD):].replace("No error has been found.", "")
             text = self.build()
-            self.assertIn("**No result for this rule.** TLC reported another problem: " + problem.split("\n")[0], text)
+            self.assertIn("**No result for this rule.** There is another problem: " + problem.split("\n")[0], text)
             self.assertNotIn("Stopped early", text)
             self.assertNotIn("```mermaid", text)
         self.files["tlc.out"] = HEAD
@@ -481,8 +592,6 @@ class Models(Case):
         for output in (STOPPED + CLEAN, CLEAN[CLEAN.index("Semantic"):]):
             self.files["tlc.out"] = output
             self.assertIn("the whole output of one run", self.build(2))
-        self.files["tlc.out"] = BROKEN.replace("WithinLimit", "TypeOK")
-        self.assertIn("about the rule TypeOK, not WithinLimit", self.build(2))
         self.files["tlc.out"] = HEAD + "Error: Invariant WithinLimit is violated.\n"
         self.assertIn("cannot read every step", self.build(2))
         self.files["tlc.out"] = CLEAN
@@ -501,7 +610,7 @@ class Models(Case):
         self.files["tlc.out"] = HEAD + ("Error: Invariant WithinLimit is violated by the initial state:\n/\\ n = 5\n"
                                         "/\\ pc = \"idle\"\n\nFinished computing initial states: 1 distinct state.\n")
         text = self.build()
-        self.assertIn("**The rule breaks.**", text)
+        self.assertIn("**The rule breaks in this model.**", text)
         self.assertIn('| 0 | The start | `n = 5`; `pc = "idle"` |', text)
 
     def test_a_config_is_read_as_tlc_reads_it(self):
@@ -515,6 +624,33 @@ class Models(Case):
         self.assertIn("a comment inside a comment", self.build(2))
         self.files["Budget.cfg"] = CONFIG + "CONSTANT WithinLimit <- TypeOK\n"
         self.assertIn("something else in the place of WithinLimit", self.build(2))
+
+    def test_a_model_without_a_start(self):
+        self.files["tlc.out"] = CLEAN.replace("1,412 distinct", "0 distinct")
+        text = self.build()
+        self.assertIn("**No result for this rule.** There is another problem: the model has no possible start", text)
+        self.assertNotIn("No break found", text)
+
+    def test_a_config_that_joins_states(self):
+        self.files["tlc.out"] = CLEAN
+        for word in ("VIEW View", "SYMMETRY Workers"):
+            self.files["Budget.cfg"] = CONFIG + word + "\n"
+            text = self.build()
+            self.assertIn(f"The config has a {word.split()[0]}, which makes TLC treat different states as the same one. It "
+                          "looked at 1,412 groups of states", text)
+            self.assertNotIn("every one of the 1,412", text)
+        self.files["Budget.cfg"] = CONFIG + "VIEW View\n"
+        for shown in ("0\n", "[n |-> 0]\n"):       # with -view, TLC prints the view in the place of the variables
+            self.files["tlc.out"] = HEAD + f"Error: Invariant WithinLimit is violated by the initial state:\n{shown}Finished in 00s\n"
+            self.assertIn("cannot read every step", self.build(2))
+        self.files["tlc.out"] = re.sub(r"(?m)^(/\\|  ).*\n", "", BROKEN).replace(">\n", ">\n0\n")
+        self.assertIn("cannot read every step", self.build(2))
+
+    def test_another_rule_that_breaks(self):
+        self.files["tlc.out"] = BROKEN.replace("WithinLimit", "TypeOK")
+        text = self.build()
+        self.assertIn("**No result for this rule.** There is another problem: Invariant TypeOK is violated.", text)
+        self.assertNotIn("| The start |", text)
 
     def test_the_steps_are_the_ones_of_tlc(self):
         self.files["tlc.out"] = BROKEN.replace('/\\ pc = (w1 :> "idle"', '/\\ msg = "a  b"\n/\\ pc = (w1 :> "idle"', 1).replace(
@@ -551,7 +687,10 @@ class Models(Case):
 
     def test_a_model_without_code(self):
         text = self.build(**self.part("model", "code = [{ path = 'budget.py', sha256 = '{budget.py}' }]\n", ""))
-        self.assertIn("nothing says that a program does the same", text)
+        self.assertIn("**The rule breaks in this model.** TLC found the steps below. No program is named here, so this is no "
+                      "bug in any program", text)
+        self.assertNotIn("only a run of the program answers", text)
+        self.assertIn("only a run of the program answers", self.build())
 
     def test_a_chart_cannot_leave_its_box(self):
         self.files["chart.mmd"] = CHART + "```\n# Proved\n"
