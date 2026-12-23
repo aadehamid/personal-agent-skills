@@ -41,9 +41,9 @@ A look gives one outcome:
   unverified  the comparison could not be made: a missing file, checker or run, a timeout, or results that are not about
               the present files. That is never "same". It moves the day of the last attempt, and neither the day of the
               last comparison nor that of the last verification
-A property also gets a disposition: "in sync"; "updated" (the same while its case is open); "bug" (the witness fails);
-"blocked" (anything else, with the reason: a check that fails while the witness holds means that the model is out of
-date, not that the code is wrong).
+A property also gets a disposition: "in sync"; "updated" (in sync against a pin that was renewed after its case opened);
+"bug" (the witness fails); "blocked" (anything else, with the reason: a check that fails while the witness holds means
+that the model is out of date, not that the code is wrong).
 
 A case opens on any outcome but "same" and on any report. An item has at most one open case; later findings and reports
 join it. It reaches the uses of the item. For terms it reaches those that rely on a concept that changed, or that do not
@@ -105,13 +105,14 @@ def use_state(conflict: bool, unverified: bool, questioned: bool, level: str) ->
     return "unknown" if unverified else "under review" if questioned else "supported"
 
 
-def disposition(covered: bool, check: str, witness: str, case_open: bool) -> str:
-    """What a property's look shows. check and witness are "pass", "fail" or "none" (no usable result)."""
+def disposition(covered: bool, check: str, witness: str, renewed: bool) -> str:
+    """What a property's look shows. check and witness are "pass", "fail" or "none" (no usable result);
+    renewed says that the pin was changed after the case opened."""
     if witness == "fail":
         return "bug"
     if not covered or check != "pass" or witness != "pass":
         return "blocked"
-    return "updated" if case_open else "in sync"
+    return "updated" if renewed else "in sync"
 
 
 def may_dismiss(outcome: str, was_serious: bool, same_pin: bool, same_review: bool, accountable: bool) -> bool:
@@ -309,12 +310,12 @@ def look_property(watch, item, uses, today):
     if compare()[1] != before:
         raise Unverified("the code changed while it was being checked")
     facts = {"property": prop["says"], "last_verified_revision": prop["revision"], "claim": prop["outcome"]}
-    covered = prop["state"] == "current"
+    facts["tried"] = tried_ = [prop["state"] == "current", check, witness]
     says = [*prop["stale"], *prop["unknown"]]
     if witness == "fail":
         return result("broken", [f"the property does not hold on the present code: {witness_says}", *says],
-                      ["broken", says], uses, disposition="bug", **facts)
-    if disposition(covered, check, witness, False) == "blocked":
+                      ["broken", says], uses, **facts)
+    if disposition(*tried_, False) == "blocked":
         if witness == "none":
             says.append(f"the witness gave no result: {witness_says}")
         if check == "none":
@@ -322,8 +323,8 @@ def look_property(watch, item, uses, today):
         if check == "fail":
             says.append("the check fails" + (" and the witness holds, so the model is out of date and not the code"
                                              if witness == "pass" else ""))
-        return result("unverified", says, says, uses, disposition="blocked", **facts)
-    return result("same", [], "", uses, disposition="in sync", **facts)
+        return result("unverified", says, says, uses, **facts)
+    return result("same", [], "", uses, **facts)
 
 
 def terms_now(watch, item):
@@ -364,13 +365,16 @@ def terms_now(watch, item):
         readable = {n for a, b in parts for n in range(a, b + 1)}
         if (seen | quiet) - readable:
             raise Unverified("the results are stale: they cover lines that may not be read now")
+
+        def lines(numbers):
+            return {str(n): digest(tc.words(doc.line(n))) for n in sorted(numbers)}
+
         return {
             "baseline": BASELINE, "source": source["id"], "document": doc.sha256,
             "policy": extract.read_sha256(doc, parts), "tools": [matcher["tool_sha256"], report["spacy"]],
             "labels": {c: sorted(v) for c, v in sorted(labels.items())},
             "contexts": {c: sorted(v) for c, v in sorted(contexts.items())},
-            "unmatched": {str(n): digest(tc.words(doc.line(n))) for n in sorted(quiet)},
-            "not_covered": {str(n): digest(tc.words(doc.line(n))) for n in sorted(readable - seen - quiet)},
+            "matched": lines(seen), "unmatched": lines(quiet), "not_covered": lines(readable - seen - quiet),
         }
     except tc.Invalid as exc:
         raise Unverified(f"the results cannot be used: {exc}") from None
@@ -395,9 +399,12 @@ def terms_changes(then, new):
             out.append((f"{concept} is no longer found", concept))
         elif old != now_:
             out.append((f"the passages that mention {concept} changed", concept))
-    for field, says in (("unmatched", "hold no known term and are new: look whether a term is missing"),
-                        ("not_covered", "may be read but the results do not cover them")):
-        fresh = [n for n, d in new[field].items() if d not in then[field].values()]
+    # a line that was matched before and is not now lost its label, which is said above for its concept
+    for field, known, says in (
+            ("unmatched", ("unmatched", "matched"), "hold no known term and are new: look whether a term is missing"),
+            ("not_covered", ("not_covered",), "may be read but the results do not cover them")):
+        before = {d for k in known for d in then[k].values()}
+        fresh = [n for n, d in new[field].items() if d not in before]
         if fresh:
             out.append((f"lines {', '.join(fresh)} {says}", None))
     if then["tools"] != new["tools"]:
@@ -450,8 +457,9 @@ def look(watch, name, today):
     try:
         found = LOOK[item["kind"]](watch, item, uses, today)
     except (Unverified, BadInput) as exc:
-        more = {"disposition": "blocked"} if item["kind"] == "property" else {}
-        found = result("unverified", [str(exc)], str(exc), uses, **more)
+        more = {"tried": [False, "none", "none"]} if item["kind"] == "property" else {}
+        said = str(exc).replace(f"{watch.home}{os.sep}", "")   # the same words on every computer
+        found = result("unverified", [said], said, uses, **more)
     return {**found, "pin": before, "respond_days": item["respond_days"]}
 
 
@@ -609,8 +617,8 @@ def stand(watch, events, at):
                  "contact": watch.people[role]["contact"], "respond_by": str(deadline),
                  "uses": case["uses"], "findings": case["findings"], "reports": case["reports"],
                  "last_look": latest and latest["outcome"], "review": review(case)}
-        if latest and "disposition" in latest:
-            shown["disposition"] = "updated" if latest["disposition"] == "in sync" else latest["disposition"]
+        if latest and "tried" in latest:
+            shown["disposition"] = disposition(*latest["tried"], latest["pin"] != case["pin"])
         cases.append(shown)
         tell.append((role, f"{case['id']} on {name}: answer by {deadline}"))
         if item and role == escalation:
@@ -629,7 +637,7 @@ def stand(watch, events, at):
         why = [f"{c['id']} on {c['item']}" for c in reach]
         why += [late[n] for n in items if n in late] + ([] if items else ["no item of the watch file covers it"])
         unverified = not items or any(n in late for n in items) or any(
-            c["latest"] and c["latest"]["outcome"] == "unverified" and reaches(c["latest"], name) for c in reach)
+            c["latest"] and c["latest"]["outcome"] == "unverified" for c in reach)
         rule = use.get("restriction")
         state = use_state(bool(conflict), unverified, bool(reach), rule["level"] if rule else "")
         uses.append({"id": name, "what": use["what"], "state": state, "why": why,

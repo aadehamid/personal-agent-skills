@@ -5,6 +5,7 @@ copy, so it accepts and refuses the same requests for the same reasons. After ed
 
     cp skills/data/ontology-engineering/scripts/request.py skills/data/ontology-validation/scripts/request.py
     cp skills/data/ontology-engineering/scripts/request.py skills/data/ontology-discovery/scripts/request.py
+    cp skills/data/ontology-engineering/scripts/request.py skills/data/ontology-lifecycle/scripts/request.py
 
 A specialist serves some kinds of request. For those it must give the coordinator's answer; for any other kind it
 stops and sends the request back to the coordinator.
@@ -22,13 +23,14 @@ MASTER = REPO / "skills" / "data" / "ontology-engineering" / "scripts" / "reques
 COORDINATOR = MASTER.parent / "route.py"
 DATA = REPO / "skills" / "data"
 SPECIALISTS = {"ontology-validation": (DATA / "ontology-validation" / "scripts", ("review",)),
-               "ontology-discovery": (DATA / "ontology-discovery" / "scripts", ("new-work",))}
+               "ontology-discovery": (DATA / "ontology-discovery" / "scripts", ("new-work",)),
+               "ontology-lifecycle": (DATA / "ontology-lifecycle" / "scripts", ("incident",))}
 
 ROSTER = """authority = 'ontology-authority/1'
 
 [[holder]]
 who = 'steward'
-may_grant = ['read', 'test', 'extract', 'draft', 'approve', 'release']
+may_grant = ['read', 'test', 'extract', 'draft', 'contain', 'approve', 'release']
 """
 TOOLS = """tools = 'ontology-tools/1'
 
@@ -38,6 +40,10 @@ version = 'v1'
 
 [[skill]]
 name = 'ontology-discovery'
+version = 'v1'
+
+[[skill]]
+name = 'ontology-lifecycle'
 version = 'v1'
 """
 BASE = """request = 'ontology-request/1'
@@ -61,6 +67,7 @@ action = '{second}'
 granted_by = '{giver}'
 {more}"""
 DRAFT = "\n[[grant]]\naction = 'draft'\ngranted_by = 'steward'\n"
+CONTAIN = DRAFT.replace("draft", "contain")
 
 
 def review(extra="", sha="a" * 64, giver="steward"):
@@ -69,6 +76,10 @@ def review(extra="", sha="a" * 64, giver="steward"):
 
 def new_work(extra="", sha="a" * 64, giver="steward"):
     return BASE.format(kind="new-work", extra=extra, sha=sha, giver=giver, second="extract", more=DRAFT)
+
+
+def incident(extra="", sha="a" * 64, giver="steward"):
+    return BASE.format(kind="incident", extra=extra, sha=sha, giver=giver, second="test", more=CONTAIN)
 
 
 # Each request with its kind and the coordinator's expected exit code.
@@ -84,11 +95,13 @@ REQUESTS = {
     "new work asking to approve": ("new-work", new_work(extra="actions = ['read', 'extract', 'draft', 'approve']"),
                                    1),
     "invalid new work": ("new-work", new_work(sha="not-a-digest"), 2),
-    # Neither specialist serves these: each stops and points to the coordinator.
+    "a ready incident": ("incident", incident(), 0),
+    "an incident asking to edit": ("incident", incident(extra="actions = ['read', 'test', 'contain', 'draft']"), 1),
+    # No specialist here serves a change: each stops and points to the coordinator.
     "a change": ("change", BASE.format(kind="change", extra="", sha="a" * 64, giver="steward", second="test",
                                        more=""), 1),
-    "an incident": ("incident", BASE.format(kind="incident", extra="", sha="a" * 64, giver="steward",
-                                            second="test", more=""), 1),
+    "an incident without the right to contain": ("incident", BASE.format(
+        kind="incident", extra="", sha="a" * 64, giver="steward", second="test", more=""), 1),
 }
 
 

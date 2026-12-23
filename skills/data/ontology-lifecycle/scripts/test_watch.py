@@ -44,15 +44,15 @@ def use_rule(conflict: bool, unverified: bool, questioned: bool, level: str) -> 
     return watch.use_state(conflict, unverified, questioned, level)
 
 
-def disposition_rule(covered: bool, check: str, witness: str, case_open: bool) -> str:
+def disposition_rule(covered: bool, check: str, witness: str, renewed: bool) -> str:
     """
     pre: check in ("pass", "fail", "none") and witness in ("pass", "fail", "none")
     post: (__return__ == "bug") == (witness == "fail")
     post: (__return__ in ("in sync", "updated")) == (covered and check == "pass" and witness == "pass")
-    post: __return__ != "in sync" or not case_open
+    post: (__return__ != "in sync" or not renewed) and (__return__ != "updated" or renewed)
     post: __return__ in ("in sync", "updated", "bug", "blocked")
     """
-    return watch.disposition(covered, check, witness, case_open)
+    return watch.disposition(covered, check, witness, renewed)
 
 
 def dismiss_rule(outcome: str, was_serious: bool, same_pin: bool, same_review: bool, accountable: bool) -> bool:
@@ -171,6 +171,7 @@ class Sources(Library):
         self.write("policy.md", "A loan lasts at most 14 days.\n")
         code, report = self.look()
         self.assertEqual((code, self.states(report)), (1, {"reminders": "suspended", "shelves": "supported"}))
+        self.assertEqual(report["items"]["policy"]["changed"], report["items"]["policy"]["attempted"])
         case, = report["open_cases"]
         self.assertEqual((case["item"], case["assigned_to"], case["respond_by"], case["uses"]),
                          ("policy", "steward", "2026-12-17", ["reminders"]))
@@ -213,7 +214,10 @@ class Sources(Library):
         self.assertEqual((code, self.states(report)["reminders"]), (3, "unknown"))
         self.assertEqual(report["items"]["policy"]["verified"], first["items"]["policy"]["verified"])
         self.assertGreater(report["items"]["policy"]["attempted"], first["items"]["policy"]["attempted"])
+        self.assertEqual(report["items"]["policy"]["compared"], first["items"]["policy"]["compared"])
         self.assertIsNone(report["items"]["policy"]["changed"])
+        self.assertEqual(report["open_cases"][0]["findings"][0]["says"],
+                         ["cannot read policy.md: No such file or directory"])
         self.write("policy.md", "A loan lasts at most 21 days.\n")
         code, report = self.look()
         self.assertEqual((code, self.states(report)["reminders"]), (1, "under review"))   # until somebody says why
@@ -225,6 +229,7 @@ class Sources(Library):
         self.assertEqual(self.states(), {"reminders": "supported", "shelves": "supported"})
         self.clock = START + timedelta(days=7, minutes=2)
         self.assertEqual(self.run_("status")[0], 3)
+        self.assertTrue(any(r == "steward" and "policy was last compared" in s for r, s in self.told()))
 
     def test_a_use_that_nothing_watches_is_unknown(self):
         del self.items["plan"]
@@ -346,8 +351,29 @@ class FalseAlarms(Library):
         review = self.status()["open_cases"][0]["review"]
         self.write("policy.md", "A loan lasts at most 14 days.\n")
         self.stays("not what was reviewed", review=review)
+
+    def test_what_came_and_went_since_the_review_counts_too(self):
+        layout, review = (self.dir / "policy.md").read_text(), self.status()["open_cases"][0]["review"]
+        self.write("policy.md", "A loan lasts at most 14 days.\n")
+        self.run_("scan")
+        self.write("policy.md", layout)
+        self.stays("not what was reviewed", review=review)
+
+    def test_a_report_since_the_review_counts_too(self):
+        review = self.status()["open_cases"][0]["review"]
         self.run_("report", "--item", "policy", "--by", "x", "--words", "New.", "--on", "2026-12-14")
         self.stays("not what was reviewed", review=review)
+
+    def test_a_source_that_went_back_is_another_state_than_the_one_reviewed(self):
+        review = self.status()["open_cases"][0]["review"]
+        self.write("policy.md", "A loan lasts at most 21 days.\n")
+        self.stays("not what was reviewed", review=review)
+        self.assertEqual(self.dismiss()[0], 0)
+
+    def test_a_dismissal_holds_for_the_pin_it_was_made_against(self):
+        self.assertEqual(self.dismiss()[0], 0)
+        self.items["policy"]["look"]["sha256"] = self.sha("plan.md")
+        self.assertEqual(self.look()[0], 1)
 
     def test_only_somebody_accountable_can_dismiss(self):
         self.stays("may dismiss it", by="a reader")
@@ -368,8 +394,9 @@ class FalseAlarms(Library):
         (self.dir / "why.md").rename(self.dir / "other.md")
         self.assertEqual(self.dismiss()[0], 2)
         (self.dir / "other.md").rename(self.dir / "why.md")
-        self.assertEqual(self.dismiss()[0], 0)
-        self.assertEqual(self.dismiss()[0], 2)
+        review = self.status()["open_cases"][0]["review"]
+        self.assertEqual(self.dismiss(review=review)[0], 0)
+        self.assertIn("C1 is not an open case", self.dismiss(review=review)[1])
         self.assertEqual(self.dismiss("C9")[0], 2)
 
     def test_an_item_that_left_the_file_keeps_its_case(self):
@@ -489,6 +516,16 @@ class Properties(Library):
                 self.assertEqual((code, found), (3, "blocked"))
                 self.assertIn(says, said)
 
+    def test_a_run_that_failed_for_a_moment_is_in_sync_again_and_not_updated(self):
+        kept = dict(self.items["late"]["look"])
+        self.write("model/check.py", "raise SystemExit(5)\n")
+        self.assertEqual(self.shown()[1], "blocked")
+        self.write("model/check.py", CHECK)
+        self.assertEqual(self.items["late"]["look"], kept)
+        self.assertEqual(self.shown()[:2], (1, "in sync"))
+        self.assertEqual(self.dismiss()[0], 0)
+        self.assertEqual(self.shown()[:2], (0, "no case"))
+
     def test_a_witness_that_changes_the_code_gives_nothing(self):
         self.write("model/witness.py", "open('src/loans.py', 'a').write('# x\\n')\n")
         self.confirm()
@@ -524,6 +561,14 @@ class Terms(Library):
         self.assertEqual(code, 0, out)
         self.items["memo"]["look"]["sha256"] = self.sha("base.json")
         self.assertIn(self.sha("base.json"), out)
+        self.assertNotIn("amount owed", (self.dir / "base.json").read_text())
+        self.assertEqual(self.run_("baseline", "--item", "memo", "--out", self.dir / "base.json")[0], 2)
+        self.assertEqual(self.run_("baseline", "--item", "plan", "--out", self.dir / "other.json")[0], 2)
+
+    def rebase(self, **change):
+        """Another approved baseline."""
+        self.memo.file("base.json", json.dumps(json.loads((self.dir / "base.json").read_bytes()) | change))
+        self.items["memo"]["look"]["sha256"] = self.sha("base.json")
 
     def again(self):
         """Build the matcher and match the memo again, as terms.py does it."""
@@ -578,6 +623,52 @@ class Terms(Library):
         self.assertIn("hold no known term and are new", says)
         self.assertNotIn("forbearance", (self.dir / "watch.toml.cases.jsonl").read_text())
 
+    def test_a_line_that_only_moved_is_no_change(self):
+        self.document("\n" + TERMS.MEMO)
+        self.again()
+        self.assertEqual(self.found()[0], 0)
+
+    def test_a_concept_that_appears_or_goes_away_is_named(self):
+        self.document(TERMS.MEMO.replace("It uses PD, but it never uses pd.", "It uses none."))
+        self.again()
+        self.assertIn("default is no longer found", self.found()[2])
+        self.rebase(contexts={})
+        (self.dir / "watch.toml.cases.jsonl").unlink()
+        self.assertIn("exposure is mentioned for the first time", self.found()[2])
+
+    def test_another_tool_and_a_use_without_named_concepts(self):
+        self.uses["risk"] = {"id": "risk", "what": "Risk notes", "owner": "head"}
+        self.items["memo"]["uses"].append("risk")
+        self.vocabulary(TERMS.LENDING.replace('"amount owed"@en, ', ""))
+        self.again()
+        self.assertEqual(self.found()[1], {"reminders": "suspended", "shelves": "supported", "risk": "under review"})
+        self.memo.file("report.json", "{}")   # a failed look after it reaches the others too, and hides nothing
+        self.assertEqual(self.found()[1], {"reminders": "suspended", "shelves": "unknown", "risk": "under review"})
+        self.vocabulary(TERMS.LENDING)
+        self.again()
+        self.rebase(tools=["older", "older"])
+        (self.dir / "watch.toml.cases.jsonl").unlink()
+        self.assertIn("the matching tools are another version", self.found()[2])
+
+    def test_a_report_that_was_edited_is_not_used(self):
+        good = json.loads((self.dir / "report.json").read_bytes())
+        moved = [{**good["items"][0], "chars": [0, 3]}, *good["items"][1:]]
+        for change, says in (({"terms": "other/1"}, "not one that terms.py match wrote"),
+                             ({"items": moved}, "do not replay"),
+                             ({"unmatched_lines": []}, "may be read but the results do not cover them"),
+                             ({"matcher": {**good["matcher"], "sha256": "0" * 64}}, "with another matcher"),
+                             ({"source": {**good["source"], "sha256": "0" * 64}}, "another version of the document")):
+            with self.subTest(says):
+                (self.dir / "watch.toml.cases.jsonl").unlink(missing_ok=True)
+                self.memo.file("report.json", json.dumps(good | change))
+                self.assertIn(says, self.found()[2])
+
+    def test_a_baseline_that_is_not_the_approved_one_or_about_another_source_is_not_used(self):
+        self.memo.file("base.json", (self.dir / "base.json").read_bytes() + b"\n")
+        self.assertIn("is not the baseline that was approved", self.found()[2])
+        self.rebase(source="S2")
+        self.assertIn("is not a baseline of source S1", self.found()[2])
+
     def test_results_that_are_not_about_the_present_files_are_stale(self):
         good = {n: (self.dir / n).read_bytes() for n in ("report.json", "memo.md", "lending.ttl", "sources.toml")}
         for name, change in (
@@ -602,8 +693,15 @@ class Terms(Library):
 
     def test_lines_that_were_closed_or_opened_reach_every_use(self):
         self.memo.sources[0]["restricted_lines"] = [[7, 7]]
+        self.memo.write_sources()
+        self.assertIn("they cover lines that may not be read now", self.found()[2])
         self.again()
         self.assertIn("what may be read of the document changed", self.found()[2])
+        self.run_("baseline", "--item", "memo", "--out", self.dir / "closed.json")
+        self.items["memo"]["look"] |= {"baseline": "closed.json", "sha256": self.sha("closed.json")}
+        del self.memo.sources[0]["restricted_lines"]
+        self.memo.write_sources()
+        self.assertIn("lines 7 may be read but the results do not cover them", self.found()[2])
 
     def test_a_scan_needs_neither_spacy_nor_rdflib(self):
         path = self.file()
@@ -658,6 +756,7 @@ class TheFile(Library):
                 ("no coverage day", lambda: gone(self.coverage, "review_by")),
                 ("half an absence", lambda: self.people["steward"].update(away_from=START.date())),
                 ("a rule nobody approved", lambda: gone(self.uses["reminders"]["restriction"], "approved_by")),
+                ("one id twice", lambda: self.items.update(again=self.items["policy"])),
                 ("the reserved name", lambda: self.items["policy"].update(id="unwatched"))):
             with self.subTest(name):
                 self.setUp()

@@ -232,6 +232,9 @@ class PortableSkills(unittest.TestCase):
         self.assertEqual(stage.with_requirements(("ontology-to-lpg",)),
                          ("ontology-to-lpg", "ontology", "ontology-validation"))
         self.assertEqual(stage.with_requirements(("rdf-store",)), ("rdf-store", "ontology-validation", "ontology"))
+        self.assertEqual(set(stage.with_requirements(("ontology-lifecycle",))), {
+            "ontology-lifecycle", "ontology-change", "ontology-discovery", "ontology", "ontology-to-lpg",
+            "ontology-validation", "rdf-store"})
         files = stage.selection(self.source, commit, ("ontology-to-lpg",))
         self.assertEqual({path.split("/")[0] for path in files}, {"ontology-to-lpg", "ontology", "ontology-validation"})
 
