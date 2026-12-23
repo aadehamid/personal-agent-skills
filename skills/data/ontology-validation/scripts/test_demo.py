@@ -37,7 +37,7 @@ MODEL = """@prefix : <https://purchasing.example/terms#> .
 RECORDS = f"""@prefix : <https://purchasing.example/terms#> .
 @prefix d: <{SPACE}> .
 d:order-1 a :Order ; :ordered 10 ; :received 8 ; :note "Pallet of blue heron feeders" .
-d:order-2 a :Order ; :ordered 5 .
+d:order-2 a :Order ; :ordered 5 ; :note "Entrepôt Nord-Est" .
 d:order-3 a :Order ; :ordered 4 ; :received 4 ; :note "Purchase order" .
 """
 DIFFERENCES = """PREFIX : <https://purchasing.example/terms#>
@@ -68,8 +68,8 @@ class Case(unittest.TestCase):
         self.pack()
         self.session()
 
-    def session(self, binding="[demo]\npack = 'pack'\n", name="session.toml", state="state", questions=None):
-        text = f"session = 'ontology-session/1'\nmodel = ['model.ttl']\nstate = '{state}'\n"
+    def session(self, binding="[demo]\npack = 'pack'\n", name="session.toml", questions=None, model="'model.ttl'"):
+        text = f"session = 'ontology-session/1'\nmodel = [{model}]\n"
         for q, reads in (questions or (("differences", "data"), ("missing", "data"), ("count", "data"), ("terms", "model"))):
             text += f"[[question]]\nid = '{q}'\nquery = '{q}.rq'\nreads = '{reads}'\n"
         (self.dir / name).write_text(text + binding)
@@ -90,7 +90,7 @@ class Case(unittest.TestCase):
         for q in ("missing.rq", "count.rq"):
             shutil.copy(self.dir / q, where / q)
         text = (f"demo = 'ontology-demo/1'\nid = 'short-delivery'\nversion = '1'\nscenario = 'Ten ordered, eight received'\n"
-                f"namespace = '{space}'\nmodel_sha256 = '{model or demo.model_digest([self.dir / 'model.ttl'])}'\nrules = ['{RULE}']\n"
+                f"namespace = '{space}'\nmodel_sha256 = '{model or demo.Model([self.dir / 'model.ttl']).sha256}'\nrules = ['{RULE}']\n"
                 f"[[file]]\npath = 'records.ttl'\nsha256 = '{sha(records)}'\n")
         for q in ("missing.rq", "count.rq"):
             text += f"[[query]]\npath = '{q}'\nsha256 = '{sha((where / q).read_bytes())}'\n"
@@ -110,13 +110,12 @@ class Case(unittest.TestCase):
         said = self.run_("ask", session, question, *more, code=code)
         return json.loads(self.out) if code == 0 else said
 
-    def tree(self, *skip):
-        return {str(p.relative_to(self.dir)): p.read_bytes() for p in self.dir.rglob("*") if p.is_file()
-                and p.relative_to(self.dir).parts[0] not in skip}
+    def tree(self):
+        return {str(p.relative_to(self.dir)): p.read_bytes() if p.is_file() else None for p in self.dir.rglob("*")}
 
 
 class Switch(Case):
-    def test_off_on_off_on_and_removed(self):
+    def test_off_on_off_on_off_and_removed(self):
         before = self.tree()
         plain = self.ask("terms")
         self.assertEqual((plain["mode"], plain["label"], plain["rows"]), ("model-only", None, [[f'"4"^^<{INTEGER}>']]))
@@ -127,10 +126,10 @@ class Switch(Case):
             self.assertIn("ON Synthetic demonstration: short-delivery 1", self.run_("on", "session.toml"))
             shown = self.ask("differences", "--demo")
             self.assertEqual((shown["mode"], shown["label"], shown["demo"]["version"]), ("demonstration", "Synthetic demonstration: short-delivery", "1"))
-            self.assertEqual(sorted(map(str, shown["rows"])), sorted(map(str, [
-                [f"<{SPACE}order-1>", f'"2"^^<{INTEGER}>'], [f"<{SPACE}order-2>", None], [f"<{SPACE}order-3>", f'"0"^^<{INTEGER}>']])))
+            self.assertEqual(shown["rows"], [
+                [f"<{SPACE}order-1>", f'"2"^^<{INTEGER}>'], [f"<{SPACE}order-2>", None], [f"<{SPACE}order-3>", f'"0"^^<{INTEGER}>']])
             self.assertEqual(self.ask("missing", "--demo")["rows"], [[f"<{SPACE}order-2>"]])
-            answers.append(sorted(map(str, shown["rows"])))
+            answers.append(shown)
             self.assertIn("No operational data", self.ask("differences", code=1), "without --demo there is no demonstration")
             self.assertEqual(self.ask("terms", "--demo"), plain)
             self.assertIn("with --demo", self.run_("status", "session.toml"))
@@ -138,78 +137,137 @@ class Switch(Case):
             for question in ("differences", "missing", "count"):
                 self.assertNotIn("order-", self.ask(question, "--demo", code=1))
             self.assertEqual(self.ask("terms"), plain)
-            self.assertTrue((self.dir / "state/pack").is_dir())
+            self.assertEqual(self.tree(), before)
         self.assertEqual(*answers)
-        self.assertIn(f"\nmodel_sha256 {demo.model_digest([self.dir / 'model.ttl'])}\n", self.run_("status", "session.toml"))
-        self.assertEqual(self.tree("state"), before)
+        self.assertIn(f"\nmodel_sha256 {demo.Model([self.dir / 'model.ttl']).sha256}\n", self.run_("status", "session.toml"))
         self.run_("on", "session.toml")
-        self.run_("remove", "session.toml")
-        self.assertEqual(self.tree(), before)
-        self.assertFalse((self.dir / "state").exists())
-        for command in ("off", "remove"):
-            self.assertIn("OFF", self.run_(command, "session.toml"))
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(set(self.tree()) - set(before), {"session.toml.demo-on"})
+        shutil.rmtree(self.dir / "pack")
+        self.assertIn("cannot be used", self.ask("count", "--demo", code=1))
+        self.assertEqual(self.ask("terms"), plain)
+        for _ in range(2):
+            self.assertIn("OFF", self.run_("off", "session.toml"))
+            self.assertIn("switched off", self.ask("count", "--demo", code=1))
+            self.assertEqual(self.ask("terms"), plain)
+        self.assertEqual(self.tree(), {k: v for k, v in before.items() if not k.startswith("pack")})
 
     def test_a_pack_for_another_model_is_refused(self):
         self.pack(model="0" * 64)
         self.assertIn("another version of the model", self.run_("on", "session.toml", code=1))
-        self.assertFalse((self.dir / "state").exists())
+        self.assertFalse((self.dir / "session.toml.demo-on").exists())
 
     def test_a_model_that_changes_ends_the_demonstration(self):
         self.run_("on", "session.toml")
         (self.dir / "model.ttl").write_text(MODEL + ":Invoice a owl:Class .\n")
-        self.assertIn("changed since", self.ask("count", "--demo", code=1))
-        self.assertIn("changed since", self.run_("status", "session.toml", code=1))
+        self.assertIn("run on again", self.ask("count", "--demo", code=1))
+        self.assertIn("run on again", self.run_("status", "session.toml", code=1))
         self.run_("off", "session.toml")
         self.assertIn("another version of the model", self.run_("on", "session.toml", code=1))
 
-    def test_an_installed_pack_that_changes_is_refused(self):
+    def test_a_model_question_needs_no_pack(self):
         self.run_("on", "session.toml")
-        (self.dir / "state/pack/records.ttl").write_text(RECORDS.replace("8", "9"))
-        self.assertIn("damaged", self.ask("count", "--demo", code=1))
-        (self.dir / "state/mode.json").write_text("{")
-        self.assertIn("damaged", self.ask("count", "--demo", code=1))
+        plain = self.ask("terms")
+        (self.dir / "pack/records.ttl").write_text("broken <")
+        self.assertEqual(self.ask("terms", "--demo"), plain)
+
+    def test_the_order_that_a_query_asks_for_is_kept(self):
+        self.run_("on", "session.toml")
+        (self.dir / "differences.rq").write_text(DIFFERENCES + "ORDER BY DESC(?order)")
+        self.assertEqual([row[0][-2] for row in self.ask("differences", "--demo")["rows"]], ["3", "2", "1"])
+
+    def test_a_pack_that_changes_is_refused(self):
+        self.run_("on", "session.toml")
+        (self.dir / "pack/records.ttl").write_text(RECORDS.replace("8", "9"))
+        self.assertIn("not the file that demo.toml names", self.ask("count", "--demo", code=1))
+        self.pack(RECORDS.replace("8", "9"))
+        self.assertIn("run on again", self.ask("count", "--demo", code=1))
         self.assertIn("No operational data", self.ask("count", code=1))
-
-    def test_another_whole_pack_in_the_place_of_the_installed_one(self):
         self.run_("on", "session.toml")
-        self.pack(RECORDS.replace("8", "7"))
-        shutil.rmtree(self.dir / "state/pack")
-        shutil.copytree(self.dir / "pack", self.dir / "state/pack")
-        self.assertIn("changed since", self.ask("count", "--demo", code=1))
+        self.ask("count", "--demo")
 
-    def test_a_folder_that_the_tool_did_not_make_is_never_touched(self):
-        (self.dir / "mine/pack").mkdir(parents=True)
-        (self.dir / "mine/pack/work.txt").write_text("mine")
-        (self.dir / "mine/mode.json").write_text("{}")
-        (self.dir / "other").symlink_to(self.dir / "mine")
-        before = self.tree()
-        for state in ("mine", "other", "."):
-            self.session(state=state)
-            before["session.toml"] = (self.dir / "session.toml").read_bytes()
-            for command in ("on", "off", "remove", "status"):
-                with self.subTest(state=state, command=command):
-                    self.run_(command, "session.toml", code=2)
+    def test_a_query_that_changes_ends_the_demonstration(self):
+        self.run_("on", "session.toml")
+        (self.dir / "count.rq").write_text(COUNT.replace("?o a :Order", "?o :received ?r"))
+        self.assertIn("another query of count", self.ask("count", "--demo", code=1))
+        self.assertIn("another query of count", self.ask("differences", "--demo", code=1))
+
+    def test_two_sessions_have_their_own_demonstration(self):
+        self.pack(RECORDS.replace("8", "7"), folder="other")
+        self.session("[demo]\npack = 'other'\n", "other.toml")
+        self.run_("on", "session.toml")
+        self.assertIn("switched off", self.ask("differences", "--demo", session="other.toml", code=1))
+        self.run_("on", "other.toml")
+        for session, answer in (("session.toml", 2), ("other.toml", 3)):
+            self.assertIn([f"<{SPACE}order-1>", f'"{answer}"^^<{INTEGER}>'], self.ask("differences", "--demo", session=session)["rows"])
+        self.run_("off", "session.toml")
+        self.ask("count", "--demo", session="other.toml")
+
+    def test_the_answer_comes_from_the_records_that_were_checked(self):
+        """The pack is replaced by another whole one while a question is answered."""
+        self.run_("on", "session.toml")
+        real = demo.check
+
+        def check(*args):
+            graph = real(*args)
+            self.pack(RECORDS.replace("8", "7"))
+            return graph
+        with mock.patch.object(demo, "check", check):
+            out = self.ask("differences", "--demo")
+        self.assertIn([f"<{SPACE}order-1>", f'"2"^^<{INTEGER}>'], out["rows"])
+
+    def test_a_contract_that_changes_while_it_is_read(self):
+        with mock.patch.object(demo.ca, "read_contract", lambda path, real=demo.ca.read_contract: (*real(path)[:2], "0" * 64)):
+            self.assertIn("changed while it was read", self.run_("on", "session.toml", code=1))
+
+    def test_a_model_of_two_files_wherever_they_lie(self):
+        (self.dir / "more").mkdir()
+        more = self.dir / "more/extra.ttl"
+        more.write_text(MODEL.replace("Purchase order", "Order form"))
+        self.session(model="'model.ttl', 'more/extra.ttl'")
+        self.pack(model=demo.Model([more, self.dir / "model.ttl"]).sha256)
+        self.run_("on", "session.toml")
+        self.ask("count", "--demo")
+        more.write_text("<extra> a <https://purchasing.example/terms#Order> .")
+        self.pack(model=demo.Model([more, self.dir / "model.ttl"]).sha256)
+        self.assertIn("not written in full", self.run_("on", "session.toml", code=2))
+        (self.dir / "model.jsonld").write_text('{"@id": "https://purchasing.example/x", "https://purchasing.example/y": 1}')
+        self.session(model="'model.jsonld'")
+        self.assertIn("must not be JSON-LD", self.ask("terms", code=2))
+        self.session(model="'model.ttl', './model.ttl'")
+        self.assertIn("named twice", self.run_("status", "session.toml", code=2))
+
+    def test_a_switch_that_the_tool_did_not_write_is_never_touched(self):
+        switch = self.dir / "session.toml.demo-on"
+        self.run_("on", "session.toml")
+        switch.rename(self.dir / "a-switch")
+        for text in ("my notes", "{", "[]", '{"state": "x"}', self.dir / "a-switch", self.dir / "nowhere"):
+            switch.unlink(missing_ok=True)
+            switch.write_text(text) if isinstance(text, str) else switch.symlink_to(text)
+            before = self.tree()
+            for command in ("on", "off", "status"):
+                with self.subTest(text=text, command=command):
+                    self.assertIn("not a switch that this tool wrote", self.run_(command, "session.toml", code=2))
                     self.assertEqual(self.tree(), before)
-
-    def test_a_link_to_a_state_folder_is_not_followed(self):
-        self.run_("on", "session.toml")
-        (self.dir / "linked").symlink_to(self.dir / "state")
-        self.session(state="linked", name="other.toml")
-        for command in ("on", "off", "remove", "status"):
-            self.assertIn("not made by this tool", self.run_(command, "other.toml", code=2))
-        self.assertIn("with --demo", self.run_("status", "session.toml"))
+            self.ask("count", "--demo", code=2)
 
     def test_a_pack_that_does_not_give_its_answers_stays_off(self):
         self.pack(answer=6)
         self.assertIn("count (wrong-value)", self.run_("on", "session.toml", code=1))
         self.assertIn("switched off", self.ask("count", "--demo", code=1))
 
-    def test_a_failed_switch_leaves_the_demonstration_off(self):
+    def test_a_failed_switch_changes_nothing(self):
         self.run_("on", "session.toml")
         self.pack(answer=6)
+        before = self.tree()
         self.run_("on", "session.toml", code=1)
-        self.assertIn("switched off", self.ask("count", "--demo", code=1))
+        (self.dir / "pack/count.toml").write_text("not TOML")
+        text = (self.dir / "pack/demo.toml").read_text().splitlines()
+        text[-1] = f"sha256 = '{sha('not TOML')}'"
+        (self.dir / "pack/demo.toml").write_text("\n".join(text))
+        before.update({n: (self.dir / n).read_bytes() for n in ("pack/count.toml", "pack/demo.toml")})
+        self.assertIn("cannot read contract", self.run_("on", "session.toml", code=2))
+        self.assertEqual(self.tree(), before)
+        self.ask("count", "--demo", code=1)
 
     def test_a_pack_for_another_query(self):
         (self.dir / "count.rq").write_text(COUNT + "# a new version\n")
@@ -223,9 +281,10 @@ class Switch(Case):
         self.assertIn("uses a query that the pack does not name", self.run_("on", "session.toml", code=2))
         self.assertIn("switched off", self.ask("count", "--demo", code=1))
 
-    def test_a_question_the_session_does_not_have(self):
-        self.session(questions=(("count", "data"),))
-        self.assertIn("no question of this session", self.run_("on", "session.toml", code=2))
+    def test_an_expected_answer_to_a_question_the_pack_cannot_answer(self):
+        for questions in ((("count", "data"),), (("count", "data"), ("missing", "model"))):
+            self.session(questions=questions)
+            self.assertIn('missing, which is no "data" question', self.run_("on", "session.toml", code=2))
 
     def test_a_model_that_holds_something_of_the_pack(self):
         (self.dir / "model.ttl").write_text(MODEL + f"<{SPACE}order-9> a :Order .\n")
@@ -248,11 +307,16 @@ class Packs(Case):
         for more, words in ((":Order :note \"changed\" .", "not about an IRI"), ("[] a :Order .", "not about an IRI"),
                             ("d:X a <http://www.w3.org/2002/07/owl#Class> .", "defines a term"),
                             ("d:X a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> .", "defines a term"),
-                            ("d:X <http://www.w3.org/2000/01/rdf-schema#subClassOf> :Order .", "states a rule"),
-                            ("d:X <http://www.w3.org/2002/07/owl#sameAs> :Order .", "states a rule")):
+                            ("d:X <http://www.w3.org/2000/01/rdf-schema#subClassOf> :Order .", "about terms"),
+                            ("d:X <http://www.w3.org/2002/07/owl#sameAs> :Order .", "about terms"),
+                            ("d:X <http://www.w3.org/2004/02/skos/core#broader> d:Y .", "about terms"),
+                            ("d:X a d:Kind .", "class of its own"), ("d:X d:weight 4 .", "property of its own"),
+                            ("d:X :next <y> .", "not written in full")):
             with self.subTest(more):
                 self.pack(RECORDS + more + "\n")
                 self.assertIn(words, self.run_("on", "session.toml", code=2))
+        self.pack(RECORDS + 'd:order-4 <http://www.w3.org/2000/01/rdf-schema#label> "an order" .\n')
+        self.run_("on", "session.toml")
         self.pack("# nothing\n")
         self.assertIn("no record", self.run_("on", "session.toml", code=2))
 
@@ -286,8 +350,7 @@ class Packs(Case):
                 (self.dir / "pack/demo.toml").write_text(good.replace(a, b, 1))
                 self.run_("on", "session.toml", code=2)
         (self.dir / "pack/demo.toml").write_text(good)
-        for a, b in (("ontology-session/1", "x"), ("'data'", "'both'"), ("id = 'missing'", "id = 'differences'"), ("'state'", "'.'"),
-                     ("'state'", "'pack'"), ("'state'", "'pack/state'"), ("[demo]", "[live]\nquery_url = 'https://a.example/q'\n[demo]"), ("model = [", "model = ['model.ttl', ")):
+        for a, b in (("ontology-session/1", "x"), ("'data'", "'both'"), ("id = 'missing'", "id = 'differences'"), ("[demo]", "[live]\nquery_url = 'https://a.example/q'\n[demo]"), ("model = [", "model = ['absent.ttl', ")):
             with self.subTest(b):
                 (self.dir / "session.toml").write_text(session.replace(a, b, 1))
                 self.run_("on", "session.toml", code=2)
@@ -333,9 +396,18 @@ class Live(Case):
         self.assertNotIn("model_sha256", out, "nobody checked which version the store holds")
         self.assertEqual(self.ask("terms", session="live.toml")["mode"], "model-only")
         self.assertEqual(len(self.asked), 1)
+        self.serve(body=self.reply(["difference", "order"], {"difference": (2, INTEGER), "order": ("x", None)}, {"order": ("y", None)}))
+        self.assertEqual(self.ask("differences", session="live.toml")["rows"], [['"x"', f'"2"^^<{INTEGER}>'], ['"y"', None]])
+        self.serve(body=self.reply(["orders"]))
+        self.assertEqual(self.ask("count", session="live.toml")["rows"], [])
+
+    def reply(self, names, *rows):
+        return json.dumps({"head": {"vars": names}, "results": {"bindings": [{
+            k: {"type": "literal", "value": str(v), **({"datatype": t} if t else {})} for k, (v, t) in row.items()}
+            for row in rows]}}).encode()
 
     def test_a_live_source_that_fails_never_brings_the_demonstration(self):
-        """The demo pack lies beside it, installed and switched on for another session in the same state folder."""
+        """The demo pack lies beside it, switched on for another session in the same folder."""
         self.run_("on", "session.toml")
         self.session("[live]\nquery_url = 'http://127.0.0.1:9/q'\n", "live.toml")
         said = self.ask("count", session="live.toml", code=1)
@@ -344,7 +416,10 @@ class Live(Case):
         self.assertIn("no demonstration", self.ask("count", "--demo", session="live.toml", code=2))
         self.assertIn("names no demo pack", self.run_("on", "live.toml", code=2))
         for status, body, location in ((500, b"", None), (200, b"<html>", None), (200, b'{"head": {}, "boolean": true}', None),
-                                       (302, None, "/elsewhere"), (303, None, "/elsewhere"), (200, b'{"head"', None)):
+                                       (302, None, "/elsewhere"), (303, None, "/elsewhere"), (200, b'{"head"', None), (200, self.reply(["other"], {"other": (42, INTEGER)}), None),
+                                       (200, self.reply(["orders"], {"orders": ("unknown", INTEGER)}), None),
+                                       (200, self.reply(["orders"], {"orders": (1, INTEGER), "x": (1, INTEGER)}), None),
+                                       (200, self.reply(["orders", "x"], {"orders": (1, INTEGER)}), None)):
             with self.subTest(status=status, body=body):
                 self.serve(status, body, location)
                 self.assertIn("unavailable", self.ask("count", session="live.toml", code=1))
@@ -369,7 +444,7 @@ class Live(Case):
             self.run_("on", "session.toml")
             self.ask("count", "--demo")
             self.run_("scan", self.dir / "pack", "--model", self.dir / "model.ttl", self.dir / "model.ttl")
-            self.run_("remove", "session.toml")
+            self.run_("off", "session.toml")
 
 
 class Scan(Case):
@@ -393,7 +468,14 @@ class Scan(Case):
                 ("wide.bin", b"\0" + b"\0" + note.encode("utf-16-le"), "a text of the pack"),
                 ("page.html", f"<p>{note.replace(' ', '&#32;')}</p>", "a text of the pack"),
                 ("https___demo", "", None), ("synthetic demonstration: short-delivery.txt", "", "the label"),
-                ("bad.ttl", note + " <", "a text of the pack"))):
+                ("bad.ttl", note + " <", "a text of the pack"),
+                ("part.html", "<p>Pallet of <em>blue</em> heron feed<b>ers</b></p>", "a text of the pack"),
+                ("scenario.md", "Shown: ten ordered, eight received.", "the scenario"),
+                ("wide.txt", note.encode("utf-16"), "a text of the pack"),
+                ("old.txt", "Entrepôt Nord-Est".encode("cp1252"), "a text of the pack"),
+                ("compact.jsonld", json.dumps({"@context": {"d": SPACE[:21]}, "@id": "d:short-delivery/order-1", "d:x": 1}), "the namespace"),
+                ("compact.json", json.dumps({"@context": {"d": SPACE[:21]}, "@id": "d:short-delivery/order-1", "d:x": 1}), "the namespace"),
+                ("long.txt", note.replace(" ", "\\U00000020"), "a text of the pack"))):
             with self.subTest(name):
                 shutil.rmtree(out, ignore_errors=True)
                 out.mkdir()
@@ -425,15 +507,37 @@ class Scan(Case):
         (out / "d").symlink_to(self.dir / "pack")
         (out / "e.txt").symlink_to(self.dir / "nowhere")
         (out / "f.pdf").write_bytes(b"%PDF-1.7")
+        (out / "h.txt").write_bytes("caf\u00e9".encode("cp1252"))
+        (out / "i.jsonld").write_text('{"@context": "http://127.0.0.1:9/context", "@id": "x:y"}')
+        (out / "j.json").write_text('{"@graph": [{"@context": [{"@import": "http://127.0.0.1:9/context"}], "@id": "x:y"}]}')
+        (out / "l.json").write_text('{"@context": ["http://127.0.0.1:9/context"], "@id": "x:y"}')
+        (out / "k").mkdir()
+        (out / "k").chmod(0)
+        self.addCleanup((out / "k").chmod, 0o700)
         (out / "g.png").write_bytes(b"\x89PNG" + b"a" * 9000 + b"\0")
         said = self.scan(out, code=1)
-        for name in ("a.gz", "a.bz2", "b.zip", "c.ttl", "d", "e.txt", "f.pdf", "g.png"):
+        for name in ("a.gz", "a.bz2", "b.zip", "c.ttl", "d", "e.txt", "f.pdf", "g.png", "h.txt", "i.jsonld", "j.json", "k"):
             self.assertIn(f"TRACE {name}: UNREAD", said)
         self.assertIn("a.gz: UNREAD, compressed", said)
+        for name in ("i.jsonld", "j.json", "l.json"):
+            self.assertIn(f"{name}: UNREAD, JSON-LD with a context that lies elsewhere", said)
         self.assertIn("NOT CLEAN", said)
         self.run_("scan", self.dir / "pack", "--model", self.dir / "model.ttl", self.dir / "absent", code=2)
         (self.dir / "empty").mkdir()
         self.assertIn("in 0 files", self.scan(self.dir / "empty", code=1))
+
+    def test_the_names_of_folders(self):
+        top = self.dir / "Synthetic demonstration: short-delivery"
+        (top / "synthetic demonstration: short-delivery 2").mkdir(parents=True)
+        (top / "notes.txt").write_text("nothing")
+        said = self.scan(top, code=1)
+        self.assertIn("TRACE Synthetic demonstration: short-delivery: the label", said)
+        self.assertIn("TRACE synthetic demonstration: short-delivery 2: the label", said)
+
+    def test_a_model_that_writes_a_shared_text_in_another_way(self):
+        (self.dir / "model.ttl").write_text(MODEL.replace("Purchase order", 'Purchase \\"order\\"'))
+        self.pack(RECORDS.replace("Purchase order", 'Purchase \\u0022order\\"'))
+        self.scan(self.dir / "model.ttl", code=0)
 
     def test_a_wide_text_file_is_read(self):
         (self.dir / "wide.txt").write_text("nothing to see", encoding="utf-16")

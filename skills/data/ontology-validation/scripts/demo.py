@@ -3,10 +3,8 @@
 
 Run: uv run --no-project --python=">=3.11" --with rdflib python demo.py <command> ...
 
-  on <session.toml>      install the session's demo pack beside the model and switch it on, if the pack fits the model
-                         and gives its own expected answers
-  off <session.toml>     switch it off; the installed pack stays, so that it can be switched on again
-  remove <session.toml>  delete the installed pack; the pack it came from is not touched
+  on <session.toml>      switch the session's demo pack on, if the pack fits the model and gives its expected answers
+  off <session.toml>     switch it off
   status <session.toml>  say what a question would be answered from
   ask <session.toml> <question id> [--demo] [--export <new.json>]
                          answer one question, with the mode, the label and the versions it was answered from
@@ -14,16 +12,19 @@ Run: uv run --no-project --python=">=3.11" --with rdflib python demo.py <command
                          look for traces of the pack in files, folders and ZIP files: a release, an export, a copy of
                          a memory
 
-The session file (templates/demo-session.toml) is TOML, and its paths are relative to it:
+The switch is one small file beside the session file, <session.toml>.demo-on. on writes it and off deletes it; the
+model and the pack are only read. To remove a demonstration, switch it off and delete the pack's folder.
+
+The session file (templates/demo-setup.toml) is TOML, and its paths are relative to it:
   session     "ontology-session/1"
-  model       the files of the approved ontology; this tool never writes to them
-  state       a folder that this tool makes and marks as its own; a folder without that mark is never touched
+  model       the files of the approved ontology, with every IRI written in full
   [[question]] id, query (a SELECT in an .rq file) and reads: "model" for what the ontology itself says, "data" for
               what needs records
   [demo]      pack: the folder of a demo pack, or
   [live]      query_url: the SPARQL query address of an approved source, which holds the ontology and the records.
-A session has a demo or a live source, never both. A live source that fails is reported as unavailable: there is
-nothing fictional in that session that could take its place.
+A session has a demo or a live source, never both. A live source that fails, or answers with other variables or with
+values that are no values of their type, is reported as unavailable: there is nothing fictional in that session that
+could take its place.
 
 A demo pack is a folder with demo.toml (templates/demo-pack.toml):
   demo        "ontology-demo/1"; id, version and scenario say what is shown
@@ -32,26 +33,31 @@ A demo pack is a folder with demo.toml (templates/demo-pack.toml):
   rules       optional; the wording of rules that are made up, so that scan finds a copy of them
   [[file]]    path and sha256 of each data file (Turtle, N-Triples)
   [[query]]   path and sha256 of each query that the expected answers use
-  [[expect]]  path and sha256 of an answer contract of check_answer.py; its question is a question of the session, and
-              its query is a file of the pack with the same content as the session's
-Every record is about an IRI in the namespace, and none defines a class, a property, a concept or a shape.
+  [[expect]]  path and sha256 of an answer contract of check_answer.py; its question is a "data" question of the
+              session, and its query is a file of the pack with the same content as the session's
+Every record is about an IRI in the namespace. None defines a class, a property, a concept or a shape, says how terms
+hang together, or uses a class or property of the pack's own.
 
 What is answered from what:
   a "model" question reads the model only, in every session
   a "data" question reads the live source when the session has one; the model with the demo records when they are on
   and --demo asks for them; and otherwise nothing: "No operational data connected", which is not the answer zero
-A live answer names its source and no model digest: which version that store holds is for its own delivery to say.
-So whoever starts again without --demo gets no fictional record. An export is a new file with the mode and the label in
-it. No answer is kept anywhere else, so off leaves nothing behind; an export that was made stays where it is.
+Before each demonstration answer the pack is read and checked again as on does it, so a changed pack, model or query
+gives no answer. A live answer names its source and no model digest: which version that store holds is for its own
+delivery to say. Whoever starts again without --demo gets no fictional record. An export is a new file with the mode
+and the label in it, and stays when the demonstration is switched off. Rows are sorted unless the query orders them.
 
-scan looks for the namespace, the label ("Synthetic demonstration: " and the pack's id), the made-up rules, and every
-text of six characters or more that the pack holds and the model does not, whatever the case, spacing, escaping or
-percent-encoding. It reads RDF files as triples too. It cannot find a paraphrase, a number on its own, or a text that
-was encoded (base64). A file it cannot read as text, such as a database, a picture or an archive that is no ZIP, is
-named, and the result is then not clean: scan an export of it as text.
+scan looks for the namespace, the label ("Synthetic demonstration: " and the pack's id), the scenario, the made-up
+rules, and every text of six characters or more that the pack holds and the model does not, whatever the case,
+spacing, escaping, percent-encoding or markup. It reads RDF files as triples too, and looks at the names of files and
+folders. It cannot find a paraphrase, a number on its own, a text that was encoded (base64), or a shortened IRI in a
+file that is not RDF. What it cannot read as text (a database, a picture, another encoding, an archive that is no ZIP,
+a folder it may not open, JSON-LD with a context elsewhere) is named, and the result is then not clean: scan an export
+of it as text.
 
 Exit 0: done, answered, or no trace. Exit 1: not answered (switched off, unavailable, no data), the pack does not fit
-or does not give its answers, or a trace or an unread file was found. Exit 2: an input is wrong; nothing was changed.
+or does not give its answers, or a trace or an unread file was found. Exit 2: an input is wrong. After exit 1 or 2
+nothing was changed.
 """
 import argparse
 import hashlib
@@ -60,7 +66,6 @@ import io
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 import tomllib
@@ -71,9 +76,10 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from rdflib import Literal, URIRef
+from rdflib import Dataset, Literal, URIRef
 from rdflib.namespace import OWL, RDF, RDFS, SH, SKOS
 from rdflib.query import Result
+from rdflib.util import guess_format
 
 import check_answer as ca
 from check_answer import Invalid
@@ -82,11 +88,13 @@ SESSION, PACK, STATE, ANSWER = "ontology-session/1", "ontology-demo/1", "ontolog
 LABEL = "Synthetic demonstration"
 NO_DATA = "No operational data connected. This is not the answer zero."
 DEFINING = tuple(str(n) for n in (OWL, RDFS, SKOS, SH))
+BASE = "http://relative.invalid/"   # where an IRI ends up that a file does not write in full
 LIMIT = 256 << 20
 TIMEOUT = 10
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 PACKED = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ\0", b"7z\xbc\xaf\x27\x1c", b"\x28\xb5\x2f\xfd", b"%PDF")
-SUFFIXES = {".ttl": "turtle", ".nt": "nt", ".nq": "nquads", ".trig": "trig", ".rdf": "xml", ".owl": "xml"}
+SUFFIXES = {".ttl": "turtle", ".nt": "nt", ".nq": "nquads", ".trig": "trig", ".rdf": "xml", ".owl": "xml",
+            ".jsonld": "json-ld"}
 
 
 class Refused(Exception):
@@ -147,21 +155,52 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def model_digest(paths):
-    """One digest for the model's files, whatever their order or folder."""
-    return digest("\n".join(sorted(digest(read(p, "model")) for p in paths)).encode())
+def triples(name, data, what):
+    """The triples of one RDF file, which mean the same wherever the file lies."""
+    kind = guess_format(name) or "turtle"
+    if kind == "json-ld":   # rdflib would fetch a context that the file names
+        raise Invalid(f"the {what} must not be JSON-LD: use Turtle or N-Triples")
+    graph = Dataset()
+    try:
+        graph.parse(data=data, format=kind, publicID=BASE)
+    except Exception as exc:
+        raise Invalid(f"cannot read the {what} as RDF: {type(exc).__name__}") from None
+    quads = list(graph.quads())
+    if any(g is not None and g != ca.DATASET_DEFAULT_GRAPH_ID for *_, g in quads):
+        raise Invalid(f"the {what} must not name a graph")
+    if any(str(term).startswith(BASE) for *spo, _ in quads for term in spo):
+        raise Invalid(f"the {what} holds an IRI that is not written in full, so it depends on the file's place")
+    return [tuple(spo) for *spo, _ in quads]
+
+
+class Model:
+    """The ontology as it is now: each file is read once. Its digest does not depend on the files' names or order."""
+    def __init__(self, paths):
+        self.files = [(Path(p).name, read(p, "model")) for p in paths]
+        self.sha256 = digest("\n".join(sorted(digest(data) for _, data in self.files)).encode())
+
+    def triples(self):
+        return [t for name, data in self.files for t in triples(name, data, "model")]
+
+
+def dataset(*parts):
+    graph = Dataset()
+    for part in parts:
+        for triple in part:
+            graph.add(triple)
+    return graph
 
 
 class Session:
     def __init__(self, path):
-        self.dir = Path(path).resolve().parent
-        data = table(read_toml(path, "session"), "the session", ("session", "model", "state", "question"),
+        path = Path(path)
+        self.dir, self.switch = path.parent, path.with_name(path.name + ".demo-on")
+        data = table(read_toml(path, "session"), "the session", ("session", "model", "question"),
                      ("demo", "live"))
         if data["session"] != SESSION:
             raise Invalid(f'the session must say session = "{SESSION}"')
         self.model = [self.dir / words(p, "model") for p in rows(data["model"], "model")]
         ca.refuse_repeated_candidates([str(p) for p in self.model])
-        self.state = self.dir / words(data["state"], "state")
         self.questions = {}
         for n, q in enumerate(rows(data["question"], "question"), 1):
             table(q, f"question {n}", ("id", "query", "reads"))
@@ -178,32 +217,35 @@ class Session:
             self.pack = self.dir / words(table(data["demo"], "demo", ("pack",))["pack"], "demo: pack")
         if "live" in data:
             self.live = live_url(table(data["live"], "live", ("query_url",))["query_url"])
-        self.installed, self.switch, self.mark = (self.state / n for n in ("pack", "mode.json", "made-by-demo"))
-        inputs = [p.resolve() for p in (*self.model, *([self.pack] if self.pack else []))]
-        inside = [p for p in inputs if p.is_relative_to(self.state) or self.state.is_relative_to(p)]
-        if inside:
-            raise Invalid("the state folder must be a folder of its own, apart from the model and the pack")
 
-    def own(self):
-        """Whether the state folder is there. One that this tool did not make stops everything."""
-        if not self.state.exists() and not self.state.is_symlink():
-            return False
-        if self.state.is_symlink() or not self.mark.is_file():
-            raise Invalid("the state folder was not made by this tool: name a folder that does not exist yet")
-        return True
-
-    def on(self):
-        """The pack that is switched on, or None. Whatever is wrong with the switch or the installed pack means off."""
-        if self.pack is None or not self.own() or not self.switch.is_file():
+    def state(self):
+        """What the switch file says, or None without one. A file that on did not write is never touched."""
+        if not self.switch.exists() and not self.switch.is_symlink():
             return None
         try:
-            state = json.loads(self.switch.read_bytes())
-            pack = Pack(self.installed)
-        except (OSError, ValueError, Invalid):
-            raise Refused("the switch or the installed pack is damaged: run off, then remove, then on") from None
-        if state != {"state": STATE, "pack_sha256": pack.sha256, "model_sha256": model_digest(self.model)}:
-            raise Refused("the model or the pack changed since the demonstration was switched on: run off, then on")
-        return pack
+            state = json.loads(self.switch.read_bytes()) if not self.switch.is_symlink() else None
+        except (OSError, ValueError, RecursionError):
+            state = None
+        if not isinstance(state, dict) or state.get("state") != STATE:
+            raise Invalid(f"{self.switch.name} is not a switch that this tool wrote; move it away")
+        return state
+
+    def on(self):
+        """The model and the pack that is switched on, checked as they are now, or None when it is off."""
+        state = self.state() if self.pack else None
+        if state is None:
+            return None
+        try:
+            model, pack = Model(self.model), Pack(self.pack)
+            if state != switched_on(model, pack):
+                raise Refused("this is not the model or the pack that was switched on: run on again")
+            return model, pack, check(self, model, pack)
+        except (Invalid, Refused) as exc:
+            raise Refused(f"the demonstration cannot be used. {exc}") from None
+
+
+def switched_on(model, pack):
+    return {"state": STATE, "pack_sha256": pack.sha256, "model_sha256": model.sha256}
 
 
 def live_url(url):
@@ -246,8 +288,8 @@ class Pack:
             for n, f in enumerate(rows(data[kind], kind), 1):
                 table(f, f"{kind} {n}", ("path", "sha256"))
                 self.add(f, f"{kind} {n}", seen)
-        self.data = [self.dir / f["path"] for f in data["file"]]
-        self.expect = [self.dir / f["path"] for f in data["expect"]]
+        self.data = [f["path"] for f in data["file"]]
+        self.expect = [f["path"] for f in data["expect"]]
         self.contents = seen
         self.sha256 = digest("\n".join(f"{digest(v)} {k}" for k, v in sorted(seen.items())).encode())
 
@@ -264,18 +306,15 @@ class Pack:
 
     def records(self):
         """The pack's triples, each about a record of its own."""
-        graph, named, _ = ca.load([str(p) for p in self.data])
-        if named:
-            raise Invalid("the pack's data must not name a graph")
-        found = list(graph.triples((None, None, None)))
+        found = [t for name in self.data for t in triples(name, self.contents[name], "pack's data")]
         for s, p, o in found:
             if not isinstance(s, URIRef) or not str(s).startswith(self.namespace):
                 raise Invalid("a record of the pack is not about an IRI in its namespace")
-            if p == RDF.type and (str(o).startswith(DEFINING) or o == RDF.Property):
-                raise Invalid("the pack defines a term; a demonstration holds records only")
-            if str(p).startswith((str(OWL), str(SH))) or p in (RDFS.subClassOf, RDFS.subPropertyOf, RDFS.domain,
-                                                               RDFS.range):
-                raise Invalid("the pack states a rule about terms; a demonstration holds records only")
+            if p == RDF.type and (str(o).startswith((*DEFINING, self.namespace)) or o == RDF.Property):
+                raise Invalid("the pack defines a term or uses a class of its own; a demonstration holds records only")
+            if str(p).startswith((*DEFINING, self.namespace)) and p not in (RDFS.label, RDFS.comment):
+                raise Invalid("the pack says something about terms or uses a property of its own; a demonstration "
+                              "holds records only")
         if not found:
             raise Invalid("the pack holds no record")
         return found
@@ -297,54 +336,39 @@ def replace(path, data):
 def switch_on(session):
     if session.pack is None:
         raise Invalid("this session names no demo pack")
-    pack, model = Pack(session.pack), model_digest(session.model)
-    if pack.model_sha256 != model:
-        raise Refused(f"the pack was made for another version of the model; this model is {model}")
-    pack.records()
-    traces = [t for p in session.model for t in traces_in(p.name, read(p, "model"), [("the namespace", pack.namespace),
-                                                                                     ("the label", pack.label)])]
+    session.state()
+    model, pack = Model(session.model), Pack(session.pack)
+    check(session, model, pack)
+    replace(session.switch, json.dumps(switched_on(model, pack)).encode())
+    return model, pack
+
+
+def check(session, model, pack):
+    """The model with the pack's records, after everything that a pack must be for this session."""
+    if pack.model_sha256 != model.sha256:
+        raise Refused(f"the pack was made for another version of the model; this model is {model.sha256}")
+    marks = [("the namespace", pack.namespace), ("the label", pack.label)]
+    traces = [t for name, data in model.files for t in traces_in(name, data, marks) if "UNREAD" not in t]
     if traces:
         raise Refused("the model itself holds something of the pack: " + "; ".join(traces))
-    if session.own():
-        session.switch.unlink(missing_ok=True)
-    else:
-        session.state.mkdir(parents=True)
-        session.mark.touch()
-    fresh = Path(tempfile.mkdtemp(prefix=".pack.", dir=session.state))
-    try:
-        for name, data in pack.contents.items():
-            (fresh / name).parent.mkdir(parents=True, exist_ok=True)
-            (fresh / name).write_bytes(data)
-        if session.installed.exists():
-            shutil.rmtree(session.installed)
-        os.replace(fresh, session.installed)
-    finally:
-        shutil.rmtree(fresh, ignore_errors=True)
-    installed = Pack(session.installed)
-    failed = expected_answers(session, installed)
-    if failed:
-        raise Refused("the pack does not give its expected answers: " + "; ".join(failed))
-    state = {"state": STATE, "pack_sha256": installed.sha256, "model_sha256": model}
-    replace(session.switch, json.dumps(state).encode())
-    return installed
-
-
-def expected_answers(session, pack):
-    graph, named, _ = ca.load([str(p) for p in (*session.model, *pack.data)])
-    failed, own = [], {(pack.dir / name).resolve() for name in pack.contents}
-    for path in pack.expect:
-        contract = ca.read_contract(path)
-        question = contract[0]["question"]
-        if question not in session.questions:
-            raise Invalid(f"the pack expects an answer to {question}, which is no question of this session")
-        if (path.parent / contract[0]["query"]).resolve() not in own:
+    graph, failed = dataset(model.triples(), pack.records()), []
+    for name in pack.expect:
+        contract = ca.read_contract(pack.dir / name)
+        question, query = contract[0]["question"], PurePosixPath(name).parent / contract[0]["query"]
+        if not session.questions.get(question, (None, False))[1]:
+            raise Invalid(f'the pack expects an answer to {question}, which is no "data" question of this session')
+        if str(query) not in pack.contents:
             raise Invalid(f"the expected answer to {question} uses a query that the pack does not name")
-        result = ca.evaluate(path, *contract, graph, named)
+        result = ca.evaluate(pack.dir / name, *contract, graph, False)
+        if contract[2] != digest(pack.contents[name]):
+            raise Refused("the pack changed while it was read")
         if result["query_sha256"] != digest(read(session.questions[question][0], "query")):
             raise Refused(f"the pack was made for another query of {question}")
         if result["status"] != "pass":
             failed.append(f"{question} ({result['diagnostic']})")
-    return failed
+    if failed:
+        raise Refused("the pack does not give its expected answers: " + "; ".join(failed))
+    return graph
 
 
 # Asking.
@@ -354,17 +378,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def ask_live(url, text):
-    """The rows of the live source, or None when it does not answer. Nothing else is tried."""
-    request = urllib.request.Request(url, data=urllib.parse.urlencode({"query": text}).encode(), headers={
+def ask_live(url, query):
+    """The rows of the live source, or None when it gives no usable answer. Nothing else is tried."""
+    request = urllib.request.Request(url, data=urllib.parse.urlencode({"query": query.text}).encode(), headers={
         "Accept": "application/sparql-results+json", "Content-Type": "application/x-www-form-urlencoded"})
     try:
         with urllib.request.build_opener(NoRedirect).open(request, timeout=TIMEOUT) as reply:
             data = reply.read(LIMIT + 1)
-        if len(data) > LIMIT:
-            return None
         result = Result.parse(io.BytesIO(data), format="json")
-        return list(map(str, result.vars)), result.bindings
+        rows, wanted = result.bindings, {str(v) for v in query.algebra["PV"]}
+        usable = len(data) <= LIMIT and sorted(map(str, result.vars)) == sorted(wanted) and not any(
+            str(k) not in wanted or getattr(v, "ill_typed", False) for row in rows for k, v in row.items())
+        return rows if usable else None
     except Exception:   # a refused connection, an error page, a cut or wrong answer: each means no answer
         return None
 
@@ -378,29 +403,33 @@ def ask(session, name, demo):
         raise Invalid("the query names a graph or another service; a question reads what the session gives it")
     if demo and session.pack is None:
         raise Invalid("this session has no demonstration")
-    pack = session.on() if demo and reads_data else None
-    live = ask_live(session.live, query.text) if session.live and reads_data else None
-    source = answered_from(reads_data, session.live is not None, live is not None, pack is not None, demo)
-    out = {"answer": ANSWER, "question": name,
-           "mode": {"demo": "demonstration", "live": "connected"}.get(source, "model-only"),
-           "label": pack.label if source == "demo" else None, "query_sha256": query_sha256}
+    on = session.on() if demo and reads_data else None
+    live = ask_live(session.live, query) if session.live and reads_data else None
+    source = answered_from(reads_data, session.live is not None, live is not None, on is not None, demo)
     if source in ("off", "nothing", "unavailable"):
         raise Refused({"off": f"the demonstration is switched off. {NO_DATA}", "nothing": NO_DATA,
-                       "unavailable": "the live source did not answer: unavailable. No other data was used"}[source])
+                       "unavailable": "the live source gave no usable answer: unavailable. No other data was used"
+                       }[source])
+    out = {"answer": ANSWER, "question": name,
+           "mode": {"demo": "demonstration", "live": "connected"}.get(source, "model-only"), "label": None, "query_sha256": query_sha256}
     if source == "live":
-        out["source"], (variables, found) = session.live, live
+        out["source"], found = session.live, live
     else:
-        out["model_sha256"] = model_digest(session.model)
         if source == "demo":
+            model, pack, graph = on
+            out["label"] = pack.label
             out["demo"] = {"id": pack.id, "version": pack.version, "scenario": pack.scenario,
                            "pack_sha256": pack.sha256}
-        graph, named, _ = ca.load([str(p) for p in (*session.model, *(pack.data if pack else []))])
-        if named:
-            raise Invalid("the model names a graph, which these questions do not read")
-        result = graph.query(query)
-        variables, found = [str(v) for v in result.vars], result.bindings
+        else:
+            model = Model(session.model)
+            graph = dataset(model.triples())
+        out["model_sha256"], found = model.sha256, graph.query(query).bindings
+    variables = [str(v) for v in query.algebra["PV"]]
     shown = [{str(k): v.n3() for k, v in row.items()} for row in found]
-    out.update(variables=variables, rows=[[row.get(v) for v in variables] for row in shown])
+    rows = [[row.get(v) for v in variables] for row in shown]
+    if not uses["ordered"]:   # SPARQL gives no order then, and the same demonstration must give the same export
+        rows.sort(key=lambda row: [v or "" for v in row])
+    out.update(variables=variables, rows=rows)
     return out
 
 
@@ -408,33 +437,57 @@ def ask(session, name, demo):
 
 def plain(text):
     """The text without the differences that a copy may have: escapes, percent-encoding, case and spacing."""
-    text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), text).replace("\\/", "/")
-    text = re.sub(r"\\[nrt]", " ", text)
+    text = re.sub(r"\\u([0-9a-fA-F]{4})|\\U(000[0-9a-fA-F]{5}|0010[0-9a-fA-F]{4})",
+                  lambda m: chr(int(m[1] or m[2], 16)), text)
+    text = re.sub(r"\\[nrt]", " ", text.replace("\\/", "/"))
     return " ".join(unicodedata.normalize("NFKC", html.unescape(urllib.parse.unquote(text))).casefold().split())
 
 
 def markers(pack, model):
     """(what it is, text) for everything that shows where a copy came from."""
-    known = plain("\n".join(read(p, "model").decode("utf-8", "replace") for p in model))
+    known = plain("\n".join([*(data.decode("utf-8", "replace") for _, data in model.files),
+                             *(str(term) for t in model.triples() for term in t)]))
     texts = {str(o) for _, _, o in pack.records() if isinstance(o, Literal) and re.search(r"[^\W\d_]", str(o))}
-    return [("the namespace", pack.namespace), ("the label", pack.label), *(("a made-up rule", r) for r in pack.rules),
+    return [("the namespace", pack.namespace), ("the label", pack.label), ("the scenario", pack.scenario),
+            *(("a made-up rule", r) for r in pack.rules),
             *(("a text of the pack", t) for t in sorted(texts) if len(plain(t)) >= 6 and plain(t) not in known)]
 
 
+def fetches(node):
+    """Whether JSON-LD names a context that lies elsewhere, which rdflib would fetch."""
+    if isinstance(node, list):
+        return any(map(fetches, node))
+    if not isinstance(node, dict):
+        return False
+    context = node.get("@context")
+    return "@import" in node or any(isinstance(c, str) for c in (context if isinstance(context, list) else [context])
+                                    ) or any(map(fetches, node.values()))
+
+
+def rdf_terms(name, data, kind):
+    """Every term of an RDF file in full, or why it cannot be read."""
+    try:
+        if kind == "json-ld" and fetches(json.loads(data)):
+            return [], [f"{name}: UNREAD, JSON-LD with a context that lies elsewhere"]
+        graph = Dataset()
+        graph.parse(data=data, format=kind, publicID=BASE)
+        return [str(term) for quad in graph.quads() for term in quad if term is not None], []
+    except Exception:
+        return [], [f"{name}: UNREAD, it is not valid RDF"]
+
+
 def traces_in(name, data, marks):
-    texts = [data.decode("utf-8", "replace")]
-    unread, kind = [], SUFFIXES.get(Path(name).suffix.lower())
-    if b"\0" in data:
-        texts += [data.decode(c, "replace") for c in ("utf-16-le", "utf-16-be")]
-        if data[:2] not in (b"\xff\xfe", b"\xfe\xff"):
-            unread = [f"{name}: UNREAD, not a text file"]
+    texts, unread = [data.decode("utf-8", "replace")], []
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        texts.append(data.decode("utf-16", "replace"))
+    elif b"\0" in data or "\ufffd" in texts[0]:
+        texts += [data.decode(c, "replace") for c in ("cp1252", "utf-16-le", "utf-16-be")]
+        unread = [f"{name}: UNREAD, not a text file in UTF-8"]
+    kind = SUFFIXES.get(Path(name).suffix.lower()) or ("json-ld" if '"@context"' in texts[0] else None)
     if kind:
-        try:
-            graph = ca.Dataset()
-            graph.parse(data=data, format=kind)
-            texts += [str(term) for quad in graph.quads() for term in quad if term is not None]
-        except Exception:
-            unread.append(f"{name}: UNREAD, it is not valid RDF")
+        terms, wrong = rdf_terms(name, data, kind)
+        texts, unread = texts + terms, unread + wrong
+    texts += [re.sub(r"<[^<>]*>", gap, t) for t in texts[:1] for gap in ("", " ")]   # a text with markup inside it
     return named(name, "\n".join(texts), marks) + unread
 
 
@@ -469,14 +522,19 @@ def scan(paths, marks):
     for top in map(Path, paths):
         if not top.exists():
             raise Invalid("a path to scan does not exist")
-        found = [top]
+        out += named(top.resolve().name, top.resolve().name, marks)
+        found, closed = [top], []
         if top.is_dir():   # os.walk lists a link to a folder among the folders and does not follow it
-            found = [Path(d) / n for d, folders, files in os.walk(top)
+            tree = list(os.walk(top, onerror=lambda exc: closed.append(Path(exc.filename))))
+            found = [Path(d) / n for d, folders, files in tree
                      for n in (*files, *(f for f in folders if (Path(d) / f).is_symlink()))]
+            for folder in (Path(d) for d, *_ in tree if Path(d) != top):
+                out += named(str(folder.relative_to(top)), folder.name, marks)
+        out += [f"{path.relative_to(top)}: UNREAD, a folder that may not be opened" for path in closed]
         for path in sorted(found):
             name = str(path.relative_to(top)) if path != top else path.name
             count += 1
-            out += named(name, name, marks)
+            out += named(name, path.name, marks) if path != top else []
             if path != top and path.is_symlink():
                 out.append(f"{name}: UNREAD, a link")
                 continue
@@ -496,27 +554,24 @@ def scan(paths, marks):
 def run(args):
     if args.command == "scan":
         pack = Pack(args.pack)
-        found, count = scan(args.paths, markers(pack, args.model))
+        found, count = scan(args.paths, markers(pack, Model(args.model)))
         print("\n".join([*(f"TRACE {t}" for t in dict.fromkeys(found)),
                          f"{'NOT CLEAN' if found else 'NO TRACE'} of {pack.id} {pack.version} in {count} files"]))
         return 1 if found or not count else 0
     session = Session(args.session)
     if args.command == "on":
-        pack = switch_on(session)
-        print(f"ON {pack.label} {pack.version}, {pack.scenario}\nmodel_sha256 {model_digest(session.model)}, unchanged")
-    elif args.command in ("off", "remove"):
-        made = session.own()
-        if made:
+        model, pack = switch_on(session)
+        print(f"ON {pack.label} {pack.version}, {pack.scenario}\n"
+              f"pack_sha256 {pack.sha256}\nmodel_sha256 {model.sha256}")
+    elif args.command == "off":
+        if session.state() is not None:
             session.switch.unlink(missing_ok=True)
-        if made and args.command == "remove":
-            shutil.rmtree(session.state)
-        print(f"OFF, model only{'; the installed pack was removed' if args.command == 'remove' else ''}\n"
-              f"model_sha256 {model_digest(session.model)}")
+        print(f"OFF, model only\nmodel_sha256 {Model(session.model).sha256}")
     elif args.command == "status":
-        pack = session.on()
-        mode = f"model only; with --demo, {pack.label} {pack.version}" if pack else "model only"
+        on = session.on()
+        mode = f"model only; with --demo, {on[1].label} {on[1].version}" if on else "model only"
         mode = f"connected to {session.live}" if session.live else mode
-        print(f"{mode}\nmodel_sha256 {model_digest(session.model)}")
+        print(f"{mode}\nmodel_sha256 {Model(session.model).sha256}")
     else:
         out = ask(session, args.question, args.demo)
         text = json.dumps(out, indent=2, ensure_ascii=False) + "\n"
@@ -533,7 +588,7 @@ def run(args):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="command", required=True)
-    for name in ("on", "off", "remove", "status", "ask"):
+    for name in ("on", "off", "status", "ask"):
         c = sub.add_parser(name)
         c.add_argument("session")
         if name == "ask":
@@ -554,7 +609,7 @@ def main(argv=None):
         print(f"ERROR {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
-        print(f"ERROR the state folder cannot be changed: {type(exc).__name__}", file=sys.stderr)
+        print(f"ERROR the switch cannot be changed: {type(exc).__name__}", file=sys.stderr)
         return 2
 
 
