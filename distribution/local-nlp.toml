@@ -1,0 +1,82 @@
+# Local language rules, optional: the original spaCy for the core's extract.py and terms.py, with a blank English
+# pipeline and rules only. No trained pipeline, no model, no remote service. Your patterns, vocabularies and
+# dictionaries stay in your project; nothing of them belongs in a candidate.
+format = "ontology-distribution/1"
+profile = "local-nlp"
+version = "1.0.0-rc.1"
+audience = "own-hosts"
+source = []
+requirements = "local-nlp.requirements.txt"
+rules_only = true
+# English needs no package beside spaCy: its rules are inside the spaCy wheel.
+languages = ["en"]
+
+[[tool]]
+name = "uv"
+required = true
+needed_for = "the environment with the pinned packages"
+at_least = "0.9"
+
+[[capability]]
+name = "blank English pipeline with approved phrases"
+tested = ["macOS on Apple silicon, Python 3.12", "Linux x86-64 container without a network, Python 3.12"]
+limits = "phrases only; the quality of what it finds has not been measured"
+
+[[capability]]
+name = "trained pipelines, GLiNER and other models"
+tested = []
+limits = "each needs its own licence, digest and quality check before a profile may hold it"
+
+[[capability]]
+name = "languages that need a tokenizer of their own, such as Japanese or Chinese"
+tested = []
+limits = "the tokenizer and its dictionary are not pinned here"
+
+[licences]
+annotated-doc = "MIT"
+annotated-types = "MIT"
+anyio = "MIT"
+blis = "BSD-3-Clause"
+catalogue = "MIT"
+certifi = "MPL-2.0"
+charset-normalizer = "MIT"
+click = "BSD-3-Clause"
+cloudpathlib = "MIT"
+colorama = "BSD-3-Clause"
+confection = "MIT"
+cymem = "MIT"
+h11 = "MIT"
+httpcore2 = "BSD-3-Clause"
+httpx2 = "BSD-3-Clause"
+httpx2-jsfetch = "BSD-3-Clause"
+idna = "BSD-3-Clause"
+jinja2 = "BSD-3-Clause"
+markdown-it-py = "MIT"
+markupsafe = "BSD-3-Clause"
+mdurl = "MIT"
+murmurhash = "MIT"
+numpy = "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
+packaging = "Apache-2.0 OR BSD-2-Clause"
+preshed = "MIT"
+pydantic = "MIT"
+pydantic-core = "MIT"
+pygments = "BSD-2-Clause"
+requests = "Apache-2.0"
+rich = "MIT"
+setuptools = "MIT"
+shellingham = "ISC"
+smart-open = "MIT"
+spacy = "MIT"
+spacy-legacy = "MIT"
+spacy-loggers = "MIT"
+srsly = "MIT"
+thinc = "MIT"
+tqdm = "MPL-2.0 AND MIT"
+truststore = "MIT"
+typer = "MIT"
+typing-extensions = "PSF-2.0"
+typing-inspection = "MIT"
+urllib3 = "MIT"
+wasabi = "MIT"
+weasel = "MIT"
+wrapt = "BSD-2-Clause"

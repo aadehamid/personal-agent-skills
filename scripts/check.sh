@@ -76,6 +76,7 @@ suites=(
   scripts/test_update_pstack.py
   scripts/test_update_ce.py
   scripts/test_stage_ontology_skills.py
+  scripts/test_release_candidate.py
   scripts/test_playbook_html.py
   scripts/test_playbook_guide.py
   scripts/test_skill_file_tables.py

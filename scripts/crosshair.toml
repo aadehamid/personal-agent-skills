@@ -382,6 +382,23 @@ standing_rule = [
     'post: (_ == "stale") == (not same_at_its_cutoff)',
 ]
 
+['scripts/test_release_candidate.py']
+difference_rule = [
+    '(locked: bool, found: bool, same_mode: bool, same_bytes: bool) -> str',
+    'post: (__return__ == "") == (locked == found and (not locked or (same_mode and same_bytes)))',
+    'post: __return__.startswith("not in the lock") == (found and not locked)',
+    'post: __return__.startswith("missing") == (locked and not found)',
+]
+rights_rule = [
+    '(licence: int, own: bool, others: bool, bundled: bool) -> bool',
+    'pre: 0 <= licence <= 3',
+    'post: __return__ == ((licence == 0 and own and not others) or licence == 2 or (licence == 3 and not bundled))',
+]
+blocked_rule = [
+    '(required: bool, present: bool, other_required: bool, other_present: bool) -> bool',
+    'post: __return__ == ((required and not present) or (other_required and not other_present))',
+]
+
 ['scripts/verification_results.py']
 met = [
     '(passed: int, total: int, strict: bool) -> bool',

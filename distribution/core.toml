@@ -1,0 +1,300 @@
+# The core: the nine ontology skills and clear-writing. It needs none of the optional profiles beside this file.
+format = "ontology-distribution/1"
+profile = "core"
+version = "1.0.0-rc.1"
+# own-hosts: the owner's own computers. "others" needs a licence for the owner's own work first.
+audience = "own-hosts"
+requirements = "core.requirements.txt"
+
+[[source]]
+name = "personal-agent-skills"
+repository = "https://github.com/aadehamid/personal-agent-skills"
+licence = "none"
+holder = "the owner of the repository"
+skill = [
+  { name = "ontology", path = "skills/data/ontology" },
+  { name = "ontology-change", path = "skills/data/ontology-change" },
+  { name = "ontology-discovery", path = "skills/data/ontology-discovery" },
+  { name = "ontology-engineering", path = "skills/data/ontology-engineering" },
+  { name = "ontology-lifecycle", path = "skills/data/ontology-lifecycle" },
+  { name = "ontology-to-lpg", path = "skills/data/ontology-to-lpg" },
+  { name = "ontology-validation", path = "skills/data/ontology-validation" },
+  { name = "ontology-visualization", path = "skills/data/ontology-visualization" },
+  { name = "rdf-store", path = "skills/data/rdf-store" },
+  { name = "clear-writing", path = "skills/writing/clear-writing", omit = ["evals"] },
+]
+
+[carry]
+"scripts/release_candidate.py" = "tools/release_candidate.py"
+"scripts/stage_ontology_skills.py" = "tools/stage_ontology_skills.py"
+"distribution/INSTALL.md" = "INSTALL.md"
+
+[imports]
+rdflib = "rdflib"
+pyshacl = "pyshacl"
+owlrl = "owlrl"
+yaml = "PyYAML"
+pyoxigraph = "pyoxigraph"
+pyparsing = "pyparsing"
+neo4j = "neo4j"
+openpyxl = "openpyxl"
+
+[licences]
+et-xmlfile = "MIT"
+html5rdf = "MIT"
+importlib-metadata = "Apache-2.0"
+lazy-importer = "Apache-2.0"
+neo4j = "Apache-2.0 AND Python-2.0"
+openpyxl = "MIT"
+owlrl = "W3C-20150513"
+packaging = "Apache-2.0 OR BSD-2-Clause"
+prettytable = "BSD-3-Clause"
+pyoxigraph = "MIT OR Apache-2.0"
+pyparsing = "MIT"
+pyshacl = "Apache-2.0"
+pytz = "MIT"
+PyYAML = "MIT"
+rdflib = "BSD-3-Clause"
+wcwidth = "MIT"
+zipp = "MIT"
+
+# Asked for by one add-on each. The commands name these versions; their own dependencies are not pinned here.
+
+[[optional_package]]
+name = "spacy"
+version = "3.8.21"
+licence = "MIT"
+imports = ["spacy"]
+needed_for = "finding candidates and approved terms in a document by rule: stage the local-nlp profile for it"
+
+[[optional_package]]
+name = "morph-kgc"
+version = "2.10.0"
+licence = "Apache-2.0"
+imports = ["morph_kgc"]
+needed_for = "building triples from tables with an RML mapping"
+
+[[optional_package]]
+name = "maplib"
+version = "0.20.26"
+licence = "Apache-2.0"
+imports = ["maplib"]
+needed_for = "building triples from tables that are dataframes"
+
+[[optional_package]]
+name = "polars"
+version = "2.2.0"
+licence = "MIT"
+imports = ["polars"]
+needed_for = "building triples from tables that are dataframes"
+
+[[optional_package]]
+name = "databricks-sql-connector"
+version = "4.11.0"
+licence = "Apache-2.0"
+imports = ["databricks"]
+needed_for = "loading triples into Databricks"
+
+[[optional_package]]
+name = "mcp-neo4j-data-modeling"
+version = "0.8.2"
+licence = "MIT"
+imports = ["mcp_neo4j_data_modeling"]
+needed_for = "comparing a graph model with Neo4j's modelling tool"
+
+[[optional_package]]
+name = "crosshair-tool"
+version = "0.0.118"
+licence = "MIT"
+needed_for = "checking the readiness rules by symbolic execution"
+
+[[optional_package]]
+name = "z3-solver"
+version = "5.5.0.0"
+licence = "MIT"
+needed_for = "checking the readiness rules by symbolic execution"
+
+[[optional_package]]
+name = "pytest"
+version = "9.2.0"
+licence = "MIT"
+needed_for = "the check script that a new ontology project may copy"
+
+[[tool]]
+name = "uv"
+required = true
+needed_for = "the commands in the skills, which run through it"
+at_least = "0.9"
+
+[[tool]]
+name = "git"
+required = false
+needed_for = "release folders from Git, the commit that a check covered, and staging from a repository"
+at_least = "2.30"
+
+[[tool]]
+name = "java"
+required = false
+needed_for = "checking the TLA+ models that come with four skills"
+at_least = "11"
+
+[[tool]]
+name = "tla2tools.jar"
+required = false
+needed_for = "checking the TLA+ models that come with four skills"
+env = "TLA2TOOLS"
+sha256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+
+[[tool]]
+name = "plannotator"
+required = false
+needed_for = "comments on one claim of a view"
+exactly = "0.29.19"
+
+[[tool]]
+name = "relate"
+required = false
+needed_for = "the test that a project resumes without its memory store"
+
+[[tool]]
+name = "bash"
+required = false
+needed_for = "the test of the check script that a new project may copy"
+
+[[tool]]
+name = "python3"
+required = false
+needed_for = "the test that a project resumes on a plain host"
+
+[[companion]]
+name = "way-of-working"
+needed_for = "the pull request rules that ontology governance and its decision record point to"
+paths = ["references/before-push.md", "references/changing.md", "references/deciding.md", "references/documents.md", "references/guardrails.md"]
+
+[[companion]]
+name = "neo4j-cypher-skill"
+needed_for = "the graph type syntax that one add-on of ontology-to-lpg emits"
+paths = ["references/graph-type.md"]
+
+[[companion]]
+name = "grill-with-docs, wayfinder"
+needed_for = "a guided interview; the discovery profile holds them, and a manual record works without them"
+
+[[companion]]
+name = "create-formal-verification-skill, maintain-formal-verification-skill, statechart"
+needed_for = "guided formal checks; the formal profile holds them"
+
+[[companion]]
+name = "programs that a document mentions and no script here starts"
+needed_for = "optional steps that a person runs: loading into Neo4j with cypher-shell, reasoning with ROBOT, extracting candidate terms with OntoGPT"
+programs = ["cypher-shell", "ontogpt", "robot"]
+
+[[companion]]
+name = "a made-up command in a writing example"
+needed_for = "nothing"
+programs = ["migrate"]
+
+[[companion]]
+name = "wait-what"
+needed_for = "a short command for explaining the last message again; clear-writing does the same when asked in words"
+
+[[accepted]]
+path = 'skills/rdf-store/scripts/test_deliver.py'
+text = '''://user:word@'''
+reason = 'a made-up address that the test expects to be refused'
+
+[[accepted]]
+path = 'skills/ontology-to-lpg/scripts/test_replay.py'
+text = '''://neo4j:hidden-word@'''
+reason = 'a made-up address that the test expects to be hidden'
+
+[[accepted]]
+path = 'skills/ontology-to-lpg/scripts/test_replay.py'
+text = '''secret = "draft-fine-value"'''
+reason = 'a made-up value that the test expects to be hidden'
+
+[[accepted]]
+path = 'skills/ontology-to-lpg/scripts/test_engine_gate.py'
+text = '''NEO4J_PASSWORD='s3cret''''
+reason = 'a made-up password for a test without a store'
+
+[[accepted]]
+path = 'skills/ontology-to-lpg/scripts/test_engine_gate.py'
+text = '''NEO4J_PASSWORD": "s3cret"'''
+reason = 'a made-up password for a test without a store'
+
+[[accepted]]
+path = 'skills/ontology-to-lpg/scripts/test_engine_gate.py'
+text = '''NEO4J_PASSWORD": "sample-password"'''
+reason = 'a made-up password for a test without a store'
+
+[[accepted]]
+path = 'skills/ontology-to-lpg/scripts/test_engine_gate.py'
+text = '''NEO4J_PASSWORD": "sample-credential"'''
+reason = 'a made-up password for a test without a store'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/copy_graph.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/load_verify.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/measure.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/model_review.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/module_tags.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/release_record.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/replay.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-change/scripts/rollout.py'
+what = 'the graph or triple store whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/build.py'
+what = 'nothing: it writes a Cypher statement that reads a file on the database server'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/explore.py'
+what = 'the graph or triple store whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/run_projection.py'
+what = 'the graph or triple store whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/triplestore.py'
+what = 'the graph or triple store whose address its caller gives'
+
+[[fetch]]
+path = 'skills/rdf-store/scripts/rdfstore.py'
+what = 'the graph or triple store whose address its caller gives'
+
+[[fetch]]
+path = 'tools/release_candidate.py'
+what = 'nothing: it holds the words that find a fetch'
+
+[[capability]]
+name = "the nine ontology skills and clear-writing"
+tested = ["macOS on Apple silicon, Python 3.12", "Linux x86-64 container without a network, Python 3.12"]
+limits = "the scripts and their tests ran from the unpacked candidate; one test needs the optional mcp-neo4j-data-modeling; the clean-host certification has not run"
+
+[[capability]]
+name = "Windows"
+tested = []
+limits = "not tested; several scripts lock files in a way that Windows does not have"

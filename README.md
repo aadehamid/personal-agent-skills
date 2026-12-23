@@ -74,6 +74,7 @@ skills/<category>/<skill-name>/
   cli/            a command-line tool the skill uses (Python package with pyproject.toml), installed by --tools
   evals/          test prompts, inputs, and grader
 config/           global instruction sections and the poteto-mode guide
+distribution/     what a release candidate holds: one declaration for each profile, with its pinned packages
 workspaces/       eval run outputs (not tracked)
 ```
 
@@ -134,7 +135,7 @@ can sit alongside a project's existing reports.
 Use Python 3.11 or later for the ontology tools. If uv picks an older
 interpreter, set `UV_PYTHON` to a compatible version for the session.
 
-Use the reviewed source commit to copy the ontology skills into a release. The default selection is ontology, RDF store, ontology-to-LPG and ontology visualization, with ontology-validation, which two of them need. Repeat `--skill` to select a different set from the supported skills. Selecting ontology-change also stages ontology, ontology-validation, ontology-to-LPG and RDF store, selecting ontology-lifecycle stages ontology-change and ontology-discovery with all of theirs, and selecting ontology-to-LPG also stages ontology, because their documents link into those skills' references. RDF store and ontology-to-LPG also bring ontology-validation, whose answer checker their scripts import.
+Use the reviewed source commit to copy the ontology skills into a release. The default selection is ontology, RDF store, ontology-to-LPG and ontology visualization, with the skills they need: ontology-validation, ontology-engineering and ontology-discovery. Repeat `--skill` to select a different set from the supported skills. Selecting ontology-change also stages ontology, ontology-validation, ontology-to-LPG and RDF store, selecting ontology-lifecycle stages ontology-change and ontology-discovery with all of theirs, and selecting ontology-to-LPG also stages ontology, because their documents link into those skills' references. Ontology visualization runs inside ontology-engineering's reader, which reads passages with ontology-discovery's script. RDF store and ontology-to-LPG also bring ontology-validation, whose answer checker their scripts import.
 
 ```sh
 python3 scripts/stage_ontology_skills.py --commit "$reviewed_commit" --out "$release/skills"
@@ -142,6 +143,33 @@ python3 scripts/stage_ontology_skills.py --commit "$reviewed_commit" --out "$rel
 ```
 
 The copy reads Git objects and preserves the file bytes and executable modes. The portable RDF Store and ontology-to-LPG skills use supplied endpoints. Local Docker provisioning and its tests stay in the maintained checkout. Rehearse the copied skills in the release environment to verify their runtime and documentation dependencies. The file check refuses missing or changed files, links, and extra files or directories. Windows checks the file bytes because its filesystem does not expose the Git executable bit.
+
+The copy never holds `calibration.md`, which is personal.
+
+### Stage a release candidate
+
+`scripts/release_candidate.py` stages a whole profile from [`distribution/`](distribution/) as a folder, a ZIP or both, with
+its licences, pinned packages and tools. `core` is the nine ontology skills with clear-writing. `discovery`, `formal` and
+`local-nlp` are optional and separate. It downloads and installs nothing.
+
+```sh
+python3 scripts/release_candidate.py lock core --commit "$reviewed_commit" \
+  --private-terms scripts/neutrality-terms.local.txt --out candidate.json
+python3 scripts/release_candidate.py stage --lock candidate.json --reviewed "$digest" \
+  --private-terms scripts/neutrality-terms.local.txt --out "$release/core" --zip "$release/core.zip"
+```
+
+1. `lock` refuses a file, licence, import, link or private detail that should not be there, and names each. Put it right in
+   the skill or, after looking at it, in the declaration.
+2. Read `candidate.json`. To see only what is new since the last one, run
+   `release_candidate.py compare <old> candidate.json`. Then pass the digest that `lock` printed to `stage`.
+3. For an optional profile with upstream skills, clone the upstream repository yourself, and add
+   `--upstream <name>=<clone>` and a `--mode`. The refusal names what is missing.
+
+Whoever receives it follows [INSTALL.md](distribution/INSTALL.md), which is also in the core. The script's docstring lists
+every check and its limits. A staged candidate is not certified, and without a licence for this repository it is for the
+owner's own computers only. When a change makes a skill use a new package, program or path, add it to
+`distribution/core.toml` in the same pull request; the repository's tests refuse it otherwise.
 
 ## Install on a machine
 

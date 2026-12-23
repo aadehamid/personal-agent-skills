@@ -13,23 +13,30 @@ import unicodedata
 
 DEFAULT_SKILLS = ("ontology", "rdf-store", "ontology-to-lpg", "ontology-visualization")
 SKILL_PATHS = {name: f"skills/data/{name}" for name in (
-    *DEFAULT_SKILLS, "ontology-change", "ontology-discovery", "ontology-lifecycle", "ontology-validation")}
+    *DEFAULT_SKILLS, "ontology-change", "ontology-discovery", "ontology-engineering", "ontology-lifecycle",
+    "ontology-validation")}
 SKILL_PATHS["clear-writing"] = "skills/writing/clear-writing"
 # A skill whose links point into other skills, or whose scripts import theirs, brings them along.
 REQUIRES = {"ontology-change": ("ontology", "ontology-to-lpg", "ontology-validation", "rdf-store"),
+            "ontology-engineering": ("ontology-discovery",),
             "ontology-lifecycle": ("ontology-change", "ontology-discovery"),
             "ontology-to-lpg": ("ontology", "ontology-validation"),
-            "ontology-validation": ("ontology",), "rdf-store": ("ontology-validation",)}
+            "ontology-validation": ("ontology",), "ontology-visualization": ("ontology-engineering",),
+            "rdf-store": ("ontology-validation",)}
 
 # Omit the optional provisioning subtrees from this file selection.
 OMIT_TREES = ("skills/data/rdf-store/docker/", "skills/data/ontology-to-lpg/docker/")
+# The owner's personal files. No copy ever holds them.
+PERSONAL = ("skills/writing/clear-writing/calibration.md",)
 WINDOWS_ILLEGAL = re.compile(r'[\x00-\x1f<>:"\\|?*]')
 WINDOWS_RESERVED = re.compile(r"(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", re.I)
 
 
 def git(source, *args):
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    return subprocess.check_output(["git", "--no-replace-objects", "-C", str(source), *args], env=env)
+    # What Git says of a failure stays in the exception: it can name a file that a caller must not print.
+    return subprocess.run(["git", "--no-replace-objects", "-C", str(source), *args], env=env, check=True,
+                          capture_output=True).stdout
 
 
 def check_source_path(path, seen):
@@ -53,7 +60,8 @@ def with_requirements(names):
     return tuple(selected)
 
 
-def selection(source, commit, names):
+def pinned(source, commit):
+    """Refuse anything but the full SHA of a commit that the repository holds."""
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("Pass the full source commit SHA.")
     try:
@@ -62,25 +70,33 @@ def selection(source, commit, names):
         raise ValueError("The source SHA must identify a commit.") from None
     if resolved.strip() != commit.encode("ascii"):
         raise ValueError("The source SHA must identify the commit itself.")
+
+
+def skill_files(source, commit, name, origin, seen):
+    """One skill's files at the commit, as {name/path: (mode, bytes)}, without the omitted and personal ones."""
+    files = {}
+    for entry in filter(None, git(source, "ls-tree", "-rz", commit, "--", origin).split(b"\0")):
+        details, path = entry.decode().split("\t", 1)
+        if path.startswith(OMIT_TREES) or path in PERSONAL:
+            continue
+        mode, kind, blob = details.split()
+        if kind != "blob" or mode not in {"100644", "100755"}:
+            raise ValueError(f"Expected a regular tracked skill file: {path}")
+        local = PurePosixPath(name) / PurePosixPath(path).relative_to(origin)
+        check_source_path(local, seen)
+        files[local.as_posix()] = (mode, git(source, "cat-file", "blob", blob))
+    if f"{name}/SKILL.md" not in files:
+        raise ValueError(f"Missing skill entry point at {commit}: {origin}/SKILL.md")
+    return files
+
+
+def selection(source, commit, names):
+    pinned(source, commit)
     files, seen = {}, {}
     if not names:
         raise ValueError("Select at least one skill.")
-    names = with_requirements(names)
-    for name in names:
-        origin = SKILL_PATHS[name]
-        entries = git(source, "ls-tree", "-rz", commit, "--", origin).split(b"\0")
-        for entry in filter(None, entries):
-            details, path = entry.decode().split("\t", 1)
-            if path.startswith(OMIT_TREES):
-                continue
-            mode, kind, blob = details.split()
-            if kind != "blob" or mode not in {"100644", "100755"}:
-                raise ValueError(f"Expected a regular tracked skill file: {path}")
-            local = PurePosixPath(name) / PurePosixPath(path).relative_to(origin)
-            check_source_path(local, seen)
-            files[local.as_posix()] = (mode, git(source, "cat-file", "blob", blob))
-        if f"{name}/SKILL.md" not in files:
-            raise ValueError(f"Missing skill entry point at {commit}: {origin}/SKILL.md")
+    for name in with_requirements(names):
+        files |= skill_files(source, commit, name, SKILL_PATHS[name], seen)
     return files
 
 
@@ -165,7 +181,9 @@ def main():
             check(files, options.out)
         else:
             copy(files, options.out)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except subprocess.CalledProcessError as error:
+        parser.exit(1, f"{error}\n{error.stderr.decode('utf-8', 'replace')}")
+    except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(f"{'Verified' if options.check else 'Copied'} {len(files)} files from {options.commit}.")
 

@@ -96,6 +96,14 @@ class PortableSkills(unittest.TestCase):
     def test_a_skill_brings_along_the_skills_its_scripts_import(self):
         for skill in ("rdf-store", "ontology-to-lpg"):
             self.assertLessEqual({"ontology", "ontology-validation"}, set(stage.with_requirements([skill])), skill)
+        self.assertEqual(set(stage.with_requirements(["ontology-visualization"])),
+                         {"ontology-visualization", "ontology-engineering", "ontology-discovery"})
+
+    def test_the_default_copy_of_this_repository_holds_what_the_viewer_loads(self):
+        repo = Path(stage.__file__).resolve().parents[1]
+        files = stage.selection(repo, stage.git(repo, "rev-parse", "HEAD").decode().strip(), stage.DEFAULT_SKILLS)
+        self.assertIn("ontology-engineering/scripts/reader.py", files)      # claim_view.py imports it
+        self.assertIn("ontology-discovery/scripts/trace_claim.py", files)   # and reader.py imports this one
 
     def test_cli_copies_the_named_skill_then_checks_for_drift(self):
         command = [sys.executable, str(Path(stage.__file__)), "--source", str(self.source),
@@ -218,6 +226,13 @@ class PortableSkills(unittest.TestCase):
             self.selected(self.commit[:12])
         with self.assertRaisesRegex(ValueError, "Missing skill entry point"):
             stage.selection(self.source, self.commit, ("ontology-change",))
+
+    def test_the_personal_calibration_is_never_copied(self):
+        self.write("skills/writing/clear-writing/calibration.md", b"What I like\n")
+        self.write("skills/writing/clear-writing/references/calibrate.md", b"How to calibrate\n")
+        stage.git(self.source, "add", "--", "skills")
+        files = stage.selection(self.source, self.commit_all(), ["clear-writing"])
+        self.assertEqual(sorted(files), ["clear-writing/SKILL.md", "clear-writing/references/calibrate.md"])
 
     def test_ontology_change_brings_the_skills_it_links_into(self):
         self.write("skills/data/ontology-change/SKILL.md", b"# Change\n")

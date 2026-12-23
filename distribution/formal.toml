@@ -1,0 +1,116 @@
+# Formal Verification Engineering, optional: five original pstack skills, unchanged, without the rest of the plugin.
+format = "ontology-distribution/1"
+profile = "formal"
+version = "1.0.0-rc.1"
+audience = "own-hosts"
+
+[[source]]
+name = "cursor-plugins"
+repository = "https://github.com/cursor/plugins"
+# pstack 0.15.51
+commit = "6e5454d3122958dd6a90e7299668a37cf2440ec3"
+licence = "MIT"
+holder = "Lauren Tan"
+licence_file = "pstack/LICENSE"
+licence_sha256 = "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"
+skill = [
+  { name = "create-formal-verification-skill", path = "pstack/skills/create-formal-verification-skill", sha256 = "46b141bf197d7365bc4cec3efbcfd00fec2f942e8843adb32bbf376d646fe847" },
+  { name = "maintain-formal-verification-skill", path = "pstack/skills/maintain-formal-verification-skill", sha256 = "6ea65e02687b7b4ae8cc9ebdbc0241e8c575154cb52e6c4d18cd6f868f9a2472" },
+  { name = "statechart", path = "pstack/skills/statechart", sha256 = "18ed1c0c343e3e4d88ed8381cadb131a4ba0143173377e9e503b4bf6bfee8c77" },
+  { name = "create-verification-skill", path = "pstack/skills/create-verification-skill", sha256 = "8e61cd9aada43ef45a049657df017363f492e71271bb74091fe3fcad94a79908" },
+  { name = "maintain-verification-skill", path = "pstack/skills/maintain-verification-skill", sha256 = "70dfe78095910655d7246e88850d48802b50d19186fad471a00ee3bada5d895b" },
+]
+
+[[mode]]
+name = "formal"
+skills = ["create-formal-verification-skill", "maintain-formal-verification-skill", "statechart"]
+invoke = { claude-code = "/create-formal-verification-skill, /maintain-formal-verification-skill or /statechart, typed by a person", other = "ask the agent to follow the skill's SKILL.md" }
+
+[[mode]]
+name = "observed-behavior"
+skills = ["create-verification-skill", "maintain-verification-skill"]
+invoke = { claude-code = "/create-verification-skill or /maintain-verification-skill, typed by a person", other = "ask the agent to follow the skill's SKILL.md" }
+
+[[tool]]
+name = "node"
+required = true
+needed_for = "every chart"
+at_least = "22.18"
+modes = ["formal"]
+
+[[tool]]
+name = "java"
+required = true
+needed_for = "checking a TLA+ model"
+at_least = "11"
+modes = ["formal"]
+
+[[tool]]
+name = "tla2tools.jar"
+required = true
+needed_for = "checking a TLA+ model without a download"
+env = "TLA2TOOLS"
+sha256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+modes = ["formal"]
+
+[[tool]]
+name = "lean"
+required = false
+needed_for = "charts of a Lean proof"
+exactly = "4.34.1"
+modes = ["formal"]
+
+[[tool]]
+name = "mise"
+required = false
+needed_for = "letting statechart download TLC, Java or Lean itself"
+modes = ["formal"]
+
+[[tool]]
+name = "bun"
+required = false
+needed_for = "running statechart without Node"
+modes = ["formal"]
+
+[[tool]]
+name = "deno"
+required = false
+needed_for = "running statechart without Node"
+modes = ["formal"]
+
+[[fetch]]
+path = "skills/statechart/scripts/run.ts"
+what = "TLC 1.7.4 and Java through mise, at the first model check, unless TLA2TOOLS and JAVA name files you already have"
+modes = ["formal"]
+
+[[fetch]]
+path = "skills/statechart/scripts/lean/run.ts"
+what = "Lean 4.34.1 through mise, at the first proof, unless LEAN_SYSROOT or PATH holds that version"
+modes = ["formal"]
+
+[[fetch]]
+path = "skills/statechart/scripts/lean/toolchain.ts"
+what = "nothing itself: it holds the address and the digests of the Lean download"
+modes = ["formal"]
+
+[[companion]]
+name = "the made-up command-line tool of an example"
+needed_for = "nothing: the example shows how a project describes its own tool"
+programs = ["control-notes", "notes"]
+
+[[capability]]
+name = "chart of a TLA+ model that TLC checks"
+tested = ["macOS on Apple silicon, Node 22, Java 24"]
+limits = "one small model, run from the unpacked candidate with TLA2TOOLS and JAVA set and no network"
+modes = ["formal"]
+
+[[capability]]
+name = "chart of a Lean proof"
+tested = []
+limits = "Lean is not installed on the computer that staged this"
+modes = ["formal"]
+
+[[capability]]
+name = "writing and maintaining a project's own checks with the other four skills"
+tested = []
+limits = "the files were staged and compared; the workflows have not been tested"
