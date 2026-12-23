@@ -1,0 +1,11 @@
+# A steward's answer to one comment, for: claim_view.py respond claim-answer.toml --comment FILE --out NEW.ttl
+answer = "ontology-claim-answer/1"
+comment = "replace with the id in the comment's file"
+steward = "Head baker"
+authority = "owner of the labelling rules"     # why this person may decide
+reading = "The reader asks to put back the condition that the buyer is told."
+# reading_confirmed = "by mail, 2027-01-30"    # only when the reader said that this is what they meant
+decision = "accepted"                          # accepted, rejected or needs-evidence
+reason = "The notes require it, line 3."
+change = "Change request 12"                   # needed for accepted: the request that follows. An answer changes nothing
+on = 2027-01-31

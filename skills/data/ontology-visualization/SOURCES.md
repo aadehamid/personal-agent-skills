@@ -22,6 +22,17 @@ Check the cited sections when changing the semantic contract. Sources were read
 | [SKOS Reference](https://www.w3.org/TR/skos-reference/) | W3C Recommendation, 18 August 2009 | Concepts, schemes, labels, documentation and semantic relations. |
 | [Shapes Constraint Language](https://www.w3.org/TR/shacl/) | W3C Recommendation, 20 July 2017 | Targets, property paths and cardinality constraints. |
 | [XML Schema Definition Language 1.1, Part 2: Datatypes](https://www.w3.org/TR/2012/REC-xmlschema11-2-20120405/) | W3C Recommendation, 5 April 2012; read 2026-11-08 | Integer lexical forms and the whitespace facet used when reading stage order. |
+| [Web Annotation Vocabulary](https://www.w3.org/TR/annotation-vocab/) | W3C Recommendation, 23 February 2017 | The names `oa:Annotation`, `oa:hasTarget`, `oa:bodyValue`, `oa:motivatedBy` and `oa:replying`, which `claim_view.py` writes for a comment and its answer. The other names are its own, under `urn:ontology-review:`. |
+
+## Plannotator
+
+`claim_view.py` starts the reader's own [Plannotator](https://plannotator.ai/) and
+includes none of its code. On 2026-12-22 version 0.29.19 was run on macOS. The
+options `annotate`, `--gate`, `--json` and `--result-file` come from its own help.
+The answers `approved`, `annotated` and `dismissed` come from the review
+instructions that are installed with it. The settings that switch off its sharing,
+history, update checks and usage message were read in the program itself. For a
+new version, look at these again and run the test that the README names.
 
 ## Viewer design references
 
