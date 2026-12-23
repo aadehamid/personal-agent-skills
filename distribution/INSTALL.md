@@ -14,7 +14,8 @@ Take the digest from them and not from the candidate.
    python3 -B tools/release_candidate.py tools .
    ```
 
-   `tools` names what is missing and what you cannot do without it. It installs nothing.
+   `tools` names each missing program and package, and what you cannot do without it. It installs nothing. Before
+   step 2 it ends with `BLOCKED`, because the pinned packages are not there yet.
 2. If you use the scripts that need a package, make one environment with the pinned packages. This downloads them
    from PyPI, so do it only where that is allowed:
 
@@ -24,8 +25,9 @@ Take the digest from them and not from the candidate.
    ```
 
    Without a network, collect the wheels on another computer of the same kind and add
-   `--no-index --find-links <wheels>`. `tools . --python <environment>/bin/python` says whether the environment is
-   complete, and `--wheels <wheels>` whether the folder is.
+   `--no-index --find-links <wheels>`. Then run the second command of step 1 again with
+   `--python <environment>/bin/python`: it has to end with `READY`. With `--wheels <wheels>` it also says whether that
+   folder alone could provide every pinned package.
 3. Set `VIRTUAL_ENV=<environment>` where the agent runs. The commands in the skills, such as
    `uv run --no-project --with rdflib …`, then use the pinned versions. Without it, uv takes the newest ones.
 4. Link or copy each folder under `skills/` into your agent's skills folder.

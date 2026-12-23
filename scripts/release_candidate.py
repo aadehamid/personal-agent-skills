@@ -17,24 +17,29 @@ working tree. The files come from Git objects at exact commits. Nothing here dow
       Name what differs between two candidates (a folder, a ZIP or a lock): version, commits, licences, skills,
       packages, tools, capabilities and files.
   tools TARGET [--python PYTHON] [--wheels FOLDER]
-      Before you install: name each program that is missing or has another version, and what that blocks. With
-      --python, ask uv whether that environment has the pinned packages; with --wheels, whether that folder alone
-      could provide them.
+      Before you install: name each program and package that is missing or has another version, and what that
+      blocks. The packages are looked for in the environment of --python, or else of VIRTUAL_ENV; without either,
+      none counts as installed. With --wheels, also say whether that folder alone could provide the pinned ones.
 
 `lock` and `stage` refuse a candidate for:
-  rights     a source or package without a known licence, a licence file that changed, or bytes in the candidate that
-             the licence does not let us pass on. The owner's own work without a licence may go to own-hosts only.
+  rights     a source or package without a licence that this script knows by its SPDX name, a licence file that
+             changed, or bytes in the candidate that the licence does not let us pass on. The owner's
+             own work without a licence may go to own-hosts only.
   drift      a commit, a skill folder's digest, a licence text or a command's package version that is not as declared
   private    a file type that is not allowed, a key, token, password, address or home folder in a file, or a term
-             from the private list (named by its number, never printed). A finding a person looked at is `accepted`
-             in the declaration, for that text in that file.
-  undeclared an import, a program, a fetch or a skill that the declaration does not name
+             from the private list (named by its number, never printed). Names of files count too. A finding a person
+             looked at is `accepted` in the declaration, for that text in that file.
+  undeclared an import, a program, a package in a command, a fetch or a skill that the declaration does not name
   references a link, or a path to a script, template or reference, that the candidate does not hold
 
 Limits. A project's facts in ordinary words look like any other text: list the names in the private terms, and read
-the files that `compare` calls new. Programs are found in Python where the call spells them out, and fetches by the
-usual commands; other ways of starting a program are not seen. Compressed text inside an image is not read. In a skill's
-README.md and SOURCES.md, which people read in the repository, only the links are checked.
+the files that `compare` calls new. Programs are found in Python where a call of subprocess, shutil.which or os.system
+spells the name out, there or in a variable of the same file; in documents in shell blocks and in `code` with an
+option. A program that is named in a sentence is not seen. A fetch is found by the usual commands, by the import of a
+client library, and by an address that is spelled out in a call that reads. A library that is handed an address at run
+time, such as Graph().parse(source), is not seen. Compressed text inside an image is not read. In a skill's README.md
+and SOURCES.md, which people read in the repository, only links and packages are checked. Of a file's mode only the
+executable bit counts, as in Git: the other bits come from the settings of whoever unpacks it.
 
 Exit codes: 0 done or the same; 1 refused or different; 2 wrong arguments; 3 a required tool or package is missing.
 Staging is not certification: installing on clean computers, upgrade and rollback are separate checks.
@@ -52,6 +57,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import tomllib
 import unicodedata
 import zipfile
@@ -68,14 +74,19 @@ NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 # Licences that let us pass the work on inside a candidate, with their notice.
 MAY_BUNDLE = {"MIT", "ISC", "0BSD", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0"}
-NOT_A_LICENCE = {"", "unknown", "none", "proprietary"}
+# Other licences by their SPDX names. Work under these may be used; whether to pass it on is a question for a person.
+LICENCES = MAY_BUNDLE | {
+    "AGPL-3.0-only", "AGPL-3.0-or-later", "BSL-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "EPL-2.0", "GPL-2.0-only",
+    "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only",
+    "LGPL-3.0-or-later", "MIT-0", "MPL-2.0", "PSF-2.0", "Python-2.0", "Unlicense", "W3C-20150513", "Zlib"}
 
 SUFFIXES = {".md", ".py", ".toml", ".cfg", ".tla", ".ttl", ".nt", ".json", ".yaml", ".csv", ".tsv", ".rq", ".cypher",
             ".sh", ".html", ".txt", ".png", ".eraser", ".excalidraw", ".ts", ".mjs", ".java", ".lean", ".mmd", ".dot",
             ".out", ".exit"}
 NAMELESS = {"LICENSE", "NOTICE", "statechart", "lean-toolchain"}
-PRIVATE_NAME = re.compile(r"(?i)(^|[/._-])(calibration|transcripts?|sessions?|memory|credentials?|secrets?)"
-                          r"\.(?!py$|sh$|ts$)[a-z]+$"
+PRIVATE_NAME = re.compile(r"(?i)(^|[/._-])"
+                          r"(calibration|transcripts?|conversations?|sessions?|memory|credentials?|secrets?)"
+                          r"(?=[._-])(?!.*\.(?:py|sh|ts)$)[^/]*$"
                           r"|\.local\.|(^|/)\.|(^|/)id_(rsa|ed25519|ecdsa)")
 PRIVATE_TEXT = (
     ("a home folder", re.compile(r"(?:/Users/|/home/|[A-Za-z]:\\+Users\\+)(?!Shared\b)[A-Za-z0-9][\w.-]*")),
@@ -97,11 +108,23 @@ FETCH = re.compile(r"\bcurl\s|\bwget\s|\burlopen\(|\burlretrieve\(|\bHTTPS?Conne
                    r"|\buv tool install\b|\bgit clone\b|/releases/download/")
 PATH = re.compile(r"(?<![\w./-])((?:\.\./)*(?:[a-z][a-z0-9-]*/)?(?:scripts|templates|references|formal|assets|evals)/"
                   r"[\w./-]*\w\.[a-z0-9]+)\b")
-WITH = re.compile(r"--with[ =]\"?([A-Za-z0-9][\w.-]*)(?:\[[\w,]+\])?(?:([=<>~!]=?)([\w.*]+))?")
+CLIENTS = {"aiohttp", "ftplib", "http.client", "httpx", "paramiko", "requests", "smtplib", "socket", "SPARQLWrapper",
+           "urllib.request", "urllib3", "websockets"}
+READS = {"get", "load", "open", "parse", "post", "query", "read", "read_csv", "read_json", "read_parquet", "update"}
+# What a shell has by itself, or any Unix computer does.
+SHELL = {"cat", "cd", "chmod", "cp", "diff", "echo", "env", "export", "grep", "head", "ln", "ls", "mkdir", "mktemp",
+         "mv", "printf", "rm", "sed", "set", "shasum", "sort", "tail", "test", "touch", "unzip"}
+PACKAGE = r"[\"']?([A-Za-z0-9][\w.-]*)(?:\[[\w,]+\])?(?:([=<>~!]=?)([\w.*]+))?"
+WITH = re.compile(r"(?:--with[ =]|\buvx )" + PACKAGE)
+# Options of an install command whose next word is a file, a folder or an address.
+WITH_VALUE = {"-c", "--constraint", "-e", "--editable", "--extra-index-url", "-f", "--find-links", "-i", "--index-url",
+              "-p", "--prefix", "--python", "-r", "--requirement", "--requirements", "-t", "--target"}
+INSTALL = re.compile(r"\b(?:pip3? install|uv add) ([^\n`|&;]+)")
 PIN = re.compile(r"([A-Za-z0-9][\w.-]*)==([\w.!+]+)(?:\s*;\s*([^\\#]+?))?\s*\\?")
 # What a rules-only language profile may not bring in: trained pipelines, models and remote services.
 MODEL = re.compile(r"[a-z]{2,3}-(?:core|dep|ent|sent|lookups)-[\w-]+"
-                   r"|spacy-(?:transformers|llm|models|lookups-data)|gliner|torch|transformers|tokenizers|sentence-transformers|openai|anthropic|cohere|onnxruntime")
+                   r"|spacy-(?:transformers|llm|models|lookups-data)|gliner|torch|transformers|tokenizers"
+                   r"|sentence-transformers|openai|anthropic|cohere|onnxruntime")
 TOKENIZER = {"ja": "sudachipy", "ko": "natto-py", "ru": "pymorphy3", "th": "pythainlp", "uk": "pymorphy3",
              "vi": "pyvi", "zh": "spacy-pkuseg"}
 # How to ask each program for its version. A declaration may name only these, so it cannot run anything else.
@@ -127,7 +150,7 @@ def rights(licence, own, others, bundled):
     """Why this work may not be in the candidate, or "" when it may."""
     if licence == "none" and own:
         return "it has no licence, so it may go to the owner's own hosts only" if others else ""
-    if licence in NOT_A_LICENCE:
+    if not set(re.split(r" (?:AND|OR) ", licence)) <= LICENCES:
         return "it has no known licence"
     if bundled and licence not in MAY_BUNDLE:
         return f"{licence} is not on the list of licences that let us pass the work on; set bundle = false"
@@ -190,16 +213,21 @@ def declaration(raw, profile):
         s.setdefault("bundle", True)
         for k in s.setdefault("skill", []):
             fields(k, "a skill", ("name", "path"), ("sha256", "omit"))
+            if "omit" in k and s["name"] != SELF:
+                raise Refused(f"{k['name']}: a skill from upstream is taken whole, so it cannot omit anything")
             if not NAME.fullmatch(k["name"]):
                 raise Refused(f"not a skill name: {k['name']}")
     for t, need, more in (("mode", ("name", "skills", "invoke"), ("left_out",)),
-                          ("optional_package", ("name", "version", "licence", "needed_for"), ("imports",)),
-                          ("tool", ("name", "required", "needed_for"), ("at_least", "exactly", "env", "sha256")),
-                          ("companion", ("name", "needed_for"), ("paths",)),
-                          ("accepted", ("path", "text", "reason"), ()), ("fetch", ("path", "what"), ()),
-                          ("capability", ("name", "tested", "limits"), ())):
+                          ("optional_package", ("name", "version", "licence", "needed_for"), ("imports", "modes")),
+                          ("tool", ("name", "required", "needed_for"),
+                           ("at_least", "exactly", "env", "sha256", "modes")),
+                          ("companion", ("name", "needed_for"), ("paths", "programs", "modes")),
+                          ("accepted", ("path", "text", "reason"), ("modes",)), ("fetch", ("path", "what"), ("modes",)),
+                          ("capability", ("name", "tested", "limits"), ("modes",))):
         for row in data[t]:
             fields(row, f"a [[{t}]]", need, more)
+            if not set(row.get("modes", [])) <= {m["name"] for m in data["mode"]}:
+                raise Refused(f"a [[{t}]] names a mode that is not there: {', '.join(row['modes'])}")
     for t in data["tool"]:
         if ("env" in t) != ("sha256" in t) or ("env" not in t and t["name"] not in PROBE):
             raise Refused(f"tool {t['name']}: give env and sha256 for a file, or one of {', '.join(PROBE)}")
@@ -209,15 +237,26 @@ def declaration(raw, profile):
     return data
 
 
+def of_modes(data, modes):
+    """The declaration with only the rows that hold for the chosen modes. A row without modes always holds."""
+    return {key: [row for row in value if "modes" not in row or set(row["modes"]) & set(modes)]
+            if isinstance(value, list) and all(isinstance(row, dict) for row in value) else value
+            for key, value in data.items()}
+
+
 def requirements(raw):
-    """{package: [version, ...]} of a hashed requirements file. Any other way to name a package is refused."""
+    """{package: [{version, only_if, hashes}, ...]} of a hashed requirements file. Any other way to name a package is
+    refused."""
     pins, current, hashed = {}, None, True
     for line in raw.decode("utf-8").splitlines() + ["end==0"]:
         text = line.strip()
         if not text or text.startswith("#"):
             continue
         if text.startswith("--hash=sha256:"):
-            hashed = hashed or bool(SHA256.fullmatch(text[14:].rstrip("\\ ")))
+            value = text[14:].rstrip("\\ ")
+            if current and SHA256.fullmatch(value):
+                hashed = True
+                pins[norm(current)][-1]["hashes"].append(value)
             continue
         if not hashed:
             raise Refused(f"requirements: {current} has no sha256")
@@ -225,7 +264,8 @@ def requirements(raw):
         if not match:
             raise Refused(f"requirements: expected name==version, found {text[:60]!r}")
         current, hashed = match[1], False
-        pins.setdefault(norm(match[1]), []).append(match[2])
+        pins.setdefault(norm(match[1]), []).append(
+            {"version": match[2], **({"only_if": match[3].strip()} if match[3] else {}), "hashes": []})
     del pins["end"]
     return pins
 
@@ -305,6 +345,8 @@ def gather(data, source, commit, upstreams, modes):
                                 f"(sha256 {folder_digest(chosen, k['name'])})")
             tracked = staging.git(repo, "ls-tree", "-rz", "--name-only", at, "--", k["path"]).decode().split("\0")
             here = {f"{k['name']}/{PurePosixPath(p).relative_to(k['path'])}" for p in tracked if p}
+            if not own and here - chosen.keys():
+                problems.append(f"drift: {k['name']} is not taken whole: {', '.join(sorted(here - chosen.keys()))}")
             stay += sorted(here - chosen.keys())
             (files if s["bundle"] else external).update({f"skills/{p}": v for p, v in chosen.items()})
             if not own:
@@ -333,6 +375,10 @@ def mentioned(name, files, there, chosen, left_out):
             for line in text.splitlines():
                 if "Skill tool" in line:
                     called |= set(re.findall(r"\"([a-z][a-z0-9-]+)\"", line))
+                called |= set(re.findall(r"[`\"*]([a-z][a-z0-9-]+)[`\"*]+ skill\b", line))
+                called |= set(re.findall(r"\bskill [`\"*]+([a-z][a-z0-9-]+)[`\"*]", line))
+                called |= set(re.findall(r"\b(?:[Uu]se|[Rr]un|[Ll]oad|[Ff]ollow|[Ii]nvoke|[Cc]all) the "
+                                         r"([a-z][a-z0-9-]+) skill\b", line))
     return [f"undeclared: {name} calls the skill {other}, which is not in this mode"
             for other in sorted(called & there - chosen - set(left_out))]
 
@@ -344,9 +390,25 @@ def plain(text):
     return re.sub(r"[\u00ad\u200b-\u200d\u2060\ufeff]", "", unicodedata.normalize("NFKC", text)).casefold()
 
 
+def spelled(terms):
+    """A pattern for each term. A file name writes the spaces of a term as hyphens, dots or underscores."""
+    return [re.compile(r"[\s._/-]+".join(map(re.escape, re.split(r"[\s._/-]+", plain(term).strip(" ._/-")))), re.I)
+            for term in terms]
+
+
+def hushed(line, terms):
+    """A message without the private words that a path, link or name in it may hold."""
+    for number, pattern in enumerate(spelled(terms), 1):
+        if pattern.search(plain(line)):
+            line = pattern.sub(f"[private term {number}]", line if pattern.search(line) else plain(line))
+    for kind, pattern in PRIVATE_TEXT:
+        line = pattern.sub(f"[{kind}]", line)
+    return line
+
+
 def private(files, accepted, terms):
     problems, used = [], set()
-    flexible = [re.compile(r"\s+".join(map(re.escape, plain(term).split()))) for term in terms]
+    flexible = spelled(terms)
     allowed = {(a["path"], a["text"]) for a in accepted}
     for path, (_, data) in sorted(files.items()):
         name = PurePosixPath(path)
@@ -359,6 +421,8 @@ def private(files, accepted, terms):
         if name.suffix != ".png" and ("\0" in text or text.encode("utf-8") != data):
             problems.append(f"private: {path}: not UTF-8 text, so it cannot be read")
         for kind, pattern in PRIVATE_TEXT:
+            if pattern.search(path):
+                problems.append(f"private: {path}: {kind} in its name")
             for match in pattern.finditer(text):
                 if (path, match[0]) in allowed:
                     used.add((path, match[0]))
@@ -381,12 +445,21 @@ def undeclared(files, data, pins):
     for name, package in imports.items():
         if package not in pins and package not in optional:
             problems.append(f"undeclared: the import {name} stands for {package}, which has no version")
-    tools = {t["name"] for t in data["tool"]}
+    tools = {t["name"] for t in data["tool"]} | {name for c in data["companion"] for name in c.get("programs", [])}
+    words = {}  # the commands of each skill's own scripts, which documents show without the script's name
+    for p, (_, raw) in files.items():
+        if PurePosixPath(p).suffix in CODE and "/test_" not in p \
+                and re.search(rb"add_parser\(|\bcommand (?:==|in) ", raw):
+            words.setdefault(PurePosixPath(p).parts[:2], set()).update(
+                re.findall(r"[\"']([a-z][\w-]*)[\"']", raw.decode("utf-8", "replace")))
+    scripts = {PurePosixPath(p).name for p in files}
     fetches, used = {f["path"] for f in data["fetch"]}, set()
     ours = {}  # each module of the candidate, with the folders that hold it
     for p in files:
         if p.endswith(".py"):
             ours.setdefault(PurePosixPath(p).stem, set()).add(PurePosixPath(p).parent)
+        if p.endswith("/__init__.py"):
+            ours.setdefault(PurePosixPath(p).parent.name, set()).add(PurePosixPath(p).parent.parent)
     for path, (_, raw) in sorted(files.items()):
         suffix = PurePosixPath(path).suffix
         text = raw.decode("utf-8", "replace")
@@ -400,15 +473,22 @@ def undeclared(files, data, pins):
                     problems.append(f"undeclared: {path} imports {name}")
                 if kind == "program" and name not in tools:
                     problems.append(f"undeclared: {path} runs {name}")
+                if kind == "client" and path not in fetches and "/test_" not in path:
+                    problems.append(f"undeclared: {path} can reach another computer: {name}")
         if suffix in CODE and "/test/" not in path and not PurePosixPath(path).name.startswith("test_") \
                 and FETCH.search(text):
             used.add(path)
             if path not in fetches:
                 problems.append(f"undeclared: {path} can reach another computer or fetch something")
+        if suffix == ".md" and "/test/" not in path and not path.endswith(("/README.md", "/SOURCES.md")):
+            for name in sorted(shell_programs(text)):
+                if name not in tools | SHELL | scripts | words.get(PurePosixPath(path).parts[:2], set()):
+                    problems.append(f"undeclared: {path} runs {name}")
         if suffix in {".md", ".py", ".sh", ".toml", ".yaml", ".html"}:
-            for name, operator, version in WITH.findall(text):
+            for name, operator, version in asked_for(text):
                 package = norm(name)
-                known = pins.get(package) or ([optional[package]["version"]] if package in optional else None)
+                known = [pin["version"] for pin in pins.get(package, [])]
+                known = known or ([optional[package]["version"]] if package in optional else None)
                 if known is None:
                     problems.append(f"undeclared: {path} asks for the package {name}")
                 elif not operator:
@@ -419,27 +499,75 @@ def undeclared(files, data, pins):
     return problems, sorted(unpinned)
 
 
+def asked_for(text):
+    """(name, operator, version) of each package that a command in the text asks for."""
+    found = WITH.findall(text)
+    for words in INSTALL.findall(text):
+        before = ""
+        for word in words.split():
+            match = re.fullmatch(PACKAGE + r"[\"']?", word)
+            if match and before not in WITH_VALUE:
+                found.append(match.groups(default=""))
+            before = word
+    return found
+
+
+def shell_programs(text):
+    """The program of each command in a document: in its shell blocks, and in `code` that gives it an option."""
+    commands = re.findall(r"(?<!`)`([a-z][\w-]*\s[^`\n]*?(?<!\S)-{1,2}[A-Za-z][^`\n]*)`(?!`)", text)
+    for body in re.findall(r"^ *```(?:sh|bash|shell|console|zsh)\b[^\n]*\n(.*?)^ *```", text, flags=re.M | re.S):
+        for line in re.sub(r"\\\n", " ", body).splitlines():
+            commands += re.split(r"\s(?:&&|\|\|?|;)\s", line.strip().removeprefix("$ "))
+    found = set()
+    for command in commands:
+        first = re.sub(r"^(?:\w+=(?:\"[^\"]*\"|'[^']*'|\S*)\s+)+", "", command.strip()).split(" ")[0]
+        if re.fullmatch(r"[A-Za-z][\w.+-]*", first):
+            found.add(first)
+    return found
+
+
 def python_needs(path, text, problems):
-    """Each import, and each program that a call to subprocess or shutil.which spells out."""
+    """Each import, each program that a call spells out, and each way to reach another computer."""
     try:
         tree = ast.parse(text)
     except SyntaxError as error:
         problems.append(f"undeclared: {path} is not Python this version can read: {error.msg}")
         return
+    called_as, lists = {}, {}  # the full name behind each local name, and the first word of each list in a variable
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                yield "import", alias.name.split(".")[0]
+            called_as |= {alias.asname: alias.name for alias in node.names if alias.asname}
         elif isinstance(node, ast.ImportFrom) and not node.level:
-            yield "import", node.module.split(".")[0]
-        elif isinstance(node, ast.Call) and node.args:
-            called, first = ast.unparse(node.func), node.args[0]
-            if called.startswith("subprocess.") and isinstance(first, (ast.List, ast.Tuple)) and first.elts:
-                first = first.elts[0]
-            elif not called.startswith("subprocess.") and called != "shutil.which":
+            called_as |= {alias.asname or alias.name: f"{node.module}.{alias.name}" for alias in node.names}
+        elif isinstance(node, ast.Assign) and isinstance(node.value, (ast.List, ast.Tuple)) and node.value.elts:
+            for target in node.targets:
+                lists.setdefault(ast.unparse(target), []).append(node.value.elts[0])
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and not getattr(node, "level", 0):
+            names = [alias.name for alias in node.names]
+            if isinstance(node, ast.ImportFrom):
+                yield "import", node.module.split(".")[0]
+                names = [node.module, *(f"{node.module}.{name}" for name in names)]
+            else:
+                yield from (("import", name.split(".")[0]) for name in names)
+            yield from (("client", name) for name in names if name in CLIENTS)
+        elif isinstance(node, ast.Call):
+            called = ast.unparse(node.func)
+            given = [*node.args, *(keyword.value for keyword in node.keywords)]
+            if called.split(".")[-1] in READS and any(isinstance(a, ast.Constant) and isinstance(a.value, str)
+                                                      and re.match(r"(?:https?|ftp)://", a.value) for a in given):
+                yield "client", f"{called.split('.')[-1]} of an address"
+            head, dot, rest = called.partition(".")
+            called = called_as.get(head, head) + dot + rest
+            if not called.startswith("subprocess.") and called not in ("shutil.which", "os.system", "os.popen"):
                 continue
-            if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                yield "program", first.value.split()[0] if first.value.split() else first.value
+            starts = given[:1] if node.args else [k.value for k in node.keywords if k.arg == "args"]
+            for first in starts:
+                if isinstance(first, (ast.List, ast.Tuple)) and first.elts:
+                    first = first.elts[0]
+                for word in lists.get(ast.unparse(first), [first]):
+                    if isinstance(word, ast.Constant) and isinstance(word.value, str) and word.value.split():
+                        yield "program", word.value.split()[0]
 
 
 def references(files, companions):
@@ -448,12 +576,15 @@ def references(files, companions):
     outside = {path for c in companions for path in c.get("paths", [])}
     skills = {p[len("skills/"):]: p for p in files if p.startswith("skills/")}
     folders = {parent.as_posix() for p in skills for parent in PurePosixPath(p).parents}
+    named = {PurePosixPath(p).parts[0] for p in skills}
     for local, path in sorted(skills.items()):
         if not local.endswith(".md") or "/test/" in local:
             continue
         text = re.sub(r"^(```|~~~).*?^\1", "", files[path][1].decode("utf-8", "replace"), flags=re.M | re.S)
         here = PurePosixPath(local).parent
-        for link in re.findall(r"(?<!`)\]\(<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\)", text):
+        links = re.findall(r"(?<!`)\]\(<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\)", text)
+        links += re.findall(r"^ {0,3}\[[^\]^\n]+\]:\s*<?([^\s>]+)", text, flags=re.M)
+        for link in links:
             if re.match(r"[a-z][a-z0-9+.-]*:|#", link, re.I):
                 continue
             target = os.path.normpath(here / link.split("#")[0])
@@ -462,15 +593,25 @@ def references(files, companions):
         # People read the README and SOURCES of a skill in the repository; an agent follows the others.
         if local.endswith(("/README.md", "/SOURCES.md")):
             continue
-        for mention in PATH.findall(files[path][1].decode("utf-8", "replace")):
+        whole = files[path][1].decode("utf-8", "replace")
+        skill = PurePosixPath(local).parts[0]
+        # A path is looked for in this skill, in those that come with it, and in those that this document names.
+        reach = {skill, *staging.with_requirements([skill])} | {n for n in named if n in whole}
+        for mention in PATH.findall(whole):
             tail = re.sub(r"^(?:\.\./)+", "", mention)
-            if not any(s == tail or s.endswith("/" + tail) for s in skills) and tail not in outside:
+            if not any((s == tail or s.endswith("/" + tail)) and PurePosixPath(s).parts[0] in reach for s in skills) \
+                    and tail not in outside:
                 problems.append(f"references: {path} names {mention}, which is not in the candidate")
     return sorted(set(problems))
 
 
 def packages(data, pins):
     problems = []
+    if data.get("rules_only"):
+        problems += [f"undeclared: {row['path']} may reach another computer, and this profile is rules only"
+                     for row in data["fetch"]]
+        problems += [f"undeclared: {row['name']} is a model or a remote service, and this profile is rules only"
+                     for row in data["optional_package"] if MODEL.fullmatch(norm(row["name"]))]
     for package in sorted(pins):
         licence = {norm(k): v for k, v in data["licences"].items()}.get(package, "")
         if rights(licence, False, True, False):
@@ -502,13 +643,21 @@ def private_terms(path):
 
 
 def build(profile, source, commit, upstreams, modes, terms):
-    """The lock and the files of a candidate, or Refused with every reason."""
+    """The lock and the files of a candidate, or Refused with every reason and none of the private words."""
+    try:
+        return built(profile, source, commit, upstreams, modes, terms)
+    except (Refused, ValueError) as refusal:
+        raise Refused(*(hushed(str(reason), terms or []) for reason in refusal.args)) from None
+
+
+def built(profile, source, commit, upstreams, modes, terms):
     if not NAME.fullmatch(profile):
         raise Refused(f"not a profile name: {profile}")
     staging.pinned(source, commit)
     raw = blob(source, commit, f"distribution/{profile}.toml")
     data = declaration(raw, profile)
     problems, files, external, sources, left_out, stay = gather(data, source, commit, upstreams, modes)
+    data = of_modes(data, modes)
     pins = {}
     if "requirements" in data:
         files["requirements.txt"] = ("100644", blob(source, commit, f"distribution/{data['requirements']}"))
@@ -525,6 +674,7 @@ def build(profile, source, commit, upstreams, modes, terms):
         return {path: {"mode": mode, "sha256": digest(body), "bytes": len(body)}
                 for path, (mode, body) in sorted(chosen.items())}
 
+    licences = {norm(name): licence for name, licence in data["licences"].items()}
     offered = [c for c in data["capability"] if c["tested"]]
     lock = {
         "format": CANDIDATE, "profile": profile, "version": data["version"], "audience": data["audience"],
@@ -532,8 +682,9 @@ def build(profile, source, commit, upstreams, modes, terms):
         "made_with_sha256": digest(Path(__file__).read_bytes() + Path(staging.__file__).read_bytes()),
         "modes": [m for m in data["mode"] if m["name"] in modes], "sources": sources,
         "skills": sorted({PurePosixPath(p).parts[1] for p in everything if p.startswith("skills/")}),
-        "packages": [{"name": name, "versions": pins[name],
-                      "licence": {norm(k): v for k, v in data["licences"].items()}[name]} for name in sorted(pins)],
+        "packages": [{"name": name, "licence": licences[name], "pins": [
+            {**pin, "hashes": digest(" ".join(sorted(pin["hashes"])).encode())} for pin in pins[name]]}
+            for name in sorted(pins)],
         "optional_packages": data["optional_package"], "packages_commands_leave_unpinned": unpinned,
         "tools": data["tool"], "companions_not_included": data["companion"], "skills_left_out": left_out,
         "fetches": data["fetch"], "languages": data.get("languages", []),
@@ -629,7 +780,9 @@ def check(target, reviewed, installed=None):
     files = target_files(target)
     if LOCK not in files:
         raise Refused(f"there is no {LOCK}")
-    raw = files.pop(LOCK)[1]
+    mode, raw = files.pop(LOCK)
+    if mode != "100644":
+        raise Refused(f"executable bit changed: {LOCK}")
     if digest(raw) != reviewed:
         raise Refused(f"the lock is not the reviewed one: its sha256 is {digest(raw)}")
     lock = read_lock(raw)
@@ -708,8 +861,8 @@ def tool_state(tool):
     if program is None:
         return False, "not found"
     try:
-        done = subprocess.run([program, *PROBE[tool["name"]]], capture_output=True, text=True, timeout=30,
-                              stdin=subprocess.DEVNULL)
+        done = subprocess.run([program, *PROBE[tool["name"]]], capture_output=True, text=True, errors="replace",
+                              timeout=30, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return False, "did not answer"
     version = version_of(done.stdout + done.stderr)
@@ -722,35 +875,83 @@ def tool_state(tool):
     return True, version
 
 
-def package_state(requirements_file, python, wheels):
+def installed_in(python):
+    """{package: version} of an environment, or None when that Python does not answer."""
+    ask = "import importlib.metadata as m, json; print(json.dumps([[d.name, d.version] for d in m.distributions()]))"
+    try:
+        done = subprocess.run([python, "-I", "-c", ask], capture_output=True, text=True, errors="replace", timeout=60,
+                              stdin=subprocess.DEVNULL)
+        return {norm(name): version for name, version in json.loads(done.stdout) if name}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def uv_finds(requirements_file, python, *more):
+    """Whether uv, without a network and without anybody's settings, says that the pinned packages are there."""
     uv = shutil.which("uv")
     if uv is None:
-        return False, "uv is not there to look at the packages"
-    command = [uv, "pip", "install", "--dry-run", "--require-hashes", "--no-build", "--python", python,
-               "-r", str(requirements_file)]
-    command += ["--no-index", "--find-links", wheels, "--no-cache"] if wheels else ["--offline"]
-    done = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if done.returncode == 0 and "Would make no changes" in done.stderr:
-        return True, "every pinned package is installed"
-    if wheels:
-        return done.returncode == 0, ("the folder holds every pinned package" if done.returncode == 0
-                                      else "the folder does not hold every pinned package for this Python")
-    return False, "not every pinned package is installed in that environment"
+        return None, ""
+    clean = {key: value for key, value in os.environ.items() if not key.startswith(("UV_", "PIP_"))}
+    command = [uv, "pip", "install", "--dry-run", "--offline", "--no-config", "--require-hashes", "--no-build",
+               "--python", python, *more, "-r", str(requirements_file)]
+    done = subprocess.run(command, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL,
+                          env={**clean, "UV_PYTHON_DOWNLOADS": "never"})
+    return done.returncode == 0, done.stderr
+
+
+def package_rows(lock, requirements_file, python, wheels):
+    """(present, required, name, words, needed_for) for the pinned packages, the wheels and each optional package."""
+    there = installed_in(python) if python else {}
+    if lock["packages"]:
+        absent = [f"{p['name']} {' or '.join(pin['version'] for pin in p['pins'])}"
+                  + (" (only for some computers)" if all("only_if" in pin for pin in p["pins"]) else "")
+                  for p in lock["packages"]
+                  if (there or {}).get(p["name"]) not in [pin["version"] for pin in p["pins"]]]
+        if not python:
+            present, words = False, "no environment was given with --python or VIRTUAL_ENV. Not installed: "
+        elif there is None:
+            present, words = False, f"{python} did not answer. Not installed: "
+        else:
+            found, said = uv_finds(requirements_file, python)
+            present = bool(found) and "Would make no changes" in said
+            words = "every pinned package is installed" if present else "not installed: "
+            if found is None:
+                words = "uv is not there to confirm it. Not installed: "
+        yield present, True, "packages", words + ("" if present else ", ".join(absent) or "none that was found"), \
+            "the scripts that use a package"
+        if wheels:
+            # As if nothing were installed: what this environment has says nothing about the next computer.
+            found, _ = uv_finds(requirements_file, python or sys.executable, "--reinstall", "--no-cache", "--no-index",
+                                "--find-links", str(Path(wheels).resolve()))
+            yield bool(found), True, "wheels", (
+                "uv is not there to look at them" if found is None else "the folder holds every pinned package" if found
+                else "the folder does not hold every pinned package for this Python"), "installing without a network"
+    for package in lock["optional_packages"]:
+        version = (there or {}).get(norm(package["name"]))
+        words = f"{version} found, {package['version']} is the tested version" if version else "not installed"
+        same = version == package["version"]
+        yield (same, False, f"{package['name']} {package['version']}", "installed" if same else words,
+               package["needed_for"])
 
 
 def tools(target, python, wheels):
     lock = any_lock(target)
+    if wheels and not Path(wheels).is_dir():
+        raise Refused("--wheels names no folder on this computer")
+    if not python and os.environ.get("VIRTUAL_ENV"):
+        place = Path(os.environ["VIRTUAL_ENV"])
+        python = str(place / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
     rows, needs = [], []
     current = sys.version_info >= (3, 11)
     rows.append((current, True, "python", sys.version.split()[0], "every script"))
     for tool in lock["tools"]:
         present, words = tool_state(tool)
         rows.append((present, tool["required"], tool["name"], words, tool["needed_for"]))
-    if (python or wheels) and "requirements.txt" in lock["files"]:
-        if not Path(target).is_dir():
-            raise Refused("unpack the candidate first: uv reads its requirements.txt")
-        present, words = package_state(Path(target) / "requirements.txt", python or sys.executable, wheels)
-        rows.append((present, True, "packages", words, "the scripts that use a package"))
+    with TemporaryDirectory() as folder:
+        # uv reads a file, and a ZIP has none.
+        pinned = Path(folder) / "requirements.txt"
+        pinned.write_bytes(target_files(target).get("requirements.txt", ("", b""))[1])
+        rows += package_rows(lock, pinned, python, wheels)
     for present, required, name, words, needed_for in rows:
         needs.append((required, present))
         state = "OK" if present else "MISSING" if required else "MISSING, optional"

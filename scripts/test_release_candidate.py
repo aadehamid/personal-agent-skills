@@ -54,6 +54,10 @@ needed_for = "local rules"
 name = "git"
 required = true
 needed_for = "staging"
+[[companion]]
+name = "uv"
+needed_for = "the commands in the documents"
+programs = ["uv"]
 [[capability]]
 name = "tested here"
 tested = ["this computer"]
@@ -241,7 +245,8 @@ class TwoRoutes(Fixture):
         self.assertIs(lock["certified"], False)
         self.assertEqual(lock["commit"], self.commit)
         self.assertEqual(lock["sources"][0]["licence"], "none")
-        self.assertEqual(lock["packages"], [{"name": "rdflib", "versions": ["7.6.0"], "licence": "BSD-3-Clause"}])
+        self.assertEqual(lock["packages"], [{"name": "rdflib", "licence": "BSD-3-Clause", "pins": [
+            {"version": "7.6.0", "hashes": hashlib.sha256(HASH.encode()).hexdigest()}]}])
         self.assertEqual(lock["packages_commands_leave_unpinned"], ["rdflib"])
         self.assertEqual([c["name"] for c in lock["capabilities"]], ["tested here"])
         self.assertEqual([c["name"] for c in lock["capabilities_not_offered"]], ["Windows"])
@@ -258,14 +263,17 @@ class TwoRoutes(Fixture):
         for change, undo, reason in (
                 (lambda: tool.write_bytes(original + b"#"), lambda: tool.write_bytes(original), "changed: skills/ontology/scripts/tool.py"),
                 (lambda: tool.chmod(0o755), lambda: tool.chmod(0o644), "executable bit changed"),
+                (lambda: (self.home / "out/candidate.json").chmod(0o755), lambda: (self.home / "out/candidate.json").chmod(0o644),
+                 "executable bit changed: candidate.json"),
                 (lambda: tool.unlink(), lambda: tool.write_bytes(original), "missing: skills/ontology/scripts/tool.py"),
                 (lambda: extra.write_text("x"), extra.unlink, "not in the lock: skills/ontology/patterns.toml"),
                 (lambda: extra.symlink_to(tool), extra.unlink, "not a regular file"),
                 (extra.mkdir, extra.rmdir, "the empty folder")):
             change()
             code, said = self.run_tool("check", self.home / "out", "--reviewed", reviewed)
-            self.assertEqual(self.run_tool("compare", self.home / "out", self.home / "out")[0], 1)
+            compared = self.run_tool("compare", self.home / "out", self.home / "out")[0]
             undo()
+            self.assertEqual(compared, 0 if "candidate.json" in reason else 1)
             self.assertEqual((code, reason in said), (1, True), said)
         self.assertEqual(self.run_tool("check", self.home / "out", "--reviewed", reviewed)[0], 0)
 
@@ -337,6 +345,13 @@ class TwoRoutes(Fixture):
                      "optional_packages: spacy: changed", "packages: rdflib: changed", "sources: personal-agent-skills: changed"):
             self.assertIn(line, said)
         self.assertNotIn("method.md", said)
+        # The same version for other computers, and the same version from another file.
+        for old, new in (("rdflib==7.6.0", "rdflib==7.6.0 ; python_full_version >= '3.12'"), (HASH, "b" * 64)):
+            self.edit("distribution/core.requirements.txt", old, new)
+            self.locked(out="newer.json")
+            code, said = self.run_tool("compare", self.home / "new.json", self.home / "newer.json")
+            self.assertEqual((code, "packages: rdflib: changed" in said), (1, True), said)
+            shutil.move(self.home / "newer.json", self.home / "new.json")
 
 
 class Refusals(Fixture):
@@ -377,6 +392,35 @@ class Refusals(Fixture):
         self.write(f"{self.SKILL}/references/bluebird.md", "B\0l\0u\0e\0")
         self.refused("not UTF-8 text")
 
+    def test_dated_files_of_a_private_kind_are_refused_and_code_about_them_is_not(self):
+        kind = "this kind of file"
+        for name, reason in (("transcript-2026-12-23.md", kind), ("2026-12-23_session.notes.md", kind),
+                             ("conversation.with.someone.txt", kind), ("someone@company.com.md", "an email address in its name")):
+            with self.subTest(name):
+                self.write(f"{self.SKILL}/references/{name}", "x")
+                self.assertNotIn("someone@company.com", self.refused(reason))
+                (self.repo / self.SKILL / "references" / name).unlink()
+        self.write(f"{self.SKILL}/scripts/sample_transcripts.py", "")
+        self.write(f"{self.SKILL}/references/calibrate.md", "")
+        self.locked()
+
+    def test_a_private_term_is_found_in_any_spelling(self):
+        self.terms.write_text("Groß Depot\n", encoding="utf-8")
+        for text in ("GROSS DEPOT", "groß-depot", "Groß\u200b\nDepot"):
+            with self.subTest(text):
+                self.write(f"{self.SKILL}/references/a.md", text)
+                self.refused("private term 1 in its text")
+
+    def test_no_refusal_repeats_a_private_term(self):
+        for name, text in (("bluebird.md", "x"), ("widget-depot.md", "x"), ("a.md", "[plan](bluebird.md)"),
+                           ("a.md", "Run `uv run --with bluebird x`"), ("a.md", "Run `bluebird --now`"),
+                           ("a.md", "see scripts/widget_depot.py")):
+            with self.subTest(name + text):
+                self.write(f"{self.SKILL}/references/{name}", text)
+                said = self.refused("[private term")
+                self.assertNotRegex(said.lower(), r"bluebird|widget.?depot")
+                (self.repo / self.SKILL / "references" / name).unlink()
+
     def test_an_accepted_finding_covers_that_text_in_that_file_only(self):
         self.write(f"{self.SKILL}/scripts/helper.py", 'PASSWORD = "sample-word"\n')
         self.refused("a password")
@@ -415,8 +459,59 @@ reason = "made up"
                 self.write(f"{self.SKILL}/scripts/tool.py", text)
                 self.refused(reason)
 
+    def test_undeclared_programs_and_fetches_are_refused(self):
+        script, document = f"{self.SKILL}/scripts/tool.py", f"{self.SKILL}/references/method.md"
+        for path, text, reason in (
+                (script, "from subprocess import run\nrun(['pandoc', 'x'])\n", "runs pandoc"),
+                (script, "from subprocess import run as go\ngo(args=['pandoc'])\n", "runs pandoc"),
+                (script, "import subprocess as sp\nsp.check_output('pandoc x', shell=True)\n", "runs pandoc"),
+                (script, "import subprocess\ncommand = ['pandoc', 'x']\nsubprocess.run(command)\n", "runs pandoc"),
+                (script, "import os\nos.system('pandoc x')\n", "runs pandoc"),
+                (script, "import rdflib\nrdflib.Graph().parse('https://example.org/x.ttl')\n", "parse of an address"),
+                (script, "import rdflib\nrdflib.Graph().parse(location='https://example.org/x.ttl')\n", "parse of an address"),
+                (script, "from urllib import request\n", "urllib.request"), (script, "import http.client\n", "http.client"),
+                (document, "Run `pandoc report.md -o report.html`.\n", "runs pandoc"),
+                (document, "```sh\ncd x && A=1 pandoc report.md\n```\n", "runs pandoc"),
+                (document, "Run `uv run --with 'tabulate' python x`.\n", "the package tabulate"),
+                (document, "Run `uvx tabulate`.\n", "the package tabulate"),
+                (document, "```sh\npip install rdflib 'tabulate[all]'\n```\n", "the package tabulate"),
+                (document, "Run `pip install --upgrade tabulate`.\n", "the package tabulate"),
+                (document, "Run `uv add tabulate`.\n", "the package tabulate"),
+                (document, "Run `pip install rdflib==7.5.0`.\n", "asks for rdflib==7.5.0"),
+                (f"{self.SKILL}/README.md", "Run `uv run --with tabulate python x`.\n", "the package tabulate")):
+            with self.subTest(text):
+                before = (self.repo / path).read_bytes() if (self.repo / path).exists() else b""
+                self.write(path, text)
+                self.refused(reason)
+                self.write(path, before)
+        self.write(f"{self.SKILL}/scripts/get.sh", "curl -O https://example.org/x\n")
+        self.refused("get.sh can reach another computer or fetch something")
+        (self.repo / self.SKILL / "scripts/get.sh").unlink()
+        self.write(document, "```sh\nmkdir -p x\ntool.py --all\nuv pip install --target place -r requirements.txt rdflib\n```\nUse `git log -p`, `owl:Class -x` and `see --all`.\n")
+        self.write(script, "import argparse\np = argparse.ArgumentParser()\np.add_subparsers().add_parser('see')\n")
+        self.locked()
+
+    def test_a_package_of_the_skill_is_no_undeclared_import(self):
+        self.write(f"{self.SKILL}/scripts/kit/__init__.py", "")
+        self.write(f"{self.SKILL}/scripts/kit/part.py", "import helper\nimport kit\n")
+        self.write(f"{self.SKILL}/scripts/tool.py", "import kit\nfrom kit.part import x\n")
+        self.locked()
+        self.write(f"{self.SKILL}/templates/far/__init__.py", "")
+        self.write(f"{self.SKILL}/scripts/tool.py", "import far\n")
+        self.refused("imports far")
+
+    def test_a_path_counts_only_where_the_reader_of_the_document_finds_it(self):
+        self.edit("distribution/core.toml", 'omit = ["evals"] }', 'omit = ["evals"] }, { name = "clear-writing", path = "skills/writing/clear-writing" }')
+        self.write("skills/writing/clear-writing/SKILL.md", "Write.\n")
+        self.write("skills/writing/clear-writing/scripts/guide.py", "")
+        self.write(f"{self.SKILL}/references/method.md", "Run `scripts/guide.py`.\n")
+        self.refused("names scripts/guide.py")
+        self.write(f"{self.SKILL}/references/method.md", "Run `scripts/guide.py` of the `clear-writing` skill.\n")
+        self.locked()
+
     def test_missing_references_are_refused(self):
         for text, reason in (("[gone](references/gone.md)", "links to references/gone.md"),
+                             ("Read [the guide][g].\n\n[g]: guide.md\n", "links to guide.md"),
                              ("[draft](evals/draft.md)", "links to evals/draft.md"),
                              ("[sibling](../rdf-store/SKILL.md)", "links to ../rdf-store/SKILL.md"),
                              ("Run `scripts/gone.py`.", "names scripts/gone.py")):
@@ -446,6 +541,10 @@ reason = "made up"
         self.write(path, good)
         self.edit("distribution/core.toml", 'rdflib = "BSD-3-Clause"', 'rdflib = "unknown"')
         self.refused("rights: the package rdflib")
+        self.edit("distribution/core.toml", 'rdflib = "unknown"', 'rdflib = "Unverified licence"')
+        self.refused("rights: the package rdflib")
+        self.edit("distribution/core.toml", 'rdflib = "Unverified licence"', 'rdflib = "Apache-2.0 OR BSD-2-Clause"')
+        self.locked()
 
     def test_a_rules_only_profile_holds_no_model_and_no_language_without_its_tokenizer(self):
         self.edit("distribution/core.toml", 'languages = ["en"]', 'languages = ["en"]\nrules_only = true')
@@ -455,6 +554,12 @@ reason = "made up"
                 self.write("distribution/core.requirements.txt", f"rdflib==7.6.0 \\\n --hash=sha256:{HASH}\n{package}==1.0 \\\n --hash=sha256:{HASH}\n")
                 self.refused(f"{package} is a model or a remote service")
         self.write("distribution/core.requirements.txt", f"rdflib==7.6.0 \\\n --hash=sha256:{HASH}\n")
+        rules = (self.repo / "distribution/core.toml").read_text()
+        self.write("distribution/core.toml", rules + '[[fetch]]\npath = "skills/ontology/scripts/tool.py"\nwhat = "a store"\n')
+        self.refused("may reach another computer, and this profile is rules only")
+        self.write("distribution/core.toml", rules.replace('name = "spacy"', 'name = "gliner"'))
+        self.refused("gliner is a model or a remote service")
+        self.write("distribution/core.toml", rules)
         self.edit("distribution/core.toml", 'languages = ["en"]', 'languages = ["en", "ja"]')
         self.refused("the language ja needs sudachipy")
 
@@ -533,6 +638,53 @@ class OptionalProfile(Fixture):
         code, said = self.extra("decisions")
         self.assertEqual((code, "map calls the skill research" in said), (1, True), said)
 
+    def test_a_row_for_one_mode_does_not_reach_another(self):
+        self.write("skills/map/scripts/run.ts", "fetch(address)\n", self.up)
+        git(self.up, "add", "-A")
+        git(self.up, "commit", "-qm", "y")
+        self.up_commit = git(self.up, "rev-parse", "HEAD")
+        rows = """
+[[fetch]]
+path = "skills/map/scripts/run.ts"
+what = "a map"
+modes = ["decisions"]
+[[tool]]
+name = "node"
+required = true
+needed_for = "maps"
+modes = ["decisions"]
+"""
+        self.write("distribution/extra.toml", self.optional() + rows)
+        for modes, tools in ((("interview",), []), (("decisions",), ["node"]), (("interview", "decisions"), ["node"])):
+            code, said = self.extra(*modes)
+            self.assertEqual(code, 0, said)
+            lock = json.loads((self.home / "extra.json").read_text())
+            self.assertEqual(([t["name"] for t in lock["tools"]], len(lock["fetches"])), (tools, len(tools)))
+        self.write("distribution/extra.toml", self.optional() + rows.replace('"decisions"', '"decision"'))
+        code, said = self.extra("interview")
+        self.assertEqual((code, "names a mode that is not there: decision" in said), (1, True), said)
+
+    def test_an_upstream_skill_is_taken_whole(self):
+        self.write("skills/ask/guide.md", "More.\n", self.up)
+        git(self.up, "add", "-A")
+        git(self.up, "commit", "-qm", "y")
+        self.edit("distribution/extra.toml", self.up_commit, git(self.up, "rev-parse", "HEAD"))
+        self.edit("distribution/extra.toml", 'path = "skills/ask",', 'path = "skills/ask", omit = ["guide.md"],')
+        code, said = self.extra("interview")
+        self.assertEqual((code, "is taken whole, so it cannot omit" in said), (1, True), said)
+
+    def test_each_way_to_call_another_skill_is_seen(self):
+        for text, called in (("Use the `research` skill first.\n", True), ("Then use the research skill.\n", True),
+                             ("Run the skill `research`.\n", True), ("Call /research now.\n", True),
+                             ("Do some research with skill.\n", False)):
+            with self.subTest(text):
+                self.write("skills/ask/SKILL.md", text, self.up)
+                git(self.up, "commit", "-qam", "y")
+                self.up_commit = git(self.up, "rev-parse", "HEAD")
+                self.write("distribution/extra.toml", self.optional())
+                code, said = self.extra("interview")
+                self.assertEqual((code, "ask calls the skill research" in said), (int(called), called), said)
+
     def test_without_the_upstream_only_the_optional_profile_stops(self):
         code, said = self.extra("interview", upstream=False)
         self.assertEqual((code, "clone https://example.org/upstream yourself" in said), (1, True), said)
@@ -609,7 +761,16 @@ class Tools(Fixture):
         for name, text in programs.items():
             (folder / name).write_text(f"#!/bin/sh\necho '{text}'\n")
             (folder / name).chmod(0o755)
-        return {"PATH": str(folder), "TLA2TOOLS": ""}
+        # An environment that has everything, as far as this uv says. A test that is about packages says otherwise.
+        self.program("uv", "echo 'Would make no changes' >&2\necho 'uv 0.12.3'")
+        (self.home / "env/bin").mkdir(parents=True, exist_ok=True)
+        self.program("../env/bin/python", f'exec "{sys.executable}" "$@"')
+        return {"PATH": str(folder), "TLA2TOOLS": "", "VIRTUAL_ENV": str(self.home / "env")}
+
+    def program(self, name, text):
+        path = self.home / "bin" / name
+        path.write_bytes(b"#!/bin/sh\n" + (text if isinstance(text, bytes) else text.encode()) + b"\n")
+        path.chmod(0o755)
 
     def declared(self, *rows):
         self.write("distribution/core.toml", CORE + "".join(f"[[tool]]\n{row}\nneeded_for = 'charts'\n" for row in rows))
@@ -631,7 +792,14 @@ class Tools(Fixture):
         self.assertEqual((code, "git: did not give its version" in said, "OK: node: 22.18.0" in said, "OK: plannotator" in said), (3, True, True, True), said)
         self.assertEqual(env["PATH"], str(self.home / "bin"))
         after = sorted(p for p in self.home.rglob("*") if ".git" not in p.parts and p.parent != self.home / "bin")
-        self.assertEqual([p for p in after if p != self.home / "bin"], before)
+        self.assertEqual([p for p in after if p != self.home / "bin" and self.home / "env" not in (p, *p.parents)], before)
+
+    def test_an_optional_tool_that_answers_nonsense_blocks_nothing(self):
+        self.declared('name = "node"\nrequired = false')
+        env = self.bin(git="git version 2.50.1")
+        self.program("node", b"printf '\\377\\376'")
+        code, said = self.run_tool("tools", self.home / "out", env=env)
+        self.assertEqual((code, "MISSING, optional: node: did not give its version" in said), (0, True), said)
 
     def test_a_file_tool_must_be_the_pinned_file(self):
         jar = self.home / "tla.jar"
@@ -648,20 +816,63 @@ class Tools(Fixture):
     def test_the_packages_of_an_environment(self):
         self.staged()
         for answer, status, code, words in (("Would make no changes", 0, 0, "every pinned package is installed"),
-                                            ("Would install 1 package", 0, 3, "not every pinned package is installed"),
-                                            ("no version", 1, 3, "not every pinned package is installed")):
+                                            ("Would install 1 package", 0, 3, "not installed: rdflib 7.6.0"),
+                                            ("no version", 1, 3, "not installed: rdflib 7.6.0")):
             env = self.bin(git="git version 2.50.1")
-            (self.home / "bin/uv").write_text(f"#!/bin/sh\necho \"$@\" > {self.home}/asked\necho '{answer}' >&2\nexit {status}\n")
-            (self.home / "bin/uv").chmod(0o755)
-            got, said = self.run_tool("tools", self.home / "out", "--python", sys.executable, env=env)
-            self.assertEqual((got, words in said), (code, True), said)
-            asked = (self.home / "asked").read_text().split()
-            self.assertLessEqual({"--dry-run", "--offline", "--require-hashes", "--no-build"}, set(asked))
-        got, said = self.run_tool("tools", self.home / "out", "--wheels", self.home, env=env)
-        self.assertEqual((got, "does not hold every pinned package" in said), (3, True), said)
-        self.assertLessEqual({"--dry-run", "--no-index", "--find-links"}, set((self.home / "asked").read_text().split()))
-        got, said = self.run_tool("tools", self.home / "out", "--python", sys.executable, env=self.bin(git="git version 2.50.1"))
+            self.program("../env/bin/python", "echo '[[\"RDFLib\", \"7.5.0\"], [\"spacy\", \"3.8.21\"]]'")
+            self.program("uv", f"echo \"$@\" > {self.home}/asked\n/usr/bin/env > {self.home}/given\necho '{answer}' >&2\nexit {status}")
+            for target in ("out", "c.zip"):
+                got, said = self.run_tool("tools", self.home / target, env={**env, "UV_FIND_LINKS": "https://example.org"})
+                self.assertEqual((got, words in said, "OK: spacy 3.8.21: installed" in said), (code, True, True), said)
+            self.assertLessEqual({"--dry-run", "--offline", "--no-config", "--require-hashes", "--no-build"},
+                                 set((self.home / "asked").read_text().split()))
+            given = (self.home / "given").read_text()
+            self.assertIn("UV_PYTHON_DOWNLOADS=never", given)
+            self.assertNotIn("UV_FIND_LINKS", given)
+        (self.home / "bin/uv").unlink()
+        got, said = self.run_tool("tools", self.home / "out", env=env)
         self.assertEqual((got, "uv is not there" in said), (3, True), said)
+
+    def test_without_an_environment_no_package_counts_as_installed(self):
+        self.staged()
+        env = self.bin(git="git version 2.50.1")
+        for place, words in (("", "no environment was given"), (str(self.home / "gone"), "did not answer")):
+            code, said = self.run_tool("tools", self.home / "out", env={**env, "VIRTUAL_ENV": place})
+            self.assertEqual((code, words in said, "rdflib 7.6.0" in said), (3, True, True), said)
+            self.assertIn("MISSING, optional: spacy 3.8.21: not installed. Needed for local rules", said)
+
+    @unittest.skipUnless(shutil.which("uv"), "uv is not installed")
+    def test_the_real_uv_tells_an_installed_package_from_a_wheel(self):
+        wheels, empty, env = self.home / "wheels", self.home / "empty", self.home / "real"
+        wheels.mkdir()
+        empty.mkdir()
+        wheel, about = wheels / "rdflib-7.6.0-py3-none-any.whl", "rdflib-7.6.0.dist-info"
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("rdflib/__init__.py", "")
+            archive.writestr(f"{about}/METADATA", "Metadata-Version: 2.1\nName: rdflib\nVersion: 7.6.0\n")
+            archive.writestr(f"{about}/WHEEL", "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+            archive.writestr(f"{about}/RECORD", f"rdflib/__init__.py,,\n{about}/METADATA,,\n{about}/WHEEL,,\n{about}/RECORD,,\n")
+        self.edit("distribution/core.requirements.txt", HASH, hashlib.sha256(wheel.read_bytes()).hexdigest())
+        self.staged()
+        python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+        def uv(*args):
+            subprocess.run(["uv", *map(str, args)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
+
+        def tools(folder):
+            return self.run_tool("tools", self.home / "out", "--python", python, "--wheels", folder)
+        uv("venv", "--offline", "--python", sys.executable, env)
+        code, said = tools(wheels)
+        self.assertEqual((code, "MISSING: packages: not installed: rdflib 7.6.0" in said, "OK: wheels" in said), (3, True, True), said)
+        uv("pip", "install", "--offline", "--no-index", "--find-links", wheels, "--python", python, "rdflib")
+        code, said = tools(wheels)
+        self.assertEqual((code, "OK: packages" in said, "OK: wheels" in said), (0, True, True), said)
+        # What is installed here says nothing about the next computer.
+        code, said = tools(empty)
+        self.assertEqual((code, "OK: packages" in said, "MISSING: wheels" in said), (3, True, True), said)
+        # An address is no folder, and nobody is asked.
+        code, said = tools("http://127.0.0.1:9/wheels/")
+        self.assertEqual((code, "names no folder on this computer" in said), (1, True), said)
 
 
 class ThisRepository(unittest.TestCase):

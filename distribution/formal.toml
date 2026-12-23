@@ -36,12 +36,14 @@ name = "node"
 required = true
 needed_for = "every chart"
 at_least = "22.18"
+modes = ["formal"]
 
 [[tool]]
 name = "java"
 required = true
 needed_for = "checking a TLA+ model"
 at_least = "11"
+modes = ["formal"]
 
 [[tool]]
 name = "tla2tools.jar"
@@ -49,39 +51,52 @@ required = true
 needed_for = "checking a TLA+ model without a download"
 env = "TLA2TOOLS"
 sha256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+modes = ["formal"]
 
 [[tool]]
 name = "lean"
 required = false
 needed_for = "charts of a Lean proof"
 exactly = "4.34.1"
+modes = ["formal"]
 
 [[tool]]
 name = "mise"
 required = false
 needed_for = "letting statechart download TLC, Java or Lean itself"
+modes = ["formal"]
 
 [[fetch]]
 path = "skills/statechart/scripts/run.ts"
 what = "TLC 1.7.4 and Java through mise, at the first model check, unless TLA2TOOLS and JAVA name files you already have"
+modes = ["formal"]
 
 [[fetch]]
 path = "skills/statechart/scripts/lean/run.ts"
 what = "Lean 4.34.1 through mise, at the first proof, unless LEAN_SYSROOT or PATH holds that version"
+modes = ["formal"]
 
 [[fetch]]
 path = "skills/statechart/scripts/lean/toolchain.ts"
 what = "nothing itself: it holds the address and the digests of the Lean download"
+modes = ["formal"]
+
+[[companion]]
+name = "the made-up command-line tool of an example"
+needed_for = "nothing: the example shows how a project describes its own tool"
+programs = ["control-notes", "notes"]
 
 [[capability]]
 name = "chart of a TLA+ model that TLC checks"
 tested = ["macOS on Apple silicon, Node 22, Java 24"]
 limits = "one small model, run from the unpacked candidate with TLA2TOOLS and JAVA set and no network"
+modes = ["formal"]
 
 [[capability]]
 name = "chart of a Lean proof"
 tested = []
 limits = "Lean is not installed on the computer that staged this"
+modes = ["formal"]
 
 [[capability]]
 name = "writing and maintaining a project's own checks with the other four skills"

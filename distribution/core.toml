@@ -184,6 +184,16 @@ needed_for = "a guided interview; the discovery profile holds them, and a manual
 name = "create-formal-verification-skill, maintain-formal-verification-skill, statechart"
 needed_for = "guided formal checks; the formal profile holds them"
 
+[[companion]]
+name = "programs that a document mentions and no script here starts"
+needed_for = "optional steps that a person runs: loading into Neo4j with cypher-shell, reasoning with ROBOT, extracting candidate terms with OntoGPT"
+programs = ["cypher-shell", "ontogpt", "robot"]
+
+[[companion]]
+name = "a made-up command in a writing example"
+needed_for = "nothing"
+programs = ["migrate"]
+
 [[accepted]]
 path = 'skills/rdf-store/scripts/test_deliver.py'
 text = '''://user:word@'''
