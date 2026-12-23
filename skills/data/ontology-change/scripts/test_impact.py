@@ -83,6 +83,23 @@ def class_rule(proposed: int, structure: int, meaning_kept: bool, broken: bool, 
     return impact.needed_class(proposed, structure, meaning_kept, impact.verdict(broken, unsettled))
 
 
+# Headers that no package may have, each with what is said about it. Rules 1 and 14 of release.md, ontology skill.
+OWN = f'<{B}bread> a owl:Ontology ; owl:versionIRI <{B}bread/1.0.0> ; owl:versionInfo "1.0.0" .\n'
+BAD_HEADERS = (
+    ("", "describes 0 ontologies in bread.ttl"),
+    (OWN + "b:other a owl:Ontology .\n", "describes 2 ontologies in bread.ttl"),
+    (OWN.replace(f"owl:versionIRI <{B}bread/1.0.0> ; ", ""), "has 0 version IRIs in its header"),
+    (OWN + f"<{B}bread> owl:versionIRI b:other .\n", "has 2 version IRIs in its header"),
+    (OWN.replace(' ; owl:versionInfo "1.0.0"', ""), "does not name this version, and no other, in its header"),
+    *(
+        (OWN.replace("bread/1.0.0", f"bread/{other}"), "does not name this version, and no other, in its header")
+        for other in ("2.0.0", "11.0.0", "1.0.0-rc.1", "1.0.01", "2.1.0.0")
+    ),
+    (OWN.replace("1.0.0", "2.0.0"), "does not name this version, and no other, in its header"),
+    (OWN + f'<{B}bread> owl:versionInfo "2.0.0" .\n', "does not name this version, and no other, in its header"),
+)
+
+
 class Bakery(unittest.TestCase):
     """The templates as a working project. The change adds one field to the bread module."""
 
@@ -116,7 +133,8 @@ class Bakery(unittest.TestCase):
             text = text.replace(old, new)
         path.write_text(text, encoding="utf-8")
 
-    def package(self, releases, module, version, body, shapes="", needs=None, header=None):
+    def package(self, releases, module, version, body, shapes="", needs=None, header=None, top=None):
+        """header: other requirements than the manifest has. top: the whole header as Turtle."""
         folder = self.home / releases / module / version
         shutil.rmtree(folder, ignore_errors=True)
         asks = (
@@ -126,8 +144,14 @@ class Bakery(unittest.TestCase):
         )
         self.write(
             f"{releases}/{module}/{version}/{module}.ttl",
-            PREFIXES + f"<{B}{module}> a owl:Ontology ; "
-            f'owl:versionIRI <{B}{module}/{version}> ; owl:versionInfo "{version}"{asks} .\n' + body,
+            PREFIXES
+            + (
+                f"<{B}{module}> a owl:Ontology ; "
+                f'owl:versionIRI <{B}{module}/{version}> ; owl:versionInfo "{version}"{asks} .\n'
+                if top is None
+                else top
+            )
+            + body,
         )
         self.write(f"{releases}/{module}/{version}/shapes.ttl", PREFIXES + shapes)
         self.write(
@@ -694,6 +718,32 @@ class Packages(Bakery):
         self.package("releases", "shop", "2.0.0", SHOP, needs={"bread": "1.0.0"}, header={"bread": "0.9.0"})
         self.pins(baseline=("shop", "2.0.0"), candidate=("bread", "1.1.0-rc.1"))
         self.assertOpen("shop 2.0.0 requires other versions in its header than in its manifest")
+
+    def test_only_the_header_says_what_a_package_requires(self):
+        said = f"b:receipt a b:Record ; dcterms:requires <{B}bread/{{}}> .\n"      # a record, and no header
+        self.package("releases", "shop", "2.0.0", SHOP + said.format("1.0.0"), needs={"bread": "1.0.0"}, header={})
+        self.pins(baseline=("shop", "2.0.0"), candidate=("bread", "1.1.0-rc.1"))
+        self.assertOpen("shop 2.0.0 requires other versions in its header than in its manifest")
+        self.package("releases", "shop", "2.0.0", SHOP + said.format("0.9.0"), needs={"bread": "1.0.0"})
+        self.pins(baseline=("shop", "2.0.0"), candidate=("bread", "1.1.0-rc.1"))
+        self.assertNotIn("requires other versions in its header", " ".join(self.assess()["open"]))
+
+    def test_a_package_without_one_proper_header_is_open(self):
+        record = f'b:receipt a b:Record ; owl:versionIRI <{B}bread/1.0.0> ; owl:versionInfo "1.0.0" .\n'   # no header
+        for top, said in BAD_HEADERS:
+            with self.subTest(said, top=top):
+                self.package("releases", "bread", "1.0.0", BREAD + record, top=top)
+                # The shop names no version of the bread in its header, which must not pass because the bread has none.
+                self.package("releases", "shop", "2.0.0", SHOP, needs={"bread": "1.0.0"}, header={})
+                self.pins(baseline=("shop", "2.0.0"), candidate=("bread", "1.1.0-rc.1"))
+                self.assertOpen(f"bread 1.0.0 {said}")
+
+    def test_a_version_iri_may_have_any_form_that_names_the_version(self):
+        for form in ("bread-1.0.0", "releases/v1.0.0", "1.0.0/bread", "bread#1.0.0"):
+            with self.subTest(form):
+                self.package("releases", "bread", "1.0.0", BREAD, top=OWN.replace("bread/1.0.0", form))
+                self.pins(baseline=("bread", "1.0.0"), candidate=("bread", "1.1.0-rc.1"))
+                self.assertFalse([item for item in self.assess()["open"] if "header" in item])
 
     def test_an_ontology_from_elsewhere_is_compared_by_its_files(self):
         for name, body in (("old", BREAD), ("new", BREAD + field("allergen"))):

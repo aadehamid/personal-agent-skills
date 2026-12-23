@@ -19,7 +19,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "ontology-change" / "scripts")]
 import rdflib  # noqa: E402
 import retire  # noqa: E402
-from test_impact import BREAD, B, Bakery, field, sha  # noqa: E402
+from test_impact import BAD_HEADERS, BREAD, B, Bakery, field, sha  # noqa: E402
 
 DAY = date(2026, 12, 23)
 PRICE, NEW = B + "price", B + "listPrice"
@@ -1235,6 +1235,14 @@ class Release(Plan):
         said = f"b:other a owl:Ontology ; dcterms:requires <{B}bread/2.0.0> .\n"
         self.package("releases", "shop", "1.0.0", said, needs={"bread": "2.0.0"}, header={"paper": "1.0.0"})
         self.refused("NO shop 1.0.0 describes 2 ontologies in shop.ttl")
+
+    def test_a_package_without_one_proper_header_is_refused(self):
+        self.package("releases", "shop", "1.0.0", "", needs={"cake": "1.0.0"})
+        record = f'b:receipt owl:versionIRI <{B}cake/1.0.0> ; owl:versionInfo "1.0.0" .\n'   # a record, and no header
+        for top, said in BAD_HEADERS:
+            with self.subTest(said, top=top):
+                self.package("releases", "cake", "1.0.0", record, top=top.replace("bread", "cake"))
+                self.refused(f"NO cake 1.0.0 {said.replace('bread', 'cake')}", only=False)
 
 
 if __name__ == "__main__":

@@ -23,9 +23,10 @@ It reads three kinds of TOML files (examples in templates/). Paths are relative 
 
 What it does:
   1. Resolves the exact packages of both sides from their manifests, with every package that asks for each one. A
-     package that is missing, altered or not the pinned one, a cycle, an import that nothing here declares, and two
-     paths that ask for two versions are all left open; it never picks a version. The packages that a consumer uses
-     outside the two sides are looked up in the baseline's releases folder and get the same checks.
+     package that is missing, altered or not the pinned one, a header that is not proper or requires other versions
+     than the manifest, a cycle, an import that nothing here declares, and two paths that ask for two versions are all
+     left open; it never picks a version. The packages that a consumer uses outside the two sides are looked up in the
+     baseline's releases folder and get the same checks.
   2. Lists the terms that differ, and runs every question of the catalogue on both sides with the same data. A question
      tests a term when it fails on the baseline without that term; to name the term is not enough.
   3. Checks each consumer's records against the shapes of both sides. A record that no shape with a constraint looks at
@@ -340,9 +341,12 @@ class Side:
                 continue
             folder = self.folder(module, version)
             graph, both = load([folder / f"{module}.ttl"]), load([folder / f"{module}.ttl", folder / "shapes.ttl"])
-            about[module, version] = (graph.objects(None, OWL.versionIRI), graph.objects(None, DCTERMS.requires),
-                                      both.objects(None, OWL.imports))
             declared |= both.objects(None, OWL.versionIRI) | both.subjects(RDF.type, OWL.Ontology)
+            own, asked, wrong = header(graph, module, version)
+            if wrong:
+                problems.append(f"{module} {version} {wrong}")
+            else:
+                about[module, version] = {own}, asked, both.objects(None, OWL.imports)
         for (module, version), (_, asked, imports) in about.items():
             direct = packages[module, version].items()
             if all(d in about for d in direct) and asked != set().union(*(about[d][0] for d in direct)):
@@ -358,6 +362,22 @@ class Side:
                  **({"manifest": None if m in self.unresolved else self.pinned.get((m, v))} if self.managed else
                     {"files": {self.inputs.name(p): self.inputs.digest(p) for p in [*self.files[m], *self.shapes[m]]}})}
                 for m, v in sorted(self.packages.items())]
+
+
+def header(graph, module, version):
+    """The version IRI that a package gives itself, what it requires, and what is wrong with its header, if anything
+    (release.md of the ontology skill, rules 1 and 14). No other record of the package counts, whatever it says."""
+    found = graph.subjects(RDF.type, OWL.Ontology)
+    if len(found) != 1:
+        return None, None, f"describes {len(found)} ontologies in {module}.ttl, and its header has to be the only one"
+    own, asked, named = (graph.objects(*found, p) for p in (OWL.versionIRI, DCTERMS.requires, OWL.versionInfo))
+    if len(own) != 1:
+        return None, None, f"has {len(own)} version IRIs in its header, and it needs one"
+    # 11.0.0 and 1.0.0-rc.1 do not name 1.0.0
+    in_iri = re.search(rf"(?<![\d.]){re.escape(version)}(?![\w.-])", str(*own))
+    if {str(v) for v in named} != {version} or not in_iri:
+        return None, None, "does not name this version, and no other, in its header"
+    return *own, asked, None
 
 
 def required(start, packages):
