@@ -526,6 +526,7 @@ class Approved(Till):
         self.edit("viewer-1.0.0.html", ("2 old fields", "2 fields"))
         new = self.home / "releases/bread/2.0.0/bread.ttl"
         self.nothing_done()
+        good = new.read_text()
         new.write_text("@prefix invalid remainder")
         self.assertIn("cannot be read", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
         self.write("consequences.toml", "not toml")
@@ -533,6 +534,7 @@ class Approved(Till):
         self.assertEqual(self.current_slot(), "a")
         new.unlink()
         self.assertEqual(self.tool("back")[0], 0)
+        new.write_text(good)
         self.edit("delivery-2.0.0.toml", ('"current.json"', '"\\u0000"'))
         self.assertEqual(self.tool("back")[0], 0)
 
@@ -955,9 +957,14 @@ class Model(unittest.TestCase):
                 self.assertEqual(config.count(change[0]), 1)
                 config = config.replace(*change)
             (Path(work) / "Rollout.cfg").write_text(config, encoding="utf-8")
-            java = [os.environ.get("JAVA", "java"), "-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers", "1"]
+            # TLC unpacks its modules into the temporary folder, so two runs at once need one each
+            java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]
             r = subprocess.run(
-                [*java, "-deadlock", "Rollout.tla"], capture_output=True, text=True, cwd=work, timeout=600
+                [*java, "tlc2.TLC", "-workers", "1", "-deadlock", "Rollout.tla"],
+                capture_output=True,
+                text=True,
+                cwd=work,
+                timeout=600,
             )
         return r.returncode, r.stdout + r.stderr, re.findall(r"^State \d+: <?(\w+)", r.stdout, re.M)
 
