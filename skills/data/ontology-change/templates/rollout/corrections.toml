@@ -1,0 +1,115 @@
+# The evidence behind an action, by the day it held and the day it was recorded (the ontology skill's
+# templates/conclusions.toml explains every table). The example: a limit rises from USD 10,000 to USD 15,000 on 1 April,
+# and this is recorded on 1 July. An invoice of 15 May for USD 12,000 needed a second approval by what was known then.
+# By what is known now it did not. Neither answer releases a payment.
+conclusions = "ontology-conclusions/1"
+id = "purchasing"
+
+[[source]]
+id = "policy-1"
+title = "Purchasing policy, version 1"
+recorded = 2026-01-05
+
+[[source]]
+id = "policy-2"
+title = "Purchasing policy, version 2"
+recorded = 2026-07-01
+
+[[source]]
+id = "invoices"
+title = "Extract of the invoices"
+recorded = 2026-05-15
+
+[[predicate]]
+id = "amount-in"
+meaning = "The invoice's amount is in this band."
+from = ["invoice"]
+to = ["band"]
+one_way = true
+says = "fact"
+evidence = ["observed event"]
+example = ["flour-invoice", "over-10000-to-15000"]
+counterexample = ["over-10000-to-15000", "flour-invoice"]
+
+[[predicate]]
+id = "needs"
+meaning = "The invoice must have this before it is paid. It does not say that it had it."
+from = ["invoice"]
+to = ["approval"]
+one_way = true
+says = "obligation"
+evidence = ["source statement"]
+example = ["flour-invoice", "second-approval"]
+counterexample = ["second-approval", "flour-invoice"]
+
+[[thing]]
+id = "flour-invoice"
+kind = "invoice"
+
+[[thing]]
+id = "over-10000-to-15000"
+kind = "band"
+
+[[thing]]
+id = "over-15000"
+kind = "band"
+
+[[thing]]
+id = "second-approval"
+kind = "approval"
+
+[[statement]]
+id = "S1"
+predicate = "amount-in"
+subject = "flour-invoice"
+object = "over-10000-to-15000"
+origin = "observed event"
+method = "read from the amount column"
+verdict = "APPROVE"
+source = "invoices"
+where = "row 88"
+from = 2026-05-15
+recorded = 2026-05-15
+
+[[rule]]
+id = "middle-band@1"
+if = [{ predicate = "amount-in", subject = "?invoice", object = "over-10000-to-15000" }]
+then = { predicate = "needs", subject = "?invoice", object = "second-approval" }
+source = "policy-1"
+where = "section 2"
+approved_by = "the purchasing lead"
+decision = "docs/decisions/purchasing.md"
+from = 2026-01-01
+until = 2026-12-31
+recorded = 2026-01-05
+no_exceptions = "the purchasing lead, in the whole policy"
+
+[[rule]]
+id = "middle-band@2"
+if = [{ predicate = "amount-in", subject = "?invoice", object = "over-15000" }]
+then = { predicate = "needs", subject = "?invoice", object = "second-approval" }
+source = "policy-2"
+where = "section 2"
+approved_by = "the purchasing lead"
+decision = "docs/decisions/purchasing.md"
+from = 2026-04-01
+recorded = 2026-07-01
+no_exceptions = "the purchasing lead, in the whole policy"
+
+[[completeness]]
+id = "policy-is-complete"
+predicate = "needs"
+source = "policy-1"
+where = "section 1: nothing else asks for a second approval"
+approved_by = "the purchasing lead"
+from = 2026-01-01
+recorded = 2026-01-05
+
+[[question]]
+id = "flour-invoice-needs-approval"
+predicate = "needs"
+subject = "flour-invoice"
+object = "second-approval"
+on = 2026-05-15
+known = 2026-05-15
+expect = "supported"

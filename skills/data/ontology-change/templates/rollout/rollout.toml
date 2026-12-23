@@ -1,0 +1,55 @@
+# Moving one consumer to another release, read by scripts/rollout.py. Keep it outside the released packages. Paths are
+# relative to this file. An approval covers this file, both sides and the reports named here: change one, ask again.
+rollout = "consumer-rollout/1"
+id = "R-1"
+request = "CR-1"
+consumer = "till"                    # its id in the consumer register
+
+# The report of impact.py that found this consumer affected.
+assessment = "assessment-report.json"
+
+# A rehearsal runs on stores, copies and a record of its own. A live rollout then names the rehearsal's last status
+# report: environment = "live" and rehearsal = "rehearsal-status.json".
+environment = "rehearsal"
+
+# Who runs the steps, who may approve them, and who is told when they take too long.
+operator = "store operator"
+approver = "till owner"
+escalate_to = "bakery owner"
+finish_within_hours = 4
+
+# When the operator stops and goes back, whatever the script says.
+stop_when = ["The till rejects a loaf that it sold yesterday."]
+
+# Each question whose answer differs between the two sides, with the reason. {} says that every answer stays.
+answers_to_change = { CQ1 = "The till reads the allergen field from this release on." }
+
+# Written by the script; do not edit it. And the file that says what cannot be switched back (consequences.toml).
+journal = "journal.json"
+consequences = "consequences.toml"
+
+# Both are delivery files of the rdf-store skill, with one record and the same two slots.
+[before]
+delivery = "delivery-1.0.0.toml"
+slot = "a"
+[after]
+delivery = "delivery-2.0.0.toml"
+slot = "b"
+
+# Every other copy that the consumer reads: a file on a tablet, a viewer, an export, a cache. at is where it is read
+# now, a file or an http(s) address; before and after are what it must be on each side, byte for byte.
+[[copy]]
+id = "tablet"
+kind = "offline copy"
+holder = "counter staff"
+files = [{ at = "tablet/bread.ttl", before = "releases/bread/1.0.0/bread.ttl", after = "releases/bread/2.0.0/bread.ttl" }]
+
+# A file that is not one of the release's own files also names a text that only that side shows.
+[[copy]]
+id = "viewer"
+kind = "viewer"
+holder = "store operator"
+files = [{ at = "viewer/index.html", before = "viewer-1.0.0.html", after = "viewer-2.0.0.html", shows_before = "2 fields", shows_after = "3 fields" }]
+
+# When there is none, say who knows that, instead of the [[copy]] tables:
+# no_copies = { role = "till owner", words = "The till asks the store each time.", on = 2026-12-20 }

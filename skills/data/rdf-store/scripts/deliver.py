@@ -392,8 +392,9 @@ def tell_answers(results):
     return all(r["status"] == "pass" for r in results)
 
 
-def cmd_load(args):
-    delivery = Delivery(args.delivery, True)
+def cmd_load(args, delivery=None):
+    """Load a delivery. A caller that read and compared the files already gives what it read."""
+    delivery = delivery or Delivery(args.delivery, True)
     if args.slot not in delivery.slots:
         raise rs.BadInput(f"{args.delivery} has no slot {args.slot}")
     if args.report:
