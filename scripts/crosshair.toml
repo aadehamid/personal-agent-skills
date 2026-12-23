@@ -205,6 +205,21 @@ reading_rule = [
 ]
 
 ['skills/data/ontology-lifecycle/scripts/test_watch.py']
+observed_rule = [
+    '(looked: int, since: int, incident: int, needed: int) -> bool',
+    'pre: since <= looked and needed >= 0',
+    'post: not __return__ or looked > incident',
+    'post: not __return__ or (looked - since >= needed and looked - incident >= needed)',
+    'post: __return__ or looked <= incident or looked - since < needed or looked - incident < needed',
+]
+accepted_rule = [
+    '(accepted: int, since: int, incident: int) -> bool',
+    'post: __return__ == (accepted > incident and accepted >= since)',
+]
+close_rule = [
+    '(shown: bool, same_review: bool, accountable: bool) -> bool',
+    'post: __return__ == (shown and same_review and accountable)',
+]
 use_rule = [
     '(conflict: bool, unverified: bool, questioned: bool, level: str) -> str',
     'pre: level in ("", "restricted", "suspended")',

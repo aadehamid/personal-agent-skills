@@ -3,20 +3,21 @@ name: ontology-lifecycle
 description: >-
   Watches what a released ontology rests on and handles an incident: finds a source, checked code, exception, checker or
   vocabulary that changed without notice, opens one case for it, stops the uses it reaches under rules approved in
-  advance, and names who has to act. Use when someone asks whether an upstream source changed, whether a use of the
+  advance, names who has to act, and closes the case once every consumer holds the repair. Use when someone asks whether an upstream source changed, whether a use of the
   ontology may go on, or what is overdue; reports that a source or an answer looks wrong; wants to set up what is
-  watched; or wants to dismiss a false alarm. Not for changing the ontology (ontology-change), checking a candidate's
+  watched; or wants to dismiss a false alarm, close a case or open one again. Not for changing the ontology (ontology-change), checking a candidate's
   answers (ontology-validation) or finding terms in a new document (ontology-discovery).
 ---
 
 # Ontology lifecycle
 
-You find a change, contain it and hand it to the person who decides. `scripts/watch.py` does the looking and keeps the
+You find a change, contain it, hand it to the person who decides, and prove the repair before the case closes. `scripts/watch.py` does the looking and keeps the
 ledger; its docstring holds the file format, the outcomes, the states of a use and the exit codes. **A quiet scan is not
 proof**: only an item that was compared in time supports a use.
 
 The script needs Python 3.11 or later, macOS or Linux, and the `ontology-change` skill beside this one. A `terms` item
-also needs `ontology-discovery`. If uv picks an older interpreter, set `UV_PYTHON` for this session.
+also needs `ontology-discovery`. A `rollout` item needs `rdf-store` and `ontology-validation`, and
+`--with rdflib --with pyoxigraph` in each command below. If uv picks an older interpreter, set `UV_PYTHON` for this session.
 
 ## Handling an incident
 
@@ -48,6 +49,30 @@ also needs `ontology-discovery`. If uv picks an older interpreter, set `UV_PYTHO
      Propose an item for it in the watch file.
    Done when the case is dismissed, or its owner has the request and knows that the case stays open.
 
+## Closing a case after the repair
+
+1. **Read what is missing.** Run a scan. The case shows a `to close` line for each thing that still has to be shown. For
+   a use without `served_by`, propose the items that look at what it really reads: its store, each copy, each printed
+   form.
+   Done when each `to close` line has a person who will provide it.
+2. **Renew the pins.** The items' owner approves what each one has to hold now: the new source, the new release, the new
+   text of a copy.
+   Done when a scan finds the case's item and every item of `served_by` the same. A consumer that still differs has the
+   old answer, so it needs the repair and not a new pin.
+3. **Get each owner's acceptance.** Show the owner of each use what was found and the review digest. After their words, run
+   `watch.py accept`. When the script says that an item is compared with what it was compared with before, find out
+   whether that consumer was forgotten. Pass `--unchanged` only after its holder says that it needed no change.
+   Done when no `to close` line speaks of an acceptance.
+4. **Observe, then close.** Keep scanning for the agreed days. Then ask one of the people accountable for the item, show
+   them the evidence of the repair, and run `watch.py close`.
+   Done when the script says that the case is closed.
+5. **Open it again when something contradicts it.** A scan does this on its own when a consumer is found wrong. For what a
+   person saw, run `watch.py report --case <id>`.
+   Done when `status` shows the case with a `reopened` line. Go back to *Stop what has to stop*.
+
+A lesson about the method, such as a scan that ran too seldom, is a separate proposal to this skill. Keep names, texts
+and evidence of the project out of it.
+
 ## Setting up what is watched
 
 1. Copy `templates/watch.toml` into the project that owns the ontology. Fill in one item for each source, checked
@@ -63,7 +88,8 @@ Done when a scan exits 0, or each line that says otherwise is explained to the o
 
 ## Rules at every step
 
-- **Only people decide.** Never sign for a role, choose a restriction, or move a pin so that a scan turns quiet.
+- **Only people decide.** Never sign for a role, write a receipt for its holder, choose a restriction, or move a pin so
+  that a scan turns quiet.
 - **Keep detection apart from repair.** Leave the ontology, the vocabulary and the ledger as they are; the script keeps
   its own ledger.
 - **Commands in a watch file run on this computer.** Read them before the first scan of a file that you did not write.

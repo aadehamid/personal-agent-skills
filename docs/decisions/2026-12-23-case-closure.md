@@ -1,0 +1,35 @@
+# Closing a case only when every consumer holds the repair
+
+Status: Decided  
+Date: 2026-12-23  
+Answers: [2026-12-23-case-closure-answers.md](2026-12-23-case-closure-answers.md)
+
+## Context
+
+A case that held a real change could not end. In a trial, a lending policy changed from 21 to 14 days, and the ontology was repaired. The letters still said 21 days, and nothing noticed. After somebody corrected the letters too, the case and its restriction stayed for good.
+
+The owner had approved that a case closes only on evidence of the deployed revision, the refreshed copies, the answers, the consumer's acceptance and a period of observation, and that it opens again on contradicting evidence. The answers file quotes this.
+
+## Decision
+
+The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
+
+- **What a use reads is watched like any other item.** A use names in `served_by` the items that look at it. A `rollout` item asks `rollout.py` what a store and its copies hold. A `receipt` item reads what the holder of a copy elsewhere wrote. A copy on this computer is a `source` item. A use that names none cannot be called repaired.
+- **A receipt counts from the moment its holder looked.** An old one that arrives late is therefore older than the trouble, and closes nothing.
+- **The owner of each use accepts the repair, and somebody accountable for the item closes the case.** Both name the digest of what they reviewed, and both follow fresh looks. An acceptance ends when a look goes wrong, when a look comes too late, when the case has new trouble, or when the use is described differently.
+- **An item that is still compared with the same thing as when the case opened has to be named.** Otherwise a consumer that everybody forgot would match its old pin and pass.
+- **The repair has to stay good for the days that the use agreed.** A gap longer than the item's `every_days` starts the count again.
+- **A closed case opens again, with its history, when an item it rested on is found wrong under the same pin.** So does a case that a report names, a dismissed one included. A different change of the case's own source is a new case. If that newer case is open already, the contradiction joins it, because an item has at most one open case.
+
+## Consequences
+
+- Each supported use needs an item that looks at what it reads, or its cases stay open.
+- A receipt is a person's word. The script checks its date and what it names, not whether it is true.
+- Closing takes at least the days of observation, and scans have to go on meanwhile.
+- Retirement of a release or a term is not covered here.
+
+## Alternatives considered
+
+- **Close on the repaired source alone.** The trial shows a consumer that still gives the old answer.
+- **Count a receipt from the day it is read.** The model then closes a reopened case on an old success.
+- **Open a new case for stale output.** The history of the repair that failed would be somewhere else.

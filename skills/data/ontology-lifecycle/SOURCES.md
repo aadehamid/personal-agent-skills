@@ -5,12 +5,12 @@ This file lists what the ontology-lifecycle skill draws on. Agents do not read i
 ## 1. The owner's decision
 
 - **What it is:** `docs/decisions/2026-12-23-missed-change.md` in this repository, with the approved recommendations in its answers file.
-- **What the skill took:** scheduled comparison beside notifications, one case per subject, restrictions approved in advance, a deputy and an escalation contact, and no edit on detection.
+- **What the skill took:** scheduled comparison beside notifications, one case per subject, restrictions approved in advance, a deputy and an escalation contact, and no edit on detection. From `docs/decisions/2026-12-23-case-closure.md` it took what has to be shown before a case closes, and when it opens again.
 
 ## 2. Code of the neighbouring skills
 
-- **What it is:** `assurance.py` and `reading.py` of `skills/data/ontology-change/scripts/`, and `terms.py`, `extract.py` and `trace_claim.py` of `skills/data/ontology-discovery/scripts/`.
-- **What the skill took:** `scripts/watch.py` calls them to compare checked code, to read TOML tables, and to check a terminology report and what may be read. It holds no copy.
+- **What it is:** `assurance.py`, `reading.py` and `rollout.py` of `skills/data/ontology-change/scripts/`, and `terms.py`, `extract.py` and `trace_claim.py` of `skills/data/ontology-discovery/scripts/`.
+- **What the skill took:** `scripts/watch.py` calls them to compare checked code, to read TOML tables, to look at a consumer's store and copies, and to check a terminology report and what may be read. It holds no copy.
 - **What it copies:** `scripts/request.py` from `skills/data/ontology-engineering/scripts/`, byte for byte.
 - **How to check for an update:** the tests of this skill run those files as they are in this repository.
 

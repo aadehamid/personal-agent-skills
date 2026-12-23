@@ -74,6 +74,30 @@ def assignee_rule(owner_here: bool, deputy_here: bool) -> str:
     return watch.assignee(owner_here, deputy_here)
 
 
+def observed_rule(looked: int, since: int, incident: int, needed: int) -> bool:
+    """
+    pre: since <= looked and needed >= 0
+    post: not __return__ or looked > incident
+    post: not __return__ or (looked - since >= needed and looked - incident >= needed)
+    post: __return__ or looked <= incident or looked - since < needed or looked - incident < needed
+    """
+    return watch.observed(looked, since, incident, needed)
+
+
+def accepted_rule(accepted: int, since: int, incident: int) -> bool:
+    """
+    post: __return__ == (accepted > incident and accepted >= since)
+    """
+    return watch.still_accepted(accepted, since, incident)
+
+
+def close_rule(shown: bool, same_review: bool, accountable: bool) -> bool:
+    """
+    post: __return__ == (shown and same_review and accountable)
+    """
+    return watch.may_close(shown, same_review, accountable)
+
+
 def toml(value):
     if isinstance(value, dict):
         return "{ " + ", ".join(f"{k} = {toml(v)}" for k, v in value.items()) + " }"
@@ -383,8 +407,8 @@ class FalseAlarms(Library):
         for _ in range(2):
             code, report = self.look()
             self.assertEqual((code, report["open_cases"]), (0, []))
-        self.assertEqual(report["dismissed"][0]["dismissed"]["words"], "Layout only.")
-        self.assertEqual(report["dismissed"][0]["dismissed"]["evidence"], {"why.md": self.sha("why.md")})
+        self.assertEqual(report["ended"][0]["ended"]["words"], "Layout only.")
+        self.assertEqual(report["ended"][0]["ended"]["evidence"], {"why.md": self.sha("why.md")})
         self.write("policy.md", "A loan lasts at most 14 days.\n")
         code, report = self.look()
         self.assertEqual((code, [c["id"] for c in report["open_cases"]]), (1, ["C2"]))
@@ -1009,10 +1033,9 @@ class TheFile(Library):
         self.assertEqual(tomllib.loads(TEMPLATE.read_text())["watch"], watch.WATCH)
 
 
-@unittest.skipUnless(os.environ.get("TLA2TOOLS") or os.environ.get("REQUIRE_TLC") == "1",
-                     "TLC is not installed (set TLA2TOOLS); this is not a pass")
-class Model(unittest.TestCase):
-    """TLC checks MissedChange.tla. Each broken variant, made here from a configuration, must fail."""
+class Tlc(unittest.TestCase):
+    """Runs one model of formal/ with one of its configurations, or with a variant made here."""
+    module = ""
 
     def tlc(self, name, *change):
         if not os.environ.get("TLA2TOOLS"):
@@ -1020,17 +1043,27 @@ class Model(unittest.TestCase):
         jar = os.environ["TLA2TOOLS"]
         self.assertEqual(watch.file_digest(jar), TLC_SHA256, f"{jar} is not tla2tools.jar 1.7.4")
         with tempfile.TemporaryDirectory() as work:
-            shutil.copy(FORMAL / "MissedChange.tla", work)
+            shutil.copy(FORMAL / f"{self.module}.tla", work)
             config = (FORMAL / name).read_text(encoding="utf-8")
             if change:
                 self.assertEqual(config.count(change[0]), 1)
                 config = config.replace(*change)
-            (Path(work) / "MissedChange.cfg").write_text(config, encoding="utf-8")
+            (Path(work) / f"{self.module}.cfg").write_text(config, encoding="utf-8")
             # TLC unpacks its modules into the temporary folder, so two runs at once need one each
             java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]
-            r = subprocess.run([*java, "tlc2.TLC", "-workers", "2", "-deadlock", "MissedChange.tla"],
+            r = subprocess.run([*java, "tlc2.TLC", "-workers", "2", "-deadlock", f"{self.module}.tla"],
                                capture_output=True, text=True, cwd=work, timeout=600)
         return r.returncode, r.stdout + r.stderr
+
+
+NEEDS_TLC = unittest.skipUnless(os.environ.get("TLA2TOOLS") or os.environ.get("REQUIRE_TLC") == "1",
+                                "TLC is not installed (set TLA2TOOLS); this is not a pass")
+
+
+@NEEDS_TLC
+class Model(Tlc):
+    """TLC checks MissedChange.tla. Each broken variant, made here from a configuration, must fail."""
+    module = "MissedChange"
 
     def test_support_is_earned_and_a_lasting_harmful_change_is_found(self):
         for name in ("MissedChange.cfg", "MissedChangeFound.cfg"):

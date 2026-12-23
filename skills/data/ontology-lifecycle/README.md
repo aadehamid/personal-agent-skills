@@ -2,7 +2,7 @@
 
 An agent skill that notices when something a released ontology rests on has changed, even when nobody said so. A library lends books for 21 days and its ontology says 21. The policy upstream changes to 14, and the message about it is lost. Every check inside the project still passes, because each compares the ontology with itself. This skill compares the policy with the version the ontology was built from, opens one case, suspends the letters that ask for late books, and names the person who has to answer by when.
 
-It changes no ontology. A false alarm ends here, with the owner's words and evidence. A real change goes to the `ontology-change` skill.
+It changes no ontology. A false alarm ends here, with the owner's words and evidence. A real change goes to the `ontology-change` skill. Its case closes after the repair was found at everything the letters are printed from, stayed there for the agreed days, and was accepted by the owner of the letters. If a letter with the old rule turns up later, the same case opens again.
 
 This README is for people. Agents read `SKILL.md`.
 
@@ -14,6 +14,8 @@ This README is for people. Agents read `SKILL.md`.
 | `scripts/watch.py` | the agent | Looks at every watched item, keeps the ledger of cases, and gives each use a state. Its docstring holds the file format and the exit codes. |
 | `templates/watch.toml` | the project | What is watched, for which uses, who acts, and what stops on its own. |
 | `formal/MissedChange.tla`, `formal/MissedChange.cfg`, `formal/MissedChangeFound.cfg` | a maintainer | The model of lost messages, failed looks and dismissals: what always holds, and when a change is found in the end. |
+| `formal/CaseClosure.tla`, `formal/CaseClosure.cfg`, `formal/CaseClosureAtOnce.cfg` | a maintainer | The model of closing and reopening one case, with receipts that are late or delivered again. |
+| `scripts/test_closing.py` | the check script | The tests of closing and reopening, in a library and in a bakery with a real store. They also run the second model. |
 | `scripts/test_watch.py` | the check script | The tests. They also run the model, and `terms.py` itself with spaCy and rdflib. |
 | `scripts/check_request.py` | the agent | Checks a request when an incident starts without the coordinator. |
 | `scripts/request.py` | `check_request.py` | A byte-identical copy of ontology-engineering's `request.py`. The repository's `scripts/test_shared_request.py` keeps it equal to the master. |
@@ -29,6 +31,8 @@ This README is for people. Agents read `SKILL.md`.
 | `exception` | Today with the exception's last day. |
 | `checker` | Whether a program is there and is the version expected. |
 | `terms` | The approved labels, the passages that mention each concept, and every readable line in order, with an approved baseline. New, changed, moved and removed lines count. It reads the report of `ontology-discovery`'s `terms.py`; the scan itself needs no spaCy. |
+| `rollout` | What a consumer's store and all its copies hold now, as `ontology-change`'s `rollout.py` finds it, with the release they have to hold. |
+| `receipt` | What the holder of a copy elsewhere wrote that it holds. It counts from the moment they looked. |
 
 A property ends in one of four ways. It is *in sync*. It was *updated*: the model was brought in line and confirmed again. It is a *bug*: the witness fails on the real code. Or it is *blocked*: a run is missing, did not finish, or the model is behind the code.
 
@@ -40,14 +44,22 @@ A property ends in one of four ways. It is *in sync*. It was *updated*: the mode
 - CrossHair confirms the four pure rules over all their paths: the state of a use, the disposition, who gets the case, and when it may be dismissed.
 - The tests run the script on real files, real git commits and real `terms.py` reports, with eight scans at once.
 
-The model is kept in step with the script by hand.
+**Property.** A case closes only when every use it reaches was found with the repair after the last trouble, for the agreed days, and its owner accepted that repair. **Harm if it breaks:** everybody believes that the letters were corrected, and they still go out with the old rule.
+
+- TLC checks this on a model of one case and one consumer over six days, with up to two closings, over 789,573 states. A second configuration without observation has 1,077,862. Each of the five guards is removed in turn, and each time the model closes a case wrongly.
+- CrossHair confirms the three pure rules: how long a repair was observed, whether an acceptance still counts, and when a case may be closed.
+- The tests deliver an old success after the reopening, and move a real store and its copies there and back.
+
+The model assumes that a receipt is true. The models are kept in step with the script by hand.
 
 ## What it does not do
 
 - It stops no program. Each consumer has to ask `watch.py status watch.toml --use <id>` before it reads, and go on only on exit 0.
 - A change is unseen until the next scan. `status` reports the last looks and makes none.
 - It knows only what the watch file lists. Somebody states what is left out, and the script cannot check that statement or any other person's words.
-- It does not close a case after a repair. That needs proof from every consumer, and that route is not built yet. Until then the case and its restriction stay.
+- It cannot tell whether a receipt or an acceptance is true. It checks who gave it, when, and about what.
+- It cannot find a consumer that no use names. A use without `served_by` keeps its cases open.
+- It does not retire a release or a term.
 - It calls a source changed when any byte differs, a new layout included. A person dismisses that once for each version.
 - For `terms`, it says that a line holds no known term. It cannot say that the line holds a missing one. It trusts that `terms.py` wrote the report, and checks that the report is about the present files.
 - It cannot compare lines of a document that may not be read here. It counts them, and sends each new version of such a document to a person.
