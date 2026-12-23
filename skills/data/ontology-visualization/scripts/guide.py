@@ -49,6 +49,7 @@ the guide is not what its sources give now. Exit 2: the guide file is not valid,
 this audience. After exit 1 or 2 nothing was written.
 """
 import argparse
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime
 import hashlib
@@ -279,6 +280,17 @@ UNSEEN = "\ufffc"             # stands for a picture or a piece of HTML, which n
 
 
 COMMENT = re.compile(r"(?s)\s*<!--(?:(?!-->).)*-->\s*")
+TAG = re.compile(r"""<(/?)([a-zA-Z][\w-]*)(?:"[^"]*"|'[^']*'|[^'"<>])*>""")
+
+
+def tags(markup):
+    """How often each kind of HTML element is opened more than closed in a piece of HTML."""
+    markup, count = COMMENT.sub("", markup), Counter()
+    for close, name in TAG.findall(markup):
+        if name.lower() not in ("br", "hr", "img"):      # a browser reads <div/> as <div>
+            count[name.lower()] += -1 if close else 1
+    count["?"] += len(re.findall(r"<[a-zA-Z/!?]", TAG.sub("", markup)))      # a tag that does not end here
+    return count
 
 
 def parsed(text):
@@ -332,13 +344,14 @@ class Block:
 def blocks(text):
     """The headings, paragraphs and other parts of a text in order. A paragraph can be quoted alone when it stands on
     its own, is all of an item of a list, or is all of a quotation right below a heading. No line that ends with a colon
-    may lead to it, and it holds no struck out words, HTML, picture or note."""
-    found, around, lead, above, markup = [], [], "", "", False
+    may lead to it, it stands in no HTML element, and it holds no struck out words, HTML, picture or note."""
+    found, around, lead, above, opened = [], [], "", "", Counter()
     tokens = parsed(text)
     kinds = ["", "", "", *(token.type for token in tokens), "", ""]      # so that every token has neighbours
     for n, token in enumerate(tokens, 3):
         if token.type == "inline":
-            shown, line = seen(token.children), token.map[0] if token.map else 0
+            shown, line, markup = seen(token.children), token.map[0] if token.map else 0, any(opened.values())
+            opened.update(tags("".join(part.content for part in token.children if part.type == "html_inline")))
             if kinds[n - 1] == "heading_open" and not around:
                 depth = int(tokens[n - 4].tag[1:])
                 lead = "" if depth <= max([0, *(block.depth for block in found if block.depth)][-1:]) else lead
@@ -360,7 +373,7 @@ def blocks(text):
             around.pop()
             above = above if around else ""
         elif token.type in ("fence", "code_block", "html_block") and not COMMENT.fullmatch(token.content):
-            markup = markup or token.type == "html_block"
+            opened.update(tags(token.content) if token.type == "html_block" else {})
             found.append(Block(UNSEEN, token.map[0]))
     return found
 

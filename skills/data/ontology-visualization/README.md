@@ -143,8 +143,8 @@ from the list of hidden ones. The message names the phrase by its number only.
   review or a demonstration, that it was completed, that its evidence shows the stated
   result, and that TLC's output came from this model and config.
 - It quotes a whole paragraph or list item and never a part of one. It refuses a
-  paragraph after a colon, in a table, a nested list or HTML, with a note or struck out
-  words, or without a full stop at its end. A list item must hold nothing else. One that
+  paragraph after a colon, in a table, a nested list or an HTML element, with a note or struck
+  out words, or without a full stop at its end. A list item must hold nothing else. One that
   the source itself quotes must be all that is quoted there and the first thing below its
   heading, and the guide says so. It cannot see that another paragraph takes something
   back.

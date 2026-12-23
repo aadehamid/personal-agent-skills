@@ -258,6 +258,7 @@ class Steps(Case):
                            ("Status: Accepted (2026-05-01)", "a decision: Accepted (2026-05-01)"), ("Status: `Decided`", "a decision;"),
                            ("- **Status**: decided on 3rd March 2026", "a decision: decided on 3rd March 2026"),
                            ("Status: Decided\n\nOwner: the board", "a decision;"), ("- Status: Decided\n- Owner: x", "a decision;"),
+                           ("<!-- a note -->\n\nStatus: Decided", "a decision;"),
                            ("Date: 1 May\n\n## Status\n\nAccepted", "a decision;"), ("Decision status: Approved", "a decision;"),
                            ("Status\n------\n\nAccepted", "a decision;"), ("## Context\n\nx\n\n## Status\n\n*Accepted*", "a decision;"),
                            ("Status: Draft", "not decided yet: Draft;"), ("Status: Not yet decided", "not decided yet: Not"),
@@ -323,6 +324,10 @@ class Steps(Case):
             self.files["decision.md"] = f"{DECISION}\n## {heading}\n\nSee ADR-42.\n"
             self.assertIn("may no longer be in force", self.build(1), heading)
 
+    def test_html_in_another_section(self):
+        self.files["decision.md"] = DECISION.replace("## Decision", "## Context\n\n<div>\nNote.\n</div>\n\n## Decision")
+        self.assertIn("(a decision;", self.build())
+
     def quote(self, body, quote, code, under="Decision", head="## Decision"):
         self.files["decision.md"] = f"# Rule\n\nStatus: Decided\n\n{head}\n\n{body}\n"
         path = self.parts["path"].replace("'A clerk pays an invoice line only up to the quantity that was received.'",
@@ -357,7 +362,15 @@ class Steps(Case):
                 ("> a | b\n> ---|---\n> c | Pay now.", "Pay now.", 1), ("a | b\n---|---\nc | Pay now.", "a | b ---|--- c | Pay now.", 1),
                 ("We rejected:\n\n- Go.\n- Not this:\n\nPay now.", "Pay now.", 1), ("Never do this:\n\n### Early\n\nPay now.", "Pay now.", 1),
                 ("x\n\n### Never:\n\n#### So\n\nPay now.", "Pay now.", 0), ("### Old\n\nNever:\n\n### New\n\nPay now.", "Pay now.", 0),
-                ("<div hidden>\n\n<!-- x -->\n\nPay now.", "Pay now.", 1), ("<!-- a --><del><!-- b -->\n\nPay now.", "Pay now.", 1),
+                ("<div hidden>\n\n<!-- x -->\n\nPay now.", "Pay now.", 1),
+                ("<div>\nNote.\n</div>\n\nPay now.", "Pay now.", 0), ("<div hidden>\n\nx\n\n</div>\n\nPay now.", "Pay now.", 0),
+                ("<div hidden><DIV>x</div>\n\nPay now.", "Pay now.", 1), ("<p><img src='a'><br>\n<hr></p>\n\nPay now.", "Pay now.", 0),
+                ("<p>x</p> <!-- <div> -->\n\nPay now.", "Pay now.", 0), ("<DIV>x</div>\n\nPay now.", "Pay now.", 0),
+                ("<div title='a < b'>x</div>\n\nPay now.", "Pay now.", 0), ("```\n<div>\n```\n\nPay now.", "Pay now.", 0),
+                ("<div title='</div>' hidden>\n\nPay now.", "Pay now.", 1), ("<div\n\nPay now.", "Pay now.", 1),
+                ("<div hidden></span>\n\nPay now.", "Pay now.", 1), ("Go <del>now.\n\nPay now.", "Pay now.", 1),
+                ("Go <b>now</b>.\n\nPay now.", "Pay now.", 0), ("<div hidden/>\n\nPay now.", "Pay now.", 1),
+                ("<div><!-- </div> -->\n\nPay now.", "Pay now.", 1), ("<!-- a --><del><!-- b -->\n\nPay now.", "Pay now.", 1),
                 ("> Old.\n\nPay now.", "Pay now.", 0), ("| Pay now. |\n|---|", "Pay now.", 1), ("| Old. |\n|---|\n\nPay now.", "Pay now.", 0), ("```\nx\n```\n\nPay now.", "Pay now.", 0),
                 ("Pay now.[^1]", "Pay now.", 1), ("Pay now[^1].", "Pay now[^1].", 1), ("[^1]: Pay now.", "[^1]: Pay now.", 1),
                 ("~~Pay now.~~", "Pay now.", 1), ("~Never~ pay now.", "~Never~ pay now.", 1), ("Pay ~5 now.", "Pay ~5 now.", 0), ("~~Pay now.~~ Go.", "~~Pay now.~~ Go.", 1), ("```\nPay now.\n```", "Pay now.", 1),
