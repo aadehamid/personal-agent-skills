@@ -2,7 +2,10 @@
 
 Hamid's engineering standard for working with coding agents on any project. It covers how decisions get recorded, how changes move through pull requests, which checks a project needs and how the standard improves after each project. `SOURCES.md` lists incidents and tool references behind the guidance. The method and examples apply across projects.
 
-This README is for people. Agents read `SKILL.md` and the files it points to.
+Start with the [verification checkpoint](SKILL.md#verification-checkpoint)
+when choosing checks or deciding what their results support. The
+[reading exercise](references/formal-verification.md#evaluate-the-instructions)
+tests how agents use the guidance. Agents start in `SKILL.md`.
 
 ## Files
 
@@ -45,6 +48,6 @@ After the first heavy session, run a retro and put each lesson in one place (`re
 
 Started 2026-10-06 from one project.
 
-- The [reading exercise](references/formal-verification.md#evaluate-the-instructions) covers verification decisions. The evaluator's tasks and answer key live outside the installed skill, in the source repository's `scripts/fixtures/way-of-working/verification.json`. Starting a repository, preparing a PR with a figure and recording a decision from a vague request still need their own cases.
+- The [reading exercise](references/formal-verification.md#evaluate-the-instructions) covers verification decisions. The tasks, answer keys and scoring plan live outside the installed skill in `scripts/fixtures/way-of-working/` in the source repository. Its `README.md` explains how to run the exercise and summarize observed decisions. Starting a repository, preparing a PR with a figure and recording a decision from a vague request still need their own cases.
 - **Narrow evidence so far.** The lessons come from a few Python and Markdown repositories. Expect changes as other kinds of project use it.
 - **A review gate between the stages.** The skill gives the implementing agent the command to run an independent review, and tells it to reproduce each finding and re-review after fixing. It is still the agent's job to run it: a hook that refuses to push without one is not built yet.

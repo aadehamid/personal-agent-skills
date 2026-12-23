@@ -33,7 +33,12 @@ Check command: <the project's check script>
 Remote and default branch: <for example origin and main>
 
 Log: <path>
-Stop conditions: a question the evidence cannot settle; anything irreversible outside the repository; <any the owner adds>
+Stop conditions
+- A question the evidence cannot settle
+- Missing authorization, including for a local install or elevated privileges
+- A workflow that requires the user to invoke it
+- Anything irreversible outside the repository
+- <any the owner adds>
 Owner's other instructions: <quotes>
 ```
 

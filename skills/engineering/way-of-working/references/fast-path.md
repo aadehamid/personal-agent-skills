@@ -4,6 +4,9 @@ The fast path sends a small, low-risk change through no-mistakes (v1.106.1 or la
 
 ## Which path
 
+Apply the [verification checkpoint](../SKILL.md#verification-checkpoint) before
+choosing this path. Keep all required checks and their failing controls.
+
 Take the fast path only when every one of these holds:
 
 - One concern, under about 150 changed lines.

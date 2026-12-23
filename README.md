@@ -33,7 +33,7 @@ folder, add those remotes on the Cloud environment named
 | Category | Skill | What it does |
 |---|---|---|
 | engineering | [way-of-working](skills/engineering/way-of-working/SKILL.md) | Hamid's engineering standard for agent work on any repo: recorded decisions, PRs for every change, checks before every push, shared deterministic tools and guardrails, and a retro loop that improves the standard. |
-| engineering | [night-run](skills/engineering/night-run/SKILL.md) | Lets an agent work through a goal while you are away. You approve a written brief before you leave; the agent ships each item through the pull-request loop, logs each decision it makes for you, and ends with a morning summary. |
+| engineering | [night-run](skills/engineering/night-run/SKILL.md) | Lets an agent work through a goal while you are away. You approve a written brief before you leave. The agent uses the pull-request loop and reports decisions, results and blocked steps in a morning summary. |
 | engineering | [consistency-graph](skills/engineering/consistency-graph/SKILL.md) | Builds a graph from a project's own sources on every run and checks where they disagree, with an impact query for a planned change. Starts each project's tool from a tested template. |
 | engineering | [relate-project-memory](skills/engineering/relate-project-memory/SKILL.md) | Gives a repository one Relate memory that every coding agent reads and saves through `scripts/memory.sh`. An installer copies and updates the tested script, Cypher and tests; the skill adapts the rest to the project's rules. |
 | planning | [project-discovery](skills/planning/project-discovery/SKILL.md) | Turns an idea or existing project into a tailored documentation package, with guided discovery, reference assessment, interactive or batch drafting, approval tracking, and review. |
@@ -88,13 +88,22 @@ choose a compatible interpreter.
 Each function needs its own reviewed entry in [the inventory](scripts/crosshair.toml).
 The [readiness inventory](skills/data/ontology-validation/scripts/readiness-contracts.toml)
 travels with the skill. Its paths start in that skill's scripts folder.
+The [inventory test](scripts/test_check_contracts.py) checks tracked Python
+docstrings against both inventories. Stage new files before running it.
+It compares the functions that declare contracts and the lines of their
+postconditions. A `pre:` alone can trigger a CrossHair check. The scan
+also flags unsupported declarations for review, including `raises:`,
+`post[items]:`, class invariants and spaces before a delimiter. A flag
+does not mean CrossHair can check that form. Extend the coverage check
+under review or use supported syntax without changing the obligation.
 
 Record the signature followed by every `pre:` and `post:` in source order.
 Use a module function with typed positional arguments, a return annotation
 and a plain triple-quoted docstring. Put one expression on each physical
-line. The checker rejects unusual line separators, even in comments. The checker compares Python syntax and finds the
-current lines. You can move the function or change spacing. Include a
-deliberate change to a contract and its inventory in the same review.
+line. The checker rejects unusual line separators, even in comments.
+It compares Python syntax and finds the current lines. You can move the
+function or change spacing. Include a deliberate change to a contract
+and its inventory in the same review.
 Check any change to the meaning of a helper, a type or a constant separately.
 Add a failing example and confirm the restored code passes.
 
@@ -105,6 +114,12 @@ exactly one complete confirmation per expected location in any order.
 A saved line at the same path and position cannot identify which revision
 or expression produced it. The check covers the declared properties and
 analyzed paths. It cannot establish that the specifications are sufficient.
+
+## Evaluate verification guidance
+
+Use the [reading exercise](scripts/fixtures/way-of-working/README.md) to
+compare how agents handle verification decisions. Run it separately from
+CI. The regular checks test the links, fixtures and score calculation.
 
 ## Stage portable ontology skills
 

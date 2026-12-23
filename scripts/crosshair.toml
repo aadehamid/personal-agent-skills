@@ -246,3 +246,16 @@ standing_rule = [
     'post: (_ == "current") == (same_at_its_cutoff and same_now)',
     'post: (_ == "stale") == (not same_at_its_cutoff)',
 ]
+
+['scripts/verification_results.py']
+met = [
+    '(passed: int, total: int, strict: bool) -> bool',
+    'pre: 0 <= passed <= total',
+    'post: __return__ == (total > 0 and total - passed <= (0 if strict else total // 10))',
+]
+target = [
+    '(passed: int, assessed: int, scheduled: int, strict: bool) -> Optional[bool]',
+    'pre: 0 <= passed <= assessed <= scheduled',
+    'post: (__return__ is True) == (0 < assessed == scheduled and assessed - passed <= (0 if strict else scheduled // 10))',
+    'post: (__return__ is False) == (assessed - passed > (0 if strict else scheduled // 10))',
+]

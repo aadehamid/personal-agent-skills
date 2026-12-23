@@ -84,11 +84,16 @@ only for imports that need them. Keep checked modules free of side effects.
   Selecting asserts alone drops the default PEP 316 mode. To retain both,
   specify `--analysis_kind=PEP316,asserts`.
 - Inspect both streams and the exit status. Account for **every** expected
-  condition. A confirmed subset cannot cover a missing condition. No active
+  condition. Compare each result with an independently reviewed inventory
+  of targets and contracts. Match by identity, reject duplicates and extras,
+  and rerun the complete affected check after correcting gaps. A confirmed
+  subset cannot cover a missing condition. No active
   contracts can give `WARNING: Targets found, but contain no checkable functions.`
   on stderr and exit 0. A timeout can also exit 0 silently without `--report_all`.
   With it, `info: Not confirmed.` on stdout is inconclusive. Distinguish
   timeouts, unsupported operations, missing output and verifier errors.
+  Test unsupported paths directly and seek an authorized equivalent
+  for a mandatory claim that remains open.
 - [Test the control](formal-verification.md#test-the-control). Confirm the
   deliberate violation gives the expected counterexample and exit 1.
   Check failure propagation and the restored run before trusting a pass.
