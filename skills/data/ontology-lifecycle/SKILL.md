@@ -31,7 +31,7 @@ also needs `ontology-discovery`. If uv picks an older interpreter, set `UV_PYTHO
    Done when it exits 0, 1 or 3. An exit 2 is a refusal: quote it, and stop.
 3. **Stop what has to stop.** Tell the owner of each use that is `suspended` or `restricted` what its rule says, and the
    owner of each use that is `unknown` that nothing supports it now. The script stops nobody: each consumer has to ask
-   `watch.py status --use <id>` before it reads, and go on only on exit 0.
+   `watch.py status watch.toml --use <id>` before it reads, and go on only on exit 0.
    Done when each such owner was told, and every `TELL` line was passed to the person it names.
 4. **Find out whether it is real.** Compare the two versions, and read the `why` and finding lines of the case. For a
    `blocked` property, bring the model in line with the code, run its check, and confirm it at the new commit as
@@ -44,6 +44,8 @@ also needs `ontology-discovery`. If uv picks an older interpreter, set `UV_PYTHO
      case again.
    - *Real:* leave the case open. A change of the ontology goes to `ontology-change` as a change request that names the
      case. The restriction stays until the repair is verified at every consumer.
+   - *About something unwatched:* nothing can be looked at. The person who states the coverage decides on the evidence.
+     Propose an item for it in the watch file.
    Done when the case is dismissed, or its owner has the request and knows that the case stays open.
 
 ## Setting up what is watched

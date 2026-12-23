@@ -2,6 +2,7 @@
 (* One watched item and one use that rests on it. The world may change at any time, the message about it may be      *)
 (* lost, a look may fail, and a person may dismiss a case while something new arrives. scripts/watch.py takes each   *)
 (* Scan, Report and Dismiss under one lock, so each is one step here.                                                *)
+(* The pin and the uses that rest on the item stay as they are here. The tests cover a change of either.            *)
 (* Assumed: a person who dismisses a case judges rightly what they have read. The model does not check judgement.   *)
 EXTENDS Naturals
 
@@ -18,7 +19,7 @@ CONSTANTS
 Pin == "pinned"
 Contents == {Pin} \cup Benign \cup Harmful
 None == "none"
-Unread == [found |-> {}, told |-> FALSE, latest |-> "unread"]
+Unread == [found |-> {}, told |-> {}, latest |-> "unread"]
 
 VARIABLES
   there,      \* what the source holds now
@@ -26,7 +27,7 @@ VARIABLES
   mail,       \* messages on their way
   open,       \* whether the item has an open case
   found,      \* the contents that the open case holds as findings
-  told,       \* whether the open case holds a report
+  told,       \* the contents that the reports in the open case are about
   latest,     \* what the last look saw: a content, "failed" or "none"
   accepted,   \* contents dismissed as false alarms
   age,        \* days since the last comparison; Window + 1 stands for longer, and for never
@@ -41,7 +42,7 @@ Review == [found |-> found, told |-> told, latest |-> latest]
 Supported == ~open /\ (LooksExpire => age <= Window)
 
 Init ==
-  /\ there = Pin /\ up = TRUE /\ mail = {} /\ open = FALSE /\ found = {} /\ told = FALSE /\ latest = None
+  /\ there = Pin /\ up = TRUE /\ mail = {} /\ open = FALSE /\ found = {} /\ told = {} /\ latest = None
   /\ accepted = {} /\ age = Window + 1 /\ read = Unread /\ changes = 0 /\ faults = 0 /\ unseen = TRUE
   /\ real = Window + 1
 
@@ -77,8 +78,8 @@ Scan ==
   /\ UNCHANGED <<there, up, mail, told, accepted, read, changes, faults>>
 
 Report ==
-  /\ \E v \in mail : mail' = mail \ {v}
-  /\ open' = TRUE /\ told' = TRUE
+  /\ \E v \in mail : mail' = mail \ {v} /\ told' = told \cup {v}
+  /\ open' = TRUE
   /\ UNCHANGED <<there, up, found, latest, accepted, age, read, changes, faults, unseen, real>>
 
 Read == open /\ read' = Review
@@ -96,7 +97,7 @@ Dismiss ==
         /\ latest' = seen
         /\ accepted' = IF seen \in {None, Pin} THEN accepted ELSE accepted \cup {seen}
   /\ IF LooksAgain THEN age' = 0 /\ unseen' = FALSE /\ real' = 0 ELSE UNCHANGED <<age, unseen, real>>
-  /\ open' = FALSE /\ found' = {} /\ told' = FALSE /\ read' = Unread
+  /\ open' = FALSE /\ found' = {} /\ told' = {} /\ read' = Unread
   /\ UNCHANGED <<there, up, mail, changes, faults>>
 
 Next == Change \/ GoDown \/ ComeUp \/ NextDay \/ Scan \/ Report \/ Read \/ Dismiss

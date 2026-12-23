@@ -223,13 +223,42 @@ class Sources(Library):
         self.assertEqual((code, self.states(report)["reminders"]), (1, "under review"))   # until somebody says why
 
     def test_a_look_that_is_too_old_or_never_happened_supports_nothing(self):
+        self.assertEqual(self.status()["uses"][0]["why"], ["policy was never compared with its pin"])
         self.assertEqual(self.states(), {"reminders": "unknown", "shelves": "unknown"})
+        self.clock = START
         self.run_("scan")
         self.clock = START + timedelta(days=7)
         self.assertEqual(self.states(), {"reminders": "supported", "shelves": "supported"})
         self.clock = START + timedelta(days=7, minutes=2)
         self.assertEqual(self.run_("status")[0], 3)
         self.assertTrue(any(r == "steward" and "policy was last compared" in s for r, s in self.told()))
+
+    def test_a_look_counts_only_for_what_the_watch_file_says_now(self):
+        self.assertEqual(self.run_("scan")[0], 0)
+        self.write("other.md", "A loan lasts at most 14 days.\n")
+        kept = dict(self.items["policy"]["look"])
+        self.items["policy"]["look"]["path"] = "other.md"
+        self.assertEqual(self.states(), {"reminders": "unknown", "shelves": "supported"})
+        self.items["policy"]["look"] = kept
+        self.items["policy"]["uses"] = ["reminders", "shelves"]
+        self.assertEqual(self.states(), {"reminders": "supported", "shelves": "unknown"})
+        self.write("policy.md", "14 days.\n")
+        self.items["policy"]["uses"] = ["reminders"]
+        self.run_("scan")
+        self.items["policy"]["uses"] = ["reminders", "shelves"]
+        self.assertEqual(self.states(), {"reminders": "suspended", "shelves": "unknown"})
+        _, report = self.look()
+        self.assertEqual(self.states(report), {"reminders": "suspended", "shelves": "under review"})
+        self.assertTrue(any("C1 reaches shelves, and no restriction" in s for _, s in self.told(report)))
+
+    def test_a_restriction_applies_from_the_day_it_is_approved(self):
+        self.uses["reminders"]["restriction"]["on"] = START.date() + timedelta(days=1)
+        self.write("policy.md", "14 days.\n")
+        _, report = self.look()
+        self.assertEqual(self.states(report)["reminders"], "under review")
+        self.assertTrue(any(r == "head" and "no restriction was approved" in s for r, s in self.told(report)))
+        self.clock = START + timedelta(days=1)
+        self.assertEqual(self.states()["reminders"], "suspended")
 
     def test_a_use_that_nothing_watches_is_unknown(self):
         del self.items["plan"]
@@ -385,6 +414,28 @@ class FalseAlarms(Library):
         self.assertEqual((code, self.states(report)["reminders"]), (1, "suspended"))
         self.stays("which is a repair")
 
+    def test_a_pin_that_was_renewed_and_put_back_is_no_false_alarm_either(self):
+        kept, review = self.items["policy"]["look"]["sha256"], self.status()["open_cases"][0]["review"]
+        self.items["policy"]["look"]["sha256"] = self.sha("policy.md")
+        self.run_("scan")
+        self.items["policy"]["look"]["sha256"] = kept
+        self.run_("scan")
+        self.stays("which is a repair")
+        self.stays("which is a repair", review=review)
+
+    def test_a_case_that_reaches_more_uses_has_to_be_reviewed_again(self):
+        review = self.status()["open_cases"][0]["review"]
+        self.items["policy"]["uses"] = ["reminders", "shelves"]
+        self.run_("scan")
+        self.stays("not what was reviewed", review=review)
+        self.assertEqual(self.dismiss()[0], 0)
+        self.assertEqual(self.look()[0], 0)
+
+    def test_a_dismissal_does_not_cover_a_use_that_came_later(self):
+        self.assertEqual(self.dismiss()[0], 0)
+        self.items["policy"]["uses"] = ["reminders", "shelves"]
+        self.assertEqual([c["id"] for c in self.look()[1]["open_cases"]], ["C2"])
+
     def test_a_file_that_is_gone_cannot_be_dismissed(self):
         (self.dir / "policy.md").unlink()
         self.run_("scan")
@@ -531,6 +582,13 @@ class Properties(Library):
         self.confirm()
         self.assertIn("changed while it was being checked", self.shown()[2])
 
+    def test_a_witness_in_python_leaves_no_bytecode(self):
+        self.items["late"]["look"]["witness"].remove("-B")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+            self.assertEqual(self.shown()[:2], (0, "no case"))
+        self.assertFalse(list(self.dir.rglob("__pycache__")))
+
     def test_a_crash_cannot_be_named_as_a_violation(self):
         self.items["late"]["look"]["witness_fails"] = [1]
         self.assertEqual(self.run_("scan")[0], 2)
@@ -623,9 +681,22 @@ class Terms(Library):
         self.assertIn("hold no known term and are new", says)
         self.assertNotIn("forbearance", (self.dir / "watch.toml.cases.jsonl").read_text())
 
-    def test_a_line_that_only_moved_is_no_change(self):
-        self.document("\n" + TERMS.MEMO)
+    def test_a_line_that_only_moved_or_was_spaced_is_no_change(self):
+        self.document("\n" + TERMS.MEMO.replace("exposure rose", "exposure  rose").replace("is new", "is  new"))
         self.again()
+        self.assertEqual(self.found()[0], 0)
+
+    def test_a_new_label_that_finds_an_old_line_reaches_only_its_concept(self):
+        self.vocabulary(TERMS.LENDING.replace('"amount owed"@en', '"amount owed"@en, "moratorium"@en'))
+        self.again()
+        _, states, says = self.found()
+        self.assertEqual(states, {"reminders": "suspended", "shelves": "supported"})
+        self.assertNotIn("are gone", says)
+
+    def test_a_use_that_relies_on_another_concept_now_waits_for_the_next_scan(self):
+        self.assertEqual(self.found()[0], 0)
+        self.uses["reminders"]["concepts"].append(TERMS.L + "default")
+        self.assertEqual(self.states(), {"reminders": "unknown", "shelves": "supported"})
         self.assertEqual(self.found()[0], 0)
 
     def test_a_concept_that_appears_or_goes_away_is_named(self):
@@ -655,7 +726,7 @@ class Terms(Library):
         moved = [{**good["items"][0], "chars": [0, 3]}, *good["items"][1:]]
         for change, says in (({"terms": "other/1"}, "not one that terms.py match wrote"),
                              ({"items": moved}, "do not replay"),
-                             ({"unmatched_lines": []}, "may be read but the results do not cover them"),
+                             ({"unmatched_lines": []}, "they do not cover lines"),
                              ({"matcher": {**good["matcher"], "sha256": "0" * 64}}, "with another matcher"),
                              ({"source": {**good["source"], "sha256": "0" * 64}}, "another version of the document")):
             with self.subTest(says):
@@ -701,7 +772,52 @@ class Terms(Library):
         self.items["memo"]["look"] |= {"baseline": "closed.json", "sha256": self.sha("closed.json")}
         del self.memo.sources[0]["restricted_lines"]
         self.memo.write_sources()
-        self.assertIn("lines 7 may be read but the results do not cover them", self.found()[2])
+        (self.dir / "watch.toml.cases.jsonl").unlink()
+        code, _, says = self.found()
+        self.assertEqual(code, 3)
+        self.assertIn("they do not cover lines 7", says)
+        self.assertIn("the last look gave unverified", self.dismiss()[1])
+        self.assertEqual(self.run_("baseline", "--item", "memo", "--out", self.dir / "more.json")[0], 2)
+
+    def test_a_sign_and_a_passage_that_went_away_are_changes(self):
+        self.document(TERMS.MEMO.replace("rose in May", "rose by -5 in May"))
+        self.again()
+        self.run_("baseline", "--item", "memo", "--out", self.dir / "signed.json")
+        self.items["memo"]["look"] |= {"baseline": "signed.json", "sha256": self.sha("signed.json")}
+        self.assertEqual(self.found()[0], 0)
+        self.document(TERMS.MEMO.replace("rose in May", "rose by +5 in May"))
+        self.again()
+        self.assertIn("the passages that mention https://example.org/lending/exposure changed", self.found()[2])
+        self.document(TERMS.MEMO.replace("rose in May", "rose by -5 in May").replace("A moratorium is new.\n", ""))
+        self.again()
+        (self.dir / "watch.toml.cases.jsonl").unlink()
+        self.assertIn("lines 7 of the approved version held no known term and are gone", self.found()[2])
+
+    def test_lines_that_may_not_be_read_send_every_new_version_to_a_person_once(self):
+        self.memo.source("S9", "secret.md", "x\n", access=None, title="amber ledger")
+        for text, closed in (("\nThe amber\nledger is kept.\n", 2), ("\nThe amber\nledger is kept!\n", 2)):
+            self.document(TERMS.MEMO + text)
+            self.again()
+            code, _, says = self.found()
+            self.assertEqual(code, 1)
+            self.assertIn(f"{closed} lines of this version may not be read here (0 in the approved one)", says)
+            self.assertNotIn("amber", (self.dir / "watch.toml.cases.jsonl").read_text())
+            case = self.status()["open_cases"][0]["id"]
+            self.assertEqual(self.dismiss(case)[0], 0)
+            self.assertEqual(self.found()[0], 0)
+        self.run_("baseline", "--item", "memo", "--out", self.dir / "two.json")
+        self.items["memo"]["look"] |= {"baseline": "two.json", "sha256": self.sha("two.json")}
+        self.assertEqual(self.found()[0], 0)
+        self.document(TERMS.MEMO + "\nThe amber\nledger is lost.\n")
+        self.again()
+        self.assertIn("2 lines of this version may not be read here (2 in the approved one)", self.found()[2])
+
+    def test_a_block_that_terms_py_withholds_when_it_joins_the_lines_is_counted_too(self):
+        self.memo.source("S9", "secret.md", "x\n", access=None, title="\u00a7\u00a7 \u00b6\u00b6")
+        self.document(TERMS.MEMO + "\nSee \u00a7\u00a7\n\u00b6\u00b6 here.\n")
+        report = self.again()
+        self.assertTrue(any("read as one line" in s for s in report["to_review"]), report["to_review"])
+        self.assertIn("2 lines of this version may not be read here", self.found()[2])
 
     def test_a_scan_needs_neither_spacy_nor_rdflib(self):
         path = self.file()
@@ -722,12 +838,12 @@ class TheLedger(Library):
             self.assertEqual(self.run_("status")[0], 2)
         path.write_bytes(good)
         self.clock = START - timedelta(days=1)
-        self.assertEqual(self.run_("scan")[0], 2)
+        self.assertEqual((self.run_("scan")[0], self.run_("status")[0]), (2, 2))
         self.assertEqual(path.read_bytes(), good)
 
     def test_scans_at_the_same_time_are_all_kept_and_open_one_case(self):
         self.write("policy.md", "14 days.\n")
-        path = str(self.file())
+        path, self.clock = str(self.file()), datetime.now(timezone.utc) + timedelta(minutes=5)   # the pool's own clock
         with multiprocessing.get_context("spawn").Pool(4) as pool:
             codes = pool.map(scan_now, [path] * 8)
         self.assertEqual(codes, [1] * 8)
