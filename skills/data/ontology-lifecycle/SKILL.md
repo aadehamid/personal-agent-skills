@@ -61,7 +61,8 @@ also needs `ontology-discovery`. A `rollout` item needs `rdf-store` and `ontolog
    old answer, so it needs the repair and not a new pin.
 3. **Get each owner's acceptance.** Show the owner of each use what was found and the review digest. After their words, run
    `watch.py accept`. When the script says that an item is compared with what it was compared with before, find out
-   whether that consumer was forgotten. Pass `--unchanged` only after its holder says that it needed no change.
+   whether that consumer was forgotten. Pass `--unchanged` only after its holder says that it needed no change. Each
+   acceptance changes the digest, so run `watch.py status` before you show the case to the next owner.
    Done when no `to close` line speaks of an acceptance.
 4. **Observe, then close.** Keep scanning for the agreed days. Then ask one of the people accountable for the item, show
    them the evidence of the repair, and run `watch.py close`.

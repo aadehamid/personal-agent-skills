@@ -154,15 +154,14 @@ def may_dismiss(outcome: str, was_serious: bool, same_pin: bool, same_review: bo
     return outcome in ("same", "differs") and not was_serious and same_pin and same_review and accountable
 
 
-def observed(looked: int, since: int, incident: int, needed: int) -> bool:
-    """Whether one thing that a use reads was good for long enough. All are seconds: the last good look, the first one
-    of the unbroken run it belongs to, the last trouble of the case, and how long to observe."""
-    return looked > incident and looked - max(since, incident) >= needed
+def carries_on(last: int, seen: int, same_pin: bool, allowed: int) -> bool:
+    """Whether a good look belongs to the same unbroken run as the good look before it. All in seconds."""
+    return same_pin and 0 <= seen - last <= allowed
 
 
-def still_accepted(accepted: int, since: int, incident: int) -> bool:
-    """An acceptance counts for the run of good looks in which it was given, and only after the last trouble."""
-    return accepted > incident and accepted >= since
+def observed(first: int, last: int, incident: int, needed: int) -> bool:
+    """Whether a run of good looks proves a repair: it began after the last trouble and lasted long enough."""
+    return first > incident and last - first >= needed
 
 
 def may_close(shown: bool, same_review: bool, accountable: bool) -> bool:
@@ -359,10 +358,14 @@ def look_rollout(watch, item, uses, today):
         found = rollout.look_at(plan, rollout.Journal(plan.journal))
     except (BadInput, OSError, ImportError) as exc:
         raise Unverified(f"rollout.py cannot look at it: {exc}") from None
-    on = found["at"]
+    on, right = found["at"], {side for side, kept in found["releases"].items() if kept == look["release"]}
+    stale = [u for u in found["units"] if u["on"] in ("before", "after") and u["on"] not in right]
+    if stale:   # one part that is known to be wrong counts, also when another part cannot be read
+        says = [f"{found['consumer']}: {u['unit']} is on the release {u['on']}" for u in stale]
+        return result("differs", says, [says, found["releases"]], uses)
     if on == "unknown":
         raise Unverified(f"it is not known which release {found['consumer']} is on: {'; '.join(found['why'])}")
-    if found["verdict"] in ("moved", "restored", "not started") and found["releases"].get(on) == look["release"]:
+    if found["verdict"] in ("moved", "restored", "not started"):
         return result("same", [], "", uses)
     says = [f"{found['consumer']} is \"{found['verdict']}\", on {on}, and has to hold release {look['release'][:12]}",
             *found["waits_for"], *found["open"]]
@@ -380,9 +383,9 @@ def look_receipt(watch, item, uses, today):
         raise Unverified(f"{item['look']['path']} is dated later than this clock")
     as_of = said["looked_at"].astimezone(timezone.utc).isoformat(timespec="seconds")
     if said["holds"] == item["look"]["holds"]:
-        return result("same", [], "", uses, as_of=as_of)
+        return result("same", [], "", uses, as_of=as_of, by=said["by"])
     return result("differs", [f"by the receipt of {as_of} it does not hold {item['look']['holds']}"],
-                  said["holds"], uses, as_of=as_of)
+                  said["holds"], uses, as_of=as_of, by=said["by"])
 
 
 def look_property(watch, item, uses, today):
@@ -594,6 +597,12 @@ def look(watch, name, today):
             "every_days": item["every_days"]}
 
 
+def around(watch):
+    """What every entry about a look or a report keeps of the watch file: what each item is compared with, and the uses
+    that there are."""
+    return {"pins": {name: pin(watch, item) for name, item in watch.items.items()}, "known_uses": sorted(watch.uses)}
+
+
 # ---- the ledger --------------------------------------------------------------------------
 
 def in_order(events, at):
@@ -666,10 +675,6 @@ def widen(case, uses):
     case["uses"] = None if case["uses"] is None or uses is None else sorted({*case["uses"], *uses})
 
 
-def span(first, last):
-    return datetime.fromisoformat(last) - datetime.fromisoformat(first)
-
-
 class Standing:
     """What the ledger adds up to: the cases, and for each item its last attempt, verification and change."""
 
@@ -677,15 +682,20 @@ class Standing:
         self.cases, self.items, self.open = {}, {}, {}   # open: an item to its one open case
         self.accepted = {}   # (item, pin) to the findings that were dismissed as false alarms
         for event in events:
+            self.pins = event.get("pins", {})
             getattr(self, "on_" + event["event"])(event)
+            for case in self.open.values():
+                case["named"].update(case["uses"] if case["uses"] is not None else event.get("known_uses", ()))
 
     def case(self, name, at, pin_):
         if name not in self.open:
             case = {"id": f"C{len(self.cases) + 1}", "item": name, "opened": at, "pin": pin_, "findings": [],
                     "reports": [], "uses": [], "respond_days": None, "latest": None,
                     "ended": None,      # how it ended, while it is not open
-                    "held": {n: i["good_pin"] for n, i in self.items.items()},   # what was good when it opened
+                    "held": dict(self.pins),   # what each item was compared with when it opened
+                    "named": set(),     # every use that it ever reached, also one that left the watch file since
                     "incident": at,     # the last trouble: a look that was not good, a report or a reopening
+                    "runs": {},         # for each item its unbroken run of good looks since then: pin, first, last
                     "accepts": {}, "reopened": [], "contradicts": [],
                     "renewed": False,   # whether another pin was ever seen while it was open
                     "whole": False}     # whether it is about the whole item, and not only about some concepts
@@ -698,34 +708,53 @@ class Standing:
         for name, found in event["found"].items():
             at, kept = event["at"], self.items.setdefault(
                 name, {"attempted": None, "compared": None, "verified": None, "changed": None, "about": None,
-                       "good_since": None, "good_pin": None, "last_good": None})
+                       "good": False, "last_pin": None, "bad": ""})
             kept["attempted"] = at
             seen = found.get("as_of", at)   # a receipt is as old as the look that its holder made
             if found["outcome"] != "unverified":
                 kept["compared"], kept["about"] = seen, [found["pin"], found["scope"]]
             accepted = found["outcome"] == "differs" and finding(found) in self.accepted.get((name, found["pin"]), [])
             same = found["outcome"] == "same" or accepted
+            # A difference that was dismissed as harmless keeps a use going, and yet it never proves a repair.
+            kept["good"], kept["last_pin"] = found["outcome"] == "same", found["pin"]
+            if not kept["good"]:
+                kept["bad"] = at
             if same:
-                if kept["good_since"] is None or kept["good_pin"] != found["pin"] or not (
-                        timedelta(0) <= span(kept["verified"], seen) <= timedelta(days=found.get("every_days", 0))):
-                    kept["good_since"] = seen   # another run: the last good look is too old, or was of another pin
-                kept["verified"], kept["last_good"], kept["good_pin"] = seen, at, found["pin"]
+                kept["verified"] = seen
             elif found["outcome"] in CONFLICT:
-                kept["changed"], kept["good_since"] = at, None
+                kept["changed"] = at
+            if found["outcome"] in CONFLICT:
                 self.contradict(name, found, at)
+            for case in self.open.values():
+                self.follow(case, name, found, seen)
             if same and name not in self.open:
                 continue
             case = self.case(name, at, found["pin"])
             case["latest"] = found
             case["respond_days"] = case["respond_days"] or found["respond_days"]
             if not same:
-                case["incident"] = at
+                self.trouble(case, at)
                 if all(finding(f) != finding(found) for f in case["findings"]):
                     case["findings"].append({"at": at, **found})
                 widen(case, found["uses"])
                 case["whole"] = case["whole"] or found["uses"] == found["rests"]
             if case["whole"]:
                 widen(case, found["rests"])   # a use that came to rest on the item since is reached too
+
+    def follow(self, case, name, found, seen):
+        """Carry on, start or end the run of good looks of one item in one open case."""
+        run, kept = case["runs"].get(name), self.items[name]
+        if seen <= max(case["incident"], kept["bad"]):   # a look that is not good is itself the last bad one
+            case["runs"].pop(name, None)
+        elif run and carries_on(seconds(run["last"]), seconds(seen), run["pin"] == found["pin"],
+                                found.get("every_days", 0) * 86400):
+            run["last"] = seen
+        else:
+            case["runs"][name] = {"pin": found["pin"], "first": seen, "last": seen}
+
+    def trouble(self, case, at):
+        """Nothing that was shown before this moment proves the repair of the case."""
+        case["incident"], case["runs"] = at, {}
 
     def contradict(self, name, found, at):
         """Reopen each case that was closed on this item, with this pin, and that this look proves wrong. On the case's
@@ -749,10 +778,11 @@ class Standing:
             case["ended"] = {**ended, "rests_on": {}, "contradicted": at}
             newer["contradicts"].append({"case": case["id"], "at": at, "why": why})
             widen(newer, case["uses"])
-            newer["incident"] = at
+            self.trouble(newer, at)
             return newer
         case["reopened"].append({"at": at, "why": why, "ended": ended})
-        case["ended"], case["incident"] = None, at
+        case["ended"] = None
+        self.trouble(case, at)
         self.open[case["item"]] = case
         return case
 
@@ -761,7 +791,7 @@ class Standing:
         if old and old["ended"]:
             self.reopen(old, event["at"], f"reported by {event['by']}")
         case = self.case(event["item"], event["at"], event["pin"])
-        case["incident"] = event["at"]
+        self.trouble(case, event["at"])
         case["reports"].append({k: event[k] for k in ("at", "by", "words", "on")})
         case["respond_days"] = case["respond_days"] or event["respond_days"]
         case["whole"] = True
@@ -775,10 +805,9 @@ class Standing:
         if latest and latest["outcome"] == "differs":
             self.accepted.setdefault((case["item"], latest["pin"]), []).append(finding(latest))
 
-
     def on_accept(self, event):
         self.cases[event["case"]]["accepts"][event["use"]] = {
-            k: event[k] for k in ("at", "by", "words", "evidence", "about")}
+            k: event[k] for k in ("at", "by", "words", "evidence", "basis", "unchanged")}
 
     def on_close(self, event):
         case = self.cases[event["case"]]
@@ -787,19 +816,15 @@ class Standing:
         del self.open[case["item"]]
 
 
-def review(case):
-    """What a person who dismisses a case has read: everything in it, and the last look."""
-    latest = case["latest"] or {}
-    return digest([case["id"], case["uses"], [finding(f) for f in case["findings"]], case["reports"],
-                   case["reopened"], case["contradicts"],
-                   latest and finding(latest), latest.get("pin")])[:16]
-
-
 def serious(case):
     return any(f["outcome"] in ("expired", "broken") for f in case["findings"])
 
 
 # ---- the status --------------------------------------------------------------------------
+
+def seconds(text):
+    return int(datetime.fromisoformat(text).timestamp())
+
 
 def shows(watch, case, use):
     """The items that have to be good before a case ends for one use: its own, and those that look at what it reads."""
@@ -811,43 +836,57 @@ def reached(watch, case):
     return [u for u in watch.uses if case["uses"] is None or u in case["uses"]]
 
 
+def basis(watch, case, use):
+    """What an acceptance is about: the use as described, and for each item that shows its repair the pin and the start
+    of the present run of good looks, or None when there is no such run."""
+    out = {}
+    for name in shows(watch, case, use):
+        run, now_ = case["runs"].get(name), pin(watch, watch.items[name])
+        out[name] = [now_, run["first"] if run and run["pin"] == now_ else None]
+    return {"use": digest(watch.uses[use]), "shown": out}
+
+
+def review(watch, case):
+    """What a person who accepts, closes or dismisses a case has read: everything in it, the last look at its item, and
+    what each use that it reaches rests on now. A look that only goes on finding the same does not change it."""
+    latest = case["latest"] or {}
+    return digest([case["id"], case["uses"], [finding(f) for f in case["findings"]], case["reports"],
+                   case["reopened"], case["contradicts"], case["accepts"], latest and finding(latest),
+                   latest.get("pin"), {use: basis(watch, case, use) for use in reached(watch, case)}])[:16]
+
+
+def not_shown(watch, standing, case, name, days, at):
+    """Why one item does not prove the repair for this many days, or ""."""
+    kept, item, run = standing.items.get(name), watch.items[name], case["runs"].get(name)
+    if not kept or not kept["good"]:
+        return f"the last look at {name} did not find it good"
+    if kept["last_pin"] != pin(watch, item):
+        return f"{name} was not looked at since its pin changed"
+    if run is None:
+        return f"{name} has not been found good since the last trouble; the last good look is of {kept['verified']}"
+    if at - datetime.fromisoformat(run["last"]) > timedelta(days=item["every_days"]):
+        return f"{name} was last found good at {run['last']}, which is too long ago"
+    if not observed(seconds(run["first"]), seconds(run["last"]), seconds(case["incident"]), days * 86400):
+        return f"{name} has to be found good for {days} days; it was, from {run['first']} to {run['last']}"
+    return ""
+
+
 def missing(watch, standing, case, at, gone=()):
     """What still has to be shown before a repaired case may be closed."""
-    def seconds(text):
-        return int(datetime.fromisoformat(text).timestamp())
-
-    def not_shown(name, days):
-        """Why one item is not proven good for this many days since the last trouble, or ""."""
-        kept, item = standing.items.get(name), watch.items[name]
-        if not kept or kept["good_since"] is None or kept["attempted"] != kept["last_good"] or (
-                kept["good_pin"] != pin(watch, item)):
-            return f"the last look at {name} did not find it good"
-        if at - datetime.fromisoformat(kept["verified"]) > timedelta(days=item["every_days"]):
-            return f"{name} was last found good at {kept['verified']}, which is too long ago"
-        if not observed(seconds(kept["verified"]), seconds(kept["good_since"]), incident, days * 86400):
-            if not days:
-                return f"{name} has not been found good since the last trouble, at {case['incident']}"
-            return (f"{name} has to be good for {days} days after the last trouble, at {case['incident']}; it was "
-                    f"found good from {kept['good_since']} to {kept['verified']}")
-        return ""
-
-    out, incident = [], seconds(case["incident"])
+    out = []
     if case["item"] in watch.items and not reached(watch, case):
-        out.append(not_shown(case["item"], 0))
+        out.append(not_shown(watch, standing, case, case["item"], 0, at))
     if case["item"] not in watch.items and case["item"] != UNWATCHED:
         out.append(f"{case['item']} is no longer in the watch file, so it cannot be looked at")
     out += [f"{name}: this use is no longer in the watch file. If it really ended, name it with --gone"
-            for name in case["uses"] or [] if name not in watch.uses and name not in gone]
+            for name in sorted(case["named"]) if name not in watch.uses and name not in gone]
     for name in reached(watch, case):
-        use, accept = watch.uses[name], case["accepts"].get(name)
+        use, accept, now_ = watch.uses[name], case["accepts"].get(name), basis(watch, case, name)
         if "served_by" not in use:
             out.append(f"{name}: served_by names nothing that looks at what it reads")
-        shown = shows(watch, case, name)
-        reasons = [not_shown(i, use.get("observe_days", 0)) for i in shown]
+        reasons = [not_shown(watch, standing, case, i, use.get("observe_days", 0), at) for i in now_["shown"]]
         out += [f"{name}: {r}" for r in reasons if r]
-        since = [(standing.items.get(i) or {}).get("good_since") for i in shown]
-        if accept is None or accept["about"] != digest(use) or None in since or not all(
-                still_accepted(seconds(accept["at"]), seconds(s), incident) for s in since):
+        if accept is None or accept["basis"] != now_ or any(first is None for _, first in now_["shown"].values()):
             out.append(f"{name}: {use['owner']} has not accepted the repair as it is now")
     return [line for line in out if line]
 
@@ -884,8 +923,9 @@ def stand(watch, events, at):
         shown = {"id": case["id"], "item": name, "opened": case["opened"], "assigned_to": role,
                  "contact": watch.people[role]["contact"], "respond_by": str(deadline),
                  "uses": case["uses"], "findings": case["findings"], "reports": case["reports"],
-                 "last_look": latest and latest["outcome"], "review": review(case),
+                 "last_look": latest and latest["outcome"], "review": review(watch, case),
                  "reopened": case["reopened"], "contradicts": case["contradicts"],
+                 "good": {n: case["runs"].get(n) for u in reached(watch, case) for n in shows(watch, case, u)},
                  "to_close": missing(watch, standing, case, at)}
         if latest and "tried" in latest:
             shown["disposition"] = disposition(*latest["tried"], latest["pin"] != case["pin"])
@@ -950,6 +990,9 @@ def show(report, only=None):
             print(f"  {r['at']} reopened: {r['why']}; it was {r['ended']['how']} at {r['ended']['at']}")
         for r in c["contradicts"]:
             print(f"  {r['at']} {r['case']} had ended wrongly: {r['why']}")
+        for name, run in c["good"].items():
+            if run and c["last_look"] in ("same", None):
+                print(f"  good: {name}, from {run['first']} to {run['last']}")
         if c["last_look"] in ("same", None):
             print("".join(f"  to close: {m}\n" for m in c["to_close"]), end="")
     for name in report["not_watched"]:
@@ -965,7 +1008,8 @@ def show(report, only=None):
 def cmd_scan(watch, args):
     with alone(watch) as (watch, ledger):
         today = now().date()
-        ledger.add({"event": "scan", "found": {name: look(watch, name, today) for name in watch.items}})
+        ledger.add({"event": "scan", "found": {name: look(watch, name, today) for name in watch.items},
+                    **around(watch)})
     return show(stand(watch, ledger.events, now()))
 
 
@@ -998,7 +1042,8 @@ def cmd_report(watch, args):
                            "looks at")
         event = {"event": "report", "item": name, "by": args.by, "words": args.words, "on": on, **about,
                  "uses": None if item is None or item["uses"] == "unknown" else sorted(item["uses"]),
-                 "pin": pin(watch, item) if item else "", "respond_days": item["respond_days"] if item else 1}
+                 "pin": pin(watch, item) if item else "", "respond_days": item["respond_days"] if item else 1,
+                 **around(watch)}
         if any(all(e.get(k) == event.get(k) for k in ("event", "item", "by", "words", "on", "case"))
                for e in ledger.events):
             print("this report is on record already; nothing was added. If this was seen again, say so in the words")
@@ -1027,7 +1072,7 @@ def look_again(watch, ledger, names):
     """Fresh looks, on record. A case that is dismissed, accepted or closed is judged by what is there now."""
     today = now().date()
     if names:
-        ledger.add({"event": "scan", "found": {name: look(watch, name, today) for name in names}})
+        ledger.add({"event": "scan", "found": {name: look(watch, name, today) for name in names}, **around(watch)})
 
 
 def accountable_for(watch, case):
@@ -1058,13 +1103,13 @@ def cmd_dismiss(watch, args):
         # Nothing looks at an unwatched report: the person who states the coverage decides on the evidence alone.
         outcome, same_pin = latest["outcome"] if latest else "same", not case["renewed"]
         facts = {"outcome": outcome, "was_serious": serious(case), "same_pin": same_pin,
-                 "same_review": args.review == review(case), "accountable": args.by in accountable}
+                 "same_review": args.review == review(watch, case), "accountable": args.by in accountable}
         if not may_dismiss(**facts):
             refuse(args.case, (
                 (outcome not in ("same", "differs"), f"the last look gave {outcome}"),
                 (facts["was_serious"], "it held a broken property or a lapsed exception, which is no false alarm"),
                 (not same_pin, "what the item is compared with was changed since the case opened, which is a repair"),
-                (not facts["same_review"], f"the case is not what was reviewed; it is now {review(case)}"),
+                (not facts["same_review"], f"the case is not what was reviewed; it is now {review(watch, case)}"),
                 (not facts["accountable"], f"only {', '.join(sorted(accountable))} may dismiss it")))
         ledger.add({"event": "dismiss", "case": args.case, "by": args.by, "words": args.words, "evidence": evidence})
     print(f"{args.case} was dismissed as a false alarm")
@@ -1083,20 +1128,18 @@ def cmd_accept(watch, args):
         look_again(watch, ledger, names)
         standing = Standing(ledger.events)
         case = standing.cases[args.case]
-        bad = [n for n in names if standing.items[n]["attempted"] != standing.items[n]["last_good"]]
-        old = [n for n in names if n not in bad and standing.items[n]["verified"] <= case["incident"]]
         kept = [n for n in use.get("served_by", []) if n not in args.unchanged and n != case["item"]
                 and case["held"].get(n) in (None, pin(watch, watch.items[n]))]
-        refuse(args.case, (
+        refuse(args.case, [
             ("served_by" not in use, f"served_by of {args.use} names nothing that looks at what it reads"),
-            (bad, f"{', '.join(bad)} is not good now"),
+            *((True, reason) for n in names if (reason := not_shown(watch, standing, case, n, 0, now()))),
             (kept, f"{', '.join(kept)} is compared with what it was compared with when the case opened, or was not "
-                   "looked at then. If the repair needed no change there, name it with --unchanged"),
-            (old, f"{', '.join(old)} was last found good before the last trouble of the case"),
-            (args.review != review(case), f"the case is not what was reviewed; it is now {review(case)}"),
-            (args.by != use["owner"], f"only {use['owner']} may accept it for {args.use}")))
+                   "in the watch file then. If the repair needed no change there, name it with --unchanged"),
+            (args.review != review(watch, case),
+             f"the case is not what was reviewed; it is now {review(watch, case)}"),
+            (args.by != use["owner"], f"only {use['owner']} may accept it for {args.use}")])
         ledger.add({"event": "accept", "case": args.case, "use": args.use, "by": args.by, "words": args.words,
-                    "evidence": evidence, "about": digest(use), "unchanged": sorted(args.unchanged)})
+                    "evidence": evidence, "basis": basis(watch, case, args.use), "unchanged": sorted(args.unchanged)})
     print(f"{args.case}: accepted for {args.use}")
     return 0
 
@@ -1115,14 +1158,14 @@ def cmd_close(watch, args):
         standing = Standing(ledger.events)
         case = standing.cases[args.case]
         open_items = missing(watch, standing, case, now(), args.gone)
-        facts = {"shown": not open_items, "same_review": args.review == review(case),
+        facts = {"shown": not open_items, "same_review": args.review == review(watch, case),
                  "accountable": args.by in accountable}
         if not may_close(**facts):
             refuse(args.case, [(True, says) for says in open_items] + [
-                (not facts["same_review"], f"the case is not what was reviewed; it is now {review(case)}"),
+                (not facts["same_review"], f"the case is not what was reviewed; it is now {review(watch, case)}"),
                 (not facts["accountable"], f"only {', '.join(sorted(accountable))} may close it")])
         ledger.add({"event": "close", "case": args.case, "by": args.by, "words": args.words, "evidence": evidence,
-                    "gone": sorted(args.gone), "rests_on": {n: standing.items[n]["good_pin"] for n in names}})
+                    "gone": sorted(args.gone), "rests_on": {n: case["runs"][n]["pin"] for n in names}})
     print(f"{args.case} is closed: the repair was found at every use that it reaches")
     return 0
 

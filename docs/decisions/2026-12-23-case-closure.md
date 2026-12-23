@@ -16,9 +16,11 @@ The design below is the agent's, made under a standing delegation from the owner
 
 - **What a use reads is watched like any other item.** A use names in `served_by` the items that look at it. A `rollout` item asks `rollout.py` what a store and its copies hold. A `receipt` item reads what the holder of a copy elsewhere wrote. A copy on this computer is a `source` item. A use that names none cannot be called repaired.
 - **A receipt counts from the moment its holder looked.** An old one that arrives late is therefore older than the trouble, and closes nothing.
-- **The owner of each use accepts the repair, and somebody accountable for the item closes the case.** Both name the digest of what they reviewed, and both follow fresh looks. An acceptance ends when a look goes wrong, when a look comes too late, when the case has new trouble, or when the use is described differently.
+- **The owner of each use accepts the repair, and somebody accountable for the item closes the case.** Both follow fresh looks, and both name the digest of what they reviewed: the case, the acceptances so far, and for each use its description and what every item is compared with. An acceptance is for exactly that. It ends when a look goes wrong or cannot be made, when a look comes too late, when the case has new trouble, or when the use or a pin changes, also when it changes back.
+- **A difference that somebody dismissed as harmless never proves a repair.** The use goes on, and the case stays open until the consumer holds what its pin says.
+- **One copy that is known to be wrong counts, also when another copy cannot be read.**
 - **An item that is still compared with the same thing as when the case opened has to be named.** Otherwise a consumer that everybody forgot would match its old pin and pass.
-- **The repair has to stay good for the days that the use agreed.** A gap longer than the item's `every_days` starts the count again.
+- **The repair has to stay good for the days that the use agreed.** The days count from the first good look after the last trouble, and not from the trouble itself. A gap longer than the item's `every_days` starts the count again.
 - **A closed case opens again, with its history, when an item it rested on is found wrong under the same pin.** So does a case that a report names, a dismissed one included. A different change of the case's own source is a new case. If that newer case is open already, the contradiction joins it, because an item has at most one open case.
 
 ## Consequences

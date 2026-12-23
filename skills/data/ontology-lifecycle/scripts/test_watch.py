@@ -74,21 +74,22 @@ def assignee_rule(owner_here: bool, deputy_here: bool) -> str:
     return watch.assignee(owner_here, deputy_here)
 
 
-def observed_rule(looked: int, since: int, incident: int, needed: int) -> bool:
+def carry_rule(last: int, seen: int, same_pin: bool, allowed: int) -> bool:
     """
-    pre: since <= looked and needed >= 0
-    post: not __return__ or looked > incident
-    post: not __return__ or (looked - since >= needed and looked - incident >= needed)
-    post: __return__ or looked <= incident or looked - since < needed or looked - incident < needed
+    post: not __return__ or (same_pin and last <= seen)
+    post: not __return__ or seen <= last + allowed
+    post: __return__ or not same_pin or seen < last or seen > last + allowed
     """
-    return watch.observed(looked, since, incident, needed)
+    return watch.carries_on(last, seen, same_pin, allowed)
 
 
-def accepted_rule(accepted: int, since: int, incident: int) -> bool:
+def observed_rule(first: int, last: int, incident: int, needed: int) -> bool:
     """
-    post: __return__ == (accepted > incident and accepted >= since)
+    post: not __return__ or first > incident
+    post: not __return__ or last >= first + needed
+    post: __return__ or first <= incident or last < first + needed
     """
-    return watch.still_accepted(accepted, since, incident)
+    return watch.observed(first, last, incident, needed)
 
 
 def close_rule(shown: bool, same_review: bool, accountable: bool) -> bool:
@@ -1045,9 +1046,9 @@ class Tlc(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             shutil.copy(FORMAL / f"{self.module}.tla", work)
             config = (FORMAL / name).read_text(encoding="utf-8")
-            if change:
-                self.assertEqual(config.count(change[0]), 1)
-                config = config.replace(*change)
+            for old, new in zip(change[::2], change[1::2], strict=True):
+                self.assertEqual(config.count(old), 1)
+                config = config.replace(old, new)
             (Path(work) / f"{self.module}.cfg").write_text(config, encoding="utf-8")
             # TLC unpacks its modules into the temporary folder, so two runs at once need one each
             java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]

@@ -205,16 +205,17 @@ reading_rule = [
 ]
 
 ['skills/data/ontology-lifecycle/scripts/test_watch.py']
-observed_rule = [
-    '(looked: int, since: int, incident: int, needed: int) -> bool',
-    'pre: since <= looked and needed >= 0',
-    'post: not __return__ or looked > incident',
-    'post: not __return__ or (looked - since >= needed and looked - incident >= needed)',
-    'post: __return__ or looked <= incident or looked - since < needed or looked - incident < needed',
+carry_rule = [
+    '(last: int, seen: int, same_pin: bool, allowed: int) -> bool',
+    'post: not __return__ or (same_pin and last <= seen)',
+    'post: not __return__ or seen <= last + allowed',
+    'post: __return__ or not same_pin or seen < last or seen > last + allowed',
 ]
-accepted_rule = [
-    '(accepted: int, since: int, incident: int) -> bool',
-    'post: __return__ == (accepted > incident and accepted >= since)',
+observed_rule = [
+    '(first: int, last: int, incident: int, needed: int) -> bool',
+    'post: not __return__ or first > incident',
+    'post: not __return__ or last >= first + needed',
+    'post: __return__ or first <= incident or last < first + needed',
 ]
 close_rule = [
     '(shown: bool, same_review: bool, accountable: bool) -> bool',

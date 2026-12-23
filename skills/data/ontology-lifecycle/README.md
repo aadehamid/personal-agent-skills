@@ -46,8 +46,8 @@ A property ends in one of four ways. It is *in sync*. It was *updated*: the mode
 
 **Property.** A case closes only when every use it reaches was found with the repair after the last trouble, for the agreed days, and its owner accepted that repair. **Harm if it breaks:** everybody believes that the letters were corrected, and they still go out with the old rule.
 
-- TLC checks this on a model of one case and one consumer over six days, with up to two closings, over 789,573 states. A second configuration without observation has 1,077,862. Each of the five guards is removed in turn, and each time the model closes a case wrongly.
-- CrossHair confirms the three pure rules: how long a repair was observed, whether an acceptance still counts, and when a case may be closed.
+- TLC checks this on a model of one case and one consumer over six days, with up to two closings, over 429,518 states. A second configuration without observation has 662,653. Each of the seven guards is removed in turn, and each time somebody accepts or closes a case wrongly.
+- CrossHair confirms the three pure rules: whether a look carries on an unbroken run of good looks, whether that run proves the repair, and when a case may be closed.
 - The tests deliver an old success after the reopening, and move a real store and its copies there and back.
 
 The model assumes that a receipt is true. The models are kept in step with the script by hand.
@@ -57,7 +57,7 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - It stops no program. Each consumer has to ask `watch.py status watch.toml --use <id>` before it reads, and go on only on exit 0.
 - A change is unseen until the next scan. `status` reports the last looks and makes none.
 - It knows only what the watch file lists. Somebody states what is left out, and the script cannot check that statement or any other person's words.
-- It cannot tell whether a receipt or an acceptance is true. It checks who gave it, when, and about what.
+- It cannot tell whether a receipt or an acceptance is true. For an acceptance it checks the role, the day and what it is about. For a receipt it checks the date and the item, and it repeats the name in `by` as written.
 - It cannot find a consumer that no use names. A use without `served_by` keeps its cases open.
 - It does not retire a release or a term.
 - It calls a source changed when any byte differs, a new layout included. A person dismisses that once for each version.

@@ -102,7 +102,7 @@ class Closing(Library):
         self.run_("scan")
         self.stays("head has not accepted the repair")
         self.assertEqual(self.accept()[0], 0)
-        self.stays("has to be good for 2 days")
+        self.stays("has to be found good for 2 days")
         self.days(2)
         self.stays("only deputy, head, steward may close it", by="driver")
         self.stays("not what was reviewed", review="0" * 16)
@@ -113,7 +113,7 @@ class Closing(Library):
         self.repair()
         self.write("letters.txt", "Late after 21 days.\n")
         self.run_("scan")
-        self.assertIn("C1 stays open: letters is not good now\n", self.accept()[1])
+        self.assertIn("C1 stays open: the last look at letters did not find it good\n", self.accept()[1])
         self.days(3)
         self.stays("the last look at letters did not find it good")
 
@@ -142,6 +142,29 @@ class Closing(Library):
             code, out = self.close(case="C2")
         self.assertEqual(code, 2)
         self.assertIn("the last look at policy did not find it good", out)
+
+    def test_a_review_from_before_the_reopening_does_not_close_the_case_again(self):
+        """The change is taken back, returns, and is taken back again: only the reopening tells the two times apart."""
+        with mock.patch.object(watch, "reached", lambda *_: []):
+            self.write("policy.md", "A loan lasts at most 21 days.\n")
+            self.run_("scan")
+            review = self.status()["open_cases"][0]["review"]
+            self.assertEqual(self.close(review=review)[0], 0)
+            self.write("policy.md", "A loan lasts at most 14 days.\n")
+            self.run_("scan")
+            self.assertEqual(len(self.status()["open_cases"][0]["reopened"]), 1)
+            self.write("policy.md", "A loan lasts at most 21 days.\n")
+            self.run_("scan")
+            self.stays("not what was reviewed", review=review)
+
+    def test_a_consumer_that_was_added_since_has_to_be_named_as_unchanged(self):
+        self.repair()
+        self.write("flyer.txt", "Two weeks.\n")
+        self.item("flyer", "source", path="flyer.txt", sha256=self.sha("flyer.txt"), version="1")
+        self.uses["reminders"]["served_by"].append("flyer")
+        self.run_("scan")
+        self.assertIn("flyer is compared with what it was compared with when the case opened, or was not",
+                      self.accept()[1])
 
     def test_a_use_that_was_deleted_from_the_file_is_not_forgotten(self):
         self.repair()
@@ -190,7 +213,7 @@ class Closing(Library):
         self.accept()
         self.clock += 8 * DAY   # every_days is 7
         self.receipt("14 days")
-        self.stays("has to be good for 2 days")
+        self.stays("has to be found good for 2 days")
 
     def test_an_old_receipt_counts_from_the_day_it_was_written(self):
         self.repair()
@@ -198,7 +221,7 @@ class Closing(Library):
         self.accept()
         self.clock += 3 * DAY   # the scans go on, and the van is silent
         self.run_("scan")
-        self.stays("van has to be good for 2 days")
+        self.stays("van has to be found good for 2 days")
         self.assertEqual(self.status()["items"]["van"]["compared"], START.isoformat().replace("09:00", "09:02"))
         self.clock += 5 * DAY
         self.run_("scan")
@@ -238,10 +261,10 @@ class Closing(Library):
         self.receipt("21 days")
         self.run_("scan")
         self.receipt("14 days", at=old)   # written before the case was opened again, and delivered now
-        self.assertIn("van was last found good before the last trouble", self.accept()[1])
+        self.assertIn("van has not been found good since the last trouble", self.accept()[1])
         self.clock += 3 * DAY
         self.run_("scan")
-        self.stays("van has to be good for 2 days after the last trouble")
+        self.stays("van has not been found good since the last trouble")
         self.stays("head has not accepted")
         self.receipt("14 days")
         self.run_("scan")
@@ -335,7 +358,7 @@ class Closing(Library):
                 trouble()
                 self.days(1)
                 self.stays("head has not accepted")
-                self.stays("letters has to be good for 2 days")
+                self.stays("letters has to be found good for 2 days")
 
     def test_a_receipt_that_cannot_be_read_now_proves_nothing_now(self):
         self.repair()
@@ -353,13 +376,157 @@ class Closing(Library):
         self.receipt("14 days", at=self.clock - DAY)
         self.run_("scan")
         self.receipt("14 days")
-        self.stays("van has to be good for 2 days")
+        self.stays("van has to be found good for 2 days")
+
+    def test_after_a_reopening_every_consumer_is_observed_again(self):
+        self.closed()
+        self.receipt("21 days")
+        self.run_("scan")
+        self.receipt("14 days")
+        self.run_("scan")
+        self.stays("letters has to be found good for 2 days")
+
+    def test_the_ledger_keeps_who_gave_a_receipt(self):
+        self.repair()
+        self.run_("scan")
+        last = json.loads((self.dir / "watch.toml.cases.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(last["found"]["van"]["by"], "driver")
+
+    def test_a_difference_that_was_dismissed_proves_no_repair(self):
+        self.closed()
+        self.receipt("21 days")
+        self.run_("scan")
+        self.assertEqual(self.dismiss(case="C2")[0], 0)
+        self.receipt("21 days")
+        self.run_("scan")
+        self.assertIn("the last look at van did not find it good", self.accept()[1])
+        self.stays("the last look at van did not find it good")
+
+    def test_a_dismissed_difference_that_comes_back_contradicts_a_later_closing(self):
+        self.repair()
+        self.receipt("21 days")
+        self.run_("scan")
+        self.assertEqual(self.dismiss(case="C2")[0], 0)
+        self.receipt("14 days")
+        self.clock += timedelta(minutes=1)
+        self.closed()
+        self.receipt("21 days")
+        self.run_("scan")
+        self.assertEqual([c["id"] for c in self.status()["open_cases"]], ["C1"])
+
+    def test_an_acceptance_is_of_the_pins_of_that_day(self):
+        old = self.clock
+        self.receipt("21 days")
+        self.clock += timedelta(minutes=2)
+        self.repair()
+        self.run_("scan")
+        self.assertEqual(self.accept()[0], 0)
+        self.items["van"]["look"]["holds"] = "21 days"
+        self.receipt("21 days", at=old)
+        self.run_("scan")
+        for _ in range(2):
+            self.clock += DAY
+            self.receipt("21 days")
+            self.run_("scan")
+        self.stays("head has not accepted")
+        self.assertIn("van is compared with what it was compared with", self.accept()[1])
+
+    def test_a_review_is_of_what_everything_rests_on(self):
+        never_good = self.status()["open_cases"][0]["review"]
+        self.items["letters"]["look"]["version"] = "14 days"
+        self.assertNotEqual(self.status()["open_cases"][0]["review"], never_good)
+        self.repair()
+        self.run_("scan")
+        before = self.status()["open_cases"][0]["review"]
+        self.run_("scan")
+        self.assertEqual(self.status()["open_cases"][0]["review"], before)   # nothing new was found
+        self.write("letters.txt", "Late after 10 days.\n")
+        self.items["letters"]["look"]["sha256"] = self.sha("letters.txt")
+        self.assertIn("not what was reviewed", self.accept(review=before)[1])
+        unaccepted = self.status()["open_cases"][0]["review"]
+        self.assertEqual(self.accept()[0], 0)
+        self.assertNotEqual(self.status()["open_cases"][0]["review"], unaccepted)
+        self.days(2)
+        self.stays("not what was reviewed", review=before)
+        accepted = self.status()["open_cases"][0]["review"]
+        self.uses["reminders"]["observe_days"] = 1
+        self.assertNotEqual(self.status()["open_cases"][0]["review"], accepted)
+
+    def test_nobody_can_accept_what_is_too_old(self):
+        self.repair()
+        self.run_("scan")
+        self.clock += 8 * DAY
+        self.assertIn("van was last found good at 2026-12-14T09:02:00+00:00, which is too long ago", self.accept()[1])
+
+    def test_a_consumer_that_failed_once_needs_another_acceptance_and_a_newer_receipt(self):
+        self.repair()
+        for wrong in ("gone", "21 days"):
+            with self.subTest(wrong):
+                self.receipt("14 days")
+                self.run_("scan")
+                self.assertEqual(self.accept()[0], 0)
+                old = self.clock
+                self.days(1)
+                self.receipt(wrong)
+                if wrong == "gone":
+                    (self.dir / "van.toml").unlink()
+                self.run_("scan")
+                self.receipt("14 days", at=old)
+                self.run_("scan")
+                self.stays("van has not been found good since")
+                self.days(3)
+                self.stays("head has not accepted")
+
+    def test_a_failure_in_the_same_second_as_a_good_look_is_a_failure(self):
+        self.repair()
+        self.run_("scan")
+        self.accept()
+        self.days(2)
+        review = self.status()["open_cases"][0]["review"]
+        self.receipt("14 days")
+        self.run_("scan")
+        self.clock -= timedelta(minutes=1)
+        (self.dir / "van.toml").unlink()
+        self.stays("the last look at van did not find it good", review=review)
+
+    def test_days_after_the_trouble_that_nobody_looked_at_do_not_count(self):
+        self.closed()
+        self.run_("report", "--case", "C1", "--by", "reader", "--words", "Look again.", "--on", "2026-12-17")
+        self.clock += 2 * DAY
+        self.receipt("14 days")
+        self.run_("scan")
+        self.assertEqual(self.accept()[0], 0)
+        self.stays("has to be found good for 2 days")
+
+    def test_a_use_that_was_deleted_is_missed_also_when_the_case_reached_every_use(self):
+        self.items["policy"]["uses"] = "unknown"
+        self.run_("scan")
+        del self.uses["shelves"], self.items["plan"]
+        self.repair()
+        self.run_("scan")
+        self.assertEqual(self.accept()[0], 0)
+        self.days(2)
+        self.stays("shelves: this use is no longer in the watch file")
+        self.assertEqual(self.act("close", "--gone", "shelves", by="steward")[0], 0)
+
+    def test_what_an_item_was_compared_with_is_taken_from_the_day_the_case_opened(self):
+        (self.dir / "watch.toml.cases.jsonl").unlink()
+        self.write("policy.md", "A loan lasts at most 21 days.\n")
+        self.run_("scan")
+        self.items["letters"]["look"]["version"] = "14 days, once they are printed"
+        self.write("policy.md", "A loan lasts at most 14 days.\n")
+        self.run_("scan")
+        self.items["policy"]["look"]["sha256"] = self.sha("policy.md")
+        self.items["van"]["look"]["holds"] = "14 days"
+        self.receipt("14 days")
+        self.run_("scan")
+        self.assertIn("letters is compared with what it was compared with", self.accept()[1])
 
     def test_status_says_what_is_missing_without_a_look(self):
         self.repair()
         self.run_("scan")
         self.items["van"]["look"]["holds"] = "10 days"
-        self.assertIn("reminders: the last look at van did not find it good",
+        self.assertIn("reminders: van was not looked at since its pin changed",
                       self.status()["open_cases"][0]["to_close"])
         del self.items["policy"]
         self.assertIn("policy is no longer in the watch file, so it cannot be looked at",
@@ -372,6 +539,13 @@ class Closing(Library):
         self.run_("report", "--case", "C1", *say)
         self.assertEqual([c["id"] for c in self.status()["open_cases"]], ["C1"])
 
+    def test_a_dismissal_is_of_the_content_that_was_last_when_it_was_read(self):
+        self.write("policy.md", "A loan lasts at most 14 days!\n")
+        self.run_("scan")
+        review = self.status()["open_cases"][0]["review"]
+        self.write("policy.md", "A loan lasts at most 14 days.\n")   # both were read, and the other one is there now
+        self.assertIn("not what was reviewed", self.act("dismiss", by="steward", review=review)[1])
+
     def test_a_dismissal_that_was_wrong_is_taken_back(self):
         (self.dir / "watch.toml.cases.jsonl").unlink()
         self.run_("scan")
@@ -380,8 +554,10 @@ class Closing(Library):
         self.run_("report", "--case", "C1", "--by", "reader", "--words", "It is 14 now.", "--on", "2026-12-14")
         code, report = self.look()
         self.assertEqual((code, [c["id"] for c in report["open_cases"]]), (1, ["C1"]))
-        self.assertIn("policy is not good now", self.accept()[1])
+        self.assertIn("the last look at policy did not find it good", self.accept()[1])
         self.assertEqual(self.states(report)["reminders"], "suspended")
+        policy = report["items"]["policy"]
+        self.assertGreater(policy["changed"], policy["verified"])   # it is a change again, and not a known difference
 
     def test_an_expired_exception_that_is_renewed_can_be_closed_and_reopens_when_it_lapses(self):
         self.item("fee", "exception", until=self.clock.date() - DAY, approved_by="head")
@@ -404,6 +580,7 @@ class Closing(Library):
         self.run_("report", "--item", "unwatched", "--by", "x", "--words", "Fees rose.", "--on", "2026-12-14")
         self.stays("head has not accepted")
         self.receipt("14 days")
+        self.run_("scan")
         self.assertEqual(self.act("accept", "--use", "reminders", "--unchanged", "letters", "van", by="head")[0], 0)
         self.days(2)
         self.assertIn("only steward may close it", self.close(by="deputy")[1])
@@ -426,15 +603,24 @@ class Closing(Library):
         self.assertEqual(self.run_("scan")[0], 2)
 
     def test_a_ledger_that_was_written_before_closing_existed_can_still_be_used(self):
+        self.repair()
+        self.run_("scan")
+        self.run_("scan")
         path = self.dir / "watch.toml.cases.jsonl"
         events = [json.loads(line) for line in path.read_text().splitlines()]
         path.unlink()
         for event in events:
             for found in event["found"].values():
                 del found["every_days"]
-            watch.Ledger(path).add({k: v for k, v in event.items() if k not in ("ledger", "before", "at")})
+            self.clock += timedelta(minutes=1)
+            watch.Ledger(path).add({k: v for k, v in event.items() if k in ("event", "found")})
         self.clock += timedelta(minutes=1)
-        self.closed()
+        self.receipt("14 days")
+        self.run_("scan")
+        self.assertIn("letters, van is compared with", self.accept()[1])   # nobody knows what it was compared with
+        self.assertEqual(self.act("accept", "--use", "reminders", "--unchanged", "letters", "van", by="head")[0], 0)
+        self.days(2)
+        self.assertEqual(self.close()[0], 0)
         self.assertEqual(self.states()["reminders"], "supported")
 
 
@@ -492,12 +678,12 @@ class Bakery(Till or unittest.TestCase):
         self.pins["till"] = self.status()[1]["releases"]["after"]
         self.ask("scan")
         refused = self.act("accept", "--use", "till", by="till owner")   # the copies still hold the old release
-        self.assertIn("store is not good now", refused[1])
+        self.assertIn("the last look at store did not find it good", refused[1])
         self.refresh("2.0.0")
         self.ask("scan")
         code, out = self.act("accept", "--use", "till", by="till owner")
         self.assertEqual(code, 0, out)
-        self.assertIn("has to be good for 1 days", self.act("close", by="baker")[1])
+        self.assertIn("has to be found good for 1 days", self.act("close", by="baker")[1])
         self.clock += timedelta(days=1)
         code, out = self.act("close", by="baker")
         self.assertEqual(code, 0, out)
@@ -505,10 +691,23 @@ class Bakery(Till or unittest.TestCase):
         self.assertEqual(self.ask("scan")[0], 1)
         self.assertEqual(self.case()["reopened"][0]["why"], "store differs")
 
+    def test_one_copy_that_cannot_be_read_does_not_hide_another_that_is_wrong(self):
+        self.moved()
+        self.nothing_done()
+        self.refresh("2.0.0")
+        self.pins["till"] = self.status()[1]["releases"]["after"]
+        self.assertEqual(self.ask("scan")[0], 0)
+        self.refresh("1.0.0", "tablet")
+        (self.home / "viewer/index.html").unlink()
+        self.assertEqual(self.status()[1]["at"], "unknown")
+        self.ask("scan")
+        found, = self.case()["findings"]
+        self.assertEqual((found["outcome"], found["says"]), ("differs", ["till: tablet is on the release before"]))
+
     def test_a_store_on_another_release_or_with_a_repair_open_is_not_good(self):
         self.pins["till"] = "0" * 64
         self.ask("scan")
-        self.assertIn("has to hold release 000000000000", self.case()["findings"][0]["says"][0])
+        self.assertEqual(self.case()["findings"][0]["says"][0], "till: store is on the release before")
         self.moved()
         self.refresh("2.0.0")   # everything moved, and nobody said which decisions rested on the old release
         code, report = self.status()
@@ -544,23 +743,30 @@ class Model(Tlc):
                               self.tlc("CaseClosure.cfg", "INVARIANT TypeOK", f"INVARIANT {name}")[1])
 
     def test_each_guard_that_is_left_out_closes_a_case_wrongly(self):
-        for name, config, broken in (("OwnDate", "CaseClosure.cfg", "RepairWas"),
-                                     ("AsksConsumer", "CaseClosure.cfg", "RepairWas"),
+        acceptance = ("PROPERTY AcceptedWhatWasThere\n", "")   # left out, so that TLC goes on to the closing
+        for name, config, broken in (("OwnDate", "CaseClosure.cfg", r"RepairWas\w+"),
+                                     ("AsksConsumer", "CaseClosure.cfg", r"RepairWas\w+"),
                                      ("Observes", "CaseClosure.cfg", "RepairWasObserved"),
-                                     ("AfterTrouble", "CaseClosureAtOnce.cfg", "RepairWasThere"),
+                                     ("NoGaps", "CaseClosure.cfg", "RepairWasObserved"),
+                                     ("AfterTrouble", "CaseClosureAtOnce.cfg", r"RepairWas\w+"),
                                      ("BindsAcceptance", "CaseClosure.cfg", "AcceptedThisRepair")):
             with self.subTest(name):
-                self.assertRegex(self.tlc(config, f"{name} = TRUE", f"{name} = FALSE")[1],
-                                 rf"Action property {broken}\w* is violated")
+                self.assertRegex(self.tlc(config, f"{name} = TRUE", f"{name} = FALSE", *acceptance)[1],
+                                 f"Action property {broken} is violated")
+
+    def test_without_its_guard_somebody_accepts_what_they_could_not_see(self):
+        for name in ("OwnDate", "AfterTrouble", "FreshAcceptance"):
+            with self.subTest(name):
+                self.assertIn("Action property AcceptedWhatWasThere is violated",
+                              self.tlc("CaseClosure.cfg", f"{name} = TRUE", f"{name} = FALSE")[1])
 
 
 class Rules(unittest.TestCase):
     def test_every_small_case_of_the_two_time_rules(self):
         for looked, since, incident, needed in itertools.product(range(5), repeat=4):
-            if since <= looked:
-                self.assertEqual(watch.observed(looked, since, incident, needed), looked > incident and all(
-                    looked - start >= needed for start in (since, incident)))
-            self.assertEqual(watch.still_accepted(looked, since, incident), looked > incident and looked >= since)
+            self.assertEqual(watch.observed(since, looked, incident, needed), incident < since <= looked - needed)
+            self.assertEqual(watch.carries_on(looked, since, incident > 2, needed),
+                             incident > 2 and looked <= since <= looked + needed)
 
 
 if __name__ == "__main__":
