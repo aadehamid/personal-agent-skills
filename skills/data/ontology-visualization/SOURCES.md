@@ -49,7 +49,7 @@ its code. The lines it looks for were read in the output of
 [version 1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) on
 2026-12-23: a finished run, a broken invariant with its steps, an invariant that the
 first state breaks, a deadlock, a broken temporal property, a run with `-continue`, and
-an action of an instance. For another version, run these again and compare.
+an action of an instance, `-tool`, VIEW, and a module that is read from the model's folder. For another version, run these again and compare.
 
 ## Viewer design references
 

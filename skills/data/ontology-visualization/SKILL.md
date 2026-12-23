@@ -99,7 +99,7 @@ files. Its docstring holds the format, the exit codes and what it takes your wor
    an update and a review that changes nothing. Start each from a business question. Write down now what a reader must
    be able to answer afterwards.
    Done when each path has a step for evidence, for approval and for recovery, and the reader's questions are written.
-2. **Fill a copy of `assets/teaching-guide.toml`.** Quote whole sentences. Open the evidence of each run before you
+2. **Fill a copy of `assets/teaching-guide.toml`.** Quote a whole paragraph or list item. Open the evidence of each run before you
    write its result, and write only what that file shows. Set `complete = false` for one
    that stopped before its end. A step that nobody did gets `open` with the reason.
    Explain in `terms` each word that this audience does not use at work.

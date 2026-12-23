@@ -16,7 +16,7 @@ The guide file (assets/teaching-guide.toml, contract ontology-guide/1):
                sha256 of its evidence, readers
   [[path]]     id, title and question, the business question that it starts from. Its [[path.step]] tables have a
                title, a text, a stage ("work", "evidence", "approval" or "recovery"), and
-                 source, under, quote   optional: whole sentences below that heading, word for word
+                 source, under, quote   optional: a whole paragraph or list item below that heading, word for word
                  run                    optional: the run that shows this step
                  open                   optional, instead of run: why it was not done
                Each path has a step for evidence, one for approval and one for recovery.
@@ -29,14 +29,16 @@ Every path starts at the guide file's folder. readers lists the audiences that m
 list this guide's audience stops the guide: leaving it out unseen would mislead.
 
 What the tool says itself, and the author cannot:
-  whether a source is a decision: only when each status it gives, at its top or below a heading "Status", says decided,
-  approved or accepted, with nothing but a date after it. One that is a draft or pending is shown as not clearly
-  decided. A superseded, withdrawn or rejected one is refused, and so is a status that the tool does not know
+  whether a source is a decision: from one plain status at its top (YAML, or before the second heading) or below a
+  heading "Status". It must say decided, approved or accepted, or that this is still open, with at most a date. Any
+  other status, a second one, or a word such as "replaced" at the top stops the guide
   whether a step was done, on real or on made-up material, or not at all: from run, complete and open
   what TLC found: from its output. It says one of: the rule breaks, with each step; no break in this small model; no
   result, because of another problem; stopped early; out of date, when the model, a module, the config or the code has
   changed since; not run
-A sentence after a colon, and a cell of a table, cannot be quoted on their own.
+A quote is never a part of a paragraph. A paragraph after a colon, in a table, a footnote or HTML cannot be quoted. One
+in a quotation can when that is all of it and the first thing below its heading; the guide then says so. The tool does
+not see that another paragraph takes something back.
 The sentences of the author stay apart from the quotes. The tool takes the author's word for four things: that they
 explain a quote well, that a run has this kind, was completed and has this result, that the TLC output came from
 this model with this config, and that a chart shows this model.
@@ -67,8 +69,8 @@ STAGES = ("work", "evidence", "approval", "recovery")
 KINDS = {"check": "Checked", "review": "Reviewed", "demonstration": "Shown on made-up material"}
 DEAD = set("""superseded withdrawn rejected replaced deprecated obsolete retired revoked rescinded repealed annulled
               overturned reversed suspended lapsed declined cancelled canceled void expired inactive abandoned archived
-              historical""".split())
-PENDING = set("draft proposed proposal pending open undecided awaiting review tentative provisional".split())
+              historical outdated""".split())
+PENDING = "draft|proposed|pending|open|undecided|not decided|not yet decided|in review|under review"
 MONTHS = ("jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?"
           "|dec(ember)?")
 FINDINGS = {
@@ -302,8 +304,8 @@ def pieces(text):
 
 def squash(text):
     """A text with one space for each gap, except inside code, where a second space can matter."""
-    return "".join(CODE[0] + part + CODE[1] if code else re.sub(r"\s+", " ", part)
-                   for code, part in pieces(unicodedata.normalize("NFC", text))).strip()
+    return "".join(CODE[0] + part + CODE[1] if code else re.sub(r"\s+", " ", unicodedata.normalize("NFC", part))
+                   for code, part in pieces(text)).strip()
 
 
 def inline(text):
@@ -313,52 +315,64 @@ def inline(text):
 
 @dataclass
 class Block:
-    """One heading, paragraph or table cell of a Markdown text."""
+    """One heading, paragraph or list item of a Markdown text, or another part, which cannot be quoted."""
     text: str              # what a reader sees, from seen()
+    line: int = 0          # where it starts
     depth: int = 0         # the level of a heading
-    led: bool = False      # it cannot be quoted: a line that ends with a colon leads to it, or it is a footnote or HTML
-    quoted: bool = False   # it stands in a quotation or in HTML, so it does not say what the source's own status is
-    cell: tuple = ()       # table, row and column
+    plain: bool = False    # it stands in no quotation or table, and no line that ends with a colon leads to it
+    whole: bool = False    # a paragraph or a list item that means something without what stands around it
+    alone: bool = False    # the same, leaving aside that it stands in a quotation
+    cited: bool = False    # the source itself quotes it, as the first thing below a heading
 
 
 def blocks(text):
-    found, lead, leads, quotes, table_no, row, column = [], "", [], 0, 0, 0, 0
+    """The headings and paragraphs of a text in order. A paragraph is whole when it stands on its own or is all of a
+    list item, no line that ends with a colon leads to it, and it holds no struck out words, HTML, picture or note. In a
+    quotation it is whole only when that opens right below a heading and holds nothing else."""
+    found, lead, leads, items, quotes, first, markup, at = [], "", [], [], 0, None, False, 0
     tokens = parsed(text)
     for before, token in zip([None, *tokens], tokens):
-        if token.type in ("bullet_list_open", "ordered_list_open", "blockquote_open"):
+        if token.type in ("bullet_list_open", "ordered_list_open"):
             leads.append(lead)
-            quotes += token.type == "blockquote_open"
-        elif token.type in ("bullet_list_close", "ordered_list_close", "blockquote_close"):
+        elif token.type in ("bullet_list_close", "ordered_list_close"):
             leads.pop()
-            quotes -= token.type == "blockquote_close"
-        elif token.type == "table_open":
-            table_no, row = table_no + 1, 0
-        elif token.type == "tr_open":
-            row, column = row + 1, 0
-        elif token.type in ("fence", "code_block", "hr"):
-            lead = ""
+        elif token.type == "list_item_open":
+            items.append(len(found))
+        elif token.type == "list_item_close":
+            inside = found[items.pop():]
+            for block in inside if len(inside) > 1 else []:
+                block.whole = False
+        elif token.type in ("blockquote_open", "table_open"):
+            opens = token.type == "blockquote_open" and before.type == "heading_close" and not quotes
+            first = len(found) if opens else None
+            quotes += 1
+        elif token.type in ("blockquote_close", "table_close"):
+            quotes -= 1
+            if first is not None and len(found) == first + 1:
+                found[first].cited = found[first].whole = found[first].alone
         elif token.type == "html_block":
-            found.append(Block(re.sub(r"(?s)<!--.*?(-->|\Z)|<[^>]*>", " ", token.content).strip(), led=True,
-                               quoted=True))
-            lead = ""
-        elif token.type == "inline" and before.type in ("th_open", "td_open"):
-            column, lead = column + 1, ""
-            found.append(Block(seen(token.children), quoted=quotes > 0, cell=(table_no, row, column)))
-        elif token.type == "inline" and before.type == "heading_open" and not leads:
-            found.append(Block(seen(token.children), depth=int(before.tag[1:])))
-            lead = ""
-        elif token.type == "inline" and before.type == "heading_open":
-            leads[-1] = ":"      # a heading inside a list or a quotation names only what stands in there
+            markup = markup or not re.fullmatch(r"(?s)\s*<!--(?:(?!-->).)*-->\s*", token.content)
         elif token.type == "inline":
-            shown = seen(token.children)
-            led = shown.startswith("[^") or any(one.rstrip().endswith(":") for one in (lead, *leads))
-            found.append(Block(shown, led=led, quoted=quotes > 0))
+            shown, at = seen(token.children), token.map[0] if token.map else at
+            if before.type == "heading_open" and not (leads or quotes):
+                depth = int(before.tag[1:])
+                lead = "" if depth <= max([0, *(block.depth for block in found if block.depth)][-1:]) else lead
+                found.append(Block(shown, at, depth=depth))
+                continue
+            led = any(one.rstrip().endswith(":") for one in (lead, *leads))
+            ended = re.search(r"[.!?][\"')\u201d]*$", shown) and not re.search(rf"\[\^|~~|{UNSEEN}", shown)
+            alone, plain = bool(ended) and not led and not markup, not (led or quotes)
+            found.append(Block(shown, at, plain=plain, whole=alone and plain, alone=alone))
             lead = shown
     return found
 
 
+def bare_lines(text):
+    return re.sub("[\ue000\ue001]", "", text)
+
+
 def bare(text):
-    return " ".join(re.sub("[\ue000\ue001]", "", text).split())
+    return " ".join(bare_lines(text).split())
 
 
 def section(text, under):
@@ -376,37 +390,14 @@ def section(text, under):
     return found[0]
 
 
-SHORT = set("""al approx art ca cf co corp dept dr ed eq etc excl fig figs inc incl jr ltd max min mr mrs ms no nos para
-               pp prof resp sec sr st vol vs jan feb mar apr jun jul aug sep sept oct nov dec""".split())
-
-
-def edges(text):
-    """Where the sentences of a paragraph start and end. A full stop that may belong to a short form ends nothing, and
-    nothing starts or ends inside code, brackets or quotation marks."""
-    starts, ends = {0}, {len(text)} if re.search(r"[.!?][\"')\u201d]*$", text) else set()
-    code = [range(m.start(), m.end()) for m in re.finditer("\ue000[^\ue001]*\ue001", text)]
-    for mark in re.finditer(r"([.!?])([\"')\u201d]*) (?=[\"'(\u201c]*([\w\ue000]))", text):
-        word = re.search(r"((?:\w\.)*\w*)$", text[:mark.start()])[1]
-        short = mark[1] == "." and (len(word) == 1 and word.isalpha() or "." in word or word.casefold() in SHORT)
-        before = text[:mark.end() - 1]
-        inside = (before.count("(") > before.count(")") or before.count("\u201c") > before.count("\u201d")
-                  or before.count('"') % 2 or any(mark.start() in one for one in code))
-        if (mark[3].isupper() or mark[3] == CODE[0]) and not short and not inside:
-            ends.add(mark.end() - 1)
-            starts.add(mark.end())
-    return starts, ends
-
-
 def holds(found, quote):
-    """Whether the words stand there as whole sentences, so that a quote cannot drop the "unless" of its rule."""
-    for block in found:
-        text = squash(block.text)
-        starts, ends = edges(text)
-        if not block.led and not block.cell and any(
-                m.start() in starts and m.start() + len(quote) in ends
-                for m in re.finditer(f"(?={re.escape(quote)})", text)):
-            return UNSEEN not in quote
-    return False
+    """The paragraph or list item that has exactly these words, so that a quote cannot drop the "unless" of its rule."""
+    held = [block for block in found if block.whole and squash(block.text) == quote]
+    if not held:
+        part = any(quote in squash(block.text) for block in found)
+        raise Stale("the quote is not there" if not part else "the quote is not a whole paragraph or list item, or it "
+                    "means nothing without what stands around it")
+    return held[0]
 
 
 # Whether a source is in force.
@@ -417,74 +408,45 @@ def front(text):
     return (top[1] or "", text[top.end():]) if top else ("", text)
 
 
-GONE = "|".join(sorted(DEAD))
-FIELD = re.compile("[^\\w\ue000]*" r"(\w[\w -]{0,30}?)\s*:(?!//)(.*)$")
-NOTICE = re.compile(rf"\W*({GONE})\b(\W*$|\s+(by|in|on|since|with|as|\d))"             # a line that opens with it
-                    rf"|.*\b(this|it)\b( [\w-]+){{0,4}} (is|was|been) (\w+ )?({GONE})\b"    # "This policy was replaced"
-                    rf"|.*[\[(]\s*({GONE})\b", re.I)                                        # "Loan rule (withdrawn)"
-NOTHING = ("", "none", "null", "no", "false", "n/a", "-", "~", "[]", "nobody", "nothing")
-
-
-def stated(text, always=False, yaml=False):
-    """What some lines say of a status, each with the lines that it goes on in. With always, the text is a status. In
-    yaml, only a line that starts at the margin names something."""
-    said, going = [""] if always else [], always
-    for line in text.split("\n"):
-        named = None if yaml and re.match(r"[\s#]", line) else FIELD.match(line)
-        key = re.split(r"[ _-]", named[1].casefold()) if named else [""]
-        if named and key[-1] == "status" and (len(key) == 1 or key[:-1] in (["decision"], ["current"], ["document"],
-                                                                            ["policy"], ["record"])):
-            said.append(named[2])
-            going = True
-        elif named:
-            going = False
-            if key[0] in DEAD and named[2].strip(" *_`\"'").casefold() not in NOTHING:
-                said.append(line)
-        elif going:
-            said[-1] += " " + line
-        elif not yaml and NOTICE.match(line):
-            said.append(line)
-    said = [bare(one).strip(" *_`\"'") for one in said]
-    return said if said != [""] or not always else []
+FIELD = r"(?im)^{}\s*:[ \t]*(.*(?:\n(?!\s*\w[\w -]*:).*)*)"      # a named value, with the lines that it goes on in
 
 
 def standing(text):
-    """What a source says of its own status: at its top, before a second heading, or below a heading "Status"."""
+    """What a source says of its own status. The tool reads the top of a source, which is its YAML and all before the
+    second heading, and what stands below a heading "Status". There it knows one plain status and refuses all that
+    is less plain: a second mention of a status, a word like "replaced", and a status that it does not know."""
     top, body = front(text)
-    said, headings, below, table = stated(top, yaml=True), 0, False, {}
-    for block in blocks(body):
-        if block.depth:
-            headings, below = headings + 1, bare(block.text).strip(" :").casefold() == "status"
-            said += [one for one in stated(block.text) if headings == 1 or re.search(r":| by ", block.text)]
-        elif block.cell and (below or headings < 2):
-            table[block.cell] = block.text
-        elif below or headings < 2:
-            told = stated(block.text, below)
-            joined = " ".join(block.text.split())
-            told += [joined] if NOTICE.match(joined) else []
-            said += [one for one in told if not block.quoted or dead(one)]      # a quotation can warn, and never decide
-    for (number, row, column), text in table.items():
-        if bare(text).strip(" :").casefold() == "status":
-            said += ["in a table: " + bare(table[place]) for place in
-                     ((number, row, column + 1), (number, row + 1, column)) if table.get(place)]
-    if not said:
+    found, lines = blocks(body), body.split("\n")
+    heads = [block for block in found if block.depth]
+    own = [head for head in heads if re.match(r"(decision )?status\s*(:|$)", bare(head.text), re.I)]
+    read = [(0, heads[1].line if len(heads) > 1 else len(lines))]
+    read += [(head.line, next((later.line for later in heads if later.line > head.line and later.depth <= head.depth),
+                              len(lines))) for head in own]
+    chosen = "\n".join([top, *(line for n, line in enumerate(lines) if any(start <= n < end for start, end in read))])
+    gone = set(re.findall(r"[^\W_]+", chosen.casefold())) & DEAD
+    gone |= set(re.findall(r"no longer|not in force|out of force", " ".join(chosen.split()).casefold()))
+    gone |= {bare(head.text) for head in heads if re.search(rf"\b({'|'.join(DEAD)}) by\b", head.text, re.I)}
+    if gone:
+        raise Stale(f"it may no longer be in force: its top or its status says {', '.join(sorted(gone))}")
+    named = len(re.findall("status", chosen, re.I))
+    if not named:
         return "a source without a status, so no recorded decision"
-    for one in said:
-        if dead(one):
-            raise Stale(f"it may no longer be in force: {bare(one)}")
-    gap = r"[\s.,;:()/-]"
-    dated = rf"(decided|approved|accepted)({gap}+(\d+(st|nd|rd|th)?|on|in|since|{MONTHS})\b)*{gap}*"
-    unclear = [one for one in said if not re.fullmatch(dated, one, re.I)]
-    for one in unclear:
-        if not set(re.findall(r"\w+", one.casefold())) & PENDING and not re.search(r"\bnot (yet|decided)\b", one, re.I):
-            raise Stale(f"cannot tell from its status whether it is in force: {one or 'it is empty'}")
-    if unclear:
-        return f"not clearly decided: {unclear[0]}"
-    return "a decision" if said[0].isalpha() else f"a decision: {said[0]}"
-
-
-def dead(text):
-    return bool(set(re.findall(r"[^\W_]+", text.casefold())) & DEAD) or "no longer" in text.casefold()
+    if own:
+        said = [bare(block.text) if block.plain else "" for block in found
+                if not block.depth and own[0].line < block.line < read[1][1]]
+    else:
+        said = [value.strip().strip("\"'") for value in re.findall(FIELD.format("status"), top)]
+        said += [bare(value) for block in found if block.line < read[0][1] and not block.depth and block.plain
+                 for value in re.findall(FIELD.format("(?:decision )?status"), bare_lines(block.text))]
+    if named > 1 or len(said) != 1:
+        raise Stale("cannot tell whether it is in force: at its top it must name its status once, in a plain line")
+    date_ = rf"(?:[\s.,;:()/-]+(?:\d+(?:st|nd|rd|th)?|on|in|since|{MONTHS})\b)*[\s.,;:()/-]*"
+    said = said[0].strip()
+    if re.fullmatch(rf"(?:{PENDING}){date_}", said, re.I):
+        return f"not decided yet: {said}"
+    if not re.fullmatch(rf"(?:decided|approved|accepted){date_}", said, re.I):
+        raise Stale(f"cannot tell from its status whether it is in force: {said or 'it is empty'}")
+    return "a decision" if said.isalpha() else f"a decision: {said}"
 
 
 # What TLC said.
@@ -494,6 +456,7 @@ PLACE = r"line \d+, col \d+ to line \d+, col \d+ of module \w+"
 STATE = re.compile(rf"(?m)^State (\d+): <(?:Initial predicate|(.+?) {PLACE})>\n((?:.+\n?)*)")
 STANDARD = set("""Naturals Integers Reals ProtoReals Sequences FiniteSets Bags TLC TLCExt Randomization RealTime Toolbox
                   """.split())
+DONE = "Model checking completed. No error has been found."
 
 
 def config_text(text, where):
@@ -520,22 +483,28 @@ def variables(state):
 
 class Output:
     def __init__(self, text, spec, modules, rule, where):
-        if text.count("TLC2 Version") != 1:
-            raise Invalid(f"{where}: give the whole output of one run, from its first line")
+        if text.count("TLC2 Version") != 1 or "@!@!@" in text:
+            raise Invalid(f"{where}: give the whole output of one run, from its first line, made without -tool")
         used = re.findall(r"(?m)^Semantic processing of module (\w+)$", text)
         if used[-1:] != [spec]:
             raise Invalid(f"{where}: the output is not about the module {spec}")
-        others = set(used[:-1]) - STANDARD
+        folders = {name: folder for folder, name in re.findall(r"(?m)^Parsing file (.*?)([^/\\\s]+)\.tla\b", text)}
+        if spec not in folders:
+            raise Invalid(f"{where}: the output does not say which files TLC read")
+        others = {name for name in used[:-1] if name not in STANDARD or folders.get(name) == folders[spec]}
         if others != set(modules):
             raise Invalid(f"{where}: modules must name exactly the other files that TLC read: "
                           + (", ".join(sorted(others)) or "none"))
         self.broken = rule in re.findall(r"(?m)^Error: Invariant (\w+) is violated", text)
-        self.finished = "Model checking completed. No error has been found." in text
+        self.finished = DONE in text
         counts = re.search(r"(?m)^\d[\d,]* states generated.*?, (\d[\d,]*) distinct states found, "
                            r"(\d[\d,]*) states? left on queue\.$", text)
         self.states, left = counts.groups() if counts else ("?", None)
         self.left = None if left is None else int(left.replace(",", ""))
         errors = [e for e in re.findall(r"(?m)^Error: (.*)$", text) if not e.startswith(f"Invariant {rule} ")]
+        if not errors and not self.broken:
+            errors += [line.strip() for line in text.replace(DONE, "").split("\n")
+                       if re.search(r"\b(error|exception|violat\w*)\b", line, re.I) and line[:12] != "Parsing file"]
         if self.states == "0":
             errors.append("the model has no possible start, so there was nothing to look at.")
         self.failed = bool(errors)
@@ -596,13 +565,12 @@ def step_text(guide, step, where, earlier):
         text = guide.quoted(source, f"source {source['id']}")
         try:
             what = standing(text)
-            if not holds(section(text, under), quote):
-                raise Stale(f'the quote does not stand below "{under}" as whole sentences')
+            place = ", in a quotation there" if holds(section(text, under), quote).cited else ""
         except Stale as exc:
             raise Stale(f"{where}: source {source['id']}: {exc}") from None
         title, revision = (plain(words(source[key], f"source {source['id']}: {key}")) for key in ("title", "revision"))
         out += [f"> {plain(quote)}",
-                f"**Quoted** from *{title}*, below \"{plain(under)}\" ({plain(what)}; {revision}; "
+                f"**Quoted** from *{title}*, below \"{plain(under)}\"{place} ({plain(what)}; {revision}; "
                 f"sha256 {source['sha256'][:12]})."]
         index = (title, plain(under), plain(what), revision, code_span(source["path"], cell=True))
     if "run" in step:
@@ -730,7 +698,7 @@ def model_text(guide, model):
 
 def visible(text):
     """Every word that a reader of a Markdown text sees, also when only a part of a word is code, bold or a link."""
-    return " ".join(bare(seen(token.children)) if token.type == "inline" else re.sub(r"<[^>]*>", " ", token.content)
+    return " ".join(bare(seen(token.children)) if token.type == "inline" else token.content
                     for token in parsed(text) if token.content)
 
 
@@ -767,8 +735,12 @@ def build(path):
     text = "\n\n".join(parts) + "\n"
     shown = flat(text) + "\n" + flat(visible(text))
     leaks = [n for n, phrase in enumerate(guide.hidden, 1) if phrase in shown]
+    charts = ["".join(c for c in flat(re.sub(r"<[^>]*>", "", token.content)) if c.isalnum())
+              for token in parsed(text) if token.type == "fence"]      # a chart has marks of its own between letters
+    leaks += [n for n, phrase in enumerate(guide.hidden, 1) for chart in charts
+              if n not in leaks and "".join(c for c in phrase if c.isalnum()) in chart]
     if leaks:
-        raise Invalid(f"the guide would show hidden phrase {', '.join(map(str, leaks))}")
+        raise Invalid(f"the guide would show hidden phrase {', '.join(map(str, sorted(set(leaks))))}")
     if any(str(place).casefold() in shown for place in (Path.home(), guide.dir) if len(str(place)) > 3):
         raise Invalid("the guide would show a folder of this computer")
     return text

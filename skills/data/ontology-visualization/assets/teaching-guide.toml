@@ -39,7 +39,7 @@ text = "Look for the policy before anybody writes a term."
 stage = "evidence"               # work, evidence, approval or recovery; a path needs the last three
 source = "loan-days"
 under = "Decision"               # the heading in the source
-quote = "A loan lasts 21 days unless a holiday falls on the last day."   # whole sentences, word for word
+quote = "A loan lasts 21 days unless a holiday falls on the last day."   # a whole paragraph or list item
 
 [[path.step]]
 title = "Ask for the approval"

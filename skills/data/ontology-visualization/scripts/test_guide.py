@@ -20,8 +20,8 @@ Date: 2026-12-01
 
 ## Decision
 
-> A clerk pays an invoice line only up to the
-> quantity that was received.
+A clerk pays an invoice line only up to the
+quantity that was received.
 
 ### Exception
 
@@ -39,7 +39,8 @@ CONSTANTS
 SPECIFICATION Spec
 INVARIANTS TypeOK WithinLimit
 """
-HEAD = "TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)\nSemantic processing of module Budget\nStarting...\n"
+HEAD = "TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)\nParsing file /work/Budget.tla\n" \
+       "Parsing file /tmp/Naturals.tla\nSemantic processing of module Budget\nStarting...\n"
 BROKEN = HEAD + """Error: Invariant WithinLimit is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -185,7 +186,7 @@ class Steps(Case):
         (self.dir / "decision.md").write_text(DECISION + "\n")
         self.assertIn("decision.md changed", self.again(1))
         self.files["decision.md"] = DECISION.replace("up to", "up to and over")
-        self.assertIn("does not stand below", self.build(1))
+        self.assertIn("the quote is not there", self.build(1))
         self.files["decision.md"] = DECISION.replace("## Decision", "## Outcome")
         self.assertIn('no heading "Decision"', self.build(1))
         self.files["decision.md"] = DECISION + "\n## Decision\n\nA clerk pays an invoice line only up to the quantity that was received.\n"
@@ -215,31 +216,6 @@ class Steps(Case):
                     "A clerk pays an invoice line only up to the quantity that was received.", quote)
                 self.build(code, path=path)
         self.assertIn("> Nobody pays before a receipt.\n", (self.dir / "guide.md").read_text())
-
-    def test_a_quote_is_whole_sentences(self):
-        self.files["decision.md"] = DECISION.replace("## Consequences", """## Rules
-
-> Yes. Ask the owner for a release unless
-> it was delegated. Keep the old copy.
-> "Wait for the receipt." Then pay.
-> This was rejected: Pay at once. Use form 1.5 for it.
-
-1. First a list
-2. Second item. With more
-
-Before a table
-| a | b |
-## Consequences""")
-        for quote, code in (("Ask the owner for a release unless it was delegated.", 0), ("Keep the old copy.", 0),
-                            ("Ask the owner for a release", 1), ("it was delegated.", 1), ("Yes. Ask the owner", 1),
-                            ("Ask the owner for a release unless it was delegated. Keep the old copy.", 0),
-                            ("Then pay.", 0), ("Then pay", 1), ("First a list", 1), ("First a list Second item.", 1),
-                            ("Second item.", 0), ("With more", 1), ("item. With more", 1), ("Nothing like it.", 1),
-                            ("Pay at once.", 1), ("This was rejected: Pay at once.", 0), ("Use form 1.", 1),
-                            ("| a | b |", 1), ("a", 1), ("Before a table", 1)):
-            with self.subTest(quote):
-                self.build(code, path=self.parts["path"].replace("'Decision'", "'Rules'").replace(
-                    "A clerk pays an invoice line only up to the quantity that was received.", quote))
 
     def test_how_to_read_it_explains_only_what_is_there(self):
         text = self.build(**self.part("head", "made =", "terms = { digest = 'a *fingerprint*' }\nmade ="))
@@ -275,84 +251,64 @@ Before a table
         self.assertEqual(text.count("the old answers came back"), 1)
         self.assertIn("**Shown on made-up material**, in the same run as step 2.", text)
 
-    def test_what_a_source_is(self):
-        for line, words in (("Status: Decided", "(a decision;"), ("**Status:** Approved, 1 May", "(a decision: Approved, 1 May;"),
-                            ("Status: Proposed", "(not clearly decided: Proposed;"), ("Status: Not decided", "(not clearly decided: Not"),
-                            ("", "(a source without a status, so no recorded decision;"),
-                            ("```\nStatus: Decided\n```", "(a source without a status"),
-                            ("## Status\n\nAccepted", "(a decision;"), ("## Status\n\nDraft\n\nAccepted", "(not clearly decided: Draft"),
-                            ("## Context\n\nStatus: Decided", "(a source without a status")):
-            self.files["decision.md"] = DECISION.replace("Status: Decided", line)
-            self.assertIn(words, self.build(), line)
-        for word in ("Superseded by 7", "withdrawn", "Rejected", "Decided; superseded in part by 7", "Rescinded", "Repealed in May",
-                     "Decision rescinded"):
-            self.files["decision.md"] = DECISION.replace("Decided", word)
-            self.assertIn("may no longer be in force", self.build(1))
-
-    def test_a_status_that_the_tool_does_not_know(self):
-        for line in ("Status: Decided?", "Status:", "Status: Approved by the board", "Status: Scrapped", "Status: Not approved",
-                     "Status: Approved unless the board objects", "| Status | Date |\n|---|---|\n| Decided | May |"):
-            self.files["decision.md"] = DECISION.replace("Status: Decided", line)
-            self.assertIn("cannot tell from its status", self.build(1), line)
-
-    def test_only_the_source_itself_says_its_status(self):
-        for head in ("> Status: Decided", "- > Status: Decided", "<p>Status: Decided</p>", "Old text <!--\nStatus: Decided\n-->",
-                     "Previous status: Decided", "> ## Status\n>\n> Decided", "`Status: Decided`x"):
-            self.files["decision.md"] = DECISION.replace("Status: Decided", head)
-            self.assertIn("(a source without a status", self.build(), head)
-        self.files["decision.md"] = DECISION + "\n| Status | Date |\n|---|---|\n| Rejected | May |\n"
-        self.assertIn("(a decision;", self.build())
-        for top, said in (("example: |\n  Status: Decided", "(a source without a status"), ("status: >\n  Draft", "Draft;"),
-                          ("superseded_by: null\nstatus: decided\narchived: false", "(a decision;"),
-                          ("status: decided\nother:\n  status: rescinded", "(a decision;")):
-            self.files["decision.md"] = f"---\n{top}\n---\n" + DECISION.replace("Status: Decided", "")
-            self.assertIn(said, self.build(), top)
-
-    def test_every_way_to_say_that_it_is_replaced(self):
-        for head in ("Status: Decided\nSuperseded by: ADR-24", "Status: Decided\nOwner: x\nSuperseded by ADR-24",
-                     "Status: Decided\n\nThis policy has been withdrawn.", "Status: Decided\n\n> [!WARNING]\n> It is now obsolete.",
-                     "> **Superseded** by 2\n\nStatus: Decided", "Status: Decided\n\n<p>This was replaced by 2.</p>",
-                     "Status: Decided\n\n- Replaced-by: 2", "Status: Decided\n\n## Superseded by ADR-24", "Status: Decided\n\nThe owner\nsaid that this rule\nis void."):
-            self.files["decision.md"] = DECISION.replace("Status: Decided", head)
-            self.assertIn("may no longer be in force", self.build(1), head)
-        for top in ("superseded_by: 2", "deprecated: true", "status: >\n  Superseded"):
-            self.files["decision.md"] = f"---\n{top}\n---\n{DECISION}"
-            self.assertIn("may no longer be in force", self.build(1), top)
-        self.files["decision.md"] = "# Loan rule (withdrawn)\n" + DECISION[DECISION.index("\n"):]
-        self.assertIn("may no longer be in force", self.build(1))
-        for head in ("Status: Decided\nSuperseded by: none", "Status: Decided\n\nThe rejected invoices go back.",
-                     "Status: Decided\n\n## Rejected options", "Status: Decided\n\n## Rejected", "> A note.\n\nStatus: Decided",
-                     "Status: Decided\n\n<!-- a > b\nSuperseded by 2 -->",
-                     "Status: Decided\n\n<!-- Superseded by 2 -->"):
-            self.files["decision.md"] = DECISION.replace("Status: Decided", head)
-            self.assertIn("(a decision;", self.build(), head)
-
-    def test_a_status_in_other_forms(self):
+    def test_a_plain_status(self):
         top, body = "# Rule\n\n", DECISION[DECISION.index("## Decision"):]
-        for head, said in (("Status: Approved in principle, pending decision", "not clearly decided: Approved in principle, pending"),
-                           ("Status: Approved,\npending the budget", "not clearly decided: Approved, pending the budget"),
-                           ("Status: Accepted (2026-05-01)", "a decision: Accepted (2026-05-01)"),
+        for head, said in (("Status: Decided\nDate: 1 May", "a decision;"), ("**Status:** Approved, 1 May", "a decision: Approved, 1 May;"),
+                           ("Status: Accepted (2026-05-01)", "a decision: Accepted (2026-05-01)"), ("Status: `Decided`", "a decision;"),
                            ("- **Status**: decided on 3rd March 2026", "a decision: decided on 3rd March 2026"),
-                           ("Status: Decided\nOwner: the board", "a decision"), ("Status: *Decided*", "a decision"),
-                           ("Status\n------\n\nAccepted", "a decision"),
-                           ("## Status\n\nAccepted\n\nPending the budget", "not clearly decided: Pending"),
-                           ("Status: Decided\nOwner: the board\nof directors", "a decision;"), ("Decision status: Draft", "not clearly decided: Draft"),
-                           ("Status: Decided\n\nStatus: Draft", "not clearly decided: Draft"),
-                           ("Status: ~~Decided~~ Draft", "not clearly decided: "), ("Status: Undecided", "not clearly decided: Undecided"),
-                           ("<!--\nStatus: Decided\n-->", "a source without"), ("    Status: Decided", "a source without"),
-                           ("| Status | Draft |\n|---|---|", "not clearly decided: in a table: ")):
+                           ("Status: Decided\nOwner: the board\nof directors", "a decision;"), ("Decision status: Approved", "a decision;"),
+                           ("Status\n------\n\nAccepted", "a decision;"), ("## Context\n\nx\n\n## Status\n\n*Accepted*", "a decision;"),
+                           ("Status: Draft", "not decided yet: Draft;"), ("Status: Not yet decided", "not decided yet: Not"),
+                           ("Status: Proposed, 2 May", "not decided yet: Proposed, 2 May;"), ("## Status\n\nIn review", "not decided yet: In"),
+                           ("", "a source without a status, so no recorded decision;"),
+                           ("## Context\n\nStatus: Decided", "a source without a status")):
             self.files["decision.md"] = f"{top}{head}\n\n{body}"
             self.assertIn(f"({said}", self.build(model="").replace("\\", ""), head)
-        for head in ("- **Status:** Superseded by 2", "Status\n------\n\nSuperseded by 2", "Status: obsolete",
-                     "Status: Decided\n\n## Status\n\nSuperseded by 2",
-                     "## Status\n\nAccepted\n\nSuperseded by [2](2.md)", "> Superseded by 2", "Status: no longer valid",
-                     "## Status: Withdrawn", "| Status | Superseded |\n|---|---|", "Status: Decided,\nthen replaced by 2",
-                     "| Status | Date |\n|---|---|\n| Rejected | May |"):
+        for yaml, said in (("status: 'Decided'", "a decision;"), ("title: x\nstatus: draft", "not decided yet: draft;"),
+                           ("# Decision\ntitle: x", "a source without")):
+            for mark in ("", "\ufeff"):
+                self.files["decision.md"] = f"{mark}---\n{yaml}\n---\n{top}{body}"
+                self.assertIn(f"({said}", self.build(model=""), yaml)
+        self.files["decision.md"] = DECISION + "\n| Status | Date |\n|---|---|\n| Rejected | May |\n\n## Status codes\n\nRejected.\n\n" \
+                                                "## Rejected options\n\nNone.\n"
+        self.assertIn("(a decision;", self.build(model=""))
+
+    def test_a_status_that_is_not_plain(self):
+        top, body = "# Rule\n\n", DECISION[DECISION.index("## Decision"):]
+        for head in ("Status: Decided?", "Status: Draft for the board", "Status:", "Status: Approved by the board", "Status: Scrapped", "Status: Not approved",
+                     "Status: Approved unless the board objects", "Status: Approved,\npending the budget",
+                     "Status: Ratified; implementation pending", "Status: Approved in principle, pending decision",
+                     "| Status | Decided |\n|---|---|", "> Status: Decided", "<p>Status: Decided</p>", "    Status: Decided",
+                     "Old <!--\nStatus: Decided\n-->", "<!-- Status: Decided -->", "Previous status: Decided", "`Status: Decided`x",
+                     "Example metadata:\n\n- Status: Decided", "Example metadata:\n\nStatus: Decided", "```\nStatus: Decided\n```",
+                     "Status: Decided\n\nStatus: Draft", "Status: Decided\n\n## Status\n\nDecided", "## Status: Decided",
+                     "## Status\n\nAccepted\n\nPending the budget", "## Status\n\nAccepted\n\n### Now\n\nDraft",
+                     "## Status\n\n> Accepted", "## Status", "Status: Decided\n\nThe status may change.", "Status: ~~Decided~~ Draft"):
             self.files["decision.md"] = f"{top}{head}\n\n{body}"
+            with self.subTest(head):
+                self.assertIn("cannot tell", self.build(1))
+        for yaml in ("example: |\n  Status: Decided", "status: >\n  Decided", '"status": decided', "  status: decided", "{status: decided}",
+                     "status: decided\nother:\n  status: draft", "status:\n- decided"):
+            self.files["decision.md"] = f"---\n{yaml}\n---\n{top}{body}"
+            self.assertIn("cannot tell", self.build(1), yaml)
+            self.files["decision.md"] = f"---\n{yaml}\n---\n{DECISION}"
+            self.assertIn("cannot tell", self.build(1), yaml)
+
+    def test_a_source_that_may_be_replaced(self):
+        for head in ("Status: Superseded by 7", "Status: Rescinded", "Status: Decided; superseded in part by 7", "Status: no longer valid",
+                     "Status: Decided\nSuperseded by: ADR-24", "Status: Decided\n\nThe policy has been withdrawn.",
+                     "Status: Decided\n\n> [!WARNING]\n> It is now obsolete.", "Status: Decided\n\n<p>Replaced by 2.</p>",
+                     "Status: Decided\n\nThis decision is no\nlonger in force.", "Status: Decided\n\n- Replaced-by: 2",
+                     "> **Update:** The decision was withdrawn by the board.\n\nStatus: Decided", "Status: Decided\n\n## Superseded by ADR-24",
+                     "## Status\n\nAccepted\n\n### Current\n\nWithdrawn", "Status: Decided\n\n## Status: Withdrawn", "| Status | Rejected |\n|---|---|",
+                     "Status: Decided\n\n## Context\n\nx\n\n## Status\n\nSuperseded by [2](2.md)"):
+            self.files["decision.md"] = DECISION.replace("Status: Decided", head)
             self.assertIn("may no longer be in force", self.build(1), head)
-        for said, code in (("status: 'Decided'", 0), ("status: obsolete", 1)):
-            self.files["decision.md"] = f"\ufeff---\n# Decision\n{said}\n---\n{top}{body}"
-            self.assertIn("(a decision;" if not code else "may no longer", self.build(code))
+        for yaml in ("superseded_by: 2", "deprecated: true", '"status": rejected', "  status: withdrawn\n  date: 2026-12-22"):
+            self.files["decision.md"] = f"---\n{yaml}\n---\n{DECISION}"
+            self.assertIn("may no longer be in force", self.build(1), yaml)
+        self.files["decision.md"] = "# Loan rule (withdrawn)\n" + DECISION[DECISION.index("\n"):]
+        self.assertIn("its top or its status says withdrawn", self.build(1))
 
     def quote(self, body, quote, code, under="Decision", head="## Decision"):
         self.files["decision.md"] = f"# Rule\n\nStatus: Decided\n\n{head}\n\n{body}\n"
@@ -367,51 +323,47 @@ Before a table
         self.quote("Keep it.\n\nOther rules\n-----------\n\nPay now.", "Pay now.", 1)
         self.quote("Wrong:\n\n```\nPay now.\n```\n\n<!-- Pay now. -->\n\n    Pay now.", "Pay now.", 1)
 
-    def test_a_quote_never_loses_the_rest_of_its_sentence(self):
+    def test_a_quote_is_a_whole_paragraph_or_list_item(self):
         for body, quote, code in (
-                ("Do not pay for work such as e.g. External work.", "External work.", 1),
-                ("Do not pay for e.g. external services.", "external services.", 1),
-                ("Pay for e.g. services, if the owner agrees.", "Pay for e.g.", 1),
-                ("Never pay invoice no. 5. Ask first.", "Ask first.", 0), ("Never ask Dr. Smith.", "Smith.", 1),
-                ("Do not trust J. Smith.", "Smith.", 1), ("Never pay by Fri. Pay later.", "Pay later.", 0),
-                ("- Only after approval\n- Only with a receipt", "Only with a receipt", 1),
-                ("We rejected this:\n\n- Pay at once.", "Pay at once.", 1), ("We rejected this:\n\nPay at once.", "Pay at once.", 1),
-                ("- We rejected:\n  - Pay at once.", "Pay at once.", 1), ("- Ask.\n- Pay at once.", "Pay at once.", 0),
-                ("We rejected:\n\n- One.\n\nPay at once.", "Pay at once.", 0),
-                ("We rejected this:\n\n- One.\n- Pay at once.", "Pay at once.", 1), ("Never open the file. pay at once.", "pay at once.", 1),
-                ("| Rejected | Pay at once. |\n|---|---|", "Pay at once.", 1), ("Is it plan B? Pay later.", "Pay later.", 0),
-                ("Pay now.[^1]\n\n[^1]: Not for services.", "Pay now.", 1), ("~~Pay now.~~", "Pay now.", 1),
-                ("Use `A  B`.", "Use `A B`.", 1), ("Use `A  B`.", "Use `A  B`.", 0), ("Use  two\nlines.", "Use two lines.", 0),
-                ("A caf\u00e9 pays.", "A cafe\u0301 pays.", 0), ("Pay (now). Go.", "Pay (now).", 0),
-                ('He said "Pay now." Then go.', 'He said "Pay now."', 0), ("**Pay now.** Go.", "**Pay now.**", 0)):
+                ("Pay now. Then stop.", "Pay now. Then stop.", 0), ("Pay now. Then stop.", "Pay now.", 1),
+                ("Never use Acme Mfg. Co. tools.", "Never use Acme Mfg.", 1), ("It was rejected [Pay now. Go.].", "Pay now.", 1),
+                ("- Ask.\n- Pay now.", "Pay now.", 0), ("1. Pay\n   now.\n2. Go.", "Pay now.", 0),
+                ("- Only after approval\n- Only with a receipt", "Only with a receipt", 1), ("Pay now", "Pay now", 1),
+                ("- Pay now.\n\n  Unless it is June.", "Pay now.", 1), ("- Pay now.\n  - Not in June.", "Pay now.", 1),
+                ("- Pay now.\n  - Not in June.", "Not in June.", 1), ("- ## Rejected\n\n  Pay now.", "Pay now.", 1),
+                ("We rejected this:\n\n- Go.\n- Pay now.", "Pay now.", 1), ("We rejected this:\n\nPay now.", "Pay now.", 1),
+                ("We rejected:\n\n- Go.\n\nPay now.", "Pay now.", 0), ("- We rejected:\n  1. Pay now.", "Pay now.", 1),
+                ("We rejected:", "We rejected:", 1), ("> Pay now.", "Pay now.", 0), ("- > Pay now.", "Pay now.", 1), ("Go.\n\n> Pay now.", "Pay now.", 1),
+                ("> Pay now.\n>\n> Not in June.", "Pay now.", 1), ("> > Pay now.", "Pay now.", 1), ("> ## Old\n>\n> > Pay now.", "Pay now.", 1),
+                ("Never do this:\n\n### Early\n\n> Pay now.", "Pay now.", 1), ("> Pay now. Go.", "Pay now.", 1),
+                ("> - Pay now.", "Pay now.", 0), ("> - Never:\n>   - Pay now.", "Pay now.", 1), ("> ~~Pay now.~~", "~~Pay now.~~", 1),
+                ("> a | b\n> ---|---\n> c | Pay now.", "Pay now.", 1), ("a | b\n---|---\nc | Pay now.", "a | b ---|--- c | Pay now.", 1),
+                ("We rejected:\n\n- Go.\n- Not this:\n\nPay now.", "Pay now.", 1), ("Never do this:\n\n### Early\n\nPay now.", "Pay now.", 1),
+                ("x\n\n### Never:\n\n#### So\n\nPay now.", "Pay now.", 0), ("### Old\n\nNever:\n\n### New\n\nPay now.", "Pay now.", 0),
+                ("<div hidden>\n\n<!-- x -->\n\nPay now.", "Pay now.", 1), ("<!-- a --><del><!-- b -->\n\nPay now.", "Pay now.", 1),
+                ("> Old.\n\nPay now.", "Pay now.", 0), ("| Pay now. |\n|---|", "Pay now.", 1), ("| Old. |\n|---|\n\nPay now.", "Pay now.", 0),
+                ("Pay now.[^1]", "Pay now.", 1), ("Pay now[^1].", "Pay now[^1].", 1), ("[^1]: Pay now.", "[^1]: Pay now.", 1),
+                ("~~Pay now.~~", "Pay now.", 1), ("~~Pay now.~~ Go.", "~~Pay now.~~ Go.", 1), ("```\nPay now.\n```", "Pay now.", 1),
+                ("<del>Pay now.</del>", "Pay now.", 1), ("<del>Pay now.</del>", "<del>Pay now.</del>", 1), ("A <br> b.", "A <br> b.", 1),
+                ("<div hidden>\n\nPay now.\n\n</div>", "Pay now.", 1), ("<!-- a > b -->\n\nPay now.", "Pay now.", 0),
+                ("<!-- a --><del>\n\nPay now.", "Pay now.", 1), ("![Pay now.](old.png)", "Pay now.", 1), ("Pay now. <!-- No. -->", "Pay now.", 1),
+                ("Consult the [policy](old.md \"Pay now.\").", "Consult the policy.", 0), ("**Pay** *now*.", "Pay now.", 0),
+                ("**Pay** now.", "**Pay now.**", 0), ("Pay R&amp;D.", "Pay R&D.", 0), ("Use `A  B`.", "Use `A B`.", 1),
+                ("Use  two\nlines.", "Use two lines.", 0), ("A caf\u00e9 pays.", "A cafe\u0301 pays.", 0),
+                ("Use `caf\u00e9`.", "Use `cafe\u0301`.", 1), ('Say "Pay now."', 'Say "Pay now."', 0), ("Say (now.)", "Say (now.)", 0)):
             with self.subTest(body=body, quote=quote):
                 self.quote(body, quote, code)
-        self.assertIn("> Use `A  B`.\n", self.quote("Use `A  B`.", "Use `A  B`.", 0))
-
-    def test_a_quote_comes_from_what_a_reader_sees(self):
-        old = "First. Pay now. Then stop."
-        for body in (f"Do not run `{old}` here.", f"It is a draft. <!-- {old} -->", f"No to [the rule](old.md \"{old}\").",
-                     f"No to ![x](old.png \"{old}\").", f"<div>\n{old}\n</div>", "![Pay now.](old.png)", "Pay now. <!-- Not yet. -->",
-                     f"Never follow the old way ({old[:-1]}).", f'Never say "{old}" again.', f"Never say \u201c{old}\u201d again.",
-                     f"Ask first.[^1]\n\n[^1]: {old}", "- Never:\n\n  > ## Example\n  >\n  > Pay now."):
-            self.quote(body, "Pay now.", 1)
-        for body, quote in (("Consult the [lending policy](policy.md).", "Consult the lending policy."),
-                            ("**Pay now.** Go.", "Pay now."), ("Pay now. `pay.py` does it. Go.", "Pay now."),
-                            ("Pay now. `pay.py` does it. Go.", "`pay.py` does it."), ("Go. (`pay.py` helps.)", "Go."),
-                            ("Ask (first). Pay now.", "Pay now."), ("Pay *now*. Go.", "Pay now."), ("Pay R&amp;D.", "Pay R&D."),
-                            ("> Pay now.", "Pay now."), ("Pay \\*now\\*.", "Pay \\*now\\*.")):
-            self.quote(body, quote, 0)
-        self.assertIn("> Pay \\*now\\*.\n", self.quote("Pay \\*now\\*.", "Pay \\*now\\*.", 0))
-        self.quote("A <br> b.", "A <br> b.", 1)
-        self.quote("Never use e.g. `rm`.", "`rm`.", 1)
-        self.quote("Never use the old way (Look. `rm` works. Go).", "`rm` works.", 1)
-        self.assertIn("> Use `a|b`.\n", self.quote("Use `a|b`.", "Use `a|b`.", 0))
+        self.assertIn('below "Decision", in a quotation there (a decision;', self.quote("> Pay now.", "Pay now.", 0))
+        self.assertNotIn("in a quotation there", self.quote("Pay now.", "Pay now.", 0))
+        self.assertIn("not a whole paragraph", self.quote("Pay now. Go.", "Pay now.", 1))
+        self.assertIn("the quote is not there", self.quote("Pay now. Go.", "Stay.", 1))
+        for text in ("Use `A  B`.", "Use `a|b`.", "Pay \\*now\\*."):
+            self.assertIn(f"> {text}\n", self.quote(text, text, 0))
 
     def test_a_heading_inside_a_quotation_or_a_list_starts_no_section(self):
         for held in ("> ## Decision\n>\n> Draft.", "- ## Decision\n\n  Draft."):
-            self.quote(f"{held}\n\nPay now.", "Pay now.", 1, head="## Context")
-        self.quote("> ## Old\n>\n> Draft.\n>\n> Pay later.\n\nPay now.", "Pay now.", 0)
-        self.quote("> ## Old\n>\n> Draft.\n>\n> Pay later.\n\nPay now.", "Pay later.", 1)
+            self.assertIn("no heading", self.quote(f"{held}\n\nPay now.", "Pay now.", 1, head="## Context"))
+        self.quote("> ## Old\n>\n> Draft.\n\nPay now.", "Pay now.", 0)
 
     def test_what_was_begun_is_not_finished(self):
         for kind in ("review", "check", "demonstration"):
@@ -487,7 +439,7 @@ class Hidden(Case):
         self.assertNotIn("Pay only", self.build(2, **self.part("source", "['colleague', ", "[")))
 
     def test_hidden_phrases(self):
-        self.files["hidden.txt"] = "nothing like it\n\nQuantity  THAT was\n"
+        self.files["hidden.txt"] = "nothing like it\n\nQuan\u00adtity  THAT was\n"
         head = self.parts["head"] + "hidden = 'hidden.txt'\n"
         said = self.build(2, head=head)
         self.assertIn("hidden phrase 2", said)
@@ -517,6 +469,15 @@ class Hidden(Case):
         self.files["decision.md"] = DECISION
         self.files["chart.mmd"] = "flowchart LR\n a[customer<br/>North]\n"
         self.assertIn("hidden phrase 1", self.build(2, head=head))
+
+    def test_a_hidden_phrase_in_a_chart(self):
+        self.files["hidden.txt"] = "Customer North\n"
+        head = self.parts["head"] + "hidden = 'hidden.txt'\n"
+        for label in ('"`Customer **North**`"', "Customer<br/>North", "Customer_North", "customer <b>Nor</b>th"):
+            self.files["chart.mmd"] = f"flowchart TD\n  A[{label}]\n"
+            self.assertIn("hidden phrase 1", self.build(2, head=head), label)
+        self.files["chart.mmd"] = "flowchart TD\n  A[Customer] --> B[South]\n"
+        self.build(head=head)
 
     def test_a_folder_of_this_computer(self):
         self.assertIn("a folder of this computer", self.build(2, **self.part("path", "The owner decides.", f"In {self.dir}.")))
@@ -629,6 +590,17 @@ class Models(Case):
         self.files["Budget.cfg"] = CONFIG + "CONSTANT WithinLimit <- TypeOK\n"
         self.assertIn("something else in the place of WithinLimit", self.build(2))
 
+    def test_output_in_another_form(self):
+        self.files["tlc.out"] = CLEAN.replace("Starting", "@!@!@STARTMSG 2110:1 @!@!@\nInvariant WithinLimit is violated.\nStarting")
+        self.assertIn("made without -tool", self.build(2))
+        for line in ("Invariant WithinLimit is violated.", "  An ERROR was found", "java.lang.Exception: x"):
+            self.files["tlc.out"] = CLEAN.replace("Starting", f"{line}\nStarting")
+            text = self.build()
+            self.assertIn(f"There is another problem: {line.strip()}", text)
+            self.assertNotIn("No break found", text)
+        self.files["tlc.out"] = CLEAN.replace("/tmp/", "/tmp/error/")
+        self.assertIn("No break found", self.build())
+
     def test_a_model_without_a_start(self):
         self.files["tlc.out"] = CLEAN.replace("1,412 distinct", "0 distinct")
         text = self.build()
@@ -683,6 +655,12 @@ class Models(Case):
         self.assertIn("**Out of date.** A module changed", self.again())
         self.files["tlc.out"] = CLEAN
         self.assertIn("exactly the other files that TLC read: none", self.build(2, **named))
+        self.files["tlc.out"] = CLEAN.replace("Semantic", "Parsing file /work/TLCExt.tla\nSemantic processing of module TLCExt\nSemantic", 1)
+        self.assertIn("exactly the other files that TLC read: TLCExt", self.build(2))
+        self.files["tlc.out"] = self.files["tlc.out"].replace("/work/TLCExt", "/tmp/TLCExt")
+        self.assertIn("No break found", self.build())
+        self.files["tlc.out"] = CLEAN.replace("Parsing file /work/Budget.tla\n", "")
+        self.assertIn("does not say which files TLC read", self.build(2))
         self.files["tlc.out"] = CLEAN.replace("Starting", "Semantic processing of module Worker\nStarting")
         self.assertIn("not about the module Budget", self.build(2, **named))
 
@@ -708,7 +686,7 @@ class Template(Case):
                          "last day.\n",
             "rehearsal.txt": "the same answers\n", "Lending.tla": "---- MODULE Lending ----\n====\n",
             "Lending.cfg": "SPECIFICATION Spec\nINVARIANT OneLoan\n",
-            "tlc.txt": CLEAN.replace("module Budget", "module Lending")}
+            "tlc.txt": CLEAN.replace("module Budget", "module Lending").replace("Budget.tla", "Lending.tla")}
         text = (Path(__file__).parent.parent / "assets/teaching-guide.toml").read_text()
         for name in self.files:
             text, n = re.subn(f'(path = "{re.escape(name)}",? ?\\n?sha256 = )"0{{64}}"', rf'\1"{{{name}}}"', text)
