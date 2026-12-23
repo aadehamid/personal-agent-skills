@@ -10,6 +10,8 @@ written_by = 'the second reviewer'
 
 # term: the words themselves. claim: the whole sentence, with its final punctuation. exception: from the word that
 # introduces it to the end of the sentence. line is where it starts; nth, which one on that line (1 if left out).
+# Give the characters exactly as they stand in the file. An answer over two lines needs the file's own line break,
+# written as \n, or \r\n for a file from Windows, in double quotes: "unless the board\r\nwaives it."
 [[item]]
 label = 'term'
 line = 2

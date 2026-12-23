@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tomllib
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -17,7 +18,7 @@ sys.path.insert(0, str(HERE))
 import extract  # noqa: E402
 import score  # noqa: E402
 import trace_claim as tc  # noqa: E402
-from test_extract import NEEDS_SPACY, WRAPPER, Project, toml_value  # noqa: E402
+from test_extract import NEEDS_SPACY, WRAPPER, Project, sha, toml_value  # noqa: E402
 
 DOCUMENT = "\n".join([
     "# Loans of cargo bikes",
@@ -188,8 +189,95 @@ class Scores(Case):
         self.assertNotIn("mayor", said + json.dumps(data))
         self.assertIn("WITHHELD 2 answers", said)
 
+    def test_an_answer_over_two_paragraphs_is_missed_not_withheld(self):
+        self.p.sources.clear()
+        self.p.source("S1", "policy.md", "Payment is due Friday, unless\n\nthe board waives it.\n")
+        self.key([("exception", 1, "unless\n\nthe board waives it.", True)])
+        self.candidates([("exception", "unless", 1)])
+        data, said = self.score("--route", "rules", "--cost", 0, "--seconds", 2, "--reviewer-minutes", 1, code=1)
+        self.assertEqual((self.counts(data, "exception"), data["withheld_answers"]), ((1, 1, 0, 0, 1, 0), 0))
+        self.assertIn("outcome = 'rejected'", said)
+
+    def test_an_answer_that_ends_in_a_restricted_line_is_withheld(self):
+        self.p.sources.clear()
+        self.p.source("S1", "policy.md", "Pay on Friday, unless\nthe secret board\nwaives it.\n", restricted_lines=[[2, 2]])
+        self.key([("exception", 1, "unless\nthe secret board\nwaives it.", True), ("claim", 1, "Pay on Friday")])
+        self.candidates([("exception", "unless", 1), ("claim", "Pay on Friday", 1)])
+        data, said = self.score(code=0)
+        self.assertEqual((self.counts(data, "exception"), data["withheld_answers"]), ((0, 1, 0, 0, 0, 0), 1))
+        self.assertNotIn("secret", said + json.dumps(data))
+
+    def test_a_line_that_repeats_another_sources_restricted_text_is_withheld(self):
+        self.p.source("S2", "minutes.md", "Helmets are free, except on trailers.\n", access="restricted")
+        self.key()
+        self.candidates(ALL[:5])
+        data, said = self.score(code=0)
+        self.assertEqual(data["withheld_answers"], 2)
+        self.assertNotIn("trailers", said + json.dumps(data))
+
+    def test_a_candidate_listed_twice_counts_twice_and_covers_once(self):
+        self.key([("claim", 2, CLAIM), ("claim", 2, "A loan needs a deposit")])
+        self.candidates([("claim", CLAIM, 1), ("claim", CLAIM, 1)])
+        data, said = self.score("--route", "rules", "--cost", 0, "--seconds", 2, "--reviewer-minutes", 1, code=0)
+        self.assertEqual((self.counts(data, "claim"), data["labels"]["claim"]["precision_percent"]), ((2, 2, 1, 1, 1, 0), 50))
+        self.assertIn("exact = false", said)
+
+    def test_an_answer_with_windows_line_ends(self):
+        self.p.sources.clear()
+        self.p.source("S1", "policy.md", "Pay on Friday, unless the board\r\nwaives it.\r\n")
+        self.key([("exception", 1, "unless the board\r\nwaives it.", True)])
+        self.candidates([("exception", "unless the board\r\nwaives it.", 1)])
+        self.assertEqual(self.counts(self.score(code=0)[0], "exception"), (1, 1, 1, 1, 0, 0))
+
+
+class OneReading(Case):
+    def change_after_reading(self, name, new):
+        """The score in this process, with the file replaced just after its first reading."""
+        read, path = tc.read_regular, self.p.dir / name
+
+        def reading(where, limit):
+            raw = read(where, limit)
+            if Path(where) == path and path.read_text() != new:
+                path.write_text(new)
+            return raw
+        with unittest.mock.patch.object(tc, "read_regular", reading):
+            return score.score(*(self.p.dir / n for n in ("candidates.json", "sources.toml", "key.toml")))
+
+    def test_the_candidates_scored_are_the_ones_replayed(self):
+        self.key()
+        good = self.candidates([]).read_text()
+        path = self.candidates()
+        path.write_text(path.read_text().replace('"text": "loan"', '"text": "lean"'))
+        with self.assertRaisesRegex(tc.Invalid, "do not replay"):
+            self.change_after_reading("candidates.json", good)
+        seen = self.candidates().read_bytes()
+        result = self.change_after_reading("candidates.json", good)
+        self.assertEqual((result["candidates_sha256"], result["labels"]["term"]["candidates"]), (sha(seen), 3))
+
+    def test_a_key_that_changes_while_it_is_read_is_refused(self):
+        self.candidates()
+        other = self.key([], item=[]).read_text()
+        self.key()
+        with self.assertRaisesRegex(tc.Invalid, "not the version expected"):
+            self.change_after_reading("key.toml", other)
+
 
 class Refusals(Case):
+    def test_a_skipped_extraction_of_another_version(self):
+        self.key()
+        self.candidates(extraction="skipped", profile=None, source={"id": "S1", "sha256": "0" * 64})
+        self.refused("do not name the same version")
+
+    def test_a_task_that_repeats_a_restricted_line(self):
+        self.p.sources.clear()
+        self.p.source("S1", "bikes.md", DOCUMENT + "\nPROJECT-HERON\n", restricted_lines=[[9, 9]])
+        self.candidates()
+        self.key(task="PROJECT-HERON")
+        self.assertNotIn("HERON", self.refused("would repeat"))
+        self.key()
+        data, said = self.score("--route", "PROJECT-HERON", "--cost", 0, "--seconds", 0, "--reviewer-minutes", 0, code=2)
+        self.assertNotIn("HERON", said)
+
     def test_candidates_that_do_not_replay_get_no_score(self):
         self.key()
         path = self.candidates()
@@ -212,8 +300,13 @@ class Refusals(Case):
         self.refused("a label that the key cannot have")
 
     def test_the_writer_of_the_key_is_somebody_else(self):
-        self.key(written_by=" Credit Steward")
         self.candidates()
+        for name in (" Credit  Steward", "\uff43redit steward"):
+            with self.subTest(name):
+                self.key(written_by=name)
+                self.refused("somebody else has to write it")
+        self.candidates(profile={"patterns": {"approved_by": "Jos\u00e9 Rivera"}})
+        self.key(written_by="Jose\u0301 Rivera")
         self.refused("somebody else has to write it")
 
     def test_the_key_names_this_version_of_this_document(self):
@@ -221,7 +314,7 @@ class Refusals(Case):
         for more in ({"sha256": "0" * 64}, {"source": "S2"}):
             with self.subTest(more):
                 self.key(**more)
-                self.refused("another document, or for another version")
+                self.refused("do not name the same version")
 
     def test_a_key_that_is_not_valid(self):
         self.candidates()

@@ -54,7 +54,7 @@ set `UV_PYTHON` to a compatible version for this session.
    Before anyone relies on the candidates without that reading, measure them: somebody other than the patterns'
    approver fills `templates/key.toml` for documents the patterns were not written from, before the first run. Then run
    `uv run --no-project --python=">=3.11" python scripts/score.py <report>.json --sources sources.toml --key key.toml --report <new-file>.json`
-   Its exit 1 means an exception was missed. ontology-engineering's `compare_routes.py` decides whether a route
+   Its exit 1 means that an exception was missed or that extraction was skipped. ontology-engineering's `compare_routes.py` decides whether a route
    qualifies, from the `[[attempt]]` that `--route` prints.
    Done when the report exists and replays with exit 0, or exit 3 is reported, and you have read the permitted text
    for exceptions.
