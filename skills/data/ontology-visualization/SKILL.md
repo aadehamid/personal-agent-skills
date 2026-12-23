@@ -93,7 +93,7 @@ codes and what it cannot protect. Run it from the skill folder with
 `scripts/guide.py` builds a Markdown guide for people who were not there. It quotes each decision from its source, and
 it writes the words "a decision", "not done", "shown on made-up material" and "the rule breaks" itself, from pinned
 files. Its docstring holds the format, the exit codes and what it takes your word for. Run it from the skill folder with
-`uv run --no-project --python=">=3.11" python scripts/guide.py`.
+`uv run --no-project --python=">=3.11" --with markdown-it-py==4.4.0 python scripts/guide.py`.
 
 1. **Choose the paths with the audience in mind.** One path for each kind of work they will meet, such as a new build,
    an update and a review that changes nothing. Start each from a business question. Write down now what a reader must
@@ -101,10 +101,11 @@ files. Its docstring holds the format, the exit codes and what it takes your wor
    Done when each path has a step for evidence, for approval and for recovery, and the reader's questions are written.
 2. **Fill a copy of `assets/teaching-guide.toml`.** Quote whole sentences. Open the evidence of each run before you
    write its result, and write only what that file shows. A step that nobody did gets `open` with the reason.
+   Explain in `terms` each word that this audience does not use at work.
    An example may explain a rule; an exception comes only from a quoted source.
    Done when `build` prints BUILT.
-3. **Add a checked model where the order of events matters.** Give TLC's whole output, with the model, the config and the
-   code it describes. Put each action in words the audience uses.
+3. **Add a checked model where the order of events matters.** Give TLC's whole output, with the model, its other
+   modules, the config and the code it describes. Put each action in words the audience uses.
    Done when the guide names the bounds, what is taken for granted and what is not covered.
 4. **Watch a reader use exactly this guide.** Ask them the questions from step 1 without helping. Include where a
    decision stands, which step was not done, and what the model does not prove. Note what they get wrong or miss. A reader who is an agent does not replace a person.

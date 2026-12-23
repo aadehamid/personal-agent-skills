@@ -5,6 +5,7 @@ title = "How a lending rule is made"
 summary = "One question, from the first evidence to an approval and back."
 audience = "colleague"
 made = 2026-12-23
+terms = { "competency question" = "a question that the ontology must answer correctly" }   # words to explain
 # hidden = "hidden.txt"          # one name or phrase on each line that must not appear in the guide
 
 [[source]]                       # a decision, or another text to quote

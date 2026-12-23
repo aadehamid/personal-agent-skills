@@ -24,6 +24,7 @@ DEPENDENCIES = {
     "skills/data/ontology-validation/scripts/test_check_answer.py": ("rdflib",),
     "skills/data/ontology-validation/scripts/test_answer_set.py": ("rdflib",),
     "skills/data/ontology-validation/scripts/test_demo.py": ("rdflib",),
+    "skills/data/ontology-visualization/scripts/test_guide.py": ("markdown-it-py==4.4.0",),
     "skills/data/ontology-validation/scripts/test_readiness.py": ("rdflib",),
     "skills/data/ontology/scripts/test_release_gate.py": ("rdflib", "pyyaml", "pyshacl"),
     "skills/data/ontology/scripts/test_yaml_inputs.py": ("rdflib", "pyyaml", "pyshacl"),

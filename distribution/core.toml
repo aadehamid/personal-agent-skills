@@ -103,6 +103,13 @@ imports = ["mcp_neo4j_data_modeling"]
 needed_for = "comparing a graph model with Neo4j's modelling tool"
 
 [[optional_package]]
+name = "markdown-it-py"
+version = "4.4.0"
+licence = "MIT"
+imports = ["markdown_it"]
+needed_for = "building a teaching guide from decisions written in Markdown"
+
+[[optional_package]]
 name = "crosshair-tool"
 version = "0.0.118"
 licence = "MIT"
