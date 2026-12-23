@@ -34,7 +34,7 @@ TEXT = {".md", ".py", ".sh", ".yaml", ".yml", ".ttl", ".html", ".json", ".toml",
 TOML_MODULES = """check_request check_answer demo check_readiness verify_guards answer_set readiness
                   compare_routes resume route trace_claim extract score workbook reconcile terms reuse
                   views qualifiers identities conclusions release_gate deliver replay measure reader
-                  claim_view impact assurance reading rollout watch""".split()
+                  claim_view guide impact assurance reading rollout watch""".split()
 TOML_SCRIPTS = {name + ".py" for name in TOML_MODULES}
 TOML_TESTS = {"test_" + name for name in TOML_MODULES}
 # tokens() keeps quotes when prose on an HTML line prevents shell parsing.

@@ -24,6 +24,9 @@ reader finds a rule and its exceptions, compares two revisions, and comments on
 one rule in Plannotator. A steward's answer then appears on that rule, with the
 revision it is about. See "Reader review" below.
 
+For colleagues who were not there, `scripts/guide.py` builds a teaching guide
+from the decisions and the evidence themselves. See "Teaching guide" below.
+
 ## Files
 
 | Path | Reader | Purpose |
@@ -35,6 +38,9 @@ revision it is about. See "Reader review" below.
 | `assets/claim-answer.toml` | Steward | A steward's answer to one comment, to copy. |
 | `scripts/claim_view.py` | Agent and person | Shows rules with their exceptions and evidence, sends a comment on one claim, writes the steward's answer and says which approvals count. Needs rdflib and owlrl, and the ontology-engineering and ontology-discovery skills beside this one. |
 | `scripts/test_claim_view.py` | Maintainer | Its tests, with a stand-in for Plannotator and an optional run of the real one. |
+| `assets/teaching-guide.toml` | Agent and person | The guide file of `guide.py` to copy: sources, runs, paths and models. |
+| `scripts/guide.py` | Agent and person | Builds a teaching guide and says whether it is still current. Needs markdown-it-py. |
+| `scripts/test_guide.py` | Maintainer | Its tests, with output in the form that TLC 1.7.4 gives. |
 | `agents/openai.yaml` | Skill host | Display metadata and a suggested invocation. |
 | `SOURCES.md` | Person and maintainer | Sources, provenance, limitations and update instructions. |
 | `evals/README.md` | Evaluator | Behavioral tasks and assessment criteria. |
@@ -105,7 +111,64 @@ REAL_PLANNOTATOR="$(command -v plannotator)" uv run --no-project --python=">=3.1
   even that there are any.
 - An approval says who agreed, not that they still have the role.
 
+## Teaching guide
+
+A guide that somebody writes by hand slowly becomes wrong: a decision is
+replaced, a planned review reads like a finished one, a picture of a model looks
+like a proof. `guide.py` keeps the author's explanation apart from what a file
+shows. It stops when a source or the evidence of a run changed. When a model, its
+config or its code changed, it leaves out the result and says so.
+
+| The guide says | Because |
+|---|---|
+| "a decision", or "not decided yet" | The source names one plain status that says decided, approved or accepted, or that this is still open, with at most a date. Any other status stops the guide. A source without one is called "no recorded decision". |
+| Checked, Reviewed, or Shown on made-up material | The author names a run of that kind, and its evidence is unchanged. |
+| Begun, not finished | The author says that the run stopped before its end. A review like that does not count as a finished one. |
+| Not done | The author gives the reason. Each path counts these steps, and says when none of them is a finished review. |
+| The rule breaks in this model | TLC's output names that rule, and its steps are in the table. Without a named program, the guide adds that this is no bug in any. |
+| No break found in this small model | TLC finished with no state left and no other problem. The config stands beside it. When the config joins states with VIEW or SYMMETRY, the guide says that a break can go unseen. |
+| No result for this rule | TLC reported something else, such as a deadlock or another broken rule, or the model has no possible start. |
+| Stopped early, Out of date, or Not run | TLC did not finish; the model, its config or its code changed; there is no output. |
+
+Only the tool writes in bold inside the text, and the guide says so at its start. A
+sentence of the author that looks like a count or a result therefore stands without the
+bold word.
+
+A thing that is not for the guide's audience stops the guide, and so does a phrase
+from the list of hidden ones. The message names the phrase by its number only.
+
+**What it does not do:**
+
+- It takes the author's word that an explanation is right, that a run was a check, a
+  review or a demonstration, that it was completed, that its evidence shows the stated
+  result, and that TLC's output came from this model and config.
+- It quotes a whole paragraph or list item and never a part of one. It refuses a
+  paragraph after a colon, in a table, a nested list or an HTML element, with a note or struck
+  out words, or without a full stop at its end. A list item must hold nothing else. One that
+  the source itself quotes must be all that is quoted there and the first thing below its
+  heading, and the guide says so. It cannot see that another paragraph takes something
+  back.
+- It reads a status only at the top of a source and below a heading "Status". A source
+  with a status may have only lines such as "Date: 1 May" at its top, between its title
+  and the next heading. Below that, a source that says it was replaced is noticed only
+  when a heading has such a word.
+- It refuses more than it must. A second mention of a status, or a word such as
+  "replaced" at the top or in a heading, stops the guide also when it is about something
+  else.
+- It reads TLC's plain output, not the form that `-tool` gives. It does not notice a
+  module that replaces one of TLC's own from another folder than the model's. For a
+  module that TLC read from such a folder, it takes the author's word that the named file
+  is the same one.
+- It finds hidden phrases as they are written, not a paraphrase.
+- It says that a source changed, and not whether the change matters.
+- The chart is Mermaid, which the reader's program draws. The table says the same
+  without it.
+
 ## Status
+
+The teaching guide was added on 2026-12-23 and decided in
+`docs/decisions/2026-12-23-teaching-guide.md`. No person outside the work has tried a
+guide built with it yet.
 
 Reader review was added on 2026-12-22 and decided in
 `docs/decisions/2026-12-22-reader-review.md`. In Chrome, a rule and its exception

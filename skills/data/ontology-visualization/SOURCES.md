@@ -34,6 +34,23 @@ instructions that are installed with it. The settings that switch off its sharin
 history, update checks and usage message were read in the program itself. For a
 new version, look at these again and run the test that the README names.
 
+## markdown-it-py
+
+`guide.py` reads the sources with
+[markdown-it-py](https://pypi.org/project/markdown-it-py/4.4.0/) 4.4.0 (MIT), pinned on
+2026-12-23, and its dependency mdurl. It parses CommonMark with tables, so headings,
+lists, comments and code blocks are told apart as other programs do. For a new version,
+run the tests with it and change the pin in the commands.
+
+## TLC
+
+`guide.py` reads the output of TLC, the model checker for TLA+, and includes none of
+its code. The lines it looks for were read in the output of
+[version 1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) on
+2026-12-23: a finished run, a broken invariant with its steps, an invariant that the
+first state breaks, a deadlock, a broken temporal property, a run with `-continue`, and
+an action of an instance, `-tool`, VIEW, and a module that is read from the model's folder. For another version, run these again and compare.
+
 ## Viewer design references
 
 [Horoi](https://github.com/kvistgaard/horoi/tree/33caa8cc916e7efb767a5c2831216ff1cb11c509)

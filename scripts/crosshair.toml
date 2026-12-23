@@ -440,3 +440,13 @@ acceptable = [
     'post: (outcome != "TESTED") or (__return__ == (method in ("test", "behavior", "semantic")))',
     'post: (outcome not in ("INCONCLUSIVE", "TIMEOUT", "UNSUPPORTED", "BLOCKED", "NOT_RUN", "NOT_APPLICABLE")) or (__return__ == (not required))',
 ]
+
+['skills/data/ontology-visualization/scripts/test_guide.py']
+finding_rule = [
+    '(ran: bool, current: bool, broken: bool, failed: bool, finished: bool, left: int) -> str',
+    'post: (__return__ == "no break") == (ran and current and not (broken or failed) and finished and left == 0)',
+    'post: (__return__ == "breaks") == (ran and current and broken)',
+    'post: (__return__ == "another problem") == (ran and current and failed and not broken)',
+    'post: (__return__ == "not run") == (not ran)',
+    'post: (__return__ == "out of date") == (ran and not current)',
+]
