@@ -385,12 +385,28 @@ class Refusals(Fixture):
                 self.write(f"{self.SKILL}/{name}", "x")
                 self.refused("this kind of file does not go into a candidate")
                 path.unlink()
+        for folder in ("transcripts", "2026-session-notes", "memory"):
+            with self.subTest(folder):
+                self.write(f"{self.SKILL}/references/{folder}/2026-12-22.md", "x")
+                self.refused("this kind of file does not go into a candidate")
+                shutil.rmtree(self.repo / self.SKILL / "references" / folder)
         self.write(f"{self.SKILL}/references/bluebird.md", "x")
         self.refused("private term 2 in its name")
         self.write(f"{self.SKILL}/references/bluebird.md", b"\xff\xfe")
         self.refused("not UTF-8 text")
         self.write(f"{self.SKILL}/references/bluebird.md", "B\0l\0u\0e\0")
         self.refused("not UTF-8 text")
+
+    def test_a_password_without_quotes_in_settings(self):
+        for name, text in (("a.yaml", "db_password: hunter2222"), ("a.yaml", "- api_key: hunter2222  # old"),
+                           ("a.sh", "export DB_PASSWORD=hunter2222"), ("a.toml", "secret = hunter2222")):
+            with self.subTest(text):
+                self.write(f"{self.SKILL}/references/{name}", f"# one\n{text}\n")
+                self.assertNotIn("hunter2222", self.refused(f"references/{name}:2: a password"))
+                (self.repo / self.SKILL / "references" / name).unlink()
+        self.write(f"{self.SKILL}/references/a.yaml", "password: $DB_PASSWORD\napi_key: <your key>\nsecret: {{ value }}\ntoken: x\n")
+        self.write(f"{self.SKILL}/references/a.md", "The password: whatever\npassword: something\n")
+        self.locked()
 
     def test_dated_files_of_a_private_kind_are_refused_and_code_about_them_is_not(self):
         kind = "this kind of file"
@@ -420,6 +436,39 @@ class Refusals(Fixture):
                 said = self.refused("[private term")
                 self.assertNotRegex(said.lower(), r"bluebird|widget.?depot")
                 (self.repo / self.SKILL / "references" / name).unlink()
+
+    def test_what_git_says_is_not_repeated(self):
+        self.edit("distribution/core.toml", 'path = "skills/data/ontology"', 'path = "skills/data/Bluebird"')
+        self.assertNotIn("bluebird", self.refused("[private term 2]").lower())
+        self.edit("distribution/core.toml", 'path = "skills/data/Bluebird"', 'path = "../Bluebird"')
+        self.assertNotIn("bluebird", self.refused("Git failed: ").lower())
+
+    def test_a_harmless_name_can_be_accepted(self):
+        self.write(f"{self.SKILL}/references/session-management.md", "About sessions.\n")
+        self.refused("this kind of file")
+        accepted = '''
+[[accepted]]
+path = "skills/ontology/references/session-management.md"
+text = "session-management.md"
+reason = "a public guide"
+'''
+        self.write("distribution/core.toml", CORE + accepted)
+        self.locked()
+        self.write(f"{self.SKILL}/references/session-2.md", "x")
+        self.refused("session-2.md: this kind of file")
+
+    def test_a_finding_accepted_in_a_file_is_not_accepted_in_the_declaration(self):
+        self.write(f"{self.SKILL}/references/contact.md", "Write to help@company.com.\n")
+        accepted = '''
+[[accepted]]
+path = "skills/ontology/references/contact.md"
+text = "help@company.com"
+reason = "a public address"
+'''
+        self.write("distribution/core.toml", CORE + accepted)
+        self.locked()
+        self.edit("distribution/core.toml", 'limits = "not tested"', 'limits = "ask help@company.com"')
+        self.refused("private: candidate.json:")
 
     def test_an_accepted_finding_covers_that_text_in_that_file_only(self):
         self.write(f"{self.SKILL}/scripts/helper.py", 'PASSWORD = "sample-word"\n')
@@ -470,7 +519,15 @@ reason = "made up"
                 (script, "import rdflib\nrdflib.Graph().parse('https://example.org/x.ttl')\n", "parse of an address"),
                 (script, "import rdflib\nrdflib.Graph().parse(location='https://example.org/x.ttl')\n", "parse of an address"),
                 (script, "from urllib import request\n", "urllib.request"), (script, "import http.client\n", "http.client"),
+                (script, "import subprocess\ncommand = 'pandoc x'\nsubprocess.run(command, shell=True)\n", "runs pandoc"),
+                (script, "import neo4j\n", "can reach another computer: neo4j"),
                 (document, "Run `pandoc report.md -o report.html`.\n", "runs pandoc"),
+                (document, "```bash\ngit clone https://example.org/x.git\n```\n", "tells its reader to fetch something"),
+                (document, "```sh\nif true; then pandoc x; fi\n```\n", "runs pandoc"),
+                (document, "```sh\nx=$(pandoc y)\n```\n", "runs pandoc"),
+                (f"{self.SKILL}/scripts/report.sh", "#!/bin/sh\nset -e\npandoc x\n", "report.sh runs pandoc"),
+                (f"{self.SKILL}/scripts/part.sh", "pandoc x\n", "part.sh runs pandoc"),
+                (f"{self.SKILL}/scripts/statechart", "#!/bin/sh\necho \"$(pandoc x)\"\n", "runs pandoc"),
                 (document, "```sh\ncd x && A=1 pandoc report.md\n```\n", "runs pandoc"),
                 (document, "Run `uv run --with 'tabulate' python x`.\n", "the package tabulate"),
                 (document, "Run `uvx tabulate`.\n", "the package tabulate"),
@@ -483,11 +540,13 @@ reason = "made up"
                 before = (self.repo / path).read_bytes() if (self.repo / path).exists() else b""
                 self.write(path, text)
                 self.refused(reason)
-                self.write(path, before)
+                self.write(path, before) if before else (self.repo / path).unlink()
         self.write(f"{self.SKILL}/scripts/get.sh", "curl -O https://example.org/x\n")
         self.refused("get.sh can reach another computer or fetch something")
         (self.repo / self.SKILL / "scripts/get.sh").unlink()
         self.write(document, "```sh\nmkdir -p x\ntool.py --all\nuv pip install --target place -r requirements.txt rdflib\n```\nUse `git log -p`, `owl:Class -x` and `see --all`.\n")
+        self.write(f"{self.SKILL}/scripts/fine.sh", "#!/bin/sh\n# not needed; pandoc one\nhelp() {\n  echo 'one\npandoc two'\n"
+                   "  cat <<EOF\npandoc three\nEOF\n}\nwhile true; do\n  help\n  echo \"a; pandoc four\"\ndone\n")
         self.write(script, "import argparse\np = argparse.ArgumentParser()\np.add_subparsers().add_parser('see')\n")
         self.locked()
 
@@ -506,12 +565,19 @@ reason = "made up"
         self.write("skills/writing/clear-writing/scripts/guide.py", "")
         self.write(f"{self.SKILL}/references/method.md", "Run `scripts/guide.py`.\n")
         self.refused("names scripts/guide.py")
+        self.write(f"{self.SKILL}/references/method.md", "Read the `clear-writing` skill for style.\n\nRun `scripts/guide.py`.\n")
+        self.refused("names scripts/guide.py")
+        self.write(f"{self.SKILL}/references/method.md", "1. Load `clear-writing`.\n2. Run `scripts/guide.py`.\n")
+        self.refused("names scripts/guide.py")
         self.write(f"{self.SKILL}/references/method.md", "Run `scripts/guide.py` of the `clear-writing` skill.\n")
         self.locked()
 
     def test_missing_references_are_refused(self):
         for text, reason in (("[gone](references/gone.md)", "links to references/gone.md"),
                              ("Read [the guide][g].\n\n[g]: guide.md\n", "links to guide.md"),
+                             ("[spaces](<missing file.md>)", "links to missing file.md"),
+                             ("[coded](missing%20file.md)", "links to missing file.md"),
+                             ("[titled](gone.md 'a title')", "links to gone.md"),
                              ("[draft](evals/draft.md)", "links to evals/draft.md"),
                              ("[sibling](../rdf-store/SKILL.md)", "links to ../rdf-store/SKILL.md"),
                              ("Run `scripts/gone.py`.", "names scripts/gone.py")):
@@ -527,10 +593,28 @@ reason = "made up"
                   '{ name = "ontology-validation", path = "skills/data/ontology-validation" }')
         self.refused("the skills need ontology beside them")
 
+    def test_a_maintained_skill_that_calls_one_that_is_not_there_is_refused(self):
+        self.write("skills/data/other/SKILL.md", "Other.\n")
+        self.write(f"{self.SKILL}/references/method.md", "Use the other skill first.\n")
+        self.refused("ontology calls the skill other")
+        self.write("distribution/core.toml", CORE + '[[companion]]\nname = "other"\nneeded_for = "x"\n')
+        self.locked()
+
+    def test_a_carried_file_takes_no_place_of_the_candidate(self):
+        for place in ("candidate.json", "requirements.txt", "skills/ontology/more.md", "notices/more.txt"):
+            with self.subTest(place):
+                self.write("distribution/core.toml", CORE + f'[carry]\n"skills/data/ontology/SKILL.md" = "{place}"\n')
+                self.refused(f"carry: {place} is a place")
+
+    def test_a_package_named_end_is_a_package(self):
+        self.edit("distribution/core.requirements.txt", "rdflib==7.6.0", f"end==1.0 \\\n    --hash=sha256:{HASH}\nrdflib==7.6.0")
+        self.refused("rights: the package end")
+
     def test_requirements_and_their_licences(self):
         path = "distribution/core.requirements.txt"
         good = (self.repo / path).read_text()
-        for text, reason in ((good.replace("==", ">="), "expected name==version"), ("rdflib==7.6.0\n", "has no sha256"),
+        for text, reason in ((good.replace("==", ">="), "expected name==version"), ("rdflib==7.6.0\n", "rdflib has no sha256"), ("owlrl==7.6.2\n" + good, "owlrl has no sha256"),
+                             ("rdflib==7.5.0 ; python_version < '3'\n" + good, "rdflib has no sha256"),
                              (f"x @ https://example.org/x.whl \\\n --hash=sha256:{HASH}\n", "expected name==version"),
                              ("--index-url https://example.org\n" + good, "expected name==version"),
                              (good + f"zipp==4.1.2 \\\n    --hash=sha256:{HASH}\n", "the package zipp: it has no known licence"),
@@ -583,6 +667,18 @@ reason = "made up"
     def test_a_declared_fetch_that_is_gone_is_named(self):
         self.write("distribution/core.toml", CORE + '[[fetch]]\npath = "skills/ontology/scripts/tool.py"\nwhat = "a store"\n')
         self.refused("tool.py: a declared fetch is no longer there")
+
+    def test_each_kind_of_fetch_can_be_declared(self):
+        for name, text in (("scripts/tool.py", "import rdflib\nrdflib.Graph().parse('https://example.org/x.ttl')\n"),
+                           ("scripts/tool.py", "import urllib.request\n"),
+                           ("references/method.md", "```sh\ngit clone https://example.org/x.git\n```\n")):
+            with self.subTest(text):
+                self.write("distribution/core.toml", CORE)
+                self.write(f"{self.SKILL}/{name}", text)
+                self.refused("undeclared: ")
+                self.write("distribution/core.toml", CORE + f'[[fetch]]\npath = "skills/ontology/{name}"\nwhat = "a store"\n')
+                self.locked()
+                self.write(f"{self.SKILL}/{name}", "")
 
     def test_a_list_of_private_terms_without_a_term_is_refused(self):
         self.terms.write_text("# nothing yet\n\n")
@@ -813,13 +909,24 @@ class Tools(Fixture):
         code, said = self.run_tool("tools", self.home / "out", env=env)
         self.assertEqual((code, "another file than the pinned one" in said), (3, True), said)
 
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "this user can read every file")
+    def test_an_optional_file_that_cannot_be_read_blocks_nothing(self):
+        self.declared(f'name = "tla2tools.jar"\nrequired = false\nenv = "TLA2TOOLS"\nsha256 = "{HASH}"')
+        env = self.bin(git="git version 2.50.1")
+        jar = self.home / "tla.jar"
+        jar.write_bytes(b"jar")
+        jar.chmod(0)
+        env["TLA2TOOLS"] = str(jar)
+        code, said = self.run_tool("tools", self.home / "out", env=env)
+        self.assertEqual((code, "MISSING, optional: tla2tools.jar: the file that TLA2TOOLS names cannot be read" in said), (0, True), said)
+
     def test_the_packages_of_an_environment(self):
         self.staged()
         for answer, status, code, words in (("Would make no changes", 0, 0, "every pinned package is installed"),
                                             ("Would install 1 package", 0, 3, "not installed: rdflib 7.6.0"),
                                             ("no version", 1, 3, "not installed: rdflib 7.6.0")):
             env = self.bin(git="git version 2.50.1")
-            self.program("../env/bin/python", "echo '[[\"RDFLib\", \"7.5.0\"], [\"spacy\", \"3.8.21\"]]'")
+            self.program("../env/bin/python", "echo '[[[\"RDFLib\", \"7.5.0\"], [\"spacy\", \"3.8.21\"]], {}]'")
             self.program("uv", f"echo \"$@\" > {self.home}/asked\n/usr/bin/env > {self.home}/given\necho '{answer}' >&2\nexit {status}")
             for target in ("out", "c.zip"):
                 got, said = self.run_tool("tools", self.home / target, env={**env, "UV_FIND_LINKS": "https://example.org"})
@@ -829,9 +936,43 @@ class Tools(Fixture):
             given = (self.home / "given").read_text()
             self.assertIn("UV_PYTHON_DOWNLOADS=never", given)
             self.assertNotIn("UV_FIND_LINKS", given)
+        # A folder with a file of the right name and other bytes, and a uv that did not look.
+        wheels = self.home / "wheels"
+        wheels.mkdir()
+        (wheels / "rdflib-7.6.0-py3-none-any.whl").write_bytes(b"other")
+        self.program("uv", "echo 'Would make no changes' >&2")
+        got, said = self.run_tool("tools", self.home / "out", "--wheels", wheels, env=env)
+        self.assertEqual((got, "MISSING: wheels: not the pinned file: rdflib-7.6.0-py3-none-any.whl" in said), (3, True), said)
         (self.home / "bin/uv").unlink()
         got, said = self.run_tool("tools", self.home / "out", env=env)
         self.assertEqual((got, "uv is not there" in said), (3, True), said)
+
+    def test_the_version_for_this_python_is_named(self):
+        """Two versions are pinned for different computers, and the wrong one is installed."""
+        both = "".join(f"rdflib=={version} ; {condition} \\\n    --hash=sha256:{HASH}\n" for version, condition in (
+            ("7.5.0", "python_full_version < '3.12'"), ("7.6.0", "python_full_version >= '3.12'")))
+        self.write("distribution/core.requirements.txt", both)
+        self.staged()
+        env = self.bin(git="git version 2.50.1", uv="uv 0.12.3")
+        self.program("../env/bin/python", "echo '[[[\"rdflib\", \"7.5.0\"]], {\"python_full_version\": \"3.13.1\"}]'")
+        self.program("uv", "echo 'Would install 1 package' >&2")
+        code, said = self.run_tool("tools", self.home / "out", env=env)
+        self.assertEqual((code, "not installed: rdflib 7.6.0. " in said), (3, True), said)
+        self.program("../env/bin/python", "echo '[[], {}]'")  # it does not say what it is
+        code, said = self.run_tool("tools", self.home / "out", env=env)
+        self.assertEqual((code, "rdflib 7.5.0 or 7.6.0 (only for some computers)" in said), (3, True), said)
+
+    def test_the_condition_of_a_pin(self):
+        facts = {"python_full_version": "3.9.2", "sys_platform": "darwin", "platform_machine": "arm64"}
+        for condition, holds in (("python_full_version < '3.12'", True), ("python_full_version >= '3.12'", False),
+                                 ("python_full_version >= '3.9'", True), ("python_full_version == '3.9.2'", True),
+                                 ("sys_platform == 'win32'", False), ("sys_platform != 'win32'", True),
+                                 ("sys_platform == 'win32' or platform_machine == 'arm64'", True),
+                                 ("sys_platform == 'win32' and platform_machine == 'arm64'", False),
+                                 ("platform_machine in 'arm64 x86_64'", True), ("platform_machine not in 'arm64'", False),
+                                 ("extra == 'x'", None), ("not a condition", None), ("f()", None)):
+            with self.subTest(condition):
+                self.assertIs(rc.applies(condition, facts), holds)
 
     def test_without_an_environment_no_package_counts_as_installed(self):
         self.staged()
@@ -867,6 +1008,12 @@ class Tools(Fixture):
         uv("pip", "install", "--offline", "--no-index", "--find-links", wheels, "--python", python, "rdflib")
         code, said = tools(wheels)
         self.assertEqual((code, "OK: packages" in said, "OK: wheels" in said), (0, True, True), said)
+        # A damaged file: uv notices it only when it installs.
+        other = self.home / "damaged"
+        other.mkdir()
+        (other / wheel.name).write_bytes(wheel.read_bytes() + b"x")
+        code, said = tools(other)
+        self.assertEqual((code, f"MISSING: wheels: not the pinned file: {wheel.name}" in said), (3, True), said)
         # What is installed here says nothing about the next computer.
         code, said = tools(empty)
         self.assertEqual((code, "OK: packages" in said, "MISSING: wheels" in said), (3, True, True), said)

@@ -34,7 +34,9 @@ WINDOWS_RESERVED = re.compile(r"(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[1-9¹²�
 
 def git(source, *args):
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    return subprocess.check_output(["git", "--no-replace-objects", "-C", str(source), *args], env=env)
+    # What Git says of a failure stays in the exception: it can name a file that a caller must not print.
+    return subprocess.run(["git", "--no-replace-objects", "-C", str(source), *args], env=env, check=True,
+                          capture_output=True).stdout
 
 
 def check_source_path(path, seen):
@@ -179,7 +181,9 @@ def main():
             check(files, options.out)
         else:
             copy(files, options.out)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except subprocess.CalledProcessError as error:
+        parser.exit(1, f"{error}\n{error.stderr.decode('utf-8', 'replace')}")
+    except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(f"{'Verified' if options.check else 'Copied'} {len(files)} files from {options.commit}.")
 

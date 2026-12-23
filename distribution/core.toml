@@ -194,6 +194,10 @@ name = "a made-up command in a writing example"
 needed_for = "nothing"
 programs = ["migrate"]
 
+[[companion]]
+name = "wait-what"
+needed_for = "a short command for explaining the last message again; clear-writing does the same when asked in words"
+
 [[accepted]]
 path = 'skills/rdf-store/scripts/test_deliver.py'
 text = '''://user:word@'''
@@ -228,6 +232,34 @@ reason = 'a made-up password for a test without a store'
 path = 'skills/ontology-to-lpg/scripts/test_engine_gate.py'
 text = '''NEO4J_PASSWORD": "sample-credential"'''
 reason = 'a made-up password for a test without a store'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/copy_graph.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/load_verify.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/measure.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/model_review.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/module_tags.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/release_record.py'
+what = 'the graph database whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-to-lpg/scripts/replay.py'
+what = 'the graph database whose address its caller gives'
 
 [[fetch]]
 path = 'skills/ontology-change/scripts/rollout.py'

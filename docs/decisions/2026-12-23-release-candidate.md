@@ -21,8 +21,8 @@ The design below is the agent's, made under a standing delegation from the owner
 - **A mode brings only the skills it uses,** and only the tools and fetches declared for it. Every other skill of the same source that they call has to be named with what to do without it. An upstream skill is taken whole.
 - **A program or package that a document tells the agent to run counts like one in a script.** Programs that a person may run in an optional step are declared as such.
 - **Packages are pinned with hashes, and never installed by the tool.** The commands in the skills leave most versions open. An environment made from the pinned list makes them use the tested versions, with no change to the skills. uv ignored a constraints file for these commands.
-- **A missing tool or package is named before anything is installed.** It blocks a profile only when the profile requires it. Without an environment to look at, no package counts as installed.
-- **A refusal does not repeat what is private,** also when it is part of a file name.
+- **A missing tool or package is named before anything is installed.** It blocks a profile only when the profile requires it. A wheel that is not the pinned file is named too, because uv notices that only when it installs. Without an environment to look at, no package counts as installed.
+- **A refusal does not repeat what is private,** also when it is part of a file name or of what Git says. A harmless file name that looks private can be accepted, for that one file.
 - **The core has to pass at every commit.** The repository's own tests lock it, so a new import, a broken path or a key fails the check of the pull request that brings it.
 
 ## Consequences
@@ -31,7 +31,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - A project's facts in ordinary words look like any other text. The list of private names, which stays outside the repository, and the reviewer's look at new files have to catch those. CI does not have that list.
 - Staging is not certification. Clean computers, a second agent host, upgrade and rollback are still to be tested. The Plannotator program is pinned as an optional tool; its own skills are not in a profile yet.
 - A trained language pipeline, GLiNER and Lean are listed as not offered, because no install of them has been tested.
-- The search for programs and fetches reads the text. It does not see a program that a sentence names, nor a library that is handed an address at run time. The script's docstring lists these limits.
+- The search for programs and fetches reads the text. It does not see a program that a sentence names, nor a library that is handed an address at run time. A path to a script counts as held when the same paragraph names a skill that holds it. The script's docstring lists these limits.
 - Only the executable bit of a file is compared, as in Git. Whoever unpacks a ZIP decides the other bits.
 - Running a script may leave `__pycache__` in the folder, and the check reports it.
 

@@ -66,6 +66,18 @@ required = false
 needed_for = "letting statechart download TLC, Java or Lean itself"
 modes = ["formal"]
 
+[[tool]]
+name = "bun"
+required = false
+needed_for = "running statechart without Node"
+modes = ["formal"]
+
+[[tool]]
+name = "deno"
+required = false
+needed_for = "running statechart without Node"
+modes = ["formal"]
+
 [[fetch]]
 path = "skills/statechart/scripts/run.ts"
 what = "TLC 1.7.4 and Java through mise, at the first model check, unless TLA2TOOLS and JAVA name files you already have"

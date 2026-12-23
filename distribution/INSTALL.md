@@ -27,7 +27,7 @@ Take the digest from them and not from the candidate.
    Without a network, collect the wheels on another computer of the same kind and add
    `--no-index --find-links <wheels>`. Then run the second command of step 1 again with
    `--python <environment>/bin/python`: it has to end with `READY`. With `--wheels <wheels>` it also says whether that
-   folder alone could provide every pinned package.
+   folder alone could provide every pinned package, and names a file in it that is not the pinned one.
 3. Set `VIRTUAL_ENV=<environment>` where the agent runs. The commands in the skills, such as
    `uv run --no-project --with rdflib …`, then use the pinned versions. Without it, uv takes the newest ones.
 4. Link or copy each folder under `skills/` into your agent's skills folder.
