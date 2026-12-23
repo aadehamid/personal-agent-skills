@@ -4,6 +4,7 @@ Run: uv run --no-project --python=">=3.11" --with rdflib --with pyshacl python -
 """
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
@@ -425,8 +426,21 @@ class Terms(Plan):
         self.repin()
         self.let("net")
         self.refused(f"it asks RUN, which needs {B}net")   # it finds it by its label
+        two = new + 'b:net rdfs:label "Due"@en . b:tax rdfs:subPropertyOf b:price ; rdfs:label "Due"@en .\n'
+        self.package("releases", "bread", "2.0.0", two)
+        self.write("retirement.toml", plan)
+        self.repin()
+        self.let("net", "tax")
+        self.asks("", B + "Loaf")
+        self.write("contracts/RUN.rq", f'SELECT DISTINCT ?field WHERE {{ ?x <{LABEL}> "Due"@en '
+                                       f'BIND(<{B}Loaf> AS ?field) }}')
+        self.refused(f"it asks RUN, which needs one of {B}net, {PRICE}, {B}tax")   # each of two does for the other
         self.edit("register/till.toml", ('questions = ["RUN"]', "questions = []"))
         self.allowed()
+        self.package("releases", "bread", "2.0.0", new + 'b:net rdfs:label "Net"@en .\n')
+        self.write("retirement.toml", plan)
+        self.repin()
+        self.let("net")
         self.moved("shop", "", "net")
         self.refused(f"it lists {B}net, which rests on it")
 
@@ -461,7 +475,91 @@ class Terms(Plan):
         self.let()
         self.allowed()
         self.package("releases", "shop", "1.0.0", record * 2)
-        self.refused("NO shop 1.0.0: something without a name still names ", only=False)
+        self.refused("NO shop 1.0.0: something without a name still names ")   # the first one still may
+        self.package("releases", "shop", "1.0.0", record * 3)
+        code, out = self.check()
+        self.assertEqual((code, len(set(re.findall("still_named, as (.*)", out)))), (1, 2), out)
+        self.let()
+        self.allowed()
+
+    def test_each_query_of_a_shape_has_its_own_prefixes(self):
+        """Two parts of one shape ask the same words. When their prefixes change places, sales are no longer checked."""
+        def names(sale, refund):
+            return "".join(f'b:{n} sh:declare [ sh:prefix "q" ; sh:namespace "{ns}" ] .\n'
+                           for n, ns in (("Sale", sale), ("Refund", refund)))
+
+        part = "sh:property [ sh:path b:%s ; sh:sparql [ sh:prefixes b:%s ; " \
+               "sh:select 'SELECT $this { $this $PATH ?v . ?v q:price ?p }' ] ]"
+        shape = f"b:Check a sh:NodeShape ; {part % ('sale', 'Sale')} ; {part % ('refund', 'Refund')} .\n"
+        self.package("releases", "shop", "1.0.0", names(B, "urn:x:"), shape)
+        self.let()
+        self.allowed()
+        self.package("releases", "shop", "1.0.0", names("urn:x:", B), shape)
+        self.refused(f"NO shop 1.0.0: {B}Check still names {PRICE}")
+
+    def test_a_shape_is_read_with_the_packages_that_a_consumer_loads(self):
+        """shop asks for the bread in which the prefix is harmless, and the till runs a later one beside it."""
+        shape = "b:Check a sh:NodeShape ; sh:sparql [ sh:select 'SELECT $this { $this q:price ?p }' ; " \
+                "sh:prefixes b:Names ] .\n"
+        names = 'b:Names sh:declare [ sh:prefix "q" ; sh:namespace "%s" ] .\n'
+        for old, new in (("urn:x:", B), (B, "urn:x:")):
+            with self.subTest(new):
+                self.package("releases", "bread", "1.0.0", BREAD + names % old)
+                self.package("releases", "bread", "2.0.0", BREAD + MARKED + field("listPrice") + names % new)
+                self.repin()
+                self.package("releases", "shop", "1.0.0", shape, needs={"bread": "1.0.0"})
+                self.package("releases", "shop", "2.0.0", "")
+                self.allowed()
+                record = (self.home / "register/till.toml").read_text()
+                with open(self.home / "register/till.toml", "a") as f:
+                    f.write('shop = { deployed = "1.0.0", supported = ["1.0.0"] }\n')
+                self.refused(f"it runs shop 1.0.0: {B}Check still names {PRICE}")
+                self.write("register/till.toml", record)
+                self.package("releases", "market", "1.0.0", "", needs={"shop": "1.0.0", "bread": "2.0.0"})
+                self.refused(f"NO shop 1.0.0: {B}Check still names {PRICE}")
+                shutil.rmtree(self.home / "releases/market")
+
+    def beside(self, module, version, name, text):
+        """One more file in a package, and in its manifest."""
+        folder = self.home / "releases" / module / version
+        self.write(f"releases/{module}/{version}/{name}", text)
+        manifest = json.loads((folder / "manifest.json").read_text())
+        manifest["files"][name] = sha(folder / name)
+        self.write(f"releases/{module}/{version}/manifest.json", json.dumps(manifest))
+
+    def test_every_rdf_file_of_a_package_is_read(self):
+        said = f"<{B}Receipt> <{PRICE}> <{B}Ten> .\n"
+        for name in ("model.ttl", "model.NT", "model.nq", "model.trig", "model.n3"):
+            with self.subTest(name):
+                self.package("releases", "shop", "1.0.0", "")
+                self.beside("shop", "1.0.0", name, said)
+                self.refused(f"NO shop 1.0.0: {B}Receipt still names {PRICE}")
+        self.package("releases", "shop", "1.0.0", "")
+        self.beside("shop", "1.0.0", "CHANGELOG.md", f"No {PRICE} any more.\n")
+        self.beside("shop", "1.0.0", "shop.jsonld", "[]")   # the copy that the package builder makes
+        self.allowed()
+        self.beside("shop", "1.0.0", "model.jsonld", "[]")
+        self.refused("NO shop 1.0.0 holds model.jsonld, and JSON-LD cannot be looked at here")
+        shutil.rmtree(self.home / "releases/shop")
+        self.beside("bread", "1.0.0", "model.ttl", f"<{PRICE}> <{LABEL}> 'Cost' .\n")
+        self.repin()
+        self.refused("bread 2.0.0 dropped or changed 1 statements", "deprecated")
+
+    def test_a_candidate_is_no_release(self):
+        rc = BREAD + MARKED + field("listPrice")
+        shutil.rmtree(self.home / "releases/bread/2.0.0")
+        self.package("releases", "bread", "2.0.0-rc.1", rc)
+        self.edit("retirement.toml", ('now = { version = "2.0.0"', 'now = { version = "2.0.0-rc.1"'))
+        self.edit("register/till.toml", ('deployed = "2.0.0", supported = ["2.0.0"]',
+                                         'deployed = "1.0.0", supported = ["1.0.0"]'))
+        self.repin()
+        self.refused("NO bread 2.0.0-rc.1 is a candidate", "deprecated", only=False)
+        self.edit("retirement.toml", ('now = { version = "2.0.0-rc.1"', 'now = { version = "2.0.0"'))
+        self.package("releases", "bread", "2.0.0", BREAD + MARKED)
+        self.package("releases", "bread", "2.1.0-rc.1", rc)
+        self.repin()
+        self.edit("register/till.toml", (f', "{NEW}"', ""))
+        self.refused(f"no newest release of a module says anything about the successor {NEW}", "deprecated")
 
     def test_a_dependency_that_cannot_be_read_is_named(self):
         self.package("releases", "shop", "1.0.0", "", needs={"grain": "1.0.0"})
@@ -572,8 +670,8 @@ class Terms(Plan):
         one = unit % ("_:a", "_:a") + coin % "_:a"
         two(one, one.replace("_:a", "_:z"))
         split = unit % ("_:a", "_:b") + coin % "_:a" + coin % "_:b"
-        two(one, split, "one thing without a name became two")
-        two(split, one, "one thing without a name became two")
+        two(one, split, "bread 2.0.0 dropped or changed 1 statements")   # one thing became two
+        two(split, one, "bread 2.0.0 dropped or changed 2 statements")
         self.assertTrue(rdflib.NORMALIZE_LITERALS)   # only this reading keeps the values as they are written
         two("b:price owl:deprecated false .\n", "")   # what it was before the mark
         two("", "[] a owl:AllDisjointProperties ; owl:members ( b:weight b:listPrice ) .\n")   # about others
@@ -581,6 +679,11 @@ class Terms(Plan):
         note = 'b:price skos:historyNote [ rdfs:label "%s"@en ] .\n'
         two(note % "2020", note % "2020" + note % "2026")
         two(note % "2020", note % "2026", "bread 2.0.0 dropped or changed 1 statements")
+        two(note % "2020" * 2, note % "2020" * 2 + note % "2026")
+        two(note % "2020" * 2, note % "2020", "bread 2.0.0 dropped or changed 1 statements")   # two notes, alike
+        same = "b:price skos:historyNote [ b:by %s ; b:readBy %s ] . "
+        two(same % ("_:a", "_:a") + "_:a a b:Baker .\n", same % ("_:a", "_:b") + "_:a a b:Baker . _:b a b:Baker .\n",
+            "bread 2.0.0 dropped or changed 1 statements")   # one baker, and then two
         # an axiom without a name, also when something leads to it or when it names the term as a datatype
         apart = "b:List b:entry _:x . _:x a owl:AllDisjointProperties ; owl:members ( b:%s b:weight ) .\n"
         two(apart % "price", apart % "listPrice", "bread 2.0.0 dropped or changed")
@@ -909,6 +1012,18 @@ class Terms(Plan):
         self.edit("register/till.toml", ('status = "active"  ', 'retired_on = 2026-11-01\nstatus = "retired"  '))
         self.allowed()   # whoever is gone runs nothing
 
+    def test_a_question_that_the_answer_checker_does_not_run_is_not_a_risk_to_accept(self):
+        self.edit("register/till.toml", ('deployed = "2.0.0"', 'deployed = "1.0.0"'))
+        self.asks(f'?field <{LABEL}> "price"@en', PRICE)
+        self.edit("contracts/RUN.toml", ("inference = 'none'", "inference = 'owlrl'"))
+        for stage in ("unsupported", "retired"):
+            self.refused("what till uses cannot be looked at: it asks RUN, which cannot be checked: "
+                         "unsupported-inference", stage, only=False)
+        self.assertNotIn("accept this", self.check()[1])
+        self.edit("register/till.toml", ('deployed = "1.0.0"', 'deployed = "2.0.0"'))
+        self.moved("shop", "", "")
+        self.allowed()   # what it runs now has nothing to do with the term
+
     def test_the_owner_answers_for_what_the_consumer_runs_and_not_for_a_newest_release(self):
         self.package("releases", "shop", "1.0.0", "b:pays rdfs:subPropertyOf b:price .\n", needs={"bread": "1.0.0"})
         self.package("releases", "shop", "2.0.0", "", needs={"bread": "2.0.0"})
@@ -1117,6 +1232,9 @@ class Release(Plan):
         self.refused("NO shop 1.0.0 requires other versions in its header than in its manifest")
         self.package("releases", "shop", "1.0.0", "b:receipt dcterms:requires b:paper .\n", needs={"bread": "2.0.0"})
         self.allowed()
+        said = f"b:other a owl:Ontology ; dcterms:requires <{B}bread/2.0.0> .\n"
+        self.package("releases", "shop", "1.0.0", said, needs={"bread": "2.0.0"}, header={"paper": "1.0.0"})
+        self.refused("NO shop 1.0.0 describes 2 ontologies in shop.ttl")
 
 
 if __name__ == "__main__":

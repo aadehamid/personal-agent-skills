@@ -76,6 +76,8 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - It compares what a release says about a term itself. A new statement about another term, an equivalent or a broader one, can still change what a reasoner concludes about it. The review of that other change has to see this.
 - It judges the answers of the past and of a consumer with `check_answer.py`, as every contract is judged. That takes `001` and `1` for the same number. Whether a later release keeps a statement is compared as it is written.
 - For the retirement of a whole release it reads what each consumer runs, and none of their questions.
+- It reads the RDF files of a package by their suffix, and no table, query file or changelog. It takes `<module>.jsonld` for the copy that `build_package.py` makes, and any other JSON-LD stops the check. Questions run on each package's Turtle and shapes.
+- It takes the terms out of a question one by one, and then all together. It does not try every group of three or more terms, so it misses a question that fails without two of them and passes again without all.
 - It takes the end of a consumer as a fact of the past. A retired record needs no newer attestation; the statement that the register is complete has to cover a consumer that came back.
 - It deletes and archives nothing. The retention rule is recorded, and nothing checks that somebody follows it.
 - It calls a source changed when any byte differs, a new layout included. A person dismisses that once for each version.
