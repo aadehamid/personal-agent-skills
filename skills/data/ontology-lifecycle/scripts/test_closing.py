@@ -600,19 +600,40 @@ class Closing(Library):
         self.assertEqual(code, 2)
         self.assertIn("not what was reviewed", out)
 
+    def test_a_review_is_of_the_words_that_describe_a_use_and_not_only_of_how_often_they_changed(self):
+        self.repair()
+        self.run_("scan")
+        reviews = []
+        for what in ("Letters to the van's readers", "Letters to every reader"):
+            self.uses["reminders"]["what"] = what
+            reviews.append(self.status()["open_cases"][0]["review"])
+        self.assertNotEqual(*reviews)
+        self.assertIn("not what was reviewed", self.accept(review=reviews[0])[1])
+        self.assertEqual(self.accept(review=reviews[1])[0], 0)
+        self.days(2)
+        self.assertEqual(self.close()[0], 0)   # the ledger that was read again says the same about the use
+
     def test_every_command_notes_what_the_watch_file_says(self):
         report = ("report", "--item", "unwatched", "--by", "reader", "--words", "Hm.", "--on", "2026-12-14")
         self.run_(*report)
         self.repair()
-        for command, code in (("report", 0), ("dismiss", 0), ("dismiss", 2)):   # no news, no look to make, and refused
-            with self.subTest(command, code=code):
+        absent = ("--case", "C1", "--review", "0", "--by", "head", "--words", "x", "--evidence", self.dir / "absent.md")
+        commands = {   # no news, no look to make, refused after the looks, and refused before anything else
+            "again": (0, lambda: self.run_(*report)),
+            "unwatched": (0, lambda: self.act("dismiss", by="steward", case="C2")),
+            "refused": (2, lambda: self.act("dismiss", by="steward", case="C2")),
+            "no such day": (2, lambda: self.run_(*report[:-1], "2026-13-14")),
+            "no item": (2, lambda: self.run_("report", "--by", "reader", "--words", "Hm.", "--on", "2026-12-14")),
+            "close": (2, lambda: self.run_("close", *absent)), "dismiss": (2, lambda: self.run_("dismiss", *absent)),
+            "accept": (2, lambda: self.run_("accept", *absent, "--use", "reminders"))}
+        for name, (code, command) in commands.items():
+            with self.subTest(name):
                 self.receipt("14 days")
                 self.run_("scan")
                 self.assertEqual(self.accept()[0], 0)
                 self.days(2)
                 self.uses["reminders"]["owner"] = "deputy"
-                self.assertEqual((self.run_(*report) if command == "report" else
-                                  self.act("dismiss", by="steward", case="C2"))[0], code)
+                self.assertEqual(command()[0], code)
                 self.uses["reminders"]["owner"] = "head"
                 self.stays("reminders: head has not accepted")
 
@@ -700,6 +721,27 @@ class Closing(Library):
                 code, out = self.act("dismiss", by="head", case="C2")
                 self.assertEqual(code, 2)
                 self.assertIn("older than a report, a reopening or another look", out)
+
+    def test_a_receipt_that_is_too_old_ends_no_false_alarm(self):
+        self.receipt("10 days")
+        self.run_("scan")
+        for days, code in ((7, 0), (8, 2)):
+            with self.subTest(days):
+                self.clock += timedelta(days=days) - timedelta(hours=1)
+                found, out = self.act("dismiss", by="head", case="C2")
+                self.assertEqual(found, code, out)
+                self.run_("report", "--case", "C2", "--by", "reader", "--words", f"{days}", "--on", "2026-12-14")
+                self.receipt("10 days")
+                self.run_("scan")
+        self.assertIn("is too old", out)
+
+    def test_an_item_that_was_taken_out_ends_no_false_alarm(self):
+        self.receipt("10 days")
+        self.run_("scan")
+        del self.items["van"]
+        self.uses["reminders"]["served_by"] = ["letters"]
+        for by in ("head", "steward", "deputy"):
+            self.assertEqual(self.act("dismiss", by=by, case="C2")[0], 2)
 
     def test_a_pin_that_was_changed_and_put_back_is_no_false_alarm(self):
         kept = copy.deepcopy(self.items)
@@ -885,8 +927,9 @@ class Closing(Library):
         self.clock += timedelta(minutes=1)
         self.receipt("14 days")
         self.run_("scan")
-        self.assertIn("letters, van is compared with", self.accept()[1])   # nobody knows what it was compared with
-        self.assertEqual(self.act("accept", "--use", "reminders", "--unchanged", "letters", "van", by="head")[0], 0)
+        held = watch.Standing(watch.Ledger(path).events).cases["C1"]["held"]
+        self.assertEqual({"policy", "letters", "van"} - set(held), set())   # its scans say what they compared with
+        self.assertEqual(self.accept()[0], 0)
         self.days(2)
         self.assertEqual(self.close()[0], 0)
         self.assertEqual(self.states()["reminders"], "supported")
@@ -958,6 +1001,62 @@ class Bakery(Till or unittest.TestCase):
         self.refresh("1.0.0", "tablet")
         self.assertEqual(self.ask("scan")[0], 1)
         self.assertEqual(self.case()["reopened"][0]["why"], "store differs")
+
+    def test_what_counts_is_the_pin_that_the_look_used(self):
+        """The rollout file is edited after the watch file was noted and before the first look."""
+        self.ask("scan")
+        plan, look, edited = self.home / "rollout.toml", watch.look, []
+        self.write("rule.md", "Name the price and what is in it.\n")
+
+        def edit_first(*args):
+            if not edited:
+                edited.append(plan.read_text())
+                plan.write_text(plan.read_text() + "# the owner explains the plan\n")
+            return look(*args)
+
+        with mock.patch.object(watch, "look", edit_first):
+            self.ask("scan")
+        self.pins["rule"] = watch.file_digest(self.home / "rule.md")
+        self.ask("scan")
+        code, out = self.act("accept", "--use", "till", by="till owner")
+        self.assertEqual(code, 2)
+        self.assertIn("store is compared with what it was compared with when the case opened", out)
+        # The edit is taken back. What the ledger holds is the other text, so the next command has to note this one.
+        plan.write_text(edited[0])
+        self.ask("report", "--item", "store", "--by", "baker", "--words", "Look.", "--on", self.clock.date())
+        edited.clear()
+        with mock.patch.object(watch, "look", edit_first):
+            self.ask("scan")
+        plan.write_text(edited[0])
+        self.ask("scan")
+        code, out = self.ask("dismiss", "--case", "C2", "--review", self.case("C2")["review"], "--by", "baker",
+                             "--words", "x", "--evidence", self.home / "rule.md")
+        self.assertEqual(code, 2)
+        self.assertIn("was changed since the case opened", out)
+        # The same when the look was the last thing on record, and when the file changes just before a report.
+        edited.clear()
+        with mock.patch.object(watch, "look", edit_first):
+            self.ask("scan")
+        plan.write_text(edited[0])
+        self.ask("report", "--item", "unwatched", "--by", "baker", "--words", "Look.", "--on", self.clock.date())
+
+        case = watch.Standing(watch.Ledger(self.home / "watch.toml.cases.jsonl").events).cases["C3"]
+        now_ = watch.Watch(self.watch_file())
+        self.assertEqual(case["held"]["store"], watch.pin(now_, now_.items["store"]))
+
+    def test_a_case_that_a_report_opens_holds_the_pin_of_that_report(self):
+        self.ask("scan")
+        plan, around = self.home / "rollout.toml", watch.around
+
+        def edit_after(seen):
+            said = around(seen)
+            plan.write_text(plan.read_text() + "# more\n")
+            return said
+
+        with mock.patch.object(watch, "around", edit_after):
+            self.ask("report", "--item", "store", "--by", "baker", "--words", "Look.", "--on", self.clock.date())
+        case = watch.Standing(watch.Ledger(self.home / "watch.toml.cases.jsonl").events).cases["C1"]
+        self.assertEqual(case["held"]["store"], case["pin"])
 
     def test_one_copy_that_cannot_be_read_does_not_hide_another_that_is_wrong(self):
         self.moved()
