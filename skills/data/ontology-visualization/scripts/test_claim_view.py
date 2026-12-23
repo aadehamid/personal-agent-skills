@@ -321,6 +321,46 @@ class Revocation(Case):
         thread.join()
         self.assertEqual(order, ["page", "revoked"])
 
+    def test_a_revocation_waits_while_plannotator_starts_and_while_a_comment_is_sent(self):
+        popen, suggest = claim_view.subprocess.Popen, claim_view.Viewer.suggest
+
+        def slowly(do, name):
+            def step(*args, **kwargs):
+                if name == "start" and "annotate" not in args[0]:
+                    return do(*args, **kwargs)
+                thread = threading.Thread(target=lambda: (self.revoke(), order.append("revoked")))
+                thread.start()
+                threads.append(thread)
+                time.sleep(0.3)
+                order.append(name)
+                return do(*args, **kwargs)
+            return step
+        for name, where, what, code, kept in (
+                ("send", claim_view.Viewer, {"suggest": slowly(suggest, "send")}, 0, 1),
+                ("start", claim_view.subprocess, {"Popen": slowly(popen, "start")}, 2, 1)):
+            with self.subTest(name):
+                self.callers["reader"] = ["reviewer"]
+                self.apply()
+                order, threads = [], []
+                with mock.patch.multiple(where, **what):
+                    self.assertEqual(self.challenge({"decision": "annotated", "feedback": "Why?"})[0], code)
+                for thread in threads:
+                    thread.join()
+                self.assertEqual(order, [name, "revoked"])
+                self.assertEqual(len(self.comments()), kept)
+
+    def test_a_comment_on_a_passage_that_was_closed_meanwhile_is_not_sent(self):
+        self.separate_roles()
+        self.callers["reader"].remove("excerpt")
+        self.revision += 1
+        self.write("later.toml", self.access())
+        command = [sys.executable, str(Path(reader.__file__)), "apply", str(self.dir / "later.toml"),
+                   "--state", str(self.state)]
+        code, out, err = self.challenge({"decision": "annotated", "feedback": "Why?"}, meanwhile=command)
+        self.assertEqual((code, err, self.comments()), (1, "", []))
+        self.assertIn("NOTHING SENT", out)
+        self.assertIn("Why?", out)
+
     def test_a_revocation_during_plannotator_leaves_nothing(self):
         for lost in ("query", "suggest"):
             with self.subTest(lost):
@@ -387,6 +427,55 @@ class Comments(Case):
         self.assertEqual(self.challenge({"decision": "approved"}, claim=B + "none")[0], 2)
         self.assertEqual(self.comments(), [])
 
+    def test_a_comment_is_tied_to_the_passages_on_the_page(self):
+        build = claim_view.Viewer.build
+        for fails, code in ((0, 0), (1, 1), (2, 1)):
+            with self.subTest(fails):
+                calls = []
+
+                def sometimes(viewer, policy, view, interface, request):
+                    if interface == "excerpt":
+                        calls.append(1)
+                        if len(calls) == fails:
+                            raise reader.Unavailable
+                    return build(viewer, policy, view, interface, request)
+                before = len(self.comments())
+                with mock.patch.object(claim_view.Viewer, "build", sometimes):
+                    self.assertEqual(self.challenge({"decision": "approved"})[0], code)
+                self.assertEqual("tell the buyer." in json.loads((self.dir / "seen.json").read_text())["page"],
+                                 fails != 1)
+                self.assertEqual(len(calls), 2)   # once for the page, once more before the comment leaves
+                self.assertEqual(len(self.comments()) - before, 1 - code)
+
+    def test_a_file_that_is_not_a_whole_comment_is_not_answered(self):
+        self.challenge({"decision": "annotated", "feedback": "Why?"})
+        comment = self.comments()[0]
+        raw = json.loads(comment.read_text())
+        about = json.loads(raw["about"])
+        for wrong in ({"evidence": 42}, {"evidence": [["notes", "2"]]}, {"evidence": [42]}, {"decision": "nonsense"},
+                      {"decision": ["annotated"]}, {"graphs": []}, {"graphs": [[B + "rules/2", "x"]]}, {"graphs": None},
+                      {"claim_sha256": "x"}, {"claim": 1}, {"revision": ""}, {"comment": "x"}, {"more": 1}):
+            with self.subTest(wrong):
+                comment.write_text(json.dumps({**raw, "about": json.dumps({**about, **wrong})}))
+                self.assertEqual(self.respond(comment)[0], 2)
+                self.assertEqual(list(self.dir.glob("answer-*")), [])
+        comment.write_text(json.dumps(raw))
+        self.assertEqual(self.respond(comment)[0], 0)
+
+    def test_an_approval_without_words_is_not_answered(self):
+        self.challenge({"decision": "approved"})
+        code, err = self.respond(self.comments()[0])
+        self.assertEqual(code, 2)
+        self.assertIn("nothing to answer", err)
+
+    def test_the_page_shows_a_comment_as_it_was_written(self):
+        words = "\n    Keep  two spaces\tand <tabs>.\n\n"
+        self.challenge({"decision": "annotated", "feedback": words})
+        self.respond(self.comments()[0])
+        page = self.get(self.serve(), "claim", id=NUT)[1]
+        self.assertIn(f'<blockquote class="kept">{claim_view.esc(words)}</blockquote>', page)
+        self.assertIn(".kept{white-space:pre-wrap}", page)
+
     def test_the_answer_is_read_on_the_revision_that_it_is_about(self):
         self.challenge({"decision": "annotated", "feedback": "Who <tells> the buyer?"})
         self.assertEqual(self.respond(self.comments()[0]), (0, ""))
@@ -414,18 +503,49 @@ class Comments(Case):
         def said():
             return Outline(self.get(server, "claim", id=NUT)[1]).words
         self.assertIn("This is about Revision 2. ", said())
-        self.write("rules2.ttl", (self.dir / "rules2.ttl").read_text().replace("half price", "a third off"))
-        self.apply()
-        self.assertIn("This is about Revision 2 as it was before. It has changed since, but the words of this rule are "
-                      "the same.", said())
+        notes, listed = (self.dir / "notes.txt").read_text(), (self.dir / "sources.toml").read_text()
         old = self.sha("notes.txt")
-        self.write("notes.txt", (self.dir / "notes.txt").read_text().replace("tell the buyer", "ask the buyer"))
-        self.write("sources.toml", (self.dir / "sources.toml").read_text().replace(old, self.sha("notes.txt")))
+        self.write("notes.txt", notes.replace("tell the buyer", "ask the buyer"))
+        self.write("sources.toml", listed.replace(old, self.sha("notes.txt")))
         self.apply()
         self.assertIn("when the sources that this rule rests on were different. Read the evidence again", said())
         self.roles["reviewer"][3].clear()
         self.apply()
-        self.assertIn("this view cannot tell whether the evidence is still the same", said())
+        self.assertIn("You could not be shown every passage that this rule rests on, so this view cannot tell", said())
+        self.write("notes.txt", notes)
+        self.write("sources.toml", listed)
+        self.roles["reviewer"][3].append("notes")
+        self.write("more.ttl", f"<{B}x> <{B}y> 1 .")
+        self.graphs[B + "more"] = "more.ttl", []
+        self.roles["reviewer"][2].append(B + "more")
+        self.apply()
+        path = self.dir / "preview.toml"
+        path.write_text(path.read_text().replace(f'"{B}rules/2"]', f'"{B}rules/2", "{B}more"]'))
+        server = self.serve()
+        self.assertIn("This is about Revision 2 as it was before. It has changed since, but the words of this rule are "
+                      "the same.", said())
+
+    def test_an_answer_is_not_shown_when_its_graph_has_other_content(self):
+        self.challenge({"decision": "annotated", "feedback": "Who tells the buyer?"})
+        self.respond(self.comments()[0])
+        server = self.serve()
+        self.assertIn("Who tells the buyer?", self.get(server, "claim", id=NUT)[1])
+        self.write("rules2.ttl", (self.dir / "rules2.ttl").read_text() + "# other content\n")
+        self.apply()
+        page = self.get(server, "claim", id=NUT)[1]
+        self.assertNotIn("Who tells the buyer?", page)
+        self.assertIn("No answered comment that you may read", page)
+
+    def test_evidence_that_the_reader_could_not_see_is_not_called_different(self):
+        self.roles["reviewer"][3].clear()
+        self.apply()
+        self.challenge({"decision": "annotated", "feedback": "Who tells the buyer?"})
+        self.roles["reviewer"][3].append("notes")
+        self.apply()
+        self.respond(self.comments()[0])
+        page = Outline(self.get(self.serve(), "claim", id=NUT)[1]).words
+        self.assertIn("Whoever wrote the comment could not be shown every passage", page)
+        self.assertNotIn("were different", page)
 
     def test_an_answer_keeps_everything_that_the_comment_was_tied_to(self):
         self.challenge({"decision": "annotated", "feedback": "Who tells the buyer?"})
@@ -448,6 +568,8 @@ class Comments(Case):
         self.assertEqual(status, 200)
         self.assertNotIn("Who tells the buyer?", page)
         self.assertNotIn("Revision 2", page)
+        viewer = self.viewer("first.toml")   # reader.py closes the answer's own graph too, for every other client
+        self.assertEqual([iri for iri, _, _ in viewer.views(viewer.current())["query"].graphs], [B + "rules/1"])
 
     def test_answers_that_are_not_complete_are_not_written(self):
         self.challenge({"decision": "annotated", "feedback": "Why?"})
@@ -514,6 +636,7 @@ class Standing(Case):
             code, found = self.standing()
             entry = found["claims"][NUT]
             self.assertEqual((code, entry["approved_by"], len(entry["waiting"])), (1, [], n))
+            self.assertEqual({e["decision"] for e in entry["waiting"]}, {"approved with words"})
 
     def test_words_in_a_note_that_says_approved_still_wait(self):
         self.approve("preview.toml", NUT)
@@ -533,16 +656,32 @@ class Standing(Case):
         self.assertEqual((code, len(entry["approved_by"]), entry["waiting"]), (0, 1, []))
         self.assertEqual([e["id"] for e in entry["earlier"]], [waiting])
 
-    def test_what_the_steward_may_not_read_is_only_counted(self):
+    def test_what_the_steward_may_not_read_leaves_no_trace(self):
+        self.roles["reviewer"][2].remove(B + "rules/2")
+        self.apply()
+        before = self.standing("first.toml")
+        self.roles["reviewer"][2].append(B + "rules/2")
+        self.apply()
         self.challenge({"decision": "annotated", "feedback": "Secret words"})
         self.write("intake/other.json", "{}")
         self.roles["reviewer"][2].remove(B + "rules/2")
         self.apply()
-        code, out, _ = self.run_tool("standing", self.dir / "first.toml", "--state", self.state, "--secret",
-                                     self.dir / "steward")
-        found = json.loads(out)
-        self.assertEqual((code, found["not_shown"]), (1, 1))
-        self.assertNotIn("Revision 2", out)
+        self.assertEqual(len(self.comments()), 1 + 1)
+        self.assertEqual(self.standing("first.toml"), before)
+
+    def test_a_note_of_an_approval_with_words_in_an_older_file_waits(self):
+        self.approve("preview.toml", NUT)
+        note = self.comments()[0]
+        self.assertEqual(len(self.standing()[1]["claims"][NUT]["approved_by"]), 1)
+        note.write_text(note.read_text().replace(claim_view.NO_WORDS, claim_view.WORDS))
+        entry = self.standing()[1]["claims"][NUT]
+        self.assertEqual((entry["approved_by"], len(entry["waiting"])), ([], 1))
+
+    def test_a_comment_on_a_rule_that_is_gone_still_waits(self):
+        self.challenge({"decision": "annotated", "feedback": "Why Mondays?"}, claim=RYE)
+        self.approve("first.toml", NUT, DAY)
+        code, found = self.standing("first.toml")
+        self.assertEqual((code, len(found["claims_not_here"][RYE]["waiting"])), (1, 1))
 
 
 class Pages(Case):
@@ -619,6 +758,10 @@ class Pages(Case):
                 words = Outline(self.get(self.serve("asked.toml"), "changes")[1]).words
                 self.assertIn("The answer changed.", words)
                 self.assertIn(said, words)
+        old, new = (mock.Mock(rows=lambda query, found=found: found) for found in ([{}], []))
+        said = claim_view.Viewer.asked(old, new, "")
+        self.assertIn("a row without a value", said)
+        self.assertIn("nothing found", said)
         self.write("rules1.ttl", rules(more="b:q b:v [] ."))
         self.write("rules2.ttl", rules(more="b:q b:v [] . # again"))
         self.apply()
@@ -639,7 +782,7 @@ class Pages(Case):
         self.assertIn("no longer has this rule", said(rule, None)[0])
         self.assertIn("is new in Two", said(None, rule)[0])
         self.assertIn("has other words. One said: “T” Two says: “U”", said(rule, {**rule, "text": "U"})[0])
-        self.assertIn("A new name alone does not change a rule", said(rule, {**rule, "name": "M"})[0])
+        self.assertEqual(said(rule, {**rule, "name": "M"}), ["Its name changed from “N” to “M”."])
         self.assertEqual(said(rule, {**rule, "exceptions": {}}),
                          ["Two no longer records the exception “E”. One said: “X”"])
         self.assertIn("a new exception, “E”", said({**rule, "exceptions": {}}, rule)[0])
@@ -684,6 +827,21 @@ class Pages(Case):
                 self.write("bad.toml", good.replace(old, new))
                 with self.assertRaises(claim_view.Invalid):
                     claim_view.View(self.dir / "bad.toml")
+
+    def test_the_query_of_the_template_hides_no_part_that_is_missing(self):
+        template = Path(claim_view.__file__).parent.parent / "assets" / "claims-view.toml"
+        claims = claim_view.tomllib.loads(template.read_text())["claims"]
+        claims = claims.replace(claims.split("PREFIX b: <")[1].split(">")[0], B)
+        self.view("template.toml", claims=claims)
+        viewer = self.viewer("template.toml")
+        self.assertIn(b"tell the buyer.", viewer.whole(viewer.claim(NUT)))
+        whole = (self.dir / "rules2.ttl").read_text()
+        for part in (f' ; b:says "{GONE}"', ' ; b:says "Rye is for Mondays."', ' ; rdfs:label "Rye days"'):
+            with self.subTest(part):
+                self.assertIn(part, whole)
+                self.write("rules2.ttl", whole.replace(part, ""))
+                self.apply()
+                self.assertIsInstance(viewer.whole(viewer.index()), claim_view.Invalid)
 
     def test_claims_queries_that_would_mislead(self):
         double = CLAIMS.replace("rdfs:label ?name ;", "rdfs:label|b:says ?name ;")

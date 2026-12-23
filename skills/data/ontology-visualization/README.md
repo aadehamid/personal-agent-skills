@@ -61,8 +61,10 @@ words waits for the steward.
 
 **When a withdrawal takes effect.** When `reader.py apply` returns, no page that
 it closed leaves a view. A page is made of several answers, so the view looks at
-every permission again, under the same lock, just before the page leaves. A
-comment that was being written when the permission went is not sent.
+every permission again, under the same lock, just before the page leaves. The
+same holds when a rule goes to Plannotator and when a comment goes to the intake
+folder. A comment is sent only while the reader may still read everything they
+saw and it still says the same; otherwise the tool prints their words back.
 
 **What Plannotator gets.** One rule on one page, in a temporary folder that is
 removed afterwards. Its sharing, history, update checks and daily usage message
@@ -93,6 +95,11 @@ REAL_PLANNOTATOR="$(command -v plannotator)" uv run --no-project --python=">=3.1
   Whoever may query the answer's graph can read that digest.
 - The words of a comment go into the answer as they are. The steward checks that
   they quote nothing that readers of the answer may not see.
+- Comments and answers belong to the exact content of their graphs. When a graph
+  gets other content under the same IRI, the view and `standing` no longer show
+  them. Give each revision its own IRIs.
+- `standing` says nothing of comments on graphs that its caller may not read, not
+  even that there are any.
 - An approval says who agreed, not that they still have the role.
 
 ## Status

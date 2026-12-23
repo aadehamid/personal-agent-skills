@@ -21,7 +21,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - **A comment is tied to the claim, a digest of its words, exceptions and evidence, the revision and the digest of each graph.**
 - **An approval counts only while all of that is unchanged, and only without words.** It is one person's agreement with one claim, and no release decision.
 - **A comment goes to the intake folder** and changes nothing.
-- **A steward's answer is a graph that is derived from the revision it is about.** The rule for conclusions then closes it to whoever may not read that revision.
+- **A steward's answer is a graph that is derived from the revision it is about.** The rule for conclusions then closes it to whoever may not read that revision. It is shown only while those graphs have the content that the comment was about.
 - **Only Plannotator versions whose answers were tried are accepted.** Its sharing, history, update checks and usage message are off for the run.
 
 ## Consequences
@@ -29,6 +29,8 @@ The design below is the agent's, made under a standing delegation from the owner
 - Each new revision needs new approvals, also for rules that did not change.
 - A steward's answer becomes visible with the next access file, not at once.
 - Each view serves one caller, on that caller's computer.
+- Other content under the same graph IRI takes the comments and answers on the old content out of the view, so each revision needs its own IRIs.
+- `standing` cannot tell its caller that comments exist on graphs they may not read.
 - A new Plannotator version stops comments until somebody has run the test with it.
 - A page or a Plannotator window that is open when a permission is withdrawn stays on the screen until the reader leaves it.
 

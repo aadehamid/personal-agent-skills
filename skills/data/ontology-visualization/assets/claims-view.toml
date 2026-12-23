@@ -6,14 +6,23 @@ purpose = "review-rules"      # a purpose from the access file
 status = "candidate"          # or "released"
 
 # One row for each rule, and more rows where a rule has several exceptions or passages. ?claim and ?exception are IRIs.
-# Write it for your own ontology and keep the names of the variables.
+# Write it for your own ontology and keep the names of the variables. Each part that a rule may lack stands in an
+# OPTIONAL of its own, so that a rule or an exception whose words are missing stops the view and is not left out.
 claims = """
 PREFIX b: <https://id.example.org/bakery/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 SELECT ?claim ?name ?text ?exception ?exceptionName ?exceptionText ?source ?first ?last WHERE {
-  ?claim a b:Rule ; rdfs:label ?name ; b:says ?text .
-  OPTIONAL { ?claim b:exception ?exception . ?exception rdfs:label ?exceptionName ; b:says ?exceptionText }
-  OPTIONAL { ?claim b:source ?source ; b:first ?first ; b:last ?last }
+  ?claim a b:Rule .
+  OPTIONAL { ?claim rdfs:label ?name }
+  OPTIONAL { ?claim b:says ?text }
+  OPTIONAL {
+    ?claim b:exception ?exception
+    OPTIONAL { ?exception rdfs:label ?exceptionName }
+    OPTIONAL { ?exception b:says ?exceptionText }
+  }
+  OPTIONAL { ?claim b:source ?source }
+  OPTIONAL { ?claim b:first ?first }
+  OPTIONAL { ?claim b:last ?last }
 }
 """
 

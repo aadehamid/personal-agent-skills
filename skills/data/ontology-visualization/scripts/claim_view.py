@@ -35,13 +35,15 @@ A comment is tied to the claim, a digest of its words, exceptions and evidence, 
 graph. An approval counts only while all of that is what the caller sees now, and only when it came without words.
 It says that this person agrees with this claim. It releases nothing.
 
-Plannotator shows one claim at a time, so its answer cannot belong to another. It runs with a data folder of its own
+Plannotator shows one claim at a time, so its answer cannot belong to another. It starts, and a comment is sent, under
+the same lock as a page: a withdrawal comes before or after, never between. A comment is sent only while the reader
+may still read all that they saw and it still says the same. Plannotator runs with a data folder of its own
 that is removed afterwards, and with sharing, history, update checks and its usage message off. Its page has other
 features that can send text away, such as asking an AI; those stay the reader's choice.
 
 Exit 0: done (standing: every claim is approved as it is now, and no comment on it waits). Exit 1: standing found
-something that waits, or the reader closed Plannotator without an answer. Exit 2: refused or not valid; nothing was
-recorded.
+something that waits, or challenge sent nothing because the reader closed Plannotator or the rule changed meanwhile.
+Exit 2: refused or not valid; nothing was recorded.
 """
 import argparse
 import base64
@@ -52,6 +54,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -69,8 +72,9 @@ from reader import Invalid, Refused, Unavailable, Unusable, table, tables, text,
 VIEW, COMMENT, ANSWER = "ontology-claims-view/1", "ontology-claim-comment/1", "ontology-claim-answer/1"
 OA, RV = Namespace("http://www.w3.org/ns/oa#"), Namespace("urn:ontology-review:")
 TESTED = ("0.29.19",)   # the Plannotator versions whose answers were tried
-AGREED = "No objection."   # what an approval without words says in the intake folder
-WITH_WORDS = "approved with words"
+# How a comment stands in the intake folder: what Plannotator said, and for an approval without words this tool's own.
+SENT = ("approved", "approved with words", "annotated")
+AGREED, NO_WORDS, WORDS = "No objection.", "Approved without words.", "The text as Plannotator returned it."
 DECISIONS = {"accepted": "Accepted", "rejected": "Rejected", "needs-evidence": "Needs more evidence"}
 ANSWERS = f"""PREFIX oa: <{OA}> PREFIX dcterms: <{DCTERMS}> PREFIX rv: <{RV}>
 SELECT ?comment ?claim ?words ?by ?about ?steward ?authority ?decision ?reason ?reading ?confirmed ?change ?on
@@ -128,6 +132,23 @@ def once(pairs):
     return dict(pairs)
 
 
+def tied(about):
+    """What a comment is tied to, when it has the form that about() gives it."""
+    def each(rows, *patterns):
+        return isinstance(rows, list) and all(
+            isinstance(row, list) and len(row) == len(patterns) and
+            all(isinstance(v, str) and re.fullmatch(p, v) for v, p in zip(row, patterns)) for row in rows)
+    some, number, sha = "(?s).+", "[1-9][0-9]{0,8}", reader.SHA256
+    if not (isinstance(about, dict) and
+            about.keys() == {"comment", "claim", "claim_sha256", "revision", "graphs", "evidence"} and
+            about["comment"] == COMMENT and each([[about["claim"], about["claim_sha256"], about["revision"]]],
+                                                 reader.IRI, sha, some) and
+            about["graphs"] and each(about["graphs"], reader.IRI, sha) and isinstance(about["evidence"], list) and
+            each([e for e in about["evidence"] if e is not None], some, number, number, sha)):
+        raise ValueError("not what a comment is tied to")
+    return about
+
+
 def gather(rows):
     """The rows of the claims query as {claim: name, text, exceptions, evidence}."""
     claims = {}
@@ -162,15 +183,16 @@ def counts(decision, words, about, now):
     return decision == "approved" and not words and about == now
 
 
-def since(about, now, every_passage):
+def since(about, now):
     """What a comment is about, and how that differs from what the reader sees now."""
     said = f"This is about {about['revision']}"
     if about["claim_sha256"] != now["claim_sha256"]:
         return (f"{said}, where this rule was different. It says nothing of the rule as it is now: comment again if "
                 "you still disagree.")
-    if not every_passage:
-        said += (". You cannot see every passage that this rule rests on, so this view cannot tell whether the "
-                 "evidence is still the same")
+    if None in about["evidence"] or None in now["evidence"]:
+        who = "You" if None in now["evidence"] else "Whoever wrote the comment"
+        said += (f". {who} could not be shown every passage that this rule rests on, so this view cannot tell whether "
+                 "the evidence is still the same")
     elif about["evidence"] != now["evidence"]:
         return (f"{said}, when the sources that this rule rests on were different. Read the evidence again: it may not "
                 "say what the comment and the answer refer to.")
@@ -191,8 +213,7 @@ def differences(old, new, before, after):
     if old["text"] != new["text"]:
         out.append(f"The rule has other words. {before} said: “{old['text']}” {after} says: “{new['text']}”")
     if old["name"] != new["name"]:
-        out.append(f"Its name changed from “{old['name']}” to “{new['name']}”. A new name alone does not change a "
-                   "rule.")
+        out.append(f"Its name changed from “{old['name']}” to “{new['name']}”.")
     for iri in sorted(old["exceptions"].keys() | new["exceptions"].keys()):
         was, now = old["exceptions"].get(iri), new["exceptions"].get(iri)
         if was is None:
@@ -216,30 +237,33 @@ class Revision:
         self.graphs = [[iri, sha] for iri, sha, _ in views["query"].graphs if iri in graphs]
         if len(self.graphs) != len(graphs):
             raise Refused
-        self.claims = gather(self.rows(viewer.view.claims))
+        self.claims, self.read = gather(self.rows(viewer.view.claims)), {}
 
     def rows(self, query):
         found = self.viewer.ask(self.policy, self.views, query, self.iris)
         return found["results"]["bindings"] if "results" in found else [{"answer": {"value": str(found["boolean"])}}]
 
     def passages(self, iri):
-        """The evidence of a claim that this caller may read. None stands for a passage that cannot be shown."""
-        out = []
-        for source, first, last in self.claims[iri]["evidence"]:
-            try:
-                if not self.views["excerpt"]:
-                    raise Refused
-                built = self.viewer.build(self.policy, self.views["excerpt"], "excerpt",
-                                          {"source": source, "first": first, "last": last})
-                out.append((source, first, last, json.loads(built[1])))
-            except (Refused, Unusable, Unavailable):
-                out.append(None)
-        return out
+        """The evidence of a claim, read once, so that a page and what a comment on it is tied to are the same. None
+        stands for a passage that this caller cannot be shown."""
+        if iri not in self.read:
+            self.read[iri] = [self.passage(*evidence) for evidence in self.claims[iri]["evidence"]]
+        return self.read[iri]
+
+    def passage(self, source, first, last):
+        try:
+            if not self.views["excerpt"]:
+                raise Refused
+            built = self.viewer.build(self.policy, self.views["excerpt"], "excerpt",
+                                      {"source": source, "first": first, "last": last})
+            return source, first, last, json.loads(built[1])
+        except (Refused, Unusable, Unavailable):
+            return None
 
     def about(self, iri):
         """What a comment on this claim is tied to."""
         return {"comment": COMMENT, "claim": iri, "claim_sha256": digest(self.claims[iri]), "revision": self.name,
-                "graphs": self.graphs, "evidence": [[*p[:3], p[3]["sha256"]] for p in self.passages(iri) if p]}
+                "graphs": self.graphs, "evidence": [p and [*p[:3], p[3]["sha256"]] for p in self.passages(iri)]}
 
 
 # ---- the pages ---------------------------------------------------------------------------
@@ -248,7 +272,8 @@ STYLE = """body{font:1.05rem/1.6 system-ui,sans-serif;max-width:46rem;margin:0 a
 background:#fff}a{color:#0b4f9e}a:focus-visible,input:focus-visible,button:focus-visible,main:focus-visible{outline:3px
 solid #0b4f9e;outline-offset:2px}.skip{position:absolute;left:-99rem}.skip:focus{position:static}.note{border:2px solid
 #7a4b00;padding:.5rem .8rem}blockquote{margin:.5rem 0;padding-left:1rem;border-left:4px solid #6b6b70}code{
-overflow-wrap:anywhere}li{margin:.4rem 0}input,button{font:inherit;padding:.4rem .6rem}nav a{margin-right:1rem}"""
+overflow-wrap:anywhere}li{margin:.4rem 0}input,button{font:inherit;padding:.4rem .6rem}nav a{margin-right:1rem}
+.kept{white-space:pre-wrap}"""
 # A browser can keep a page for its Back button although the page says no-store. So a page empties itself when the
 # reader leaves it, and asks for itself again when the browser brings it back.
 SCRIPT = ("addEventListener('pagehide',()=>document.body.replaceChildren());"
@@ -347,7 +372,15 @@ class Viewer(reader.Reader):
 
     def answers(self, policy, views):
         found = self.ask(policy, views, ANSWERS)["results"]["bindings"]
-        rows = [{k: v["value"] for k, v in row.items()} for row in found]
+        readable, rows = {(iri, sha) for iri, sha, _ in views["query"].graphs}, []
+        for row in found:
+            row = {k: v["value"] for k, v in row.items()}
+            try:
+                row["about"] = tied(json.loads(row["about"], object_pairs_hook=once))
+            except (ValueError, RecursionError):
+                raise Invalid("a graph holds an answer that this tool did not write") from None
+            if readable.issuperset(map(tuple, row["about"]["graphs"])):   # an IRI can stand for other content now
+                rows.append(row)
         return sorted(rows, key=lambda row: (row["on"], row["comment"], row["reason"]))
 
     # Each page is made from the policy and views that whole() looks at again.
@@ -377,12 +410,10 @@ class Viewer(reader.Reader):
             if iri not in revision.claims:
                 raise Refused
             claim, about = revision.claims[iri], revision.about(iri)
-            passages = revision.passages(iri)
-            answers = [self.answer_body(row, about, None not in passages)
-                       for row in self.answers(policy, views) if row["claim"] == iri]
+            answers = [self.answer_body(row, about) for row in self.answers(policy, views) if row["claim"] == iri]
             graphs = "".join(f"<li><code>{esc(g)}</code>, SHA-256 <code>{sha}</code></li>"
                              for g, sha in about["graphs"])
-            return page(self.view, claim["name"], claim_body(claim, passages) +
+            return page(self.view, claim["name"], claim_body(claim, revision.passages(iri)) +
                         "<h2>Comments and answers</h2>" +
                         ("".join(answers) or "<p>No answered comment that you may read is about this rule.</p>") +
                         "<h2>What you are reading</h2>"
@@ -393,17 +424,15 @@ class Viewer(reader.Reader):
         return make
 
     @staticmethod
-    def answer_body(row, about, every_passage):
-        try:
-            when = esc(since(json.loads(row["about"]), about, every_passage))
-        except (ValueError, KeyError, TypeError):
-            raise Invalid("a graph holds an answer that this tool did not write") from None
+    def answer_body(row, about):
+        when = esc(since(row["about"], about))
         confirmed = (f"{esc(row['by'])} confirmed this reading ({esc(row['confirmed'])})." if "confirmed" in row else
                      f"{esc(row['by'])} has not confirmed this reading.")
         change = f"<p>What follows: {esc(row['change'])}</p>" if "change" in row else ""
         return (f"<h3>{esc(DECISIONS.get(row['decision'], row['decision']))}: comment by {esc(row['by'])}</h3>"
                 f"<p>{when}</p>"
-                f"<p>{esc(row['by'])} said, as Plannotator passed it on:</p>{quote(row['words'].splitlines())}"
+                f"<p>{esc(row['by'])} said, as Plannotator passed it on:</p>"
+                f"<blockquote class=\"kept\">{esc(row['words'])}</blockquote>"
                 f"<p>The steward understood: {esc(row['reading'])} {confirmed}</p>"
                 f"<p>{esc(row['steward'])} answered on {esc(row['on'])}, as {esc(row['authority'])}: "
                 f"{esc(row['reason'])}</p>{change}")
@@ -442,8 +471,9 @@ class Viewer(reader.Reader):
             return "<p>This could not be tested, because the answer holds nodes without a name.</p>"
 
         def said(rows, whole=False):
-            return "; ".join(", ".join(f"?{name} = “{value}” ({' '.join(filter(None, more))})" if whole else value
-                                       for name, value, *more in row) for row in rows) or "nothing found"
+            cells = [[f"?{name} = “{value}” ({' '.join(filter(None, more))})" if whole else value
+                      for name, value, *more in row] for row in rows]
+            return "; ".join(", ".join(row) or "a row without a value" for row in cells) or "nothing found"
         if got[0] == got[1]:
             return f"<p>The answer is the same: {esc(said(got[1]))}.</p>"
         whole = said(got[0]) == said(got[1])   # they differ in what a short answer leaves out
@@ -504,33 +534,49 @@ class Server(reader.Server):
 
 # ---- Plannotator -------------------------------------------------------------------------
 
-def plannotator(program, content, title):
-    """What the reader says of one page in Plannotator: (decision, words). The page and its copies are removed."""
+def surroundings(folder):
+    """The environment for one run of Plannotator that keeps and sends nothing of its own accord."""
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("PLANNOTATOR_") or k in ("PLANNOTATOR_BROWSER", "PLANNOTATOR_PORT")}
-    try:
-        with tempfile.TemporaryDirectory(prefix="claim-") as folder:
-            env |= {"PLANNOTATOR_DATA_DIR": str(Path(folder) / "data"), "PLANNOTATOR_SHARE": "disabled",
-                    "PLANNOTATOR_UPDATE_CHECK": "0", "PLANNOTATOR_AUTO_UPDATE": "0", "NO_ANON_PING": "1",
-                    "PLANNOTATOR_ANNOTATE_HISTORY": "0", "PLANNOTATOR_FEEDBACK_HISTORY": "0", "PLANNOTATOR_JINA": "0"}
-            said = subprocess.run([program, "--version"], capture_output=True, text=True, env=env, timeout=30).stdout
-            version = said.split()[-1] if said.split() else "none"
-            if version not in TESTED:
-                raise Invalid(f"this Plannotator says version {version[:40]!r}; tested: {', '.join(TESTED)}")
-            shown, result = Path(folder) / "claim.html", Path(folder) / "answer.json"
-            shown.write_bytes(content)
-            subprocess.run([program, "annotate", str(shown), "--gate", "--json", "--title", title, "--result-file",
-                            str(result)], stdout=subprocess.DEVNULL, env=env, check=True)
-            if shown.read_bytes() != content:
-                raise Invalid("the page changed while Plannotator showed it, so its answer is not used")
-            found = json.loads(result.read_bytes(), object_pairs_hook=once)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        raise Invalid("Plannotator did not run to its end or gave no answer that can be read") from None
+    return env | {"PLANNOTATOR_DATA_DIR": str(folder / "data"), "PLANNOTATOR_SHARE": "disabled",
+                  "PLANNOTATOR_UPDATE_CHECK": "0", "PLANNOTATOR_AUTO_UPDATE": "0", "NO_ANON_PING": "1",
+                  "PLANNOTATOR_ANNOTATE_HISTORY": "0", "PLANNOTATOR_FEEDBACK_HISTORY": "0", "PLANNOTATOR_JINA": "0"}
+
+
+def understood(result):
+    """What the reader said, from the file that Plannotator wrote: (decision, words)."""
+    found = json.loads(result, object_pairs_hook=once)
     decision, words = (found.get("decision"), found.get("feedback", "")) if isinstance(found, dict) else (None, "")
     if decision not in ("approved", "annotated", "dismissed") or not isinstance(words, str) or \
             decision == "annotated" and not words.strip():
         raise Invalid("Plannotator gave an answer that this tool does not know")
-    return decision, words if words.strip() else ""
+    if not words.strip():
+        return decision, ""
+    return "approved with words" if decision == "approved" else decision, words
+
+
+def annotate(program, folder, open_page):
+    """Run Plannotator on one page. open_page(start) calls start(title, content) when the page may leave."""
+    env, shown, result = surroundings(folder), folder / "claim.html", folder / "answer.json"
+    said = subprocess.run([program, "--version"], capture_output=True, text=True, env=env, timeout=30).stdout
+    version = said.split()[-1] if said.split() else "none"
+    if version not in TESTED:
+        raise Invalid(f"this Plannotator says version {version[:40]!r}; tested: {', '.join(TESTED)}")
+
+    def start(title, content):
+        shown.write_bytes(content)
+        return content, subprocess.Popen([program, "annotate", str(shown), "--gate", "--json", "--title", title,
+                                          "--result-file", str(result)], stdout=subprocess.DEVNULL, env=env)
+    content, process = open_page(start)
+    try:
+        if process.wait() != 0:
+            raise ValueError
+    finally:
+        process.kill()   # nothing when it has ended
+        process.wait()
+    if shown.read_bytes() != content:
+        raise Invalid("the page changed while Plannotator showed it, so its answer is not used")
+    return understood(result.read_bytes())
 
 
 def challenge(viewer, iri, program):
@@ -544,24 +590,43 @@ def challenge(viewer, iri, program):
         return revision.about(iri), title, (
             f"<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>{esc(title)}</title></head><body>"
             f"<main><h1>{esc(title)}</h1>{claim_body(claim, revision.passages(iri))}</main></body></html>\n").encode()
-    made = viewer.whole(make)
-    if isinstance(made, Exception):
-        raise made
-    about, title, content = made
-    decision, words = plannotator(program, content, title)
+    read = []
+
+    def open_page(start):
+        def hand_over(made):   # Plannotator starts while no withdrawal can come between
+            if isinstance(made, Exception):
+                raise made
+            read.append(made[0])
+            return start(*made[1:])
+        return viewer.whole(make, hand_over)
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="claim-") as folder:
+            decision, words = annotate(program, Path(folder), open_page)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        if isinstance(exc, Invalid):
+            raise
+        raise Invalid("Plannotator did not run to its end or gave no answer that can be read") from None
     if decision == "dismissed":
         print("NOTHING SENT: closed without an answer")
         return 1
-    viewer.whole(make)   # refused when the claim was closed to the caller meanwhile
-    if decision == "approved" and words:
-        decision = WITH_WORDS
-    given = {"about": json.dumps({**about, "decision": decision}, ensure_ascii=False),
-             "change": words or AGREED,
-             "reason": "The text as Plannotator returned it." if words else "Approved without words."}
-    sent = viewer.answer(viewer.secret, viewer.view.purpose, "suggest", lambda: {"body": json.dumps(given)},
-                         lambda built: built)
-    if isinstance(sent, Exception):
-        raise sent
+    about = read[0]
+    note = {"about": json.dumps({**about, "decision": decision}, ensure_ascii=False), "change": words or AGREED,
+            "reason": WORDS if words else NO_WORDS}
+
+    def send(made):   # only while the reader may still read all that they saw, and it still says the same
+        if isinstance(made, Exception):
+            raise made
+        if made[0] != about:
+            return None
+        policy = viewer.current()
+        return viewer.suggest(policy, policy.view(viewer.secret, viewer.view.purpose, "suggest"), viewer.view.purpose,
+                              {"body": json.dumps(note)})
+    sent = viewer.whole(make, send)
+    if sent is None:
+        print("NOTHING SENT: what you read is no longer what the view shows. Read the rule again. You wrote:\n"
+              f"{note['change']}")
+        return 1
     print(f"SENT {json.loads(sent[1])['received']}: {decision}, about {about['revision']}")
     return 0
 
@@ -573,26 +638,24 @@ def read_comment(path):
     try:
         raw = json.loads(Path(path).read_bytes(), object_pairs_hook=once)
         about = json.loads(raw["about"], object_pairs_hook=once)
-        if raw["suggestion"] != reader.SUGGESTION or about["comment"] != COMMENT:
-            return None
         decision = about.pop("decision")
-        graphs = about["graphs"]
-        ok = (about.keys() == {"comment", "claim", "claim_sha256", "revision", "graphs", "evidence"} and
-              all(isinstance(v, str) for v in (raw["id"], raw["from"], raw["change"], about["claim"],
-                                               about["claim_sha256"], about["revision"], decision)) and
-              graphs and all(isinstance(iri, str) and isinstance(sha, str) for iri, sha in graphs))
+        if raw["suggestion"] != reader.SUGGESTION or decision not in SENT or not tied(about) or \
+                not re.fullmatch("[0-9a-f]{32}", raw["id"]) or \
+                not all(isinstance(raw[name], str) for name in ("from", "change", "reason")):
+            return None
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
-    if not ok:
-        return None
-    return raw, about, decision, "" if (decision, raw["change"]) == ("approved", AGREED) else raw["change"]
+    without = (decision, raw["change"], raw["reason"]) == ("approved", AGREED, NO_WORDS)
+    return raw, about, decision, "" if without else raw["change"]
 
 
 def respond(answer, comment, out):
     found = read_comment(comment)
     if not found:
         raise Invalid("the comment file is not a comment that challenge sent")
-    raw, about, _, _ = found
+    raw, about, _, words = found
+    if not words:
+        raise Invalid("the comment is an approval without words, so there is nothing to answer")
     try:
         said = tomllib.loads(Path(answer).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
@@ -640,31 +703,33 @@ def standing(viewer):
         readable = {(iri, sha) for iri, sha, _ in views["query"].graphs}
         if not policy.intake:
             raise Invalid("the access file has no intake folder")
-        found, closed = {iri: {"approved_by": [], "waiting": [], "earlier": []} for iri in now}, 0
+        found, others = {iri: {"approved_by": [], "waiting": [], "earlier": []} for iri in now}, {}
         for path in sorted((policy.folder / policy.intake).glob("*.json")):
             comment = read_comment(path)
-            if not comment:
+            if not comment or not readable.issuperset(map(tuple, comment[1]["graphs"])):
                 continue
             raw, about, decision, words = comment
             iri = about["claim"]
-            if iri not in found or not readable.issuperset(map(tuple, about["graphs"])):
-                closed += 1
-                continue
+            entries = found[iri] if iri in found else others.setdefault(iri, {"waiting": [], "earlier": []})
             entry = {"id": raw["id"], "from": raw["from"], "revision": about["revision"], "decision": decision}
-            if counts(decision, words, about, now[iri]):
-                found[iri]["approved_by"].append(entry)
+            if counts(decision, words, about, now.get(iri)):
+                entries["approved_by"].append(entry)
             elif not words or raw["id"] in answered:
-                found[iri]["earlier"].append(entry)
+                entries["earlier"].append(entry)
             else:   # words that nobody answered wait, whatever the revision
-                found[iri]["waiting"].append(entry)
-        return {"revision": revision.name, "graphs": revision.graphs, "claims": found, "not_shown": closed,
+                entries["waiting"].append(entry)
+        return {"revision": revision.name, "graphs": revision.graphs, "claims": found, "claims_not_here": others,
                 "note": "An approval is one person's agreement with one claim of this exact revision. It releases "
-                        "nothing. earlier: approvals of something else, and answered comments."}
-    made = viewer.whole(make)
-    if isinstance(made, Exception):
-        raise made
-    print(json.dumps(made, ensure_ascii=False, indent=1))
-    return 0 if made["claims"] and all(c["approved_by"] and not c["waiting"] for c in made["claims"].values()) else 1
+                        "nothing. earlier: approvals of something else, and answered comments. This says nothing of "
+                        "comments on graphs that this caller may not read."}
+
+    def hand_over(made):
+        if isinstance(made, Exception):
+            raise made
+        print(json.dumps(made, ensure_ascii=False, indent=1), flush=True)
+        waits = any(c["waiting"] for c in (*made["claims"].values(), *made["claims_not_here"].values()))
+        return 0 if made["claims"] and all(c["approved_by"] for c in made["claims"].values()) and not waits else 1
+    return viewer.whole(make, hand_over)
 
 
 # ---- the command line --------------------------------------------------------------------
