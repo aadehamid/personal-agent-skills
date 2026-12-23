@@ -1,0 +1,741 @@
+"""Tests for watch.py: a small library whose lending policy, checked code, exception and vocabulary change unannounced.
+
+Run: uv run --no-project --python=">=3.11" --with spacy==3.8.21 --with rdflib python -m unittest test_watch
+Without spaCy or rdflib the tests of terms items skip; REQUIRE_SPACY=1 and REQUIRE_RDFLIB=1 turn a skip into a failure.
+The model in formal/ needs tla2tools.jar 1.7.4 in TLA2TOOLS. Without it, it is skipped, which is not a pass. With
+REQUIRE_TLC=1 a missing TLA2TOOLS fails instead.
+"""
+import contextlib
+import io
+import itertools
+import json
+import multiprocessing
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+import watch  # noqa: E402
+
+FORMAL, TEMPLATE = HERE.parent / "formal", HERE.parent / "templates" / "watch.toml"
+TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+NO_ALARM = ("expired", "broken", "unverified")   # outcomes that nobody can dismiss
+START = datetime(2026, 12, 14, 9, tzinfo=timezone.utc)
+STATES = ("suspended", "restricted", "unknown", "under review", "supported")
+
+
+def use_rule(conflict: bool, unverified: bool, questioned: bool, level: str) -> str:
+    """
+    pre: level in ("", "restricted", "suspended")
+    post: (__return__ == "supported") == (not conflict and not unverified and not questioned)
+    post: not conflict or __return__ == (level or "under review")
+    post: conflict or __return__ not in ("restricted", "suspended")
+    post: not (unverified and not conflict) or __return__ == "unknown"
+    """
+    return watch.use_state(conflict, unverified, questioned, level)
+
+
+def disposition_rule(covered: bool, check: str, witness: str, case_open: bool) -> str:
+    """
+    pre: check in ("pass", "fail", "none") and witness in ("pass", "fail", "none")
+    post: (__return__ == "bug") == (witness == "fail")
+    post: (__return__ in ("in sync", "updated")) == (covered and check == "pass" and witness == "pass")
+    post: __return__ != "in sync" or not case_open
+    post: __return__ in ("in sync", "updated", "bug", "blocked")
+    """
+    return watch.disposition(covered, check, witness, case_open)
+
+
+def dismiss_rule(outcome: str, was_serious: bool, same_pin: bool, same_review: bool, accountable: bool) -> bool:
+    """
+    pre: outcome in ("same", "differs", "expired", "broken", "unverified")
+    post: not __return__ or outcome in ("same", "differs")
+    post: not __return__ or (same_pin and same_review and accountable and not was_serious)
+    post: __return__ or was_serious or outcome in NO_ALARM or False in (same_pin, same_review, accountable)
+    """
+    return watch.may_dismiss(outcome, was_serious, same_pin, same_review, accountable)
+
+
+def assignee_rule(owner_here: bool, deputy_here: bool) -> str:
+    """
+    post: (__return__ == "owner") == owner_here
+    post: (__return__ == "escalation") == (not owner_here and not deputy_here)
+    post: __return__ in ("owner", "deputy", "escalation")
+    """
+    return watch.assignee(owner_here, deputy_here)
+
+
+def toml(value):
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{k} = {toml(v)}" for k, v in value.items()) + " }"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(toml, value)) + "]"
+    return json.dumps(value) if isinstance(value, (str, int)) else str(value)
+
+
+def git(folder, *args):
+    return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.org", *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Library(unittest.TestCase):
+    """A folder with a watch file. Two uses: reminders is suspended by its rule, shelves has no rule."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.clock = START
+        patch = mock.patch.object(watch, "now", lambda: self.clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.write("policy.md", "A loan lasts at most 21 days.\n")
+        self.write("why.md", "Only the layout differs; both versions were read side by side.\n")
+        day = START.date()
+        self.coverage = {"stated_by": "steward", "on": day, "review_by": day + timedelta(days=90),
+                         "words": "All sources of the lending module.", "not_watched": ["opening hours"]}
+        self.people = {r: {"role": r, "contact": f"{r} desk"} for r in ("steward", "deputy", "head")}
+        rule = {"level": "suspended", "means": "Send no letters.", "approved_by": "head", "on": day}
+        self.uses = {"reminders": {"id": "reminders", "what": "Late letters", "owner": "head", "restriction": rule},
+                     "shelves": {"id": "shelves", "what": "Shelf labels", "owner": "head"}}
+        self.items = {}
+        self.item("policy", "source", path="policy.md", sha256=self.sha("policy.md"), version="2026")
+        self.write("plan.md", "Shelf A.\n")
+        self.item("plan", "source", ["shelves"], path="plan.md", sha256=self.sha("plan.md"), version="1")
+
+    def write(self, name, text):
+        path = self.dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def sha(self, name):
+        return watch.file_digest(self.dir / name)
+
+    def item(self, name, kind, uses=("reminders",), **look):
+        self.items[name] = {"id": name, "kind": kind, "what": name, "owner": "steward", "deputy": "deputy",
+                            "escalation": "head", "expected": "yearly", "every_days": 7, "respond_days": 3,
+                            "uses": uses if isinstance(uses, str) else list(uses), "look": look}
+
+    def file(self):
+        body = 'watch = "ontology-watch/1"\ncoverage = ' + toml(self.coverage) + "\n"
+        for kind, found in (("person", self.people), ("use", self.uses), ("item", self.items)):
+            for entry in found.values():
+                body += f"\n[[{kind}]]\n" + "".join(f"{k} = {toml(v)}\n" for k, v in entry.items())
+        return self.write("watch.toml", body)
+
+    def run_(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = watch.main([args[0], str(self.file()), *map(str, args[1:])])
+        self.clock += timedelta(minutes=1)
+        return code, out.getvalue()
+
+    def look(self):
+        """One scan, and the status it leaves."""
+        code, _ = self.run_("scan")
+        return code, self.status()
+
+    def status(self):
+        report = self.dir / "status.json"
+        report.unlink(missing_ok=True)
+        self.run_("status", "--report", report)
+        return json.loads(report.read_text(encoding="utf-8"))
+
+    def states(self, report=None):
+        return {u["id"]: u["state"] for u in (report or self.status())["uses"]}
+
+    def told(self, report=None):
+        return [(t["role"], t["says"]) for t in (report or self.status())["tell"]]
+
+    def dismiss(self, case="C1", review=None, by="steward"):
+        review = review or next((c["review"] for c in self.status()["open_cases"] if c["id"] == case), "none")
+        return self.run_("dismiss", "--case", case, "--review", review, "--by", by, "--words", "Layout only.",
+                         "--evidence", self.dir / "why.md")
+
+
+class Sources(Library):
+    def both_rest_on_the_policy(self):
+        self.items["plan"]["look"] = dict(self.items["policy"]["look"])
+
+    def test_a_change_that_nobody_reported_is_found_and_stops_the_use_that_rests_on_it(self):
+        self.assertEqual(self.run_("scan")[0], 0)
+        self.write("policy.md", "A loan lasts at most 14 days.\n")
+        code, report = self.look()
+        self.assertEqual((code, self.states(report)), (1, {"reminders": "suspended", "shelves": "supported"}))
+        case, = report["open_cases"]
+        self.assertEqual((case["item"], case["assigned_to"], case["respond_by"], case["uses"]),
+                         ("policy", "steward", "2026-12-17", ["reminders"]))
+        self.assertEqual(self.run_("status", "--use", "reminders")[0], 1)
+        self.assertEqual(self.run_("status", "--use", "shelves")[0], 0)
+
+    def test_nothing_but_the_ledger_and_its_lock_is_written(self):
+        self.file()
+        before = {p.name: p.read_bytes() for p in self.dir.iterdir()}
+        self.write("policy.md", "14 days.\n")
+        before["policy.md"] = b"14 days.\n"
+        self.run_("scan")
+        after = {p.name: p.read_bytes() for p in self.dir.iterdir()}
+        self.assertEqual(set(after) - set(before), {"watch.toml.cases.jsonl", "watch.toml.cases.jsonl.lock"})
+        self.assertEqual({k: after[k] for k in before}, before)
+
+    def test_repeated_scans_and_a_second_change_stay_one_case(self):
+        self.both_rest_on_the_policy()
+        self.run_("scan")
+        self.write("policy.md", "14 days.\n")
+        for _ in range(3):
+            _, report = self.look()
+        self.assertEqual([(c["item"], len(c["findings"])) for c in report["open_cases"]],
+                         [("policy", 1), ("plan", 1)])
+        self.write("policy.md", "10 days.\n")
+        _, report = self.look()
+        self.assertEqual([len(c["findings"]) for c in report["open_cases"]], [2, 2])
+
+    def test_a_use_that_is_reached_without_an_approved_rule_is_under_review_and_its_owner_is_told(self):
+        self.both_rest_on_the_policy()
+        self.write("policy.md", "14 days.\n")
+        code, report = self.look()
+        self.assertEqual((code, self.states(report)["shelves"]), (1, "under review"))
+        self.assertTrue(any(r == "head" and "no restriction was approved" in s for r, s in self.told(report)))
+
+    def test_a_missing_file_is_not_the_same_and_does_not_move_the_last_verification(self):
+        _, first = self.look()
+        (self.dir / "policy.md").unlink()
+        code, report = self.look()
+        self.assertEqual((code, self.states(report)["reminders"]), (3, "unknown"))
+        self.assertEqual(report["items"]["policy"]["verified"], first["items"]["policy"]["verified"])
+        self.assertGreater(report["items"]["policy"]["attempted"], first["items"]["policy"]["attempted"])
+        self.assertIsNone(report["items"]["policy"]["changed"])
+        self.write("policy.md", "A loan lasts at most 21 days.\n")
+        code, report = self.look()
+        self.assertEqual((code, self.states(report)["reminders"]), (1, "under review"))   # until somebody says why
+
+    def test_a_look_that_is_too_old_or_never_happened_supports_nothing(self):
+        self.assertEqual(self.states(), {"reminders": "unknown", "shelves": "unknown"})
+        self.run_("scan")
+        self.clock = START + timedelta(days=7)
+        self.assertEqual(self.states(), {"reminders": "supported", "shelves": "supported"})
+        self.clock = START + timedelta(days=7, minutes=2)
+        self.assertEqual(self.run_("status")[0], 3)
+
+    def test_a_use_that_nothing_watches_is_unknown(self):
+        del self.items["plan"]
+        _, report = self.look()
+        self.assertEqual(self.states(report), {"reminders": "supported", "shelves": "unknown"})
+        self.assertEqual(report["not_watched"], ["opening hours"])
+
+    def test_an_unknown_scope_reaches_every_use_and_goes_up(self):
+        self.items["policy"]["uses"] = "unknown"
+        self.write("policy.md", "14 days.\n")
+        _, report = self.look()
+        self.assertEqual(self.states(report), {"reminders": "suspended", "shelves": "under review"})
+        self.assertTrue(any(r == "head" and "not known which uses" in s for r, s in self.told(report)))
+
+
+class People(Library):
+    def assigned(self):
+        report = self.look()[1]
+        return report["open_cases"][0]["assigned_to"], self.told(report)
+
+    def away(self, role, first=0, last=0):
+        day = START.date()
+        self.people[role] |= {"away_from": day + timedelta(days=first), "away_until": day + timedelta(days=last)}
+
+    def setUp(self):
+        super().setUp()
+        self.write("policy.md", "14 days.\n")
+
+    def test_the_deputy_gets_the_case_while_the_owner_is_away(self):
+        self.away("steward")
+        self.assertEqual(self.assigned()[0], "deputy")
+        self.people["steward"] = {"role": "steward", "contact": "x"}
+        self.away("steward", 1, 2)
+        self.assertEqual(self.assigned()[0], "steward")
+        self.away("steward", -2, -1)
+        self.assertEqual(self.assigned()[0], "steward")
+
+    def test_with_nobody_there_the_gap_reaches_the_escalation_contact(self):
+        self.away("steward")
+        self.away("deputy")
+        role, told = self.assigned()
+        self.assertEqual(role, "head")
+        self.assertTrue(any(r == "head" and "neither an owner nor a deputy" in s for r, s in told))
+        for role in ("steward", "deputy"):
+            self.people[role] = {"role": role, "contact": "x"}
+        self.items["policy"] |= {"owner": "", "deputy": ""}
+        self.assertEqual(self.assigned()[0], "head")
+
+    def test_a_missed_deadline_goes_up(self):
+        self.run_("scan")
+        self.clock = START + timedelta(days=3)
+        self.assertFalse(any("was to be answered" in s for _, s in self.told()))
+        self.clock = START + timedelta(days=4)
+        self.assertIn(("head", "C1 was to be answered by 2026-12-17"), self.told())
+
+    def test_a_late_review_of_the_coverage_is_told(self):
+        self.clock = START + timedelta(days=91)
+        self.assertTrue(any(r == "steward" and "review what is watched" in s for r, s in self.told()))
+
+
+class Reports(Library):
+    def report(self, words="The policy was reissued.", item="policy", by="a reader"):
+        return self.run_("report", "--item", item, "--by", by, "--words", words, "--on", "2026-12-13")
+
+    def test_two_reports_and_a_finding_are_one_case_and_a_redelivery_adds_nothing(self):
+        self.run_("scan")
+        self.assertEqual(self.report()[0], 0)
+        self.assertEqual(self.states()["reminders"], "under review")
+        self.report("Is it 14 days now?")
+        self.report()
+        self.write("policy.md", "14 days.\n")
+        _, report = self.look()
+        case, = report["open_cases"]
+        self.assertEqual((len(case["reports"]), len(case["findings"])), (2, 1))
+        self.assertEqual(self.states(report)["reminders"], "suspended")
+
+    def test_a_report_about_something_unwatched_reaches_every_use(self):
+        self.run_("scan")
+        self.report("The fee table changed.", "unwatched")
+        report = self.status()
+        self.assertEqual(self.states(report)["reminders"], "under review")
+        self.assertTrue(any(r == "steward" and "no item of the watch file" in s for r, s in self.told(report)))
+        self.assertEqual(self.dismiss()[0], 0)
+        self.assertEqual(self.states()["reminders"], "supported")
+
+    def test_a_report_needs_an_item_a_day_and_words(self):
+        for bad in ({"item": "fees"}, {"words": " "}, {"by": ""}):
+            with self.subTest(bad):
+                self.assertEqual(self.report(**bad)[0], 2)
+        self.assertEqual(self.run_("report", "--item", "policy", "--by", "x", "--words", "y", "--on", "soon")[0], 2)
+
+
+class FalseAlarms(Library):
+    def setUp(self):
+        super().setUp()
+        self.run_("scan")
+        self.write("policy.md", "A loan lasts at most  21 days.\n")
+        self.run_("scan")
+
+    def test_a_dismissed_difference_stays_quiet_and_the_next_one_does_not(self):
+        code, out = self.dismiss()
+        self.assertEqual(code, 0, out)
+        for _ in range(2):
+            code, report = self.look()
+            self.assertEqual((code, report["open_cases"]), (0, []))
+        self.assertEqual(report["dismissed"][0]["dismissed"]["words"], "Layout only.")
+        self.assertEqual(report["dismissed"][0]["dismissed"]["evidence"], {"why.md": self.sha("why.md")})
+        self.write("policy.md", "A loan lasts at most 14 days.\n")
+        code, report = self.look()
+        self.assertEqual((code, [c["id"] for c in report["open_cases"]]), (1, ["C2"]))
+
+    def stays(self, because, **how):
+        code, out = self.dismiss(**how)
+        self.assertEqual(code, 2, out)
+        self.assertIn(because, out)
+        self.assertEqual(self.states()["reminders"], "suspended")
+
+    def test_what_was_not_reviewed_cannot_be_dismissed(self):
+        review = self.status()["open_cases"][0]["review"]
+        self.write("policy.md", "A loan lasts at most 14 days.\n")
+        self.stays("not what was reviewed", review=review)
+        self.run_("report", "--item", "policy", "--by", "x", "--words", "New.", "--on", "2026-12-14")
+        self.stays("not what was reviewed", review=review)
+
+    def test_only_somebody_accountable_can_dismiss(self):
+        self.stays("may dismiss it", by="a reader")
+        self.assertEqual(self.dismiss(by="deputy")[0], 0)
+
+    def test_a_repair_is_not_a_false_alarm(self):
+        self.items["policy"]["look"]["sha256"] = self.sha("policy.md")
+        code, report = self.look()
+        self.assertEqual((code, self.states(report)["reminders"]), (1, "suspended"))
+        self.stays("which is a repair")
+
+    def test_a_file_that_is_gone_cannot_be_dismissed(self):
+        (self.dir / "policy.md").unlink()
+        self.run_("scan")
+        self.stays("the last look gave unverified")
+
+    def test_a_closed_or_unknown_case_and_missing_evidence_are_refused(self):
+        (self.dir / "why.md").rename(self.dir / "other.md")
+        self.assertEqual(self.dismiss()[0], 2)
+        (self.dir / "other.md").rename(self.dir / "why.md")
+        self.assertEqual(self.dismiss()[0], 0)
+        self.assertEqual(self.dismiss()[0], 2)
+        self.assertEqual(self.dismiss("C9")[0], 2)
+
+    def test_an_item_that_left_the_file_keeps_its_case(self):
+        self.items["other"] = self.items.pop("policy") | {"id": "other"}
+        self.stays("no longer in the watch file")
+
+
+class Exceptions(Library):
+    def test_an_exception_lapses_after_its_last_day_and_is_no_false_alarm(self):
+        self.item("grace", "exception", until=START.date(), approved_by="head")
+        self.assertEqual(self.run_("scan")[0], 0)
+        self.clock = START + timedelta(days=1)
+        code, report = self.look()
+        self.assertEqual((code, report["open_cases"][0]["findings"][0]["outcome"]), (1, "expired"))
+        code, out = self.dismiss()
+        self.assertEqual(code, 2)
+        self.assertIn("lapsed exception", out)
+
+
+class Checkers(Library):
+    def test_a_checker_that_is_missing_wrong_or_slow_supports_nothing(self):
+        good = [sys.executable, "-c", "print('checker 1.7')"]
+        self.item("tlc", "checker", program=good, says="1.7", seconds=20)
+        self.assertEqual(self.run_("scan")[0], 0)
+        for change in ({"program": ["no-such-checker"]}, {"says": "1.8"},
+                       {"program": good[:2] + ["print('1.7'); raise SystemExit(4)"]},
+                       {"program": good[:2] + ["import time; print('1.7', flush=True); time.sleep(9)"], "seconds": 1}):
+            with self.subTest(change):
+                (self.dir / "watch.toml.cases.jsonl").unlink()
+                kept = dict(self.items["tlc"]["look"])
+                self.items["tlc"]["look"] |= change
+                code, report = self.look()
+                self.assertEqual((code, report["open_cases"][0]["findings"][0]["outcome"]), (3, "unverified"))
+                self.items["tlc"]["look"] = kept
+
+
+CODE = "def late(days):\n    return days > 21\n"
+MODEL = "LateIsLate == days > 21\n"
+WITNESS = ("import sys\nsys.path.insert(0, 'src')\nimport loans\n"
+           "sys.exit(0 if loans.late(22) and not loans.late(21) else 9)\n")
+CHECK = "import sys\nsys.exit(0 if open('model/steps.txt').read() == open('src/loans.py').read() else 12)\n"
+
+
+class Properties(Library):
+    """A property whose check compares the model's copy of the steps with the code, and whose witness runs the code."""
+
+    def setUp(self):
+        super().setUp()
+        for name, text in (("src/loans.py", CODE), ("model/Loans.tla", MODEL), ("model/steps.txt", CODE),
+                           ("model/witness.py", WITNESS), ("model/check.py", CHECK), ("out.txt", "No error.\n")):
+            self.write(name, text)
+        git(self.dir, "init", "-q")
+        self.confirm()
+        python = [sys.executable, "-B"]
+        self.item("late", "property", map="verified.toml", id="late", repository=".", check=[*python, "model/check.py"],
+                  check_fails=[12], witness=[*python, "model/witness.py"], witness_fails=[9], seconds=20)
+
+    def confirm(self):
+        """Commit the code and the model, and confirm the property at that commit."""
+        git(self.dir, "add", "src", "model", "out.txt")
+        git(self.dir, "commit", "-qm", "x", "--allow-empty")
+        fields = {"id": "late", "says": "A loan is late after 21 days.", "invariant": MODEL.strip(),
+                  "invariant_file": "model/Loans.tla", "approved_in": "decision 1", "symbols": ["src/loans.py::late"],
+                  "inputs": ["model/steps.txt"], "scope": ["src"], "touches": [], "check": "check.py",
+                  "outcome": "TESTED", "revision": git(self.dir, "rev-parse", "HEAD"),
+                  "evidence": {"out.txt": self.sha("out.txt")}}
+        self.write("verified.toml", 'verified = "verified-properties/1"\n[[property]]\n' + "".join(
+            f"{k} = {toml(v)}\n" for k, v in fields.items() if k != "evidence")
+            + f'evidence = {{ "out.txt" = "{self.sha("out.txt")}" }}\n')
+
+    def shown(self):
+        code, report = self.look()
+        case = next((c for c in report["open_cases"] if c["item"] == "late"), {})
+        says = " ".join(s for f in case.get("findings", []) for s in f["says"])
+        return code, case.get("disposition", "no case"), says
+
+    def test_in_sync(self):
+        self.assertEqual(self.shown()[:2], (0, "no case"))
+
+    def test_code_that_breaks_the_property_is_a_bug(self):
+        self.write("src/loans.py", CODE.replace("21", "28"))
+        code, found, says = self.shown()
+        self.assertEqual((code, found), (1, "bug"))
+        self.assertIn("does not hold on the present code", says)
+        self.assertEqual(self.states()["reminders"], "suspended")
+        self.write("src/loans.py", CODE)   # back again: still not a false alarm
+        self.run_("scan")
+        self.assertIn("broken property", self.dismiss()[1])
+        case = self.status()["open_cases"][0]["findings"][0]
+        self.assertEqual((case["property"], case["claim"]), ("A loan is late after 21 days.", "TESTED"))
+        self.assertEqual(case["last_verified_revision"], git(self.dir, "rev-parse", "HEAD"))
+
+    def test_a_model_that_is_behind_is_blocked_until_it_is_updated_and_confirmed(self):
+        self.write("src/loans.py", "def late(days):\n    return days >= 22\n")
+        code, found, says = self.shown()
+        self.assertEqual((code, found), (3, "blocked"))
+        self.assertIn("the model is out of date and not the code", says)
+        self.write("model/steps.txt", (self.dir / "src/loans.py").read_text())
+        self.assertEqual(self.shown()[1], "blocked")   # the check passes, but nobody confirmed it at a revision
+        self.confirm()
+        code, found, _ = self.shown()
+        self.assertEqual((code, found), (1, "updated"))
+        self.assertIn("which is a repair", self.dismiss()[1])
+
+    def test_a_run_that_is_missing_or_does_not_finish_is_blocked(self):
+        look = self.items["late"]["look"]
+        for change, says in (({"check": ["no-such-checker"]}, "the check gave no result"),
+                             ({"witness": ["no-such-witness"]}, "the witness gave no result"),
+                             ({"witness": [sys.executable, "-c", "raise ValueError"]}, "neither yes nor no"),
+                             ({"check": [sys.executable, "-c", "import time; time.sleep(9)"], "seconds": 1},
+                              "did not finish in 1 seconds"),
+                             ({"id": "other"}, "has no property other"), ({"map": "gone.toml"}, "cannot compare")):
+            with self.subTest(change):
+                (self.dir / "watch.toml.cases.jsonl").unlink(missing_ok=True)
+                self.items["late"]["look"] = look | change
+                code, found, said = self.shown()
+                self.assertEqual((code, found), (3, "blocked"))
+                self.assertIn(says, said)
+
+    def test_a_witness_that_changes_the_code_gives_nothing(self):
+        self.write("model/witness.py", "open('src/loans.py', 'a').write('# x\\n')\n")
+        self.confirm()
+        self.assertIn("changed while it was being checked", self.shown()[2])
+
+    def test_a_crash_cannot_be_named_as_a_violation(self):
+        self.items["late"]["look"]["witness_fails"] = [1]
+        self.assertEqual(self.run_("scan")[0], 2)
+
+
+try:
+    TERMS = watch.sibling("ontology-discovery", "test_terms")
+except watch.BadInput:
+    TERMS = None
+
+
+@(TERMS.needs("rdflib", "spacy") if TERMS else unittest.skip("the ontology-discovery skill is not beside this one"))
+class Terms(Library):
+    """A memo matched by terms.py itself. reminders relies on exposure, shelves on default, risk on no named concept."""
+
+    def setUp(self):
+        super().setUp()
+        self.items.clear()
+        self.memo = TERMS.Project(self)
+        self.dir = self.memo.dir
+        self.write("why.md", "Read again.\n")
+        self.uses["reminders"]["concepts"] = [TERMS.L + "exposure"]
+        self.uses["shelves"]["concepts"] = [TERMS.L + "default"]
+        self.item("memo", "terms", ["reminders", "shelves"], sources="sources.toml", source="S1", profile="terms.toml",
+                  matcher="matcher.json", report="report.json", baseline="base.json", sha256="0" * 64)
+        self.again()
+        code, out = self.run_("baseline", "--item", "memo", "--out", self.dir / "base.json")
+        self.assertEqual(code, 0, out)
+        self.items["memo"]["look"]["sha256"] = self.sha("base.json")
+        self.assertIn(self.sha("base.json"), out)
+
+    def again(self):
+        """Build the matcher and match the memo again, as terms.py does it."""
+        for name in ("matcher.json", "report.json"):
+            (self.dir / name).unlink(missing_ok=True)
+        code, out, report = self.memo.both()
+        self.assertIn(code, (0, 1), out)
+        return report
+
+    def document(self, text):
+        self.memo.sources[0]["sha256"] = TERMS.te.sha(self.memo.file("memo.md", text).read_bytes())
+
+    def vocabulary(self, text):
+        self.memo.vocabularies[0]["sha256"] = TERMS.te.sha(self.memo.file("lending.ttl", text).read_bytes())
+
+    def found(self):
+        code, report = self.look()
+        says = "; ".join(s for c in report["open_cases"] for f in c["findings"] for s in f["says"])
+        return code, self.states(report), says
+
+    def test_an_unchanged_document_gives_no_alert_however_often_it_is_processed(self):
+        for _ in range(2):
+            self.again()
+            self.assertEqual(self.found(), (0, {"reminders": "supported", "shelves": "supported"}, ""))
+
+    def test_a_new_synonym_reaches_only_the_use_that_relies_on_its_concept(self):
+        self.vocabulary(TERMS.LENDING.replace('"amount owed"@en', '"amount owed"@en, "sum at risk"@en'))
+        self.again()
+        code, states, says = self.found()
+        self.assertEqual((code, states), (1, {"reminders": "suspended", "shelves": "supported"}))
+        self.assertIn("1 approved labels of https://example.org/lending/exposure are new", says)
+        self.assertNotIn("sum at risk", (self.dir / "watch.toml.cases.jsonl").read_text())
+        self.assertEqual(self.dismiss()[0], 0)
+        self.assertEqual(self.found()[0], 0)
+
+    def test_a_retired_label_and_a_changed_passage_are_told_apart(self):
+        self.vocabulary(TERMS.LENDING.replace('"amount owed"@en, ', ""))
+        self.again()
+        self.assertIn("labels of https://example.org/lending/exposure were retired", self.found()[2])
+        self.vocabulary(TERMS.LENDING)
+        self.document(TERMS.MEMO.replace("never uses pd", "seldom uses pd"))
+        self.again()
+        code, states, says = self.found()
+        self.assertEqual(states, {"reminders": "suspended", "shelves": "under review"})
+        self.assertIn("the passages that mention https://example.org/lending/default changed", says)
+
+    def test_a_term_that_no_label_knows_is_shown_as_a_passage_and_reaches_every_use_of_the_document(self):
+        self.document(TERMS.MEMO + "\nA forbearance was granted.\n")
+        self.again()
+        code, states, says = self.found()
+        self.assertEqual((code, states), (1, {"reminders": "suspended", "shelves": "under review"}))
+        self.assertIn("hold no known term and are new", says)
+        self.assertNotIn("forbearance", (self.dir / "watch.toml.cases.jsonl").read_text())
+
+    def test_results_that_are_not_about_the_present_files_are_stale(self):
+        good = {n: (self.dir / n).read_bytes() for n in ("report.json", "memo.md", "lending.ttl", "sources.toml")}
+        for name, change in (
+                ("document", lambda: (self.document(TERMS.MEMO + "More.\n"), self.memo.write_sources())),
+                ("unrecorded document", lambda: self.memo.file("memo.md", "Other.\n")),
+                ("vocabulary", lambda: self.memo.file("lending.ttl", TERMS.LENDING + "# x\n")),
+                ("policy", lambda: (self.memo.sources[0].update(restricted_lines=[[2, 2]]), self.memo.write_sources())),
+                ("no report", lambda: (self.dir / "report.json").unlink()),
+                ("no matching", lambda: self.memo.file("report.json", json.dumps(
+                    json.loads(good["report.json"]) | {"matching": "skipped"}))),
+                ("another shape", lambda: self.memo.file("report.json", '{"terms": "ontology-terms-report/1"}')),
+                ("another baseline", lambda: self.memo.file("base.json", "{}"))):
+            with self.subTest(name):
+                kept = dict(self.memo.sources[0])
+                (self.dir / "watch.toml.cases.jsonl").unlink(missing_ok=True)
+                change()
+                code, states, says = self.found()
+                self.assertEqual((code, states), (3, {"reminders": "unknown", "shelves": "unknown"}), says)
+                self.memo.sources[0] = kept
+                for n, data in good.items():
+                    self.memo.file(n, data)
+
+    def test_lines_that_were_closed_or_opened_reach_every_use(self):
+        self.memo.sources[0]["restricted_lines"] = [[7, 7]]
+        self.again()
+        self.assertIn("what may be read of the document changed", self.found()[2])
+
+    def test_a_scan_needs_neither_spacy_nor_rdflib(self):
+        path = self.file()
+        code = ("import sys\nsys.modules['spacy'] = sys.modules['rdflib'] = None\nsys.path.insert(0, sys.argv[1])\n"
+                "import watch\nsys.exit(watch.main(['scan', sys.argv[2]]))\n")
+        done = subprocess.run([sys.executable, "-B", "-c", code, str(HERE), str(path)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+
+class TheLedger(Library):
+    def test_a_ledger_that_was_edited_or_is_from_a_later_day_is_refused(self):
+        self.run_("scan")
+        self.run_("scan")
+        path = self.dir / "watch.toml.cases.jsonl"
+        good = path.read_bytes()
+        for bad in (good.replace(b'"same"', b'"differs"', 1), good.split(b"\n", 1)[1], good + b"{}\n", b"x\n"):
+            path.write_bytes(bad)
+            self.assertEqual(self.run_("status")[0], 2)
+        path.write_bytes(good)
+        self.clock = START - timedelta(days=1)
+        self.assertEqual(self.run_("scan")[0], 2)
+        self.assertEqual(path.read_bytes(), good)
+
+    def test_scans_at_the_same_time_are_all_kept_and_open_one_case(self):
+        self.write("policy.md", "14 days.\n")
+        path = str(self.file())
+        with multiprocessing.get_context("spawn").Pool(4) as pool:
+            codes = pool.map(scan_now, [path] * 8)
+        self.assertEqual(codes, [1] * 8)
+        events = watch.Ledger(self.dir / "watch.toml.cases.jsonl").events
+        self.assertEqual((len(events), len(watch.Standing(events).cases)), (8, 1))
+
+
+def scan_now(path):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return watch.main(["scan", path])
+
+
+class TheFile(Library):
+    def test_what_does_not_fit_is_refused(self):
+        def gone(d, k):
+            d.pop(k)
+        for name, change in (
+                ("unknown person", lambda: self.items["policy"].update(owner="nobody")),
+                ("no escalation", lambda: self.items["policy"].update(escalation="")),
+                ("unknown use", lambda: self.items["policy"].update(uses=["other"])),
+                ("no use", lambda: self.items["policy"].update(uses=[])),
+                ("unknown kind", lambda: self.items["policy"].update(kind="rumour")),
+                ("zero days", lambda: self.items["policy"].update(every_days=0)),
+                ("a field too many", lambda: self.items["policy"]["look"].update(colour="blue")),
+                ("no digest", lambda: gone(self.items["policy"]["look"], "sha256")),
+                ("no coverage day", lambda: gone(self.coverage, "review_by")),
+                ("half an absence", lambda: self.people["steward"].update(away_from=START.date())),
+                ("a rule nobody approved", lambda: gone(self.uses["reminders"]["restriction"], "approved_by")),
+                ("the reserved name", lambda: self.items["policy"].update(id="unwatched"))):
+            with self.subTest(name):
+                self.setUp()
+                change()
+                code, out = self.run_("scan")
+                self.assertEqual(code, 2, out)
+                self.assertFalse((self.dir / "watch.toml.cases.jsonl").exists())
+
+    def test_the_template_is_valid(self):
+        shutil.copy(TEMPLATE, self.dir / "watch.toml")
+        self.assertEqual(set(watch.Watch(self.dir / "watch.toml").items), {"lending-policy"})
+        self.assertEqual(tomllib.loads(TEMPLATE.read_text())["watch"], watch.WATCH)
+
+
+@unittest.skipUnless(os.environ.get("TLA2TOOLS") or os.environ.get("REQUIRE_TLC") == "1",
+                     "TLC is not installed (set TLA2TOOLS); this is not a pass")
+class Model(unittest.TestCase):
+    """TLC checks MissedChange.tla. Each broken variant, made here from a configuration, must fail."""
+
+    def tlc(self, name, *change):
+        if not os.environ.get("TLA2TOOLS"):
+            self.fail("REQUIRE_TLC=1 needs TLA2TOOLS to name tla2tools.jar 1.7.4")
+        jar = os.environ["TLA2TOOLS"]
+        self.assertEqual(watch.file_digest(jar), TLC_SHA256, f"{jar} is not tla2tools.jar 1.7.4")
+        with tempfile.TemporaryDirectory() as work:
+            shutil.copy(FORMAL / "MissedChange.tla", work)
+            config = (FORMAL / name).read_text(encoding="utf-8")
+            if change:
+                self.assertEqual(config.count(change[0]), 1)
+                config = config.replace(*change)
+            (Path(work) / "MissedChange.cfg").write_text(config, encoding="utf-8")
+            # TLC unpacks its modules into the temporary folder, so two runs at once need one each
+            java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]
+            r = subprocess.run([*java, "tlc2.TLC", "-workers", "2", "-deadlock", "MissedChange.tla"],
+                               capture_output=True, text=True, cwd=work, timeout=600)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_support_is_earned_and_a_lasting_harmful_change_is_found(self):
+        for name in ("MissedChange.cfg", "MissedChangeFound.cfg"):
+            with self.subTest(name):
+                code, out = self.tlc(name)
+                self.assertEqual(code, 0, out)
+                self.assertIn("No error has been found", out)
+
+    def test_the_states_that_matter_are_reached(self):
+        for name in ("NeverSupported", "NeverDismissed", "NeverSuspended"):
+            with self.subTest(name):
+                self.assertIn(f"Invariant {name} is violated",
+                              self.tlc("MissedChange.cfg", "INVARIANT TypeOK", f"INVARIANT {name}")[1])
+
+    def test_each_guard_that_is_left_out_lets_something_wrong_through(self):
+        for name, config, broken in (
+                ("FailIsNoLook", "MissedChange.cfg", "Invariant SupportIsEarned is violated"),
+                ("LooksExpire", "MissedChange.cfg", "Invariant SupportIsEarned is violated"),
+                ("BindsReview", "MissedChange.cfg", "Invariant SupportIsEarned is violated"),
+                ("LooksAgain", "MissedChange.cfg", "Action property EndsOnWhatIsThere is violated"),
+                ("Reconciles", "MissedChangeFound.cfg", "Temporal properties were violated")):
+            with self.subTest(name):
+                self.assertIn(broken, self.tlc(config, f"{name} = TRUE", f"{name} = FALSE")[1])
+
+
+class Rules(unittest.TestCase):
+    """Every combination of the pure rules, against the words of the docstring."""
+
+    def test_a_use_is_supported_only_when_nothing_speaks_against_it(self):
+        for conflict, unverified, questioned, level in itertools.product(
+                (True, False), (True, False), (True, False), ("", "restricted", "suspended")):
+            state = watch.use_state(conflict, unverified, questioned, level)
+            self.assertIn(state, STATES)
+            self.assertEqual(state == "supported", not (conflict or unverified or questioned))
+
+    def test_only_a_complete_pass_is_in_sync_or_updated(self):
+        for covered, check, witness, open_ in itertools.product(
+                (True, False), ("pass", "fail", "none"), ("pass", "fail", "none"), (True, False)):
+            found = watch.disposition(covered, check, witness, open_)
+            self.assertEqual(found in ("in sync", "updated"), covered and check == witness == "pass")
+            self.assertEqual(found == "bug", witness == "fail")
+
+
+if __name__ == "__main__":
+    unittest.main()

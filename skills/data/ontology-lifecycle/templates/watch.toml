@@ -1,0 +1,78 @@
+# What is watched, for whom, and who acts (read by scripts/watch.py, whose docstring explains every field). Keep it in the
+# project that owns the ontology. Paths are relative to this file. Replace the examples, and leave out what you do not use.
+watch = "ontology-watch/1"
+
+[coverage]
+stated_by = "library steward"
+on = 2026-12-10
+review_by = 2027-03-10
+words = "Every source that the lending module cites is watched below, except those named here."
+not_watched = ["The branch opening hours: they are read by hand each quarter."]
+
+[[person]]
+role = "library steward"
+contact = "the steward's desk"
+# away_from = 2026-12-20          # both days included; the deputy gets the case meanwhile
+# away_until = 2027-01-02
+
+[[person]]
+role = "deputy steward"
+contact = "the lending desk"
+
+[[person]]
+role = "head of lending"
+contact = "the head's office"
+
+# One use of the ontology. Give it the id that it has in the consumer register, when there is one.
+[[use]]
+id = "reminders"
+what = "The letters that ask for a late book"
+owner = "head of lending"
+# For terms items: the concepts this use relies on. Without the list, a change of any concept reaches it.
+concepts = ["https://id.example.org/lending/loan"]
+# What happens on its own when a change reaches this use, approved in advance. Without it, the owner is asked each time.
+restriction = { level = "suspended", means = "Send no letters.", approved_by = "head of lending", on = 2026-12-10 }
+
+# A file that the ontology rests on. Point path at the place where a new version appears, not at your archived copy.
+[[item]]
+id = "lending-policy"
+kind = "source"
+what = "The policy that sets the length of a loan"
+owner = "library steward"
+deputy = "deputy steward"
+escalation = "head of lending"
+expected = "Once a year, in January."
+every_days = 7
+respond_days = 3
+uses = ["reminders"]
+look = { path = "upstream/policy.md", sha256 = "0000000000000000000000000000000000000000000000000000000000000000", version = "2026" }
+
+# A formally checked property, by its id in the map that ontology-change's assurance.py reads. The witness tries the
+# property on the code itself and exits with a code of its own, such as 9, when it does not hold.
+# [[item]]
+# id = "late-means-late"
+# kind = "property"
+# (what, owner, deputy, escalation, expected, every_days, respond_days and uses, as above)
+# [item.look]
+# map = "verified.toml"
+# id = "late"
+# repository = "."
+# check = ["java", "-jar", "tla2tools.jar", "-config", "model/Loans.cfg", "model/Loans.tla"]
+# check_fails = [12, 13]
+# witness = ["python3", "model/witness.py"]
+# witness_fails = [9]
+# seconds = 300
+
+# An exception that somebody approved until a day:      look = { until = 2027-01-31, approved_by = "head of lending" }
+# A checker that has to be there:   look = { program = ["java", "-version"], says = "version", seconds = 20 }
+
+# The terms that ontology-discovery's terms.py finds in a document. Make the report again when the document, the
+# vocabulary or the tool changes; an old report counts as "unverified", never as "same".
+# [item.look]
+# sources = "sources.toml"
+# source = "S1"
+# profile = "terms.toml"
+# matcher = "matcher.json"
+# report = "terms-report.json"
+# baseline = "terms-baseline.json"          # written by "watch.py baseline", read and approved by the owner
+# sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
