@@ -204,6 +204,37 @@ reading_rule = [
     'post: (__return__ == "to confirm") == (own > 0)',
 ]
 
+['skills/data/ontology-lifecycle/scripts/test_watch.py']
+use_rule = [
+    '(conflict: bool, unverified: bool, questioned: bool, level: str) -> str',
+    'pre: level in ("", "restricted", "suspended")',
+    'post: (__return__ == "supported") == (not conflict and not unverified and not questioned)',
+    'post: not conflict or __return__ == (level or "under review")',
+    'post: conflict or __return__ not in ("restricted", "suspended")',
+    'post: not (unverified and not conflict) or __return__ == "unknown"',
+]
+disposition_rule = [
+    '(covered: bool, check: str, witness: str, renewed: bool) -> str',
+    'pre: check in ("pass", "fail", "none") and witness in ("pass", "fail", "none")',
+    'post: (__return__ == "bug") == (witness == "fail")',
+    'post: (__return__ in ("in sync", "updated")) == (covered and check == "pass" and witness == "pass")',
+    'post: (__return__ != "in sync" or not renewed) and (__return__ != "updated" or renewed)',
+    'post: __return__ in ("in sync", "updated", "bug", "blocked")',
+]
+dismiss_rule = [
+    '(outcome: str, was_serious: bool, same_pin: bool, same_review: bool, accountable: bool) -> bool',
+    'pre: outcome in ("same", "differs", "expired", "broken", "unverified")',
+    'post: not __return__ or outcome in ("same", "differs")',
+    'post: not __return__ or (same_pin and same_review and accountable and not was_serious)',
+    'post: __return__ or was_serious or outcome in NO_ALARM or False in (same_pin, same_review, accountable)',
+]
+assignee_rule = [
+    '(owner_here: bool, deputy_here: bool) -> str',
+    'post: (__return__ == "owner") == owner_here',
+    'post: (__return__ == "escalation") == (not owner_here and not deputy_here)',
+    'post: __return__ in ("owner", "deputy", "escalation")',
+]
+
 ['skills/data/ontology-validation/scripts/test_check_answer.py']
 judge_up_to_three = [
     '(lexical: int, kind: int, a: int, a_kind: int, a_unbound: bool, b: int, b_kind: int, b_unbound: bool, c: int, c_kind: int, c_unbound: bool, n: int) -> tuple',

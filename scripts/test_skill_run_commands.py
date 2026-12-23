@@ -26,7 +26,7 @@ import subprocess
 import unittest
 
 REPO = Path(__file__).resolve().parent.parent
-SKILLS = ("ontology", "ontology-change", "ontology-discovery", "ontology-engineering", "ontology-validation", "rdf-store", "ontology-to-lpg", "ontology-visualization")
+SKILLS = ("ontology", "ontology-change", "ontology-discovery", "ontology-engineering", "ontology-lifecycle", "ontology-validation", "rdf-store", "ontology-to-lpg", "ontology-visualization")
 TEXT = {".md", ".py", ".sh", ".yaml", ".yml", ".ttl", ".html", ".json", ".toml", ".txt"}
 
 # These commands need tomllib directly or through a sibling module. Staged
@@ -34,7 +34,7 @@ TEXT = {".md", ".py", ".sh", ".yaml", ".yml", ".ttl", ".html", ".json", ".toml",
 TOML_MODULES = """check_request check_answer check_readiness verify_guards answer_set readiness
                   compare_routes resume route trace_claim extract workbook reconcile terms reuse
                   views qualifiers identities conclusions release_gate deliver replay measure reader
-                  claim_view impact assurance reading rollout""".split()
+                  claim_view impact assurance reading rollout watch""".split()
 TOML_SCRIPTS = {name + ".py" for name in TOML_MODULES}
 TOML_TESTS = {"test_" + name for name in TOML_MODULES}
 # tokens() keeps quotes when prose on an HTML line prevents shell parsing.

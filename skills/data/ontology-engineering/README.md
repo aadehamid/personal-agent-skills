@@ -240,8 +240,8 @@ of 5,000 checks does not reach Python's recursion limit.
     container is recorded in the pull request that added this skill.
   - Writing the record: `resume.py` reads it; an agent writes it by hand from the template. A helper that records
     a check's input digests as it runs would remove the hand step.
-  - Entry point still to build: ontology-lifecycle (an incident stops until it is installed).
-    ontology-validation and ontology-discovery ship specialist entries.
+  - An incident stops until ontology-lifecycle is installed. It, ontology-validation and ontology-discovery ship
+    specialist entries.
   - The tools profile is written by hand. A helper that lists what a host has installed would remove that step.
   - `formal/Budget.tla` and `formal/Access.tla` are kept in step with `budget.py` and `reader.py` by hand. CI runs
     TLC on the models, but nothing checks that a model still matches the code: when the operations change, update
