@@ -66,8 +66,9 @@ codes and what it cannot protect. Run it from the skill folder with
    and once for the released view, each with its own purpose. Give the reader's role that purpose with `query`, and
    also `excerpt` to see evidence and `suggest` to comment.
    Done when `serve VIEW --state STATE --secret FILE` prints OPEN, and a caller without the role gets "Nothing to show".
-2. **Let the reader find the rule.** Give the printed address to that reader alone. The pages work by keyboard and
-   with a screen reader.
+2. **Let the reader find the rule.** Give the printed address to that reader alone. The pages work by keyboard.
+   Their headings, labels and links were checked for screen readers, but nobody who uses one has tried them yet: tell
+   such a reader so, and ask what did not work.
    Done when the reader has named the rule, its exception and the passage it rests on.
 3. **Take the comment.** Run `challenge VIEW --state STATE --secret FILE --claim IRI` on the computer that holds the
    state folder, with the reader there. It opens that one rule in Plannotator. By keyboard: "More decisions", then
