@@ -20,7 +20,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - **Only the tool writes in bold inside the text.** An author could otherwise write a count or a result that looks like the tool's own.
 - **A run says whether it was completed.** A review that stopped after one file is not a finished review.
 - **Every path has evidence, approval and recovery.** Each path says how many steps were done on real material, shown on made-up material, not done, or only explained. It says when none of them is a finished review.
-- **The tool accepts only a form that it can check completely, and refuses the rest.** Earlier versions tried to find where a sentence ends and which wording means "replaced". Three reviews found new wordings each time, because ordinary text has no end of them. Now a quote is a whole paragraph, and a source names one plain status. A second mention of a status, or a word such as "replaced" beside it, stops the guide.
+- **The tool accepts only a form that it can check completely, and refuses the rest.** Earlier versions tried to find where a sentence ends and which wording means "replaced". Each review found new wordings, because ordinary text has no end of them. Now a quote is a whole paragraph or list item, and a source names one plain status, with nothing at its top but lines such as "Date: 1 May". The decision records of this repository that state a status already have that form. A second mention of a status, or a word such as "replaced" there or in a heading, stops the guide.
 - **A parser reads the sources.** The first version read Markdown with rules of its own, and a review found a commented-out status, a heading in another style and a quote from the wrong section that got through. markdown-it-py, pinned, replaced those rules. Quotes and hidden phrases are compared with the words that a reader sees, so words in a comment or in the title of a link are no quote.
 - **Six things can be said of a model:** the rule breaks, no break in this small model, no result because of another problem, stopped early, out of date, and not run. The bounds, what is taken for granted and what is not covered always stand beside them.
 - **The guide explains its own words.** It opens with what each label means and that a changed file is not yet a bug. The first reader, an agent that had seen nothing else, could not tell these apart without it.
@@ -31,7 +31,7 @@ The design below is the agent's, made under a standing delegation from the owner
 ## Consequences
 
 - The tool needs one small library, which the command fetches or a prepared environment holds.
-- Some sources that are in force cannot be quoted, because they name their status in an unusual way or twice. The author then corrects the source or explains the step without a quote.
+- Some sources that are in force cannot be quoted, because they name their status in an unusual way or twice, or have other text above their first section. The author then corrects the source or explains the step without a quote.
 - Any change of a source stops the guide, also a corrected spelling. Somebody has to read it again.
 - The author is still trusted: that an explanation is right, that a run was of the named kind and shows the stated result, and that TLC's output came from the named model and config.
 - A difference between a model and its code is reported as out of date. Which of them is wrong is for a person to find out.

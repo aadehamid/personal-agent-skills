@@ -121,7 +121,7 @@ config or its code changed, it leaves out the result and says so.
 
 | The guide says | Because |
 |---|---|
-| "a decision", or "not decided yet" | The source names one plain status that says decided, approved or accepted, or that this is still open, with at most a date. Any other status stops the guide. |
+| "a decision", or "not decided yet" | The source names one plain status that says decided, approved or accepted, or that this is still open, with at most a date. Any other status stops the guide. A source without one is called "no recorded decision". |
 | Checked, Reviewed, or Shown on made-up material | The author names a run of that kind, and its evidence is unchanged. |
 | Begun, not finished | The author says that the run stopped before its end. A review like that does not count as a finished one. |
 | Not done | The author gives the reason. Each path counts these steps, and says when none of them is a finished review. |
@@ -143,16 +143,22 @@ from the list of hidden ones. The message names the phrase by its number only.
   review or a demonstration, that it was completed, that its evidence shows the stated
   result, and that TLC's output came from this model and config.
 - It quotes a whole paragraph or list item and never a part of one. It refuses a
-  paragraph after a colon, in a table or HTML, or with a note or struck out words. One
-  that the source itself quotes must be all that is quoted there and the first thing
-  below its heading, and the guide says so. It cannot see that another paragraph takes
-  something back.
-- It reads a status only at the top of a source and below a heading "Status". There it
-  refuses more than it must: a second mention of a status, or a word such as "replaced",
-  stops the guide also when it is about something else. A source that says further down
-  that it was replaced is noticed only when a heading says "superseded by" or the like.
+  paragraph after a colon, in a table, a nested list or HTML, with a note or struck out
+  words, or without a full stop at its end. A list item must hold nothing else. One that
+  the source itself quotes must be all that is quoted there and the first thing below its
+  heading, and the guide says so. It cannot see that another paragraph takes something
+  back.
+- It reads a status only at the top of a source and below a heading "Status". A source
+  with a status may have only lines such as "Date: 1 May" at its top, between its title
+  and the next heading. Below that, a source that says it was replaced is noticed only
+  when a heading has such a word.
+- It refuses more than it must. A second mention of a status, or a word such as
+  "replaced" at the top or in a heading, stops the guide also when it is about something
+  else.
 - It reads TLC's plain output, not the form that `-tool` gives. It does not notice a
-  module that replaces one of TLC's own from another folder than the model's.
+  module that replaces one of TLC's own from another folder than the model's. For a
+  module that TLC read from such a folder, it takes the author's word that the named file
+  is the same one.
 - It finds hidden phrases as they are written, not a paraphrase.
 - It says that a source changed, and not whether the change matters.
 - The chart is Mermaid, which the reader's program draws. The table says the same

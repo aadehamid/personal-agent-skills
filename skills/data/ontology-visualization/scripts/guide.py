@@ -30,8 +30,9 @@ list this guide's audience stops the guide: leaving it out unseen would mislead.
 
 What the tool says itself, and the author cannot:
   whether a source is a decision: from one plain status at its top (YAML, or before the second heading) or below a
-  heading "Status". It must say decided, approved or accepted, or that this is still open, with at most a date. Any
-  other status, a second one, or a word such as "replaced" at the top stops the guide
+  heading "Status". It must say decided, approved or accepted, or that this is still open, with at most a date. That
+  top holds nothing else than lines such as "Date: 1 May". Any other status, a second one, other text at the top, or a
+  word such as "replaced" there or in a heading stops the guide
   whether a step was done, on real or on made-up material, or not at all: from run, complete and open
   what TLC found: from its output. It says one of: the rule breaks, with each step; no break in this small model; no
   result, because of another problem; stopped early; out of date, when the model, a module, the config or the code has
@@ -52,6 +53,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 import hashlib
 import html
+import os
 from pathlib import Path
 import re
 import sys
@@ -267,13 +269,16 @@ class Guide:
 # Quoting.
 
 def flat(text):
-    """A text without what a reader does not see: entities, invisible characters, kinds of spaces and capitals."""
-    text = unicodedata.normalize("NFKC", html.unescape(text))
+    """A text without what a reader does not see: invisible characters, kinds of spaces and capitals."""
+    text = unicodedata.normalize("NFKC", text)
     return " ".join("".join(c for c in text if unicodedata.category(c) != "Cf").split()).casefold()
 
 
 CODE = "\ue000", "\ue001"      # stand around the words of a `code span`
 UNSEEN = "\ufffc"             # stands for a picture or a piece of HTML, which no quote may contain
+
+
+COMMENT = re.compile(r"(?s)\s*<!--(?:(?!-->).)*-->\s*")
 
 
 def parsed(text):
@@ -319,51 +324,44 @@ class Block:
     text: str              # what a reader sees, from seen()
     line: int = 0          # where it starts
     depth: int = 0         # the level of a heading
-    plain: bool = False    # it stands in no quotation or table, and no line that ends with a colon leads to it
-    whole: bool = False    # a paragraph or a list item that means something without what stands around it
-    alone: bool = False    # the same, leaving aside that it stands in a quotation
+    plain: bool = False    # a paragraph, or all of a list item, that no line with a colon at its end leads to
+    whole: bool = False    # it can be quoted alone
     cited: bool = False    # the source itself quotes it, as the first thing below a heading
 
 
 def blocks(text):
-    """The headings and paragraphs of a text in order. A paragraph is whole when it stands on its own or is all of a
-    list item, no line that ends with a colon leads to it, and it holds no struck out words, HTML, picture or note. In a
-    quotation it is whole only when that opens right below a heading and holds nothing else."""
-    found, lead, leads, items, quotes, first, markup, at = [], "", [], [], 0, None, False, 0
+    """The headings, paragraphs and other parts of a text in order. A paragraph can be quoted alone when it stands on
+    its own, is all of an item of a list, or is all of a quotation right below a heading. No line that ends with a colon
+    may lead to it, and it holds no struck out words, HTML, picture or note."""
+    found, around, lead, above, markup = [], [], "", "", False
     tokens = parsed(text)
-    for before, token in zip([None, *tokens], tokens):
-        if token.type in ("bullet_list_open", "ordered_list_open"):
-            leads.append(lead)
-        elif token.type in ("bullet_list_close", "ordered_list_close"):
-            leads.pop()
-        elif token.type == "list_item_open":
-            items.append(len(found))
-        elif token.type == "list_item_close":
-            inside = found[items.pop():]
-            for block in inside if len(inside) > 1 else []:
-                block.whole = False
-        elif token.type in ("blockquote_open", "table_open"):
-            opens = token.type == "blockquote_open" and before.type == "heading_close" and not quotes
-            first = len(found) if opens else None
-            quotes += 1
-        elif token.type in ("blockquote_close", "table_close"):
-            quotes -= 1
-            if first is not None and len(found) == first + 1:
-                found[first].cited = found[first].whole = found[first].alone
-        elif token.type == "html_block":
-            markup = markup or not re.fullmatch(r"(?s)\s*<!--(?:(?!-->).)*-->\s*", token.content)
-        elif token.type == "inline":
-            shown, at = seen(token.children), token.map[0] if token.map else at
-            if before.type == "heading_open" and not (leads or quotes):
-                depth = int(before.tag[1:])
+    kinds = ["", "", "", *(token.type for token in tokens), "", ""]      # so that every token has neighbours
+    for n, token in enumerate(tokens, 3):
+        if token.type == "inline":
+            shown, line = seen(token.children), token.map[0] if token.map else 0
+            if kinds[n - 1] == "heading_open" and not around:
+                depth = int(tokens[n - 4].tag[1:])
                 lead = "" if depth <= max([0, *(block.depth for block in found if block.depth)][-1:]) else lead
-                found.append(Block(shown, at, depth=depth))
+                found.append(Block(shown, line, depth=depth))
                 continue
-            led = any(one.rstrip().endswith(":") for one in (lead, *leads))
-            ended = re.search(r"[.!?][\"')\u201d]*$", shown) and not re.search(rf"\[\^|~~|{UNSEEN}", shown)
-            alone, plain = bool(ended) and not led and not markup, not (led or quotes)
-            found.append(Block(shown, at, plain=plain, whole=alone and plain, alone=alone))
+            led = any(one.rstrip().endswith(":") for one in (lead, above))
+            ended = re.search(r"[.!?][\"')\u201d]*$", shown) and not re.search(rf"\[\^|~[^~]+~|{UNSEEN}", shown)
+            full = kinds[n - 2:n + 3:4]      # what opens before this paragraph and closes after it
+            item = len(around) == 2 and full == ["list_item_open", "list_item_close"]
+            cited = len(around) == 1 and kinds[n - 3] == "heading_close" and full[1] == "blockquote_close"
+            plain = (item or not around) and not led
+            whole = bool(ended) and not (led or markup) and (plain or cited)
+            found.append(Block(shown, line, plain=plain, whole=whole, cited=cited))
             lead = shown
+        elif token.nesting == 1 and token.type not in ("paragraph_open", "heading_open"):
+            above = above if around else lead
+            around.append(token.type)
+        elif token.nesting == -1 and token.type not in ("paragraph_close", "heading_close"):
+            around.pop()
+            above = above if around else ""
+        elif token.type in ("fence", "code_block", "html_block") and not COMMENT.fullmatch(token.content):
+            markup = markup or token.type == "html_block"
+            found.append(Block(UNSEEN, token.map[0]))
     return found
 
 
@@ -408,38 +406,42 @@ def front(text):
     return (top[1] or "", text[top.end():]) if top else ("", text)
 
 
-FIELD = r"(?im)^{}\s*:[ \t]*(.*(?:\n(?!\s*\w[\w -]*:).*)*)"      # a named value, with the lines that it goes on in
+FIELD = r"(?im)^{}\s*:[ \t]*(.*)$"      # a named value on one line
 
 
 def standing(text):
     """What a source says of its own status. The tool reads the top of a source, which is its YAML and all before the
-    second heading, and what stands below a heading "Status". There it knows one plain status and refuses all that
-    is less plain: a second mention of a status, a word like "replaced", and a status that it does not know."""
+    second heading, and what stands below a heading "Status". Where a status is named, that top may hold nothing but
+    lines such as "Date: 1 May", and one plain status. A second mention of a status, a word like "replaced" there or in
+    a heading, and a status that the tool does not know are all refused."""
     top, body = front(text)
     found, lines = blocks(body), body.split("\n")
     heads = [block for block in found if block.depth]
     own = [head for head in heads if re.match(r"(decision )?status\s*(:|$)", bare(head.text), re.I)]
-    read = [(0, heads[1].line if len(heads) > 1 else len(lines))]
-    read += [(head.line, next((later.line for later in heads if later.line > head.line and later.depth <= head.depth),
-                              len(lines))) for head in own]
-    chosen = "\n".join([top, *(line for n, line in enumerate(lines) if any(start <= n < end for start, end in read))])
-    gone = set(re.findall(r"[^\W_]+", chosen.casefold())) & DEAD
-    gone |= set(re.findall(r"no longer|not in force|out of force", " ".join(chosen.split()).casefold()))
-    gone |= {bare(head.text) for head in heads if re.search(rf"\b({'|'.join(DEAD)}) by\b", head.text, re.I)}
+    end = heads[1].line if len(heads) > 1 else len(lines)
+    parts = [(0, end)] + [(head.line, next((later.line for later in heads if later.line > head.line
+                                            and later.depth <= head.depth), len(lines))) for head in own]
+    read = "\n".join([top, *(line for n, line in enumerate(lines) if any(a <= n < b for a, b in parts))])
+    shown = " ".join(bare(block.text) for block in found if any(a <= block.line < b for a, b in parts))
+    gone = set(re.findall(r"[^\W_]+", f"{read} {shown}".casefold())) & DEAD
+    gone |= set(re.findall(r"no longer|not in force|out of force", " ".join(f"{read} {shown}".split()).casefold()))
+    gone |= {bare(head.text) for head in heads if DEAD - {"rejected"} & set(re.findall(r"\w+", head.text.casefold()))
+             or re.search(r"\brejected by\b", head.text, re.I)}
     if gone:
-        raise Stale(f"it may no longer be in force: its top or its status says {', '.join(sorted(gone))}")
-    named = len(re.findall("status", chosen, re.I))
+        raise Stale(f"it may no longer be in force: its top, its status or a heading says {', '.join(sorted(gone))}")
+    named = len(re.findall("status", read, re.I))
     if not named:
         return "a source without a status, so no recorded decision"
-    if own:
-        said = [bare(block.text) if block.plain else "" for block in found
-                if not block.depth and own[0].line < block.line < read[1][1]]
-    else:
-        said = [value.strip().strip("\"'") for value in re.findall(FIELD.format("status"), top)]
-        said += [bare(value) for block in found if block.line < read[0][1] and not block.depth and block.plain
-                 for value in re.findall(FIELD.format("(?:decision )?status"), bare_lines(block.text))]
-    if named > 1 or len(said) != 1:
-        raise Stale("cannot tell whether it is in force: at its top it must name its status once, in a plain line")
+    above = [block for block in found if not block.depth and block.line < min(end, own[0].line if own else end)]
+    fields = [line for block in above for line in bare_lines(block.text).split("\n")]
+    said = [value.strip().strip("\"'") for value in re.findall(FIELD.format("status"), top)]
+    said += [bare(value) for line in fields for value in re.findall(FIELD.format("(?:decision )?status"), line)]
+    said += [bare(block.text) if block.plain else "" for block in found
+             if own and parts[1][0] < block.line < parts[1][1]]
+    if (named > 1 or len(said) != 1 or not all(block.plain for block in above)
+            or not all(re.match(r"\w[\w -]*:", line) for line in fields)):
+        raise Stale('cannot tell whether it is in force: its top must name its status once, in a plain line, and hold '
+                    'nothing else than lines such as "Date: 1 May"')
     date_ = rf"(?:[\s.,;:()/-]+(?:\d+(?:st|nd|rd|th)?|on|in|since|{MONTHS})\b)*[\s.,;:()/-]*"
     said = said[0].strip()
     if re.fullmatch(rf"(?:{PENDING}){date_}", said, re.I):
@@ -461,7 +463,7 @@ DONE = "Model checking completed. No error has been found."
 
 def config_text(text, where):
     """A TLC config without its comments; what looks like a comment inside a string stays."""
-    text = re.sub(rf"(?s)({STRING})|\(\*.*?\*\)|\\\*[^\n]*", lambda m: m[1] or "", text)
+    text = re.sub(rf"(?s)({STRING})|\(\*.*?\*\)|\\\*[^\n]*", lambda m: m[1] or " ", text)
     if re.search(r"\(\*|\*\)", re.sub(STRING, '""', text)):
         raise Invalid(f"{where}: the config has a comment inside a comment; take it out and run TLC again")
     return "\n".join(line.rstrip() for line in text.splitlines() if line.strip())
@@ -486,15 +488,18 @@ class Output:
         if text.count("TLC2 Version") != 1 or "@!@!@" in text:
             raise Invalid(f"{where}: give the whole output of one run, from its first line, made without -tool")
         used = re.findall(r"(?m)^Semantic processing of module (\w+)$", text)
-        if used[-1:] != [spec]:
-            raise Invalid(f"{where}: the output is not about the module {spec}")
+        if used[-1:] != [spec.stem]:
+            raise Invalid(f"{where}: the output is not about the module {spec.stem}")
         folders = {name: folder for folder, name in re.findall(r"(?m)^Parsing file (.*?)([^/\\\s]+)\.tla\b", text)}
-        if spec not in folders:
+        if spec.stem not in folders:
             raise Invalid(f"{where}: the output does not say which files TLC read")
-        others = {name for name in used[:-1] if name not in STANDARD or folders.get(name) == folders[spec]}
-        if others != set(modules):
+        others = {name for name in used[:-1] if name not in STANDARD or folders.get(name) == folders[spec.stem]}
+        if others != {path.stem for path in modules}:
             raise Invalid(f"{where}: modules must name exactly the other files that TLC read: "
                           + (", ".join(sorted(others)) or "none"))
+        beside = {path.stem for path in modules if folders.get(path.stem) == folders[spec.stem]}
+        if any(path.parent != spec.parent for path in modules if path.stem in beside):
+            raise Invalid(f"{where}: TLC read {', '.join(sorted(beside))} beside the model, so name the files there")
         self.broken = rule in re.findall(r"(?m)^Error: Invariant (\w+) is violated", text)
         self.finished = DONE in text
         counts = re.search(r"(?m)^\d[\d,]* states generated.*?, (\d[\d,]*) distinct states found, "
@@ -646,15 +651,15 @@ def model_text(guide, model):
         read = {key: as_text(data) for key, (data, _) in files.items()}
     except UnicodeDecodeError:
         raise Invalid(f"{where}: a file is not text in UTF-8") from None
-    config = config_text(read["config"], where)
+    config = read["config"] if changed else config_text(read["config"], where)
     output = None
     if "output" in read and not changed:
         if rule not in {name for word, names in config_parts(config) if word.startswith("INVARIANT") for name in names}:
             raise Invalid(f"{where}: the config does not name {rule} as an invariant, so TLC never checked it")
         if re.search(rf"(?<!\w){re.escape(rule)}\s*<-", config):
             raise Invalid(f"{where}: the config puts something else in the place of {rule}")
-        output = Output(read["output"], Path(model["spec"]["path"]).stem,
-                        [Path(entry["path"]).stem for entry in modules], rule, where)
+        output = Output(read["output"], Path(os.path.normpath(model["spec"]["path"])),
+                        [Path(os.path.normpath(entry["path"])) for entry in modules], rule, where)
     found = finding("output" in read, not changed, *((output.broken, output.failed, output.finished, output.left)
                                                      if output else (False, False, False, None)))
     grouped = [word for word, _ in config_parts(config) if word in ("VIEW", "SYMMETRY")]
@@ -735,8 +740,9 @@ def build(path):
     text = "\n\n".join(parts) + "\n"
     shown = flat(text) + "\n" + flat(visible(text))
     leaks = [n for n, phrase in enumerate(guide.hidden, 1) if phrase in shown]
-    charts = ["".join(c for c in flat(re.sub(r"<[^>]*>", "", token.content)) if c.isalnum())
-              for token in parsed(text) if token.type == "fence"]      # a chart has marks of its own between letters
+    drawn = [re.sub(r"(?<!&)#(\d+|[a-z]\w*);", lambda m: f"&{'#' * m[1].isdigit()}{m[1]};", token.content)
+             for token in parsed(text) if token.type == "fence"]      # Mermaid also writes &#35; as #35;
+    charts = ["".join(c for c in flat(re.sub(r"<[^>]*>", "", html.unescape(one))) if c.isalnum()) for one in drawn]
     leaks += [n for n, phrase in enumerate(guide.hidden, 1) for chart in charts
               if n not in leaks and "".join(c for c in phrase if c.isalnum()) in chart]
     if leaks:
