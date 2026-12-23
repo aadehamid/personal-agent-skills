@@ -11,12 +11,14 @@ status = "active"                 # or "retired", with retired_on = 2026-11-30; 
 attested_by = "till owner"
 attested_on = 2026-12-10
 
-# The terms it names, and what it takes for granted. An assumption that no question tests stays open.
+# The terms it names from the modules listed below, and what it takes for granted. Leave out the terms of a module that
+# the register calls independent. When the change reaches this consumer, an assumption that no question tests is open.
 terms = ["https://id.example.org/bakery/weight", "https://id.example.org/bakery/price"]
 assumptions = [{ says = "A loaf has two fields.", question = "CQ1" }]
 
 # What must stay true for it: questions of the catalogue, and records of its own that must keep fitting the shapes.
-# Records are files relative to this one, each with its SHA-256; {} says that it supplies none.
+# Records are files relative to this one, each with its SHA-256; {} says that it supplies none. A record tests something
+# only when a shape looks at it.
 questions = ["CQ1"]
 records = {}
 

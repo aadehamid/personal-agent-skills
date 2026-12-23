@@ -10,7 +10,8 @@ The map (templates/verified.toml is an example) is a TOML file. Paths of code ar
   verified        "verified-properties/1"
   [[property]]    one table per property, with exactly these fields:
     id, says        a short name, and the property in plain words
-    invariant       the approved text of the property, word for word as the model or the contract states it
+    invariant       the approved text of the property, in whole lines as the model or the contract states it. What
+                    follows it there up to the next empty line counts as part of it
     invariant_file  the file that states it
     approved_in     where its approval is recorded
     symbols         the Python functions, methods or classes that carry it out: "src/ledger.py::Ledger.append"
@@ -32,9 +33,9 @@ brought in line with the code first. If the code no longer meets the invariant, 
 changing the approved invariant until the check passes is not a repair.
 
 The script takes the outcome from the map. It checks that the saved output is the recorded file, and does not read what
-it says; whoever confirms a property does. It reads the code as it is now, committed or not. It does not see code
-outside the scope, files that git ignores (an ignored Python file makes the state unknown), or a use of the state
-through another name.
+it says; whoever confirms a property does. It reads the code as it is now, committed or not. A file in scope that git
+ignores cannot be compared and makes the state unknown, except in a __pycache__ folder. The script does not see code
+outside the scope, or a use of the state through another name.
 
 Exit 0 when every property is current, 1 when any is stale, 3 when none is stale but any is unknown, 2 when the map or
 an argument is not valid.
@@ -144,8 +145,8 @@ def within(path, scope):
 def git(root, *args, stdin=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     try:
-        done = subprocess.run(["git", "--no-replace-objects", "--literal-pathspecs", "-C", str(root), *args],
-                              env=env, input=stdin, capture_output=True)
+        done = subprocess.run(["git", "--no-replace-objects", "--no-optional-locks", "--literal-pathspecs",
+                               "-C", str(root), *args], env=env, input=stdin, capture_output=True)
     except OSError as exc:
         raise Unavailable(f"git cannot run: {exc}") from None
     if done.returncode:
@@ -192,12 +193,15 @@ class Checkout:
             return None
 
     def differing(self, commit, scope):
-        """The paths in scope that differ from the commit, and the ignored Python files, which cannot be compared."""
+        """The paths in scope whose content or mode differs from the commit, and the ignored files, which cannot be
+        compared. Bytecode and the Finder's own files are left out."""
         old, new = {}, {}
+        modes = git(self.root, "config", "--type=bool", "--default=true", "core.filemode").strip() == b"true"
         for row in git(self.root, "ls-tree", "-rz", "--full-tree", commit, "--", *scope).split(b"\0"):
             if row:
                 info, _, path = row.partition(b"\t")
-                old[os.fsdecode(path)] = info.split()[2].decode()
+                mode, _, blob = info.decode().split()
+                old[os.fsdecode(path)] = mode, blob
         listed = git(self.root, "ls-files", "-zco", "--exclude-standard", "--", *scope).split(b"\0")
         present = sorted({os.fsdecode(p) for p in listed if p and (self.root / os.fsdecode(p)).is_file()})
         if any("\n" in p for p in present):
@@ -205,10 +209,16 @@ class Checkout:
         if present:
             ids = git(self.root, "hash-object", "--no-filters", "--stdin-paths",
                       stdin=b"".join(os.fsencode(p) + b"\n" for p in present)).split()
-            new = {p: i.decode() for p, i in zip(present, ids, strict=True)}
-        ignored = git(self.root, "ls-files", "-zoi", "--exclude-standard", "--", *scope).split(b"\0")
+            for path, blob in zip(present, ids, strict=True):
+                mode = "100755" if (self.root / path).stat().st_mode & 0o100 else "100644"
+                new[path] = mode if modes else old.get(path, (mode,))[0], blob.decode()
+        ignored = [os.fsdecode(p) for p in
+                   git(self.root, "ls-files", "-zoi", "--exclude-standard", "--", *scope).split(b"\0") if p]
+        ignored = sorted(p for p in ignored if not {"__pycache__", ".DS_Store"} & set(p.split("/")))
+        for path in (*present, *ignored):
+            self.now(path)
         return (sorted(p for p in old.keys() | new.keys() if old.get(p) != new.get(p)), sorted(new),
-                sorted(os.fsdecode(p) for p in ignored if p.endswith(b".py")), sorted(old))
+                ignored, sorted(old))
 
 
 # ---- the code ----------------------------------------------------------------------------
@@ -239,7 +249,7 @@ def sources(found):
 
 
 def users(tree, names):
-    """The dotted names of the functions that use one of the names; "<module>" for a use outside any function."""
+    """Each use of one of the names, as (dotted name of the function, the name); "<module>" for a use outside any."""
     found = set()
 
     def visit(node, owner):
@@ -252,12 +262,28 @@ def users(tree, names):
                 else node.name if isinstance(node, ast.alias)
                 else node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None)
         if used in names:
-            found.add(owner)
+            found.add((owner, used))
         for child in ast.iter_child_nodes(node):
             visit(child, inner)
 
     visit(tree, "<module>")
     return found
+
+
+def statement(data, text):
+    """The lines from the text to the next blank line, or None when the file does not hold the text as whole lines."""
+    try:
+        found = [line.strip() for line in (data or b"").decode("utf-8").splitlines()]
+    except UnicodeDecodeError:
+        return None
+    wanted = [line.strip() for line in text.splitlines()]
+    for start in range(len(found)):
+        if found[start:start + len(wanted)] == wanted:
+            end = start + len(wanted)
+            while end < len(found) and found[end]:
+                end += 1
+            return found[start:end]
+    return None
 
 
 def without_name(source, name):
@@ -283,12 +309,11 @@ def compare(prop, checkout, folder):
     if prop["outcome"] not in CONFIRMED:
         stale.append(f"its check gave {prop['outcome']}, which confirms nothing")
     for name, pin in prop["evidence"].items():
-        path = Path(folder) / name
-        try:
-            if hashlib.sha256(path.read_bytes()).hexdigest() != pin:
-                unknown.append(f"the saved output {name} is not the one that was recorded")
-        except OSError:
+        found = checkout.now(os.path.relpath((Path(folder) / name).resolve(), checkout.root.resolve()))
+        if found is None:
             unknown.append(f"the saved output {name} cannot be read")
+        elif hashlib.sha256(found).hexdigest() != pin:
+            unknown.append(f"the saved output {name} is not the one that was recorded")
     commit = prop["revision"]
     try:
         checkout.require(commit)
@@ -298,15 +323,16 @@ def compare(prop, checkout, folder):
     explained = set()
 
     text, invariant = prop["invariant"].strip(), prop["invariant_file"]
-    old, new = checkout.then(commit, invariant), checkout.now(invariant)
-    if old is None or text.encode() not in old:
+    old, new = (statement(data, text) for data in (checkout.then(commit, invariant), checkout.now(invariant)))
+    if old is None:
         stale.append(f"the approved invariant is not in {invariant} at the confirmed revision, so nothing confirmed it")
-    if new is None or text.encode() not in new:
+    if new is None or old not in (None, new):
         stale.append(f"{invariant} no longer states the approved invariant. Its approval is in {prop['approved_in']}: "
                      "the owner decides on a change of the invariant, a passing check does not")
     for path in dict.fromkeys([*prop["inputs"], invariant]):
         old, new = checkout.then(commit, path), checkout.now(path)
-        explained.add(path)
+        if old != new:
+            explained.add(path)
         if old is None:
             stale.append(f"{path} was not there at the confirmed revision")
         elif new is None:
@@ -342,18 +368,20 @@ def compare(prop, checkout, folder):
                          f"{changed_lines(was.encode(), now.encode())}")
     if prop["touches"]:
         names = set(prop["touches"])
-        using = {when: {f"{path}::{owner}" for (path, w), (tree, _) in parsed.items() if w == when
-                        for owner in users(tree, names)} for when in ("then", "now")}
-        for owner in sorted(using["now"] - using["then"]):
-            stale.append(f"{owner} now uses {', '.join(prop['touches'])}, which it did not at the confirmed revision")
-        for owner in sorted(using["then"] - using["now"]):
-            stale.append(f"{owner} no longer uses {', '.join(prop['touches'])}")
-        if not using["then"]:
-            unknown.append(f"nothing in scope used {', '.join(prop['touches'])} at that revision: check the names")
+        using = {when: {(f"{path}::{owner}", name) for (path, w), (tree, _) in parsed.items() if w == when
+                        for owner, name in users(tree, names)} for when in ("then", "now")}
+        for owner, name in sorted(using["now"] - using["then"]):
+            stale.append(f"{owner} now uses {name}, which it did not at the confirmed revision")
+        for owner, name in sorted(using["then"] - using["now"]):
+            stale.append(f"{owner} no longer uses {name}")
+        for name in sorted(names - {name for _, name in using["then"]}):
+            unknown.append(f"nothing in scope used {name} at that revision: check the names")
     for path in differing:
         if path not in explained:
             unknown.append(f"{path} changed in scope" if path in present else f"{path} was removed from the scope")
-    unknown.extend(f"{path} is in scope but ignored by git, so it cannot be compared" for path in ignored)
+    unknown.extend(f"{path} is in scope but ignored by git, so it cannot be compared" for path in ignored[:SHOWN])
+    if ignored[SHOWN:]:
+        unknown.append(f"{len(ignored) - SHOWN} more files in scope are ignored by git")
     return stale, unknown
 
 

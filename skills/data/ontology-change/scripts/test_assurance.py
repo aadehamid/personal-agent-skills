@@ -211,6 +211,15 @@ class States(Checkout):
                 owner = "wipe" if "def" in text else "<module>"
                 self.assertStale(f"src/admin.py::{owner} now uses _rows")
 
+    def test_a_known_user_of_one_name_that_takes_up_another_is_a_new_user(self):
+        both = self.fill(touches='["_rows", "_lock"]')
+        self.assertEqual(self.assess(both)["state"], "current")
+        text = "with self._lock:\n            return len(self._rows)"
+        self.write("src/orders.py", CODE.replace("return len(self._rows)", text))
+        self.assertStale("src/orders.py::Book.count now uses _lock", data=both)
+        self.write("src/orders.py", CODE)
+        self.assertUnknown("nothing in scope used _lines", self.fill(touches='["_rows", "_lines"]'))
+
     def test_a_user_of_the_state_that_stops_is_stale(self):
         self.write("src/orders.py", CODE.replace("len(self._rows)", "0"))
         self.assertStale("src/orders.py::Book.count no longer uses _rows")
@@ -226,6 +235,23 @@ class States(Checkout):
         self.assertStale(
             "nothing confirmed it", data=self.fill(invariant='"NoLostOrder == written >= Cardinality(book)"')
         )
+
+    def test_an_invariant_with_something_added_goes_to_the_owner(self):
+        line = "NoLostOrder == written = Cardinality(book)"
+        for more in (" \\/ TRUE", "\n  \\/ TRUE"):
+            self.write("model/Orders.tla", MODEL.replace(line, line + more))
+            self.assertStale("no longer states the approved invariant")
+            self.write("model/Orders.tla", MODEL)
+        self.assertStale("nothing confirmed it", data=self.fill(invariant='"NoLostOrder == written"'))
+
+    def test_a_changed_mode_is_a_change(self):
+        for name, scope in (("src/orders.py", '["src"]'), ("model/Orders.cfg", '["src", "model"]')):
+            (self.root / name).chmod(0o755)
+            self.assertUnknown(f"{name} changed in scope", self.fill(scope=scope))
+            self.git("config", "core.filemode", "false")
+            self.assertEqual(self.assess(self.fill(scope=scope))["state"], "current")
+            self.git("config", "core.filemode", "true")
+            (self.root / name).chmod(0o644)
 
     def test_another_change_in_scope_is_unknown_and_never_current(self):
         for name, text in (
@@ -246,6 +272,14 @@ class States(Checkout):
         self.write("src/made.py", "X = 1\n")
         self.assertUnknown("src/made.py is in scope but ignored by git")
         (self.root / "src/made.py").unlink()
+        self.write("src/__pycache__/orders.log", "bytecode\n")
+        self.assertEqual(self.assess()["state"], "current")
+        for number in range(8):
+            self.write(f"src/limit{number}.log", "MaxOrders=1\n")
+        self.assertUnknown("src/limit0.log is in scope but ignored by git")
+        self.assertUnknown("2 more files in scope are ignored by git")
+        for number in range(8):
+            (self.root / f"src/limit{number}.log").unlink()
         self.write("src/broken.py", "def (\n")
         self.assertUnknown("src/broken.py cannot be read as Python")
         (self.root / "src/broken.py").unlink()

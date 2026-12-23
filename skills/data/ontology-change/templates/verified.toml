@@ -6,7 +6,8 @@ verified = "verified-properties/1"
 id = "no-lost-order"
 says = "Two tills that write at once never lose an order."
 
-# The approved text, word for word as the file states it. Only whoever approved it changes it.
+# The approved text, word for word and in whole lines, as the file states it. Only whoever approved it changes it. The
+# lines that follow it, up to the next empty line, count as part of it.
 invariant = "NoLostOrder == written = Cardinality(book)"
 invariant_file = "model/Orders.tla"
 approved_in = "docs/decisions/0007-orders.md"

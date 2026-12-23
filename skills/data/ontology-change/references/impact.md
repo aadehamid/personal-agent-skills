@@ -23,22 +23,26 @@ Done when `assess` runs without an input error.
 
 | Result | What it means | What to do |
 |---|---|---|
-| `KEEPS` | Every answer and every consumer that the change reaches was tested and held. | Go on to step 5 with the report. |
+| `KEEPS` | Every question that has a contract kept its answer, and every consumer that the change reaches was tested and held. | Go on to step 5 with the report. |
 | `BREAKS` | An answer changed, or a consumer's records no longer fit. The change is major, also when it only adds something. | Give the candidate the major version, assess again, then plan how each consumer moves over. |
 | `UNSETTLED` | Something is not known, so nobody may say that the change is compatible. Each `OPEN` line names it. | Settle the line with the role that owns it, or plan the change as major. |
 
+- **A consumer that is `apart`** uses no module that changes or requires a changed one, and names no changed term and no changed answer. What nothing tests about it is listed under `untested`. It does not hold up this change, and it will hold up the first change that reaches it.
+- **A question that waits for something** is listed as `untested`. It holds the result back only when a consumer that the change reaches names it.
+- **"None of its questions tests it"** means that a term changes and that no question of the consumer fails when the baseline loses that term. A query that only names the term does not test it. Give the consumer a question whose answer depends on the term.
 - **An unknown dependency** is a package, question, term or property that a record names and nobody can find. Ask its owner. Take it out of the record only when the owner says that it is no longer used.
-- **Two versions of one module** are never resolved by taking the higher one. Release the package that asks for the older version again, or let the owner of the deployments keep them apart.
+- **Two versions of one module** are never resolved by taking the higher one. Release the package that asks for the older version again, or let the owner of the deployments keep them apart. The report gives such a module no version, and names each package that asks for one.
+- **A version that is not the step that the class needs** is open too. It asks for another version number, not for another class.
 - **"Who uses this module is unknown"** needs a role that states that the register lists every consumer, in `register.toml`, with its words and the date.
 - **The requester's yes does not lower the class.** Only new evidence does, in a new assessment.
 
-A report holds while nothing that it read has changed. Run `check` before the plan is shown, and again before the approval of step 9. When it says `NO LONGER HOLDS`, assess again and show the new report. After an interruption, `check` the last report and go on with the step that its `go_on_with` names.
+A report holds while nothing that it read has changed. Run `check` before the plan is shown, and again before the approval of step 9. A consumer that retires, or a record that gets too old, ends a report as well. When it says `NO LONGER HOLDS`, assess again and show the new report. After an interruption, `check` the last report and go on with the step that its `go_on_with` names.
 
 ## Formally checked properties
 
 Use this part when code around the ontology has properties that a model checker, a prover or a symbolic checker confirmed. A model that passed goes on passing after its code has changed, so its green result says nothing about the present code.
 
-1. Keep one map of the properties (`templates/verified.toml`): for each one the approved invariant, the functions that carry it out, the files the check depends on, the folders where code can affect it, the names of the state it protects, and the commit at which it was confirmed. Any checker will do.
+1. Keep one map of the properties (`templates/verified.toml`): for each one the approved invariant, the functions that carry it out, the files the check depends on, the folders where code can affect it, the names of the state it protects, and the commit at which it was confirmed. Any checker will do. Keep the scope to folders of source code: a file there that git ignores cannot be compared, so it makes the property unknown.
 2. Name the properties that a consumer relies on in its record, and the map in the assessment. To look at the map alone:
 
    ```sh

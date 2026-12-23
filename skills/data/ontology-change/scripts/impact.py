@@ -22,15 +22,18 @@ It reads three kinds of TOML files (examples in templates/). Paths are relative 
   and optionally      a map of formally checked properties, read as assurance.py reads it.
 
 What it does:
-  1. Resolves the exact packages of both sides from their manifests, with the path that asks for each one. A package
-     that is missing, altered or not the pinned one, a cycle, and two paths that ask for two versions are all left
-     open; it never picks a version. For somebody else's files, an import that no given file declares is open too.
-  2. Lists the terms that differ, and runs every question of the catalogue on both sides with the same data.
-  3. Checks each consumer's records against the shapes of both sides.
+  1. Resolves the exact packages of both sides from their manifests, with every package that asks for each one. A
+     package that is missing, altered or not the pinned one, a cycle, an import that nothing here declares, and two
+     paths that ask for two versions are all left open; it never picks a version.
+  2. Lists the terms that differ, and runs every question of the catalogue on both sides with the same data. A question
+     tests a term when it fails on the baseline without that term; to name the term is not enough.
+  3. Checks each consumer's records against the shapes of both sides. A record that no shape looks at tests nothing.
   4. Gives each consumer a state: "breaks" (an answer it relies on changed, or its records no longer fit), "unknown"
      (something about it is not settled, for example its record is out of date, a question has no contract, or it uses a
-     changed term that none of its questions reads), "kept" (everything it relies on was tested and held), or "apart"
-     (it uses nothing that changed). An added field that breaks a consumer is a breaking change like any other.
+     changed term that none of its questions tests), "kept" (everything it relies on was tested and held), or "apart"
+     (it uses no module that changed or requires a changed one, and names no changed term or answer). What nothing
+     tests about a consumer that is apart is listed as "untested". An added field that breaks a consumer is a breaking
+     change like any other.
   5. Says for each changed module whether the register's list of consumers is complete. An empty list proves nothing
      until somebody states that there are none.
 
@@ -64,6 +67,7 @@ from rdflib.compare import to_canonical_graph
 from rdflib.graph import DATASET_DEFAULT_GRAPH_ID
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS
 from rdflib.paths import Path as PropertyPath
+from pyshacl.shapes_graph import ShapesGraph
 
 import assurance
 from assurance import BadInput, is_text
@@ -73,6 +77,7 @@ CONSUMER, CATALOGUE, REPORT = "ontology-consumer/1", "question-catalogue/1", "ch
 CLASSES = ("patch", "minor", "major")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+BLANK = re.compile(r"\b[nN][0-9a-f]{32}(b\d+)?\b")   # the name that rdflib gives a blank node, new in each run
 # What every release changes in its header, whatever else it changes.
 VERSION_FIELDS = {OWL.versionIRI, OWL.versionInfo, OWL.priorVersion, DCTERMS.requires, DCTERMS.issued, DCTERMS.modified}
 WORDING = {RDFS.label, RDFS.comment, SKOS.prefLabel, SKOS.altLabel, SKOS.definition, SKOS.example, SKOS.note,
@@ -298,6 +303,7 @@ class Side:
     def __init__(self, name, fields, home, inputs):
         self.name, self.inputs, self.open = name, inputs, []
         self.packages, self.asked, self.files, self.shapes, self.edges = {}, {}, {}, {}, {}   # by module
+        self.unresolved = set()
         self.managed = "releases" in fields
         self.pinned = {}
         if self.managed:
@@ -309,7 +315,7 @@ class Side:
     def take(self, fields, home):
         """Somebody else's ontology: given files, which must declare everything they import."""
         module = fields["outside"]
-        self.packages, self.asked = {module: fields["version"]}, {module: [["the request"]]}
+        self.packages, self.asked = {module: fields["version"]}, {module: [(fields["version"], ["the request"])]}
         for key, target in (("files", self.files), ("shapes", self.shapes)):
             target[module] = []
             for name, pin in fields.get(key, {}).items():
@@ -326,10 +332,12 @@ class Side:
         return self.releases / module / version
 
     def manifest(self, module, version):
-        """A package's manifest, or None when there is no such package."""
+        """What a package requires, or None when there is no such package. Every file of it counts as read."""
         path = self.folder(module, version) / "manifest.json"
         if not path.is_file():
             return None
+        for file in sorted(p for p in path.parent.rglob("*") if p.is_file()):
+            self.inputs.read(file)
         self.pinned[module, version] = self.inputs.digest(path)
         checker = sibling("ontology", "check_packages")
         try:
@@ -342,17 +350,18 @@ class Side:
         return asks
 
     def resolve(self, roots):
-        """Follow the manifests from the named packages. Every request for a version is kept with its path."""
+        """Follow the manifests from the named packages. Each package that asks for a version is kept, with one path
+        from the request to it."""
         for module, pin in roots.items():
             self.packages[module] = pin["version"]
-            self.asked[module] = [["the request"]]
-        waiting, conflicts = sorted(roots), {}
+            self.asked[module] = [(pin["version"], ["the request"])]
+        waiting = sorted(roots)
         while waiting:
             module = waiting.pop(0)
             version = self.packages[module]
             asks = self.manifest(module, version)
             if asks is None:
-                by = " > ".join(self.asked[module][0])
+                by = " > ".join(self.asked[module][0][1])
                 self.open.append(f"{self.name}: unknown dependency {module} {version}, asked for by {by}: "
                                  "there is no such package")
                 self.edges[module] = {}
@@ -362,17 +371,14 @@ class Side:
                                  "its manifest has another digest")
             self.edges[module] = asks
             for wanted, wanted_version in sorted(asks.items()):
-                path = [*self.asked[module][0], f"{module} {version}"]
+                self.asked.setdefault(wanted, []).append(
+                    (wanted_version, [*self.asked[module][0][1], f"{module} {version}"]))
                 if wanted not in self.packages:
-                    self.packages[wanted], self.asked[wanted] = wanted_version, [path]
+                    self.packages[wanted] = wanted_version
                     waiting.append(wanted)
-                elif self.packages[wanted] == wanted_version:
-                    self.asked[wanted].append(path)
-                else:
-                    conflicts.setdefault(wanted, [(self.packages[wanted], self.asked[wanted][0])]).append(
-                        (wanted_version, path))
-        for module, asked in sorted(conflicts.items()):
-            ways = "; ".join(f"{version} by {' > '.join(path)}" for version, path in asked)
+        self.unresolved = {m for m, asked in self.asked.items() if len({version for version, _ in asked}) > 1}
+        for module in sorted(self.unresolved):
+            ways = "; ".join(f"{version} by {' > '.join(path)}" for version, path in self.asked[module])
             self.open.append(f"{self.name}: two versions of {module} are asked for: {ways}. Release the packages that "
                              "ask for the older one again, or keep the deployments apart")
         for module in sorted(self.packages):
@@ -393,20 +399,21 @@ class Side:
         return seen
 
     def lookup(self, module, version):
-        """What a package outside the selection requires, or None when it or something it requires is not there."""
+        """A package outside the selection and all that it requires, as the versions that are asked for by module. None
+        when one of them is not there."""
         if not self.managed or not NAME.fullmatch(module) or not NAME.fullmatch(version):
             return None
         found, waiting = {}, [(module, version)]
         while waiting:
             name, wanted = waiting.pop()
-            if (name, wanted) in found:
+            if wanted in found.setdefault(name, set()):
                 continue
             asks = self.manifest(name, wanted)
             if asks is None:
                 return None
-            found[name, wanted] = True
+            found[name].add(wanted)
             waiting.extend(asks.items())
-        return {name for name, _ in found} - {module}
+        return found
 
     def lock_of(self, module):
         """What identifies one module's content on this side."""
@@ -419,28 +426,34 @@ class Side:
     def verify(self):
         """Each package is intact, passes its own check, and says the same in its header as in its manifest."""
         checker = sibling("ontology", "check_packages")
-        versions, asked = {}, {}
+        versions, asked, imports, declared = {}, {}, {}, set()
         for module, version in sorted(self.packages.items()):
             folder = self.folder(module, version)
-            for path in sorted(p for p in folder.rglob("*") if p.is_file()):
-                self.inputs.read(path)
             failures = checker.check_package(str(self.releases), module, version)
-            self.open.extend(f"{self.name}: {f.replace(str(self.releases), 'releases')}" for f in failures)
+            failures = [BLANK.sub("a blank node", f.replace(str(self.releases), "releases")) for f in failures]
+            self.open.extend(f"{self.name}: {f}" for f in sorted(failures))
             if failures:
                 continue
             self.files[module], self.shapes[module] = [folder / f"{module}.ttl"], [folder / "shapes.ttl"]
             graph = load(self.files[module])
             versions[module] = set(graph.objects(None, OWL.versionIRI))
             asked[module] = set(graph.objects(None, DCTERMS.requires))
+            imports[module] = set(graph.objects(None, OWL.imports))
+            declared |= versions[module] | set(graph.subjects(RDF.type, OWL.Ontology))
         for module in sorted(asked):
             wanted = set().union(*(versions.get(m, set()) for m in self.edges[module]))
             if asked[module] != wanted:
                 self.open.append(f"{self.name}: {module} {self.packages[module]} requires other versions in its header "
                                  "than in its manifest")
+            for wanted in sorted(imports[module] - declared, key=str):
+                self.open.append(f"{self.name}: unknown dependency <{wanted}>: {module} {self.packages[module]} "
+                                 "imports it, and no package here declares it")
 
     def lock(self):
-        return [{"module": m, "version": v, "asked_for_by": [" > ".join(p) for p in self.asked[m]],
-                 **({"manifest": self.pinned.get((m, v))} if self.managed else
+        """Each package with every package that asks for it. A module that two versions are asked for has none."""
+        return [{"module": m, "version": None if m in self.unresolved else v,
+                 "asked_for": [{"version": version, "by": " > ".join(path)} for version, path in self.asked[m]],
+                 **({"manifest": None if m in self.unresolved else self.pinned.get((m, v))} if self.managed else
                     {"files": {self.inputs.name(p): self.inputs.digest(p) for p in [*self.files[m], *self.shapes[m]]}})}
                 for m, v in sorted(self.packages.items())]
 
@@ -472,6 +485,13 @@ class Joined:
 
     def subjects(self, p, o):
         return {s for g in self.graphs.values() for s in g.subjects(p, o)}
+
+    def without(self, term):
+        """The same dataset after every statement with this term in it is taken out."""
+        for g in self.graphs.values():
+            for place in ((term, None, None), (None, term, None), (None, None, term)):
+                g.remove(place)
+        return self
 
     def objects(self, s, p):
         return {o for g in self.graphs.values() for o in g.objects(s, p)}
@@ -559,82 +579,105 @@ def steady(cell):
     return cell if cell is None or cell[0] in '<"' else "a blank node"
 
 
-def answer(checker, entry, home, graph, inputs):
-    """One question's result on one side, without the paths of this computer."""
+def contract(checker, entry, home, inputs):
+    """A question's contract, with the contract and its query among the files that were read."""
     path = home / entry["contract"]
     inputs.read(path)
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            fields, expected, digest = checker.read_contract(path)
-            query = path.parent / fields["query"]
-            inputs.read(query)
-            result = checker.evaluate(path, fields, expected, digest, graph.dataset, graph.named)
-            variables = fields.get("variables") or [fields["variable"]]
-            reads = mentioned(checker.read_query(query, variables)[0].algebra, set())
+        fields, expected, digest = checker.read_contract(path)
     except checker.Invalid as exc:
         raise BadInput(str(exc)) from None
-    if result["question"] != entry["id"]:
-        raise BadInput(f"{inputs.name(path)}: is the contract of {result['question']}, not of {entry['id']}")
+    if fields["question"] != entry["id"]:
+        raise BadInput(f"{inputs.name(path)}: is the contract of {fields['question']}, not of {entry['id']}")
+    inputs.read(path.parent / fields["query"])
+    return path, fields, expected, digest
+
+
+def answer(checker, entry, home, graph, inputs):
+    """One question's result on one side, without the paths of this computer."""
+    path, fields, expected, digest = contract(checker, entry, home, inputs)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = checker.evaluate(path, fields, expected, digest, graph.dataset, graph.named)
+            variables = fields.get("variables") or [fields["variable"]]
+            reads = mentioned(checker.read_query(path.parent / fields["query"], variables)[0].algebra, set())
+    except checker.Invalid as exc:
+        raise BadInput(str(exc)) from None
     observed = result["observed"]
     if observed is not None:
         observed = [[steady(c) for c in row] if isinstance(row, list) else steady(row) for row in observed]
+        if fields.get("order") != "as-listed":
+            observed.sort(key=lambda row: json.dumps(row))
     return ({"status": result["status"], "diagnostic": result["diagnostic"], "observed": observed},
             result["expected"], reads)
 
 
-def ask_all(catalogue, home, sides, data, inputs, intended):
-    """Every question on both sides. A question is kept only when both sides give the agreed answer."""
+def ask_all(catalogue, home, sides, data, inputs, intended, terms):
+    """Every question on both sides. A question is kept only when both sides give the agreed answer. It tests a term
+    when it fails on the baseline without the statements that hold the term; a term that it only names is not tested."""
     checker = sibling("ontology-validation", "check_answer")
-    graphs = {name: load([p for paths in side.files.values() for p in paths] + data) for name, side in sides.items()}
+    files = {name: [p for paths in side.files.values() for p in paths] + data for name, side in sides.items()}
+    graphs = {name: load(paths) for name, paths in files.items()}
+    lacking = {term: load(files["baseline"]).without(URIRef(term)) for term in sorted(terms)}
     found = []
     for key, entry in catalogue.items():
         row = {"id": key, "text": entry["text"], "meant_to_change": key in intended}
         if "waits_for" in entry:
-            found.append({**row, "result": "untested", "waits_for": entry["waits_for"], "reads": []})
+            found.append({**row, "result": "untested", "waits_for": entry["waits_for"], "reads": [], "tests": []})
             continue
         for name, graph in graphs.items():
             row[name], row["agreed"], reads = answer(checker, entry, home, graph, inputs)
         before, after = row["baseline"]["status"], row["candidate"]["status"]
         row["result"] = ("blocked" if "blocked" in (before, after) else "not-established" if before != "pass"
                          else "kept" if after == "pass" else "changed")
-        found.append({**row, "reads": sorted(reads)})
+        tests = [term for term, graph in lacking.items() if row["result"] == "kept"
+                 and answer(checker, entry, home, graph, inputs)[0]["status"] == "fail"]
+        found.append({**row, "reads": sorted(reads), "tests": tests})
     return found
 
 
 def records_fit(consumer, sides, inputs):
-    """What each side's shapes say about a consumer's records; an empty list means that they fit."""
+    """What each side's shapes say about a consumer's records, where an empty list means that they fit, and the
+    records that no shape looks at."""
     paths = []
     for name, pin in consumer["records"].items():
         path = consumer["file"].parent / name
         if inputs.digest(path) != pin:
             return None
         paths.append(path)
-    checker, out = sibling("ontology", "check_shapes"), {}
+    checker, out = sibling("ontology", "check_shapes"), {"unseen": []}
     for name, side in sides.items():
         data = load([*(p for f in side.files.values() for p in f), *paths]).merged()
         shapes = [p for f in side.shapes.values() for p in f]
         rules = load(shapes).merged() if shapes else Graph()
         try:
             out[name] = [checker.describe(r) for r in checker.results(data, rules)] if len(rules) else []
+            seen = {node for shape in ShapesGraph(rules).shapes if not shape.deactivated
+                    for node in shape.focus_nodes(data)} if len(rules) else set()
         except Exception as exc:   # pySHACL rejects a malformed shape in several ways
             raise BadInput(f"{name}: its shapes cannot be applied: {exc}") from None
+        out["unseen"] += [f"no shape of the {name} looks at its records in {path.name}" for path in paths
+                          if not seen & set(load([path]).merged().subjects())]
     return out
 
 
 # ---- the consumers -----------------------------------------------------------------------
 
 def out_of_date(day, as_of, days):
+    """Why a statement of that day does not count, in words that stay the same from day to day."""
     age = (as_of - day).days
-    return f"{day} is after {as_of}" if age < 0 else f"{age} days old, and {days} are allowed" if age > days else None
+    return "a day still to come" if age < 0 else f"more than the allowed {days} days ago" if age > days else None
 
 
 def reach(consumer, side, changed, independent):
     """The ways from a consumer to a changed module, and why a way may be missing."""
-    ways, gaps = [], []
+    ways, gaps, asked = [], [], {}   # asked: every version of each module that what it uses asks for
     for module, use in sorted(consumer["uses"].items()):
         version = use["deployed"]
         if module in side.packages:
+            for name in {module} | side.beyond(module):
+                asked.setdefault(name, set()).add(side.packages[name])
             ways.extend([consumer["id"], module, *([target] if target != module else [])]
                         for target in sorted(changed) if target == module or target in side.beyond(module))
             if version != side.packages[module]:
@@ -648,32 +691,54 @@ def reach(consumer, side, changed, independent):
         if found is None:
             gaps.append(f"unknown dependency {module} {version}: no package here, and the register does not say that "
                         "it is independent")
-        elif found & set(changed):
-            ways.append([consumer["id"], module, *sorted(found & set(changed))])
-            gaps.append(f"it uses {module} {version}, which requires {', '.join(sorted(found & set(changed)))} and is "
-                        "not part of this assessment")
+            continue
+        for name, versions in found.items():
+            asked.setdefault(name, set()).update(versions)
+        if found.keys() & set(changed):
+            ways.append([consumer["id"], module, *sorted(found.keys() & set(changed))])
+            gaps.append(f"it uses {module} {version}, which requires {', '.join(sorted(found.keys() & set(changed)))} "
+                        "and is not part of this assessment")
+    gaps.extend(f"two versions of {module} are asked for by what it uses: {' and '.join(sorted(versions))}"
+                for module, versions in sorted(asked.items()) if len(versions) > 1)
     return ways, gaps
 
 
+def elsewhere(consumer, side):
+    """The terms of the packages that a consumer uses outside the selection."""
+    found = set()
+    for module, use in consumer["uses"].items():
+        if module not in side.packages:
+            for name, versions in (side.lookup(module, use["deployed"]) or {}).items():
+                files = [side.folder(name, version) / f"{name}.ttl" for version in sorted(versions)]
+                found |= described(load([p for p in files if p.is_file()]).statements())
+    return found
+
+
+def described(statements):
+    """The terms that the statements say something about. A term that is only pointed at is not among them."""
+    return {str(s) for _, s, _, _ in statements if isinstance(s, URIRef)}
+
+
 def judge(consumer, register, as_of, side, changed, touched, questions, fit, known, properties):
-    """One consumer's state, what broke, what is not settled, and the ways a change reaches it."""
+    """One consumer's state, what broke, what is not settled, and the ways a change reaches it. What nothing tests is
+    unsettled when a change reaches the consumer, and is only listed when none does."""
     ways, gaps = reach(consumer, side, changed, register.get("independent", {}))
+    ways.extend([consumer["id"], term] for term in consumer["terms"] if term in touched)
     old = out_of_date(consumer["attested_on"], as_of, register["attest_days"])
     if old:
         gaps.append(f"its record is out of date: attested on {consumer['attested_on']}, {old}")
-    broken, reached = [], bool(ways)
-    read = set()
+    broken, untested, tested = [], [], set()
     for key in consumer["questions"]:
         result = questions.get(key)
         if result is None:
             gaps.append(f"unknown dependency: question {key} is not in the catalogue")
             continue
-        read |= set(result["reads"])
+        tested |= set(result["tests"])
         if result["result"] == "changed":
             broken.append(f"the answer to {key} changes ({result['candidate']['diagnostic']})")
             ways.append([consumer["id"], key, *sorted(touched & set(result["reads"]))])
-        elif reached and result["result"] != "kept":
-            gaps.append(f"question {key} is {result['result']}")
+        elif result["result"] != "kept":
+            untested.append(f"question {key} is {result['result']}")
     for key in consumer["properties"]:
         found = properties.get(key)
         if found is None:
@@ -687,21 +752,26 @@ def judge(consumer, register, as_of, side, changed, touched, questions, fit, kno
         gaps.append(f"its records already fail on the baseline: {fit['baseline'][0]}")
     elif fit and fit["candidate"]:
         broken.append(f"its records no longer fit: {fit['candidate'][0]}")
-    if reached:
-        if known is None:
-            gaps.append("the two sides were not compared")
-        if not consumer["questions"] and not consumer["records"]:
-            gaps.append("it names no question and no records, so nothing tests it")
-        gaps.extend(f"nothing tests its assumption: {a['says']}"
+    elif fit:
+        untested.extend(fit["unseen"])
+    if not consumer["questions"] and not consumer["records"]:
+        untested.append("it names no question and no records, so nothing tests it")
+    untested.extend(f"nothing tests its assumption: {a['says']}"
                     for a in consumer["assumptions"] if "question" not in a)
-        if known is not None:
-            gaps.extend(f"unknown dependency: the baseline has no term {t}"
-                        for t in consumer["terms"] if t not in known)
-        gaps.extend(f"{t} changes, and none of its questions reads it"
-                    for t in consumer["terms"] if t in touched and t not in read)
+    if known is None:
+        gaps.append("the two sides were not compared")
+    else:
+        missing = {t for t in consumer["terms"] if t not in known}
+        missing -= elsewhere(consumer, side) if missing else set()
+        gaps.extend(f"unknown dependency: no package here describes the term {t}" for t in sorted(missing))
+        untested.extend(f"{t} changes, and none of its questions tests it"
+                        for t in consumer["terms"] if t in touched and t not in tested | missing)
+    reached = bool(ways)
+    if reached:
+        gaps, untested = gaps + untested, []
     return {"id": consumer["id"], "owner_role": consumer["owner_role"], "environment": consumer["environment"],
             "criticality": consumer["criticality"], "state": consumer_state(reached, bool(broken), bool(gaps)),
-            "breaks": broken, "unsettled": gaps, "reached_through": ways,
+            "breaks": broken, "unsettled": gaps, "untested": untested, "reached_through": ways,
             **({"last_test": {**consumer["last_test"], "on": str(consumer["last_test"]["on"])}}
                if "last_test" in consumer else {})}
 
@@ -711,7 +781,7 @@ def coverage(register, consumers, modules, as_of):
     stated = {e["module"]: e for e in register.get("coverage", [])}
     out = []
     for module in sorted(modules):
-        users = sorted(c["id"] for c in consumers.values() if module in c["uses"] and c["status"] == "active")
+        users = sorted(c["id"] for c in consumers if module in c["uses"])
         entry = stated.get(module)
         old = entry and out_of_date(entry["on"], as_of, register["attest_days"])
         found = ("unknown" if entry is None else "stale" if old else "listed" if users else "confirmed-none")
@@ -741,6 +811,14 @@ def assess(path, as_of):
     for key in request["answers_to_change"]:
         if key not in catalogue:
             raise BadInput(f"answers_to_change names {key}, which is not in the catalogue")
+    active = [c for c in consumers.values() if c["status"] == "active" or c["retired_on"] > as_of]
+    # Read what a later step may never reach, so that a change of it is seen when this report is checked.
+    for entry in catalogue.values():
+        if "contract" in entry:
+            contract(sibling("ontology-validation", "check_answer"), entry, catalogue_path.parent, inputs)
+    for consumer in active:
+        for name in consumer["records"]:
+            inputs.read(consumer["file"].parent / name)
     if request["go_ahead"]["on"] > as_of:
         raise BadInput(f"the go-ahead is dated {request['go_ahead']['on']}, after {as_of}")
     sides = {name: Side(name, request[name], home, inputs) for name in ("baseline", "candidate")}
@@ -773,24 +851,23 @@ def assess(path, as_of):
             statements[name] = everything.statements()
             statements[name] |= {("shapes " + n, *t) for n, *t in (load(shapes).statements() if shapes else ())}
         changes, touched, structure, differ = differences(statements["baseline"], statements["candidate"])
-        known = {str(t) for statement in statements["baseline"] for t in statement[1:] if isinstance(t, URIRef)}
+        known = described(statements["baseline"])
         for module in sorted(moved):
             both = [load([*s.files.get(module, ()), *s.shapes.get(module, ())]).statements() for s in (base, trial)]
             own[module] = "changed" if differences(*both)[3] else "same content"
         if not differ:
             open_items.append("the candidate says the same as the baseline, so it does not hold the change")
-        results = ask_all(catalogue, catalogue_path.parent, sides, data, inputs, set(request["answers_to_change"]))
+        results = ask_all(catalogue, catalogue_path.parent, sides, data, inputs, set(request["answers_to_change"]),
+                          {t for c in active for t in c["terms"]} & touched)
     questions = {r["id"]: r for r in results} if compared else {
-        key: {"result": "untested", "reads": []} for key in catalogue}
+        key: {"result": "untested", "tests": []} for key in catalogue}
 
     judged = []
-    for consumer in consumers.values():
-        if consumer["status"] == "retired" and consumer["retired_on"] <= as_of:
-            continue
+    for consumer in active:
         fit = records_fit(consumer, sides, inputs) if compared and consumer["records"] else None
         judged.append(judge(consumer, register, as_of, base, moved, touched, questions, fit, known, properties))
     affected = moved | {m for m in base.packages if base.beyond(m) & moved}
-    listed = coverage(register, consumers, affected & base.packages.keys(), as_of)
+    listed = coverage(register, active, affected & base.packages.keys(), as_of)
     for row in listed:
         if row["list"] in ("unknown", "stale"):
             open_items.append(f"who uses {row['module']} is {row['list']}: "
@@ -869,14 +946,16 @@ def lines(report):
     out.append(f"class: {kind['needed']}" + (f", raised from {kind['proposed']}: {'; '.join(kind['because'])}"
                                              if kind["needed"] != kind["proposed"] else ", as proposed"))
     for name, packages in report["packages"].items():
-        out.append(f"{name}: " + ", ".join(f"{p['module']} {p['version']}" for p in packages))
+        out.append(f"{name}: " + ", ".join(f"{p['module']} {p['version'] or 'in no version'}" for p in packages))
     if report["changes"]:
         c = report["changes"]
         out.append(f"differs: {c['statements_added']} statements added, {c['statements_removed']} removed; "
                    f"{len(c['added'])} terms added, {len(c['removed'])} removed, {len(c['deprecated'])} deprecated")
         out.extend(f"  read the old and the new text: {term} is worded differently" for term in c["reworded"])
     out.extend(f"question {q['id']}: {q['result']}" for q in report["questions"])
-    out.extend(f"consumer {c['id']} ({c['owner_role']}, {c['criticality']}): {c['state']}" for c in report["consumers"])
+    for c in report["consumers"]:
+        out.append(f"consumer {c['id']} ({c['owner_role']}, {c['criticality']}): {c['state']}")
+        out.extend(f"  the change does not reach it; still untested: {item}" for item in c["untested"])
     out.extend(f"consumers of {r['module']}: {r['list']}" for r in report["register"])
     out.extend(f"property {p['id']}: {p['state']}" for p in report["properties"])
     out.extend(f"BREAKS {item}" for item in report["breaks"])
@@ -917,7 +996,10 @@ def still_holds(path, old_path, today):
             raise ValueError("not a report of this script, or dated after today")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise BadInput(f"cannot read the report {old_path}: {exc}") from None
-    new = assess(path, as_of)
+    try:
+        new = assess(path, as_of)
+    except BadInput as exc:
+        return [f"it cannot be made again: {exc}"]
     now = {**new["inputs"]["before"], **new["inputs"]["code"]}
     reasons = [f"{name} " + ("is new" if name not in before else "is no longer read" if name not in now else "changed")
                for name in sorted(before.keys() | now.keys()) if before.get(name) != now.get(name)]
@@ -927,9 +1009,10 @@ def still_holds(path, old_path, today):
                        f" ({old.get('tools')} then, {new['tools']} now)")
     if not reasons and as_of != today:
         late = assess(path, today)
-        if (late["verdict"], late["open"]) != (new["verdict"], new["open"]):
-            reasons.append(f"on {today} the verdict is {late['verdict']}: "
-                           + "; ".join(i for i in late["open"] if i not in new["open"]))
+        other = [key for key in new if key not in ("as_of", "inputs") and late[key] != new[key]]
+        if other:
+            reasons.append("; ".join([f"on {today} the verdict is {late['verdict']}, with other {', '.join(other)}",
+                                      *(i for i in late["open"] if i not in new["open"])]))
     return reasons
 
 

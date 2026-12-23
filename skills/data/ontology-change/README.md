@@ -38,9 +38,10 @@ The script needs Python 3.11 or later, rdflib and pySHACL, with the `ontology` a
 - It knows only the consumers in the register. A role has to state that the list is complete, and the script cannot check that statement or any other person's words.
 - It compares answers and shapes, not meanings. It lists each definition that is worded differently; a person reads it and answers the meaning-change test.
 - A consumer's assumption counts as tested when its record names a question for it. Whether that question tests it is for the owner to judge.
+- A question counts as a test of a term when it fails on the baseline without that term. That shows that the answer depends on the term, not that it covers everything the consumer does with it.
 - A question is asked of the graph as it is, without inference, as `ontology-validation` does.
 - It assesses one trial candidate. Moving consumers over, rolling out and rolling back are later work.
-- `assurance.py` finds changed, renamed and removed Python functions and new uses of a protected name. For another language it compares whole files. It runs no check, and it sees no use through another name; such a change still makes the property unknown when it is in scope.
+- `assurance.py` finds changed, renamed and removed Python functions and new uses of a protected name. For another language it compares whole files. It runs no check, and it sees no use through another name; such a change still makes the property unknown when it is in scope. It leaves out `__pycache__` folders.
 
 To run the tests, with `TLA2TOOLS` naming `tla2tools.jar` for the one that runs a real model:
 
