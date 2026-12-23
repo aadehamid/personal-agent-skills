@@ -9,6 +9,7 @@ This file lists what the ontology-change skill draws on. Agents do not read it.
 - **What changed since:** the decision covered one project's release. The skill now serves any released ontology, under `docs/decisions/2026-12-14-domain-neutral-ontology-skills.md`, the owner's decision that the ontology skills serve any domain.
 
 - **The assessment of a change:** `docs/decisions/2026-12-22-change-impact.md`, with the approved recommendations in its answers file.
+- **The move of a consumer:** `docs/decisions/2026-12-23-consumer-rollout.md`, with the approved recommendations in its answers file.
 
 ## 2. The ontology skill's rules
 
@@ -18,12 +19,12 @@ This file lists what the ontology-change skill draws on. Agents do not read it.
 
 ## 3. Code of the neighbouring skills
 
-- **What it is:** `skills/data/ontology/scripts/check_packages.py` and `check_shapes.py`, and `skills/data/ontology-validation/scripts/check_answer.py`.
-- **What the skill took:** `scripts/impact.py` calls them for a package's integrity, versions and shapes, and for the answers. It holds no copy. It differs on purpose from `check_packages.closure`, which loads the highest version when two paths disagree: an assessment leaves that open.
+- **What it is:** `skills/data/ontology/scripts/check_packages.py` and `check_shapes.py`, and `skills/data/ontology-validation/scripts/check_answer.py`. For the move of a consumer: `skills/data/rdf-store/scripts/deliver.py` and `skills/data/ontology/scripts/conclusions.py`.
+- **What the skill took:** `scripts/impact.py` calls them for a package's integrity, versions and shapes, and for the answers. It holds no copy. It differs on purpose from `check_packages.closure`, which loads the highest version when two paths disagree: an assessment leaves that open. `scripts/rollout.py` calls `deliver.py` for every load, switch and look at a store, and `conclusions.py` for the two dated answers. It adds the approval, the other copies and the consequences.
 - **How to check for an update:** the tests of this skill run those files as they are in this repository.
 
 ## 4. Formal checks
 
 - **What it is:** the rules on assurance after a change in `skills/engineering/way-of-working/references/verification-evidence.md`, "Reassess changes".
 - **What the skill took:** that a changed, missing or unverifiable input makes a check stale, whatever its saved result says. `scripts/assurance.py` is separate code, because it works on functions and names and has to run without that skill.
-- **TLC:** the test that runs a real model uses `tla2tools.jar` 1.7.4, as the other TLA+ tests here do.
+- **TLC:** the tests that run a real model use `tla2tools.jar` 1.7.4, as the other TLA+ tests here do.

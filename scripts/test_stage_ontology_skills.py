@@ -224,11 +224,11 @@ class PortableSkills(unittest.TestCase):
         stage.git(self.source, "add", "--", "skills")
         commit = self.commit_all()
         files = stage.selection(self.source, commit, ("ontology-change",))
-        for skill in ("ontology-change", "ontology", "ontology-to-lpg", "ontology-validation"):
+        for skill in ("ontology-change", "ontology", "ontology-to-lpg", "ontology-validation", "rdf-store"):
             self.assertIn(f"{skill}/SKILL.md", files)
-        self.assertNotIn("rdf-store/SKILL.md", files)
+        self.assertNotIn("ontology-visualization/SKILL.md", files)
         self.assertEqual(stage.with_requirements(("ontology", "ontology-change")),
-                         ("ontology", "ontology-change", "ontology-to-lpg", "ontology-validation"))
+                         ("ontology", "ontology-change", "ontology-to-lpg", "ontology-validation", "rdf-store"))
         self.assertEqual(stage.with_requirements(("ontology-to-lpg",)),
                          ("ontology-to-lpg", "ontology", "ontology-validation"))
         self.assertEqual(stage.with_requirements(("rdf-store",)), ("rdf-store", "ontology-validation", "ontology"))

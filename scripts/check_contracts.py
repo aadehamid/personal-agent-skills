@@ -16,6 +16,7 @@ INVENTORIES = (
 )
 DEPENDENCIES = {
     "skills/data/ontology-change/scripts/test_impact.py": ("rdflib", "pyshacl"),
+    "skills/data/ontology-change/scripts/test_rollout.py": ("rdflib", "pyshacl", "pyoxigraph"),
     "skills/data/ontology-engineering/scripts/test_reader.py": ("rdflib", "owlrl"),
     "skills/data/ontology-to-lpg/scripts/test_measure.py": ("rdflib", "pyshacl", "mcp-neo4j-data-modeling==0.8.2"),
     "skills/data/ontology-to-lpg/scripts/test_replay.py": ("rdflib", "pyshacl", "mcp-neo4j-data-modeling==0.8.2"),

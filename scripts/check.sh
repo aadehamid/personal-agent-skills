@@ -142,7 +142,7 @@ echo "== ontology-validation skill scripts =="
 
 echo
 echo "== ontology-change skill scripts =="
-(cd skills/data/ontology-change/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with rdflib --with pyshacl python -m unittest -q test_impact test_assurance)
+(cd skills/data/ontology-change/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with rdflib --with pyshacl --with pyoxigraph python -m unittest -q test_impact test_assurance test_rollout)
 
 echo
 echo "== ontology-to-lpg skill scripts =="
