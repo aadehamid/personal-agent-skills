@@ -31,7 +31,7 @@ and back. The digest covers all of that. move compares it with what it read just
 
 status looks at the things themselves, never at a version number alone, and it looks twice. The store is on a side when
 deliver.py calls it current for that side's delivery file and it answers that side's questions as approved. A copy is on
-a side when it is byte for byte that side's file. From this:
+a side when it is byte for byte that side's file, and that file shows what the rollout file says. From this:
   before, after   the store and every copy are on that side, and the side is still what was approved
   partial         they are on different sides
   unknown         something could not be read, is on neither side, or changed between two looks
@@ -230,18 +230,18 @@ def check_copies(rollout, parts):
     wrong = []
     for copy in rollout.copies:
         for item in copy["files"]:
-            data = {name: rollout.inputs.read(rollout.home / item[name]) for name in SIDES}
-            for name in SIDES:
+            data = {name: rollout.inputs.read(rollout.home / item[name]) for name in parts}
+            for name in parts:
                 if hashlib.sha256(data[name]).hexdigest() in {f["sha256"] for f in parts[name]["release"]["files"]}:
                     continue
-                text, other = item.get(f"shows_{name}"), data[SIDES[name == "before"]]
+                text, other = item.get(f"shows_{name}"), data.get(SIDES[name == "before"])
                 here = f"copy {copy['id']}: {item[name]}"
                 if text is None:
                     wrong.append(f"{here} is no file of that release; give in shows_{name} a text that only this side "
                                  "shows")
                 elif text.encode() not in data[name]:
                     wrong.append(f"{here} does not show {text!r}")
-                elif data["before"] != data["after"] and text.encode() in other:
+                elif other not in (None, data[name]) and text.encode() in other:
                     wrong.append(f"{here}: the other side shows {text!r} too, so it does not tell them apart")
     return wrong
 
@@ -453,9 +453,9 @@ def dated_answer(inputs, path, question, here):
     """A ledger's two answers to one question, the entries recorded between the two, and the day from which the ledger
     gives the present one."""
     tool = sibling("ontology", "conclusions")
-    inputs.read(path)
+    data = inputs.read(path)
     try:
-        book = tool.read_ledger(path)
+        book = tool.read_ledger(path, data)   # the very bytes that count as read
         built = tool.build(book)
         if built["last"] > str(deliver().now().date()):
             raise BadInput(f"{here}: the ledger holds something of {built['last']}, a day to come, so its last answer "
@@ -471,7 +471,6 @@ def dated_answer(inputs, path, question, here):
                 since = day
     except tool.Invalid as exc:
         raise BadInput(f"{here}: the ledger: {exc}") from None
-    inputs.read(path)   # the same bytes, or the answer is of another ledger than the one that was hashed
     if question not in answers:
         raise BadInput(f"{here}: the ledger has no question {question}")
     answer = answers[question]
@@ -608,12 +607,13 @@ def cmd_back(args):
 
 def look_all(rollout, parts, deliveries, between=lambda: None):
     """The store and every copy with the sides each is on, why something is on none, and what between() gave. It looks
-    at everything twice: what is the same both times was so at one moment, the one at which between() ran."""
+    at everything twice, so it notices whatever changed and stayed changed. What went there and back between the two
+    looks stays unseen: a store and its copies have no common moment at which a program could read them all."""
     units, reasons = look_once(rollout, parts, deliveries)
     found = between()
     again, _ = look_once(rollout, parts, deliveries)
     for unit, later in zip(units, again):
-        unit["could_be_on"] |= later["could_be_on"]
+        unit["could_be_on"] &= later["could_be_on"]   # a side that one look ruled out was not held all the time
         if unit["on"] != later["on"]:
             unit["on"] = 0
             reasons.append(f"{unit['unit']} changed while it was looked at; run it again")
@@ -646,6 +646,10 @@ def stand(rollout, journal, between=lambda: None):
             reasons.append(f"the {name} side changed after its approval, so nothing counts as being on it")
         else:
             deliveries[name], parts[name] = delivery, part
+    wrong = check_copies(rollout, parts)   # before the first move no approval vouches for these files yet
+    if wrong:
+        reasons += wrong
+        deliveries, parts = {}, {}
     units, why, found = look_all(rollout, parts, deliveries, between)
     at = where([u["on"] for u in units])
     if Journal(rollout.journal).raw != journal.raw:

@@ -673,6 +673,10 @@ class Properties(Library):
         self.shown()
         self.assertEqual(len(self.status()["open_cases"][0]["findings"]), 2)   # another change is another finding
 
+    def test_a_watch_file_that_is_not_there_leaves_no_file_behind(self):
+        self.assertEqual(watch.main(["scan", str(self.dir / "wach.toml")]), 2)
+        self.assertFalse(list(self.dir.glob("wach*")))
+
     def test_a_map_that_is_another_one_for_a_moment_changes_nothing(self):
         kept, look = (self.dir / "verified.toml").read_text(), watch.look
 

@@ -248,13 +248,17 @@ ITEM = {"id": A_NAME, "kind": one_of(*LOOKS), "what": A_TEXT, "owner": MAYBE, "d
         "look": A_TABLE}
 
 
+def ledger_of(path):
+    return Path(path).with_name(Path(path).name + ".cases.jsonl")
+
+
 class Watch:
     """The watch file, checked, and where its ledger is."""
 
     def __init__(self, path):
         self.path = Path(path)
         self.home = self.path.resolve().parent
-        self.ledger = self.path.with_name(self.path.name + ".cases.jsonl")
+        self.ledger = ledger_of(path)
         try:
             self.data = self.path.read_bytes()
         except OSError as exc:
@@ -622,11 +626,12 @@ def look(watch, name, today):
 
 def around(watch):
     """What the ledger keeps of the watch file: what each item is compared with and how often, and for each use its
-    description and the items that look at what it reads."""
+    description and the items that look at what it reads, and for each item the uses that rest on it."""
     pins = {name: pin(watch, item) for name, item in watch.items.items()}
     return {"event": "watched", "pins": pins, "rules": {
         name: rule(pins[name], item["every_days"]) for name, item in watch.items.items()},
-            "known_uses": {name: [digest(use), use.get("served_by", [])] for name, use in watch.uses.items()}}
+            "known_uses": {name: [digest(use), use.get("served_by", [])] for name, use in watch.uses.items()},
+            "rests": {name: sorted(scope(watch, item)) for name, item in watch.items.items()}}
 
 
 # ---- the ledger --------------------------------------------------------------------------
@@ -685,9 +690,9 @@ class Ledger:
 
 
 class Moved(Exception):
-    """The watch file, or a file that a pin names, is not what the command started with. said: what is there now."""
+    """The watch file, or a file that a pin names, is not what the command started with. said: what was there since."""
 
-    def __init__(self, said):
+    def __init__(self, *said):
         super().__init__()
         self.said = said
 
@@ -699,7 +704,9 @@ def alone(path, command, args):
     there when it starts under the lock. That version is noted before anything else, also when the command is refused or
     has nothing to add. When another one is there as the command comes to write, that one is noted instead, and the
     command starts again. So every version that a command read is on record."""
-    ledger_at = Watch(path).ledger
+    ledger_at = ledger_of(path)   # whatever the watch file says before the lock is taken, nobody has read it
+    if not Path(path).is_file():
+        raise BadInput(f"cannot read {path}: there is no such file")
     with open(str(ledger_at) + ".lock", "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         for _ in range(3):
@@ -710,14 +717,19 @@ def alone(path, command, args):
                 return command(watch, ledger, args)
             except Moved as exc:
                 ledger.sure = lambda: None
-                note(ledger, exc.said)
+                for said in exc.said:
+                    note(ledger, said)
     raise BadInput(f"{path}, or a file that it names, changes all the time; run again when nothing writes to it")
 
 
 def unmoved(started):
     there = Watch(started.path)
-    if there.data != started.data or around(there) != around(started):
-        raise Moved(around(there))
+    said = around(there)
+    later = Watch(started.path)   # once more, so that the watch file and the files that it names were there together
+    if later.data != there.data:
+        raise Moved(said, around(later))
+    if there.data != started.data or said != around(started):
+        raise Moved(said)
 
 
 def note(ledger, said):
@@ -764,6 +776,7 @@ class Standing:
         self.uses = {name: served for name, (_, served) in known.items()}
         for case in self.open.values():
             case["runs"] = {n: r for n, r in case["runs"].items() if event["rules"].get(n) == r["rule"]}
+            case["named"].update(event["rests"].get(case["item"], []))   # no scan may ever see one that leaves again
 
     def compared_with(self, pins):
         """What the items are compared with now. An open case remembers that its own item ever had another pin."""
@@ -782,7 +795,7 @@ class Standing:
                     "reports": [], "uses": [], "respond_days": None, "latest": None,
                     "ended": None,      # how it ended, while it is not open
                     "held": {**self.pins, name: pin_},   # what each item was compared with when it opened
-                    "named": set(),     # every use that it ever reached, also one that left the watch file since
+                    "named": set(),     # every use that it reached or that rested on its item, also one that left since
                     "incident": at,     # the last trouble: a look that was not good, a report or a reopening
                     "questioned": "",   # the last report or reopening
                     "newest": "",       # the date of the newest look that compared its item

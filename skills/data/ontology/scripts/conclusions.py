@@ -97,9 +97,10 @@ def answer_of(for_it, against, waits_for, waits_against, complete, pending):
 
 # Reading the ledger.
 
-def read_ledger(path):
+def read_ledger(path, content=None):
+    """content is what the file holds, for a caller that has read it already."""
     try:
-        data = tomllib.loads(read_file(path, "ledger").decode("utf-8"))
+        data = tomllib.loads((read_file(path, "ledger") if content is None else content).decode("utf-8"))
     except (ValueError, RecursionError):
         raise Invalid("the ledger is not UTF-8 TOML") from None
     fields(data, "the ledger", ("conclusions", "id", "source", "predicate", "thing", "question"), TABLES)

@@ -85,9 +85,10 @@ Accept == /\ open /\ Look /\ Counts /\ (FreshAcceptance => Fresh)
 Shown == Counts /\ Fresh /\ (Observes => LatestAfter - FirstAfter >= Need)
 
 Close ==
-  /\ open /\ closings < 2 /\ Look
-  /\ AsksConsumer => Shown
-  /\ StillAccepted /\ accepted' = StillAccepted /\ unbroken' = StillUnbroken
+  /\ open /\ closings < 2
+  /\ IF AsksConsumer
+     THEN Look /\ Shown /\ StillAccepted /\ accepted' = StillAccepted /\ unbroken' = StillUnbroken
+     ELSE accepted /\ UNCHANGED <<first, latest, trouble, accepted, looks, unbroken>>
   /\ open' = FALSE /\ closings' = closings + 1
   /\ UNCHANGED <<now, held, written, file>>
 

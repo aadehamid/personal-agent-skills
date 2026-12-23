@@ -737,6 +737,24 @@ class Closing(Library):
         with mock.patch.object(watch, "look", new_owner):
             self.stays("only clerk")
 
+    def test_a_use_that_came_and_went_without_a_scan_has_to_be_named(self):
+        self.repair()
+        self.run_("scan")
+        self.accept()
+        self.uses["labels"] = {**self.uses["reminders"], "id": "labels"}
+        kept = [item["uses"] for item in self.items.values()]
+        for item in self.items.values():
+            item["uses"] = [*item["uses"], "labels"]
+        code, out = self.run_("report", "--item", "plan", "--by", "x", "--words", "Look.", "--on", self.clock.date())
+        self.assertEqual(code, 0, out)   # a command about something else notes the watch file
+        del self.uses["labels"]
+        for item, uses in zip(self.items.values(), kept):
+            item["uses"] = uses
+        self.run_("scan")
+        self.accept()
+        self.days(2)
+        self.stays("--gone labels")
+
     def test_a_receipt_that_is_too_old_ends_no_false_alarm(self):
         self.receipt("10 days")
         self.run_("scan")
@@ -1021,10 +1039,10 @@ class Bakery(Till or unittest.TestCase):
         self.assertEqual(self.ask("scan")[0], 1)
         self.assertEqual(self.case()["reopened"][0]["why"], "store differs")
 
-    def at_every_moment(self, other, command):
-        """Run a command again and again from the same state. Each time the rollout file is other from one of the reads
-        of it on, and is put back before one of the later reads, or stays. Yields what came of it, and what was read."""
-        plan, ledger = self.home / "rollout.toml", self.home / "watch.toml.cases.jsonl"
+    def at_every_moment(self, other, command, name="rollout.toml"):
+        """Run a command again and again from the same state. Each time the file is other from one of the reads of it
+        on, and is put back before one of the later reads, or stays. Yields what came of it, and what was read."""
+        plan, ledger = self.home / name, self.home / "watch.toml.cases.jsonl"
         kept, before, clock, read = plan.read_bytes(), ledger.read_bytes(), self.clock, Path.read_bytes
         first, back = 1, 2
         while True:
@@ -1044,8 +1062,9 @@ class Bakery(Till or unittest.TestCase):
             with mock.patch.object(Path, "read_bytes", reading):
                 code, out = command()
             events = watch.Ledger(ledger).events
-            self.assertLessEqual({self.pin_with(data) for data in seen},
-                                 {e["pins"]["store"] for e in events if e["event"] == "watched"}, (first, back))
+            if name == "rollout.toml":
+                self.assertLessEqual({self.pin_with(data) for data in seen},
+                                     {e["pins"]["store"] for e in events if e["event"] == "watched"}, (first, back))
             yield code, out, seen, watch.Standing(events)
             if len(seen) < first:   # the file was never changed: every moment was tried
                 break
@@ -1082,6 +1101,42 @@ class Bakery(Till or unittest.TestCase):
             self.assertEqual(bool(standing.cases["C1"]["ended"]), set(seen) == {plan})
             tried.add(code)
         self.assertEqual(tried, {0, 2})
+
+    def test_a_case_closes_on_one_version_of_the_watch_file(self):
+        """Another owner has not accepted anything, however short they were the owner."""
+        self.ready()
+        close, tried = self.close_with(), set()
+        kept = self.watch_file().read_bytes()
+        other = kept.replace(b'owner = "till owner"', b'owner = "baker"')
+        for code, out, seen, _ in self.at_every_moment(other, close, "watch.toml"):
+            self.assertEqual(code, 0 if set(seen) == {kept} else 2, out)
+            tried.add(code)
+        self.assertEqual(tried, {0, 2})
+
+    def test_a_changed_file_that_says_how_a_copy_should_look_proves_nothing(self):
+        self.ready()
+        self.refresh("2.0.0", "viewer")
+        self.write("viewer-1.0.0.html", (self.home / "viewer-2.0.0.html").read_text())
+        code, out = self.act("close", by="baker")
+        self.assertEqual(code, 2)
+        self.assertIn("the last look at store did not find it good", out)
+        self.assertEqual(self.ask("scan")[0], 1)
+
+    def test_a_copy_that_recovers_during_the_look_opens_the_case_again(self):
+        self.ready()
+        self.assertEqual(self.act("close", by="baker")[0], 0)
+        self.refresh("2.0.0", "tablet")
+        rollout = watch.sibling("ontology-change", "rollout")
+        look = rollout.look_once
+
+        def and_recover(*args):
+            found = look(*args)
+            self.refresh("1.0.0", "tablet")
+            return found
+
+        with mock.patch.object(rollout, "look_once", and_recover):
+            self.ask("scan")
+        self.assertEqual(self.case()["reopened"][0]["why"], "store differs")
 
     def test_a_copy_that_leaves_the_rollout_file_for_a_moment_is_not_forgotten(self):
         self.ready()
@@ -1214,13 +1269,14 @@ class Model(Tlc):
                               self.tlc("CaseClosure.cfg", "INVARIANT TypeOK", f"INVARIANT {name}")[1])
 
     def test_each_guard_that_is_left_out_closes_a_case_wrongly(self):
-        for name, config in (("OwnDate", "CaseClosure.cfg"), ("AsksConsumer", "CaseClosure.cfg"),
-                             ("Observes", "CaseClosure.cfg"), ("NoGaps", "CaseClosure.cfg"),
-                             ("AfterTrouble", "CaseClosureAtOnce.cfg")):
-            with self.subTest(name):   # without the properties about acceptance, so that TLC goes on to the closing
-                self.assertRegex(self.tlc(config, f"{name} = TRUE", f"{name} = FALSE",
-                                          "PROPERTY AcceptedWhatWasThere\n", "", "PROPERTY AcceptedThisRun\n", "")[1],
-                                 r"Action property RepairWas\w+ is violated")
+        there, observed = "RepairWasThere", "RepairWasObserved"
+        for name, broken in (("OwnDate", there), ("AsksConsumer", there), ("AfterTrouble", there),
+                             ("Observes", observed), ("NoGaps", observed)):
+            with self.subTest(name):   # with that property alone, so that TLC cannot stop at another one
+                others = [x for p in (there, observed, "AcceptedWhatWasThere", "AcceptedThisRun", "StaleReopens")
+                          if p != broken for x in (f"PROPERTY {p}\n", "")]
+                self.assertIn(f"Action property {broken} is violated", self.tlc(
+                    "CaseClosure.cfg", f"{name} = TRUE", f"{name} = FALSE", *others)[1])
 
     def test_an_acceptance_of_another_run_would_close_a_case(self):
         for change in ((), ("PROPERTY AcceptedWhatWasThere\n", "")):
