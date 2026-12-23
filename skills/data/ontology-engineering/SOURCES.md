@@ -36,7 +36,7 @@ How to check for updates: read the pstack decision record for a later version, a
 
 | Source | Version | Where used | What was taken |
 |---|---|---|---|
-| rdflib, https://github.com/RDFLib/rdflib | tested with 7.6.0; not pinned | `scripts/reader.py` | Parsing, SPARQL and the result formats. Tested: `FROM` loads a file or a page, and `SERVICE` calls another host, so the service refuses both. |
+| rdflib, https://github.com/RDFLib/rdflib | tested with 7.6.0; not pinned | `scripts/reader.py` | Parsing, SPARQL and the result formats. Tested: `FROM` loads a file or a page, and `SERVICE` calls another host, so the service refuses both. Also tested: `GRAPH` with a name that is not in the dataset is evaluated as an empty graph, so the service gives it no solutions through `CUSTOM_EVALS`. |
 | owlrl, https://pypi.org/project/owlrl/ | tested with 7.6.2; not pinned | `scripts/reader.py`, `Reader.dataset` | The RDFS conclusions. Statements whose subject is a literal are removed. |
 | SPARQL 1.1 Protocol, https://www.w3.org/TR/sparql11-protocol/ | W3C Recommendation, 21 March 2013 | `scripts/reader.py`, `Handler.request_fields` | The three ways to send a query, and the parameters that name graphs. |
 

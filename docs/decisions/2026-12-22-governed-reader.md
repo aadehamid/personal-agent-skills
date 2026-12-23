@@ -21,7 +21,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - **A graph of conclusions is closed with any graph it was drawn from.**
 - **A withdrawal takes effect when the `apply` command returns.** Each answer or error is checked again under a lock just before it is handed over, and kept answers are filed under the graphs they were built from.
 - **Every refusal is the same.** An unknown caller, a withdrawn role, and a source that is closed or missing get one reply.
-- **Passages follow the sources record of the ontology-discovery skill.** What it marks as restricted stays closed whatever a role says.
+- **Passages follow the sources record of the ontology-discovery skill.** What it marks as restricted stays closed whatever a role says, and a compiled copy is shown only while its words are its original's.
 - **A suggested edit becomes a file in the intake folder** and changes nothing.
 - **The order of these steps is checked with a TLA+ model,** and each counterexample is replayed on the running service.
 

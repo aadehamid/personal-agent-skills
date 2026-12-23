@@ -27,14 +27,16 @@ A caller sends its secret as "Authorization: Bearer <secret>" to http://127.0.0.
   infer     the same with RDFS conclusions: in each graph those that follow from it alone, and in the default graph
             those that follow from all of them together
   search    ?text=     the literals that hold the text
-  excerpt   ?source=&first=&last=    these lines of a source, as recorded
+  excerpt   ?source=&first=&last=    these lines of a text source, as recorded. A compiled copy names its original,
+            and is shown only while its words are the original's
   export    every graph the caller may read, as N-Quads
   about     these graphs with their digests
   suggest   a POST of JSON with about, change and reason. It becomes a file in the intake folder and changes nothing
 Every interface asks the same rule, and only then builds its answer, from the permitted graphs alone. A closed graph
 therefore cannot show in a count, a conclusion, an error or an empty answer.
 
-An answer is kept in memory under the exact graphs it was built from, so a caller who lost one of them never finds it.
+A passage is looked up again each time. Any other answer is kept in memory under the exact graphs it was built from,
+so a caller who lost one of them never finds it.
 Before an answer leaves, the access file in force is read again under a shared lock that is held until the answer is
 handed over; apply takes the same lock alone. An answer that was handed over before apply returned cannot be called
 back. A caller who reads slowly is cut off after 5 seconds, so apply never waits longer for one.
@@ -43,8 +45,8 @@ HTTP status 403 has one body for every refusal: an unknown caller, purpose or in
 source that is closed or does not exist. 400 is a request that cannot be answered, and 503 a file that is not the one
 that the access file names; both only for a caller who has the permission. A graph that was loaded with the named
 digest goes on answering when its file changes later. A passage gets 503 also when a closed source cannot be read,
-because nobody can then tell whether the passage repeats it; the reply does not say which file it was. If the access
-file in force cannot be read, everybody is refused.
+because nobody can then tell whether the passage repeats it, and for a copy that does not match its original; the
+reply does not say which file it was. If the access file in force cannot be read, everybody is refused.
 
 Exit 0: done. Exit 1: in force, but a file it names is missing or another one, so answers from it are not available.
 Exit 2: an argument or the access file is not valid; what was in force still is.
@@ -72,6 +74,7 @@ import owlrl
 import rdflib
 from rdflib import Dataset, Graph, Literal, URIRef
 from rdflib.graph import DATASET_DEFAULT_GRAPH_ID
+from rdflib.plugins.sparql import CUSTOM_EVALS
 from rdflib.plugins.sparql.algebra import translateQuery
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
@@ -376,6 +379,19 @@ def conclude(graph):
             graph.remove(triple)
 
 
+def only_named_graphs(ctx, part):
+    """No solutions inside a graph that the dataset does not have. rdflib alone takes it for an empty graph, so that
+    ASK { GRAPH <no-such-graph> {} } is true."""
+    if part.name == "Graph" and ctx[part.term] is not None:
+        there = {graph.identifier for graph in ctx.dataset.contexts()} - {DATASET_DEFAULT_GRAPH_ID}
+        if ctx[part.term] not in there:
+            return iter(())
+    raise NotImplementedError   # rdflib's word for: go on as usual
+
+
+CUSTOM_EVALS["reader"] = only_named_graphs
+
+
 def as_json(value):
     return (json.dumps(value, ensure_ascii=False, indent=1) + "\n").encode()
 
@@ -415,16 +431,17 @@ class Reader:
             except (Unusable, Unavailable) as exc:   # tells of the view too, so it waits for the same last look
                 built = exc
             with handing_over(self.state):
-                if self.current().view(secret, purpose, interface) == view:
+                now = self.current()
+                if now.view(secret, purpose, interface) == view:
                     try:
-                        return hand_over(built or self.suggest(policy, view, purpose, given))
+                        return hand_over(built or self.suggest(now, view, purpose, given))
                     except (Unusable, Unavailable) as exc:
                         return hand_over(exc)
 
     def build(self, policy, view, interface, request):
         """The answer from what the view permits, kept under exactly that."""
         # Who asks is no part of the key: two callers with one view have one answer.
-        key = interface, view.graphs, view.sources, view.sources_sha, tuple(sorted(request.items()))
+        key = interface, view[1:], tuple(sorted(request.items()))
         with self.guard:
             if key in self.kept:
                 self.kept.move_to_end(key)
@@ -485,7 +502,10 @@ class Reader:
             dataset = Dataset(default_union=not chosen)
             together = dataset.default_graph
             for entry in view.graphs:
-                iri, graph = entry[0], self.graph(policy, *entry)
+                iri = entry[0]
+                if chosen and iri not in default and iri not in named:
+                    continue
+                graph = self.graph(policy, *entry)
                 if not chosen or iri in named:
                     own = dataset.graph(URIRef(iri))   # there even when it is empty
                     for triple in graph:
@@ -546,25 +566,31 @@ class Reader:
             for sid, s in sources.items():   # what this caller may not read is restricted for this caller
                 s["restricted"] = s["restricted"] or sid not in view.sources
             s = sources.get(source)
-            if not s or s["kind"] == "workbook" or tc.withheld_whole(s, sources) or \
-                    tc.overlaps((first, last), s["ranges"]):
+            if not s or tc.withheld_whole(s, sources):
                 raise Refused
+            if s["kind"] == "workbook":   # it has columns, not lines
+                raise Unusable
             names, runs = tc.restricted_material(sources, tc.restricted_docs(sources, sources))
-            # Many sources share a version such as "v1", so it does not give a closed one away.
-            names = [(label, name) for label, name in names if not label.endswith("version")]
         except tc.Invalid:
             raise Unavailable from None
-        doc = tc.Document(s)
-        lines = doc.lines[first - 1:last]
-        if not doc.current or None in lines:
-            raise Unavailable
-        if last > len(doc.lines):
-            raise Unusable
-        shown = {"source": source, "title": s["title"], "version": s["version"], "sha256": s["sha256"],
-                 "lines": [first, last], "text": lines}
-        if any(tc.repeated(v, names, runs) for v in (s["title"], s["version"], " ".join(lines))):
+        # Many sources share a version such as "v1", so it does not give a closed one away.
+        names = [(label, name) for label, name in names if not label.endswith("version")]
+        docs = {d["id"]: tc.Document(d) for d in (s, sources.get(s.get("compiled_from"))) if d}
+        lines = docs[source].lines[first - 1:last]
+        passage = {"source": source, "lines": [first, last], "quote": " ".join(line or "" for line in lines)}
+        found = tc.trace(passage, sources, docs, runs)
+        if found["status"] == "withheld":
             raise Refused
-        return "application/json", as_json(shown), True
+        if docs[source].current and last > len(docs[source].lines):
+            raise Unusable
+        if found["status"] != "verified":   # another file, unreadable, or a copy whose words are not its original's
+            raise Unavailable
+        about = {k: found[k] for k in ("interview", "compiled_from", "compiled_by") if k in found}
+        said = [v for part in (found["locator"], *about.values())
+                for v in (part.values() if isinstance(part, dict) else [part])]
+        if any(tc.repeated(v, names, runs) for v in (*said, passage["quote"]) if isinstance(v, str)):
+            raise Refused
+        return "application/json", as_json({**found["locator"], "sha256": s["sha256"], **about, "text": lines}), False
 
     def export(self, policy, view):
         dataset = Dataset()

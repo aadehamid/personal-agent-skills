@@ -6,6 +6,7 @@
 (*   Ask      reader.answer reads the access file in force: policy.view                                         *)
 (*   Find     reader.build finds the answer in memory          Make    reader.build builds it from the view    *)
 (*   Keep     reader.build keeps it, maybe long after a change (a late write)                                   *)
+(*   Pass     a passage, an error, or an answer that changes with time is not kept                                *)
 (*   Look     the last look at the permission, under the shared lock of handing_over                            *)
 (*   Hand     the answer leaves, under the same lock: a query, a search, a conclusion or an export alike        *)
 (*   Change   reader.apply under the lock alone, for a withdrawal or a grant; it also drops what was kept      *)
@@ -70,6 +71,11 @@ Keep(c) ==
     /\ pc' = [pc EXCEPT ![c] = "ready"]
     /\ UNCHANGED <<may, seen, held, changes, leaked, served>>
 
+Pass(c) ==
+    /\ pc[c] = "made"
+    /\ pc' = [pc EXCEPT ![c] = "ready"]
+    /\ UNCHANGED <<may, seen, held, kept, changes, leaked, served>>
+
 \* The same view as at the start, or everything begins again.
 Look(c) ==
     /\ pc[c] = "ready"
@@ -94,7 +100,7 @@ Change(c, v) ==
     /\ UNCHANGED <<pc, seen, held, leaked, served>>
 
 Next == \E c \in Callers :
-    \/ Ask(c) \/ Find(c) \/ Make(c) \/ Keep(c) \/ Look(c) \/ Hand(c)
+    \/ Ask(c) \/ Find(c) \/ Make(c) \/ Keep(c) \/ Pass(c) \/ Look(c) \/ Hand(c)
     \/ \E v \in Views : Change(c, v)
 
 Spec == Init /\ [][Next]_vars

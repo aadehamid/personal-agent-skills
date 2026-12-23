@@ -377,6 +377,22 @@ class Order(Case):
         with mock.patch.object(reader, "handing_over", lambda state: contextlib.nullcontext()):
             self.assertTrue(self.late())
 
+    def test_a_suggestion_goes_to_the_intake_that_is_in_force(self):
+        (self.dir / "new").mkdir()
+        real, changed = reader.handing_over, []
+
+        def change_first(state):
+            if not changed:
+                changed.append(True)
+                self.revision += 1
+                text = self.access().replace('intake = "intake"', 'intake = "new"')
+                (self.dir / "access.toml").write_text(text, encoding="utf-8")
+                reader.apply(self.dir / "access.toml", self.state)
+            return real(state)
+        with mock.patch.object(reader, "handing_over", change_first):
+            self.assertEqual(self.suggest("agent")[0], 200)
+        self.assertEqual([len(list((self.dir / name).iterdir())) for name in ("intake", "new")], [0, 1])
+
     def test_a_revocation_is_not_held_up_by_new_questions(self):
         stop = threading.Event()
 
@@ -529,6 +545,19 @@ class Refusals(Case):
             self.assertEqual(self.ask("agent", "excerpt", source="notes", first="1", last="1")[0], 200)
         self.assertEqual(seen.count("sources.toml"), 1)
 
+    def test_a_passage_is_not_kept(self):
+        notes = {"source": "notes", "first": "1", "last": "1"}
+        self.assertEqual(self.ask("waiter", "excerpt", **notes)[0], 200)
+        (self.dir / "letter.txt").unlink()
+        self.assertEqual(self.ask("waiter", "excerpt", **notes)[0], 503)
+
+    def test_a_graph_that_is_not_asked_for_is_not_needed(self):
+        (self.dir / "contracts.ttl").unlink()
+        rows = "SELECT ?s { ?s ?p ?o }"
+        for interface in ("query", "infer"):
+            self.assertIn("rye", self.ask("agent", interface, query=rows, **{"default-graph-uri": MENU})[2])
+            self.assertEqual(self.ask("agent", interface, query=rows)[0], 503)
+
     def test_an_unreadable_access_file_refuses_everybody(self):
         self.ask("agent", "query", query=SELECT)
         for damage in ("", "{}", '{"state": "ontology-access-state/1", "folder": "/", "content": "x"}', "[" * 99999):
@@ -574,6 +603,7 @@ class Answers(Case):
         self.assertEqual(n("agent", named, **{"named-graph-uri": CONTRACTS}), "4")
         self.assertEqual(n("agent", count, **{"named-graph-uri": CONTRACTS}), "0")
         self.assertEqual(n("waiter", named, **{"named-graph-uri": CONTRACTS}), "0")
+        self.assertEqual(n("agent", named, **{"default-graph-uri": CONTRACTS}), "0")
 
     def test_conclusions_come_from_the_permitted_graphs(self):
         self.assertNotIn("mill7", self.ask("agent", "query", query=KIND)[2])
@@ -581,6 +611,7 @@ class Answers(Case):
         self.assertNotIn("mill7", self.ask("waiter", "infer", query=KIND)[2])
         self.assertIn("mill7", self.ask("agent", "infer", query=KIND, **{"default-graph-uri": CONTRACTS})[2])
         self.assertNotIn("mill7", self.ask("agent", "infer", query=KIND, **{"default-graph-uri": MENU})[2])
+        self.assertNotIn("mill7", self.ask("agent", "infer", query=KIND, **{"named-graph-uri": CONTRACTS})[2])
         literal = self.ask("agent", "infer", query="ASK { ?s ?p ?o FILTER(isLiteral(?s)) }")[2]
         self.assertIn('"boolean": false', literal)
 
@@ -623,6 +654,20 @@ class Answers(Case):
             self.assertEqual({row["g"]["value"] for row in found["results"]["bindings"]}, {MENU, CONTRACTS})
             self.assertEqual({row["g"]["value"] for row in fewer["results"]["bindings"]}, {MENU})
 
+    def test_a_graph_that_is_not_there_has_no_solutions(self):
+        def ask(graph, who="agent", interface="query", start="", inside=""):
+            query = f"ASK {{ {start} GRAPH {graph} {{ {inside} }} }}"
+            return json.loads(self.ask(who, interface, query=query)[2])["boolean"]
+        for interface in ("query", "infer"):
+            self.assertTrue(ask(f"<{CONTRACTS}>", interface=interface))
+            for who, graph in (("agent", B + "never/1"), ("waiter", CONTRACTS), ("agent", "urn:x-rdflib:default")):
+                self.assertFalse(ask(f"<{graph}>", who, interface))
+                self.assertFalse(ask("?g", who, interface, f"VALUES ?g {{ <{graph}> }}"))
+                self.assertFalse(ask(f"<{graph}>", who, interface, inside="<urn:a> <urn:p>* <urn:a>"))
+        self.assertTrue(ask("?g", start=f"VALUES ?g {{ <{CONTRACTS}> }}"))
+        never = f"ASK {{ FILTER NOT EXISTS {{ GRAPH <{B}never/1> {{}} }} }}"
+        self.assertIn("true", self.ask("agent", "query", query=never)[2])
+
     def test_an_export_holds_each_value_as_written(self):
         status, headers, body = self.ask("agent", "export")
         self.assertIn('"0800"^^<http://www.w3.org/2001/XMLSchema#integer>', body)
@@ -663,6 +708,51 @@ class Answers(Case):
             "title = 'Letter to the mill'\nkind = 'original'\naccess = 'restricted'"))
         self.apply()
         self.assertEqual(self.ask("agent", "excerpt", source="letter", first="1", last="1"), self.refusal())
+
+    def test_a_passage_that_names_a_closed_source_is_refused(self):
+        (self.dir / "notes.txt").write_text("Dark crust, see the Letter to the Mill.\n", encoding="utf-8")
+        self.sources(notes="")
+        self.apply()
+        ask = {"source": "notes", "first": "1", "last": "1"}
+        self.assertEqual(self.ask("agent", "excerpt", **ask)[0], 200)
+        self.assertEqual(self.ask("waiter", "excerpt", **ask), self.refusal())
+
+    def test_a_closed_workbook_does_not_show_that_it_is_one(self):
+        (self.dir / "letter.txt").rename(self.dir / "letter.xlsx")
+        (self.dir / "letter.txt").write_text(LETTER, encoding="utf-8")
+        self.sources()
+        record = self.dir / "sources.toml"
+        first, second = record.read_text().split("[[source]]\nid = 'letter'")
+        second = second.replace("letter.txt", "letter.xlsx").replace("'original'", "'workbook'")
+        record.write_text(first + "[[source]]\nid = 'letter'" + second)
+        self.apply()
+        ask = {"source": "letter", "first": "1", "last": "1"}
+        self.assertEqual(self.ask("agent", "excerpt", **ask)[0], 400)
+        self.assertEqual(self.ask("waiter", "excerpt", **ask), self.refusal())
+
+    def test_a_compiled_copy_is_shown_only_while_it_matches_its_original(self):
+        copy = {"source": "copy", "first": "1", "last": "1"}
+        self.roles["buyer"][3].append("copy")
+        self.roles["server"][3].append("copy")
+        for words, status in (("Rye bread, baked on  Mondays. Flour arrives on Fridays.", 200),
+                              ("Rye bread, baked on Tuesdays. Flour arrives on Fridays.", 503)):
+            (self.dir / "notes.txt").write_text("Rye bread, baked on Mondays.\nFlour arrives on Fridays.\n")
+            (self.dir / "copy.txt").write_text(words, encoding="utf-8")
+            self.sources(notes="")
+            with (self.dir / "sources.toml").open("a", encoding="utf-8") as f:
+                f.write(f"[[source]]\nid = 'copy'\npath = 'copy.txt'\nsha256 = '{sha(words)}'\nversion = 'v1'\n"
+                        "title = 'Notes on one line'\nkind = 'compiled'\ncompiled_from = 'notes'\nmethod = 'joined'\n"
+                        "access = 'permitted'\n")
+            self.apply()
+            got = self.ask("agent", "excerpt", **copy)
+            self.assertEqual(got[0], status)
+            if status == 200:
+                shown = json.loads(got[2])
+                self.assertEqual((shown["text"], shown["compiled_by"]), ([words], "joined"))
+                self.assertEqual(shown["compiled_from"], {"source": "notes", "version": "v1", "title": "Baking notes"})
+        self.roles["server"][3].remove("notes")   # a copy is closed with its original
+        self.apply()
+        self.assertEqual(self.ask("waiter", "excerpt", **copy), self.refusal())
 
     def test_a_closed_line_without_words_is_closed_too(self):
         (self.dir / "notes.txt").write_text(NOTES.replace("The oven code is 4471.", "* * *"), encoding="utf-8")
@@ -809,7 +899,7 @@ class Model(unittest.TestCase):
     def test_nothing_closed_leaves(self):
         code, out, _ = self.tlc("Access.cfg")
         self.assertEqual(code, 0, out)
-        self.assertIn("13188 distinct states found, 0 states left on queue", out)
+        self.assertIn("15018 distinct states found, 0 states left on queue", out)
 
     def test_each_safeguard_is_needed(self):
         for config, steps in (

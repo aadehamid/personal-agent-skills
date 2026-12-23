@@ -112,13 +112,13 @@ may read every graph that it was drawn from. CrossHair confirms both rules over 
 three graphs with every pattern of `derived_from` (`test_reader.one_role_at_a_time` and
 `test_reader.premises_up_to_three`).
 
-Each answer is built from the permitted graphs alone and kept under exactly those graphs. Before it leaves, as an
+Each answer is built from the permitted graphs alone and, but for a passage, kept under exactly those graphs. Before it leaves, as an
 answer or as an error, the access file in force is read again under a shared lock that is held until the answer is handed over. `apply` takes
 that lock alone. So a withdrawal takes effect when `apply` returns.
 
 The model, `formal/Access.tla`, has two callers who ask the same question and up to three changes of permission.
 TLC 1.7.4 checks that no answer leaves for a caller who may not read, at that moment, everything it was built from
-(13,188 distinct states, no error). With one safeguard off, TLC finds a closed answer that leaves, and
+(15,018 distinct states, no error). With one safeguard off, TLC finds a closed answer that leaves, and
 `test_reader.Order` replays each case on the running service, with and without the safeguard:
 
 | Safeguard off | What TLC finds |
@@ -142,7 +142,8 @@ The model covers the order of these steps only. It is no proof that access is cl
 A graph that was loaded with the named digest goes on answering when its file changes later: it is still the approved
 content. Until a new access file names the new digest, anything that has to be read again gives 503. A passage gives
 503 also when a closed source cannot be read or has changed, because nobody can then tell whether the passage repeats
-it. The reply does not say which file it was, but a caller may guess.
+it, and when it comes from a compiled copy whose words are not its original's. Passages are looked up again each time.
+The reply does not say which file it was, but a caller may guess.
 
 One query is worked out at a time, so a slow one makes other callers wait. It does not hold up `apply`. rdflib's
 SPARQL client sends its default graph's name unless it is opened with `Dataset(store, default_union=True)`; without
@@ -193,7 +194,8 @@ of 5,000 checks does not reach Python's recursion limit.
   caller who keeps the role as the control; compare every refusal byte by byte; compare a closed graph and source
   with ones that never existed; use rdflib's own SPARQL client as a second consumer; refuse FROM, SERVICE and
   updates without a connection; withdraw a role while an error is being found; give a graph a new name; conclude
-  inside each named graph and across all of them; hold a caller who does not read to the time limit; and check that a suggestion
+  inside each named graph and across all of them; ask about a graph that is not there; show a compiled copy only while
+  it matches its original; hold a caller who does not read to the time limit; and check that a suggestion
   writes one file in the intake folder and changes nothing else.
 - Routing added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-request-routing.md`. The tests
   route each kind to its own entry point, fall back from ontology-discovery to ontology for new work, stop an
