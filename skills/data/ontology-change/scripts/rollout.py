@@ -31,10 +31,13 @@ and back. The digest covers all of that. move compares it with what it read just
 
 status looks at the things themselves, never at a version number alone, and it looks twice. The store is on a side when
 deliver.py calls it current for that side's delivery file and it answers that side's questions as approved. A copy is on
-a side when it is byte for byte that side's file. From this:
+a side when it is byte for byte that side's file, and that file shows what the rollout file says. From this:
   before, after   the store and every copy are on that side, and the side is still what was approved
   partial         they are on different sides
-  unknown         something could not be read, is on neither side, or changed between two looks
+  unknown         something could not be read, is on neither side, or changed between two looks. The list of
+                  consequences counts too: when it cannot be read, nobody can say what is still to be put right
+A file that does not show its side says nothing for that copy on that side, and status names it. What is known of the
+store and of the other copies stands.
 The consumer may use what it reads on "before", and on "after" while the move stands. After "back" was asked for,
 "after" is no longer good. Everywhere else it stops. The verdict is
   not started     nothing was moved
@@ -134,11 +137,12 @@ def load_json(data, name, key, version):
 class Rollout:
     """A rollout file, checked field by field. It reads the two sides only when they are asked for."""
 
-    def __init__(self, path):
-        self.path = Path(path)
+    def __init__(self, path, data=None):
+        """data is the content of the file for a caller that judges by one version of it. It is not read again then."""
+        self.path, self.data = Path(path), data
         self.inputs = Inputs(self.path.parent)
         self.home, name = self.inputs.home, self.path.name
-        self.fields = f = table(self.inputs.read(path), name, "rollout", ROLLOUT, ROLLOUT_FIELDS,
+        self.fields = f = table(self.inputs.read(path, data), name, "rollout", ROLLOUT, ROLLOUT_FIELDS,
                                 ("rehearsal", "copy", "no_copies"))
         if (f["environment"] == "live") != ("rehearsal" in f):
             raise BadInput(f"{name}: a live rollout names its rehearsal, and a rehearsal names none")
@@ -182,7 +186,7 @@ class Rollout:
         places = [i["at"] if i["at"].startswith(WEB) else os.path.realpath(self.home / i["at"])
                   for c in self.copies for i in c["files"]]
         return delivery, {
-            "rollout": self.inputs.digest(self.path),
+            "rollout": self.inputs.digest(self.path, self.data),
             "release": delivery.release, "terms": delivery.terms,
             "slot": wanted["slot"], "slots": delivery.slots, "record": record,
             "uses": sorted({record, *places, *(u for s in delivery.slots.values() for u in s.values())}),
@@ -225,23 +229,25 @@ def compare_answers(rollout, before, after):
 
 
 def check_copies(rollout, parts):
-    """What is wrong with the files that say how each copy looks on each side."""
+    """What is wrong with the files that say how each copy looks on each side, as (copy, number of the side, words)."""
     wrong = []
     for copy in rollout.copies:
         for item in copy["files"]:
-            data = {name: rollout.inputs.read(rollout.home / item[name]) for name in SIDES}
-            for name in SIDES:
+            data = {name: rollout.inputs.read(rollout.home / item[name]) for name in parts}
+            for name in parts:
+                about = copy["id"], SIDES.index(name) + 1
                 if hashlib.sha256(data[name]).hexdigest() in {f["sha256"] for f in parts[name]["release"]["files"]}:
                     continue
-                text, other = item.get(f"shows_{name}"), data[SIDES[name == "before"]]
+                text, other = item.get(f"shows_{name}"), data.get(SIDES[name == "before"])
                 here = f"copy {copy['id']}: {item[name]}"
                 if text is None:
-                    wrong.append(f"{here} is no file of that release; give in shows_{name} a text that only this side "
-                                 "shows")
+                    wrong.append((*about, f"{here} is no file of that release; give in shows_{name} a text that only "
+                                          "this side shows"))
                 elif text.encode() not in data[name]:
-                    wrong.append(f"{here} does not show {text!r}")
-                elif data["before"] != data["after"] and text.encode() in other:
-                    wrong.append(f"{here}: the other side shows {text!r} too, so it does not tell them apart")
+                    wrong.append((*about, f"{here} does not show {text!r}"))
+                elif other not in (None, data[name]) and text.encode() in other:
+                    wrong.append((*about, f"{here}: the other side shows {text!r} too, so it does not tell them "
+                                          "apart"))
     return wrong
 
 
@@ -294,7 +300,7 @@ def make_plan(rollout):
     if before["release"]["hash"] == after["release"]["hash"]:
         wrong.append("both sides deliver the same release, so there is nothing to move")
     rows, more = compare_answers(rollout, deliveries["before"], deliveries["after"])
-    wrong += more + check_copies(rollout, parts) + check_report(
+    wrong += more + [says for *_, says in check_copies(rollout, parts)] + check_report(
         rollout, parts, "assessment", "change-impact/1", check_assessment) + check_report(
         rollout, parts, "rehearsal", STATUS, check_rehearsal)
     parts["evidence"] = {rollout.fields[k]: rollout.inputs.digest(rollout.home / rollout.fields[k])
@@ -341,49 +347,61 @@ def read_copy(at, home):
     return (home / at).read_bytes()
 
 
+def unknown_sides(parts):
+    """The sides that nothing can be compared with, because they could not be read or changed after their approval."""
+    return sum(number for number, name in enumerate(SIDES, 1) if name not in parts)
+
+
 def look_store(parts, deliveries):
-    """The sides that the store is on (0 to 2), and why it is on none."""
+    """(the side that the store is on, 0 to 2; the sides that it still could be on, 0 to 3, as far as it answered; why
+    it is on none)"""
     tool = deliver()
     try:
         record, _ = tool.read_record(next(iter(parts.values()))["record"])
     except tool.rs.BadInput as exc:
-        return 0, [str(exc)]
+        return 0, 3, [str(exc)]
     if record is None:
-        return 0, ["the store has no record of a current copy"]
-    current, why = record["current"], []
+        return 0, 3, ["the store has no record of a current copy"]
+    current, why, could = record["current"], [], unknown_sides(parts)
     for number, name in enumerate(SIDES, 1):
         if name in parts and current["release"]["hash"] == parts[name]["release"]["hash"]:
             found = tool.look(current, deliveries[name])
+            could += number * (found["state"] != "damaged")
             why = [f"the store is {found['state']}: {w}" for w in found["why"]]
             if deliveries[name].slots.get(current["slot"]) != current["urls"]:
                 why.append(f"the store's record gives slot {current['slot']} other addresses than the delivery file")
             if found["state"] == "current" and not why:
                 try:   # the approved questions, because the record says itself which ones it holds
+                    wrong = [r for r in tool.answers(deliveries[name], deliveries[name].dataset, current["urls"])
+                             if r["status"] != "pass"]
                     why = [f"the store does not answer {r['question']} as approved: "
-                           + (r["mismatch"] if isinstance(r["mismatch"], str) else r["diagnostic"]) for r in
-                           tool.answers(deliveries[name], deliveries[name].dataset, current["urls"])
-                           if r["status"] != "pass"]
+                           + (r["mismatch"] if isinstance(r["mismatch"], str) else r["diagnostic"]) for r in wrong]
+                    could -= number * any(r["status"] == "fail" and r["diagnostic"] != "no-answer" for r in wrong)
                 except tool.rs.BadInput as exc:
                     why = [str(exc)]
                 if not why:
-                    return number, []
-    return 0, why or ["the store's current copy is neither side of this rollout"]
+                    return number, number, []
+    return 0, could, why or ["the store's current copy is neither side of this rollout"]
 
 
 def look_copy(copy, parts, home):
-    """The sides that a copy is on: 0 none, 1 before, 2 after, 3 both; and why it is on none."""
-    sides, why = 3, []
+    """(the sides that a copy is on: 0 none, 1 before, 2 after, 3 both; those that it still could be on, as far as it
+    can be read; why it is on none)"""
+    sides, could, why, unread = 3, 3, [], False
     for item in copy["files"]:
         try:
             found = hashlib.sha256(read_copy(item["at"], home)).hexdigest()
         except (OSError, ValueError, http.client.HTTPException) as exc:
-            return 0, [f"{item['at']} could not be read: {exc}"]
+            why.append(f"{item['at']} could not be read: {exc}")
+            unread = True
+            continue
         on = sum(number for number, name in enumerate(SIDES, 1)
                  if name in parts and parts[name]["copies"][copy["id"]][item["at"]] == found)
         if not on:
             why.append(f"{item['at']} is neither the old nor the new file")
         sides &= on
-    return sides, why or ([] if sides else ["its files are on different sides"])
+        could &= on | unknown_sides(parts)
+    return 0 if unread else sides, could, why or ([] if sides else ["its files are on different sides"])
 
 
 # ---- consequences ------------------------------------------------------------------------
@@ -440,9 +458,9 @@ def dated_answer(inputs, path, question, here):
     """A ledger's two answers to one question, the entries recorded between the two, and the day from which the ledger
     gives the present one."""
     tool = sibling("ontology", "conclusions")
-    inputs.read(path)
+    data = inputs.read(path)
     try:
-        book = tool.read_ledger(path)
+        book = tool.read_ledger(path, data)   # the very bytes that count as read
         built = tool.build(book)
         if built["last"] > str(deliver().now().date()):
             raise BadInput(f"{here}: the ledger holds something of {built['last']}, a day to come, so its last answer "
@@ -458,7 +476,6 @@ def dated_answer(inputs, path, question, here):
                 since = day
     except tool.Invalid as exc:
         raise BadInput(f"{here}: the ledger: {exc}") from None
-    inputs.read(path)   # the same bytes, or the answer is of another ledger than the one that was hashed
     if question not in answers:
         raise BadInput(f"{here}: the ledger has no question {question}")
     answer = answers[question]
@@ -593,25 +610,34 @@ def cmd_back(args):
     return code
 
 
-def look_all(rollout, parts, deliveries, between=lambda: None):
+def look_all(rollout, parts, deliveries, between=lambda: None, doubt=()):
     """The store and every copy with the sides each is on, why something is on none, and what between() gave. It looks
-    at everything twice: what is the same both times was so at one moment, the one at which between() ran."""
+    at everything twice, so it notices whatever changed and stayed changed. What went there and back between the two
+    looks stays unseen: a store and its copies have no common moment at which a program could read them all. doubt
+    holds (copy, number of a side) for each file that does not show how that copy looks on that side. It says nothing
+    for that side, and nothing about any other copy."""
     units, reasons = look_once(rollout, parts, deliveries)
     found = between()
     again, _ = look_once(rollout, parts, deliveries)
     for unit, later in zip(units, again):
+        unit["could_be_on"] &= later["could_be_on"]   # a side that one look ruled out was not held all the time
         if unit["on"] != later["on"]:
             unit["on"] = 0
             reasons.append(f"{unit['unit']} changed while it was looked at; run it again")
+    for name, side in doubt:
+        for unit in (u for u in units if u["unit"] == name and u["kind"] != "store"):
+            unit["on"], unit["could_be_on"] = unit["on"] & ~side, unit["could_be_on"] | side
     return units, reasons, found
 
 
 def look_once(rollout, parts, deliveries):
-    on, why = look_store(parts, deliveries) if parts else (0, [])
-    units, reasons = [{"unit": "store", "kind": "store", "holder": rollout.fields["operator"], "on": on}], list(why)
+    on, could, why = look_store(parts, deliveries) if parts else (0, 3, [])
+    units, reasons = [{"unit": "store", "kind": "store", "holder": rollout.fields["operator"], "on": on,
+                       "could_be_on": could}], list(why)
     for copy in rollout.copies:
-        on, why = look_copy(copy, parts, rollout.home)
-        units.append({"unit": copy["id"], "kind": copy["kind"], "holder": copy["holder"], "on": on})
+        on, could, why = look_copy(copy, parts, rollout.home)
+        units.append({"unit": copy["id"], "kind": copy["kind"], "holder": copy["holder"], "on": on,
+                      "could_be_on": could})
         reasons += [f"copy {copy['id']}: {w}" for w in why]
     return units, reasons
 
@@ -630,7 +656,9 @@ def stand(rollout, journal, between=lambda: None):
             reasons.append(f"the {name} side changed after its approval, so nothing counts as being on it")
         else:
             deliveries[name], parts[name] = delivery, part
-    units, why, found = look_all(rollout, parts, deliveries, between)
+    wrong = check_copies(rollout, parts)   # before the first move no approval vouches for these files yet
+    reasons += [says for *_, says in wrong]
+    units, why, found = look_all(rollout, parts, deliveries, between, [about for *about, _ in wrong])
     at = where([u["on"] for u in units])
     if Journal(rollout.journal).raw != journal.raw:
         why, at = [*why, "another run wrote to the journal meanwhile; run it again"], "unknown"
@@ -642,8 +670,16 @@ def look_at(rollout, journal):
     now, move, back = deliver().now(), journal.last("move"), journal.last("back")
     asked = "" if not move else "before" if back else "after"
     since = datetime.fromisoformat((back or move)["at"]) if move else None
-    parts, units, why, at, (rows, open_items) = stand(
-        rollout, journal, lambda: read_consequences(rollout, since.date()) if move else ([], []))
+
+    def consequences():
+        try:
+            return *(read_consequences(rollout, since.date()) if move else ([], [])), None
+        except (BadInput, OSError) as exc:   # what the store and the copies hold is known all the same
+            return [], [], f"nobody can say what the answers led to: {exc}"
+
+    parts, units, why, at, (rows, open_items, unread) = stand(rollout, journal, consequences)
+    if unread:
+        why, at = [*why, unread], "unknown"
     if journal.events and journal.events[-1]["event"] != "ended":
         last = journal.events[-1]
         why.append(f"the step \"{last['event']}\" of {last['at']} was interrupted; what counts is what is there now")
@@ -657,9 +693,11 @@ def look_at(rollout, journal):
         "environment": rollout.fields["environment"], "looked_at": now.isoformat(timespec="seconds"),
         "asked": asked or None, "at": at, "consumer_may": "use" if may_use(at, asked) else "stop", "verdict": result,
         "releases": {n: whole[n]["release"]["hash"] if n in whole else None for n in SIDES},
+        "compared_with": {n: digest(parts[n]) if n in parts else None for n in SIDES},
         "uses": sorted({u for n in SIDES if n in whole for u in whole[n]["uses"]}),
         "went_over": any(e["event"] == "back" and e["came_from"] == "after" for e in journal.events),
-        "units": [{**u, "on": names[u["on"]]} for u in units],
+        "units": [{**u, "on": names[u["on"]], "could_be_on": [
+            n for number, n in enumerate(SIDES, 1) if u["could_be_on"] & number]} for u in units],
         "waits_for": [f"{u['holder']}: {u['unit']} is on {names[u['on']]}" for u in units
                       if not u["on"] & (SIDES.index(target) + 1)],
         "why": why, "consequences": rows, "open": open_items, "tell": rollout.fields["escalate_to"] if late else None,

@@ -30,7 +30,7 @@ The design below is the agent's, made under a standing delegation from the owner
 
 - Somebody has to run the scan on a schedule. The time between two scans is how long a change can go unnoticed.
 - Each consumer has to ask for its state before it reads. Nothing else stops it.
-- A case stays open after a repair, with its restriction, until a route exists that verifies the repair at each consumer.
+- A case stays open after a repair, with its restriction, until the repair is verified at each consumer. [Closing a case only when every consumer holds the repair](2026-12-23-case-closure.md) says how.
 - Commands named in a watch file run on the computer that scans.
 
 ## Alternatives considered

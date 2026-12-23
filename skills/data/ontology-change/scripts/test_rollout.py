@@ -372,6 +372,83 @@ class ThereAndBack(Till):
         self.assertStatus(1, "unknown", "stop", "under way")
         self.assertEqual(set(asked), {"no-cache"})
 
+    def test_a_part_on_neither_side_says_what_it_still_could_be(self):
+        """What cannot be read could be on either side. What was read and is another thing could not."""
+        def could(unit):
+            return next(u["could_be_on"] for u in self.status()[1]["units"] if u["unit"] == unit)
+
+        both = ["before", "after"]
+        self.assertEqual([could(u) for u in ("store", "tablet", "viewer")], [["before"]] * 3)
+        self.write("viewer/index.html", "Another page.")
+        self.assertEqual(could("viewer"), [])
+        self.edit("rollout.toml", ("viewer/index.html", "viewer/gone.html"))
+        self.assertEqual(could("viewer"), both)
+        self.edit("rollout.toml", ('holder = "counter staff"\nfiles = [', (
+            'holder = "counter staff"\nfiles = [{ at = "tablet/2.html", before = "viewer-1.0.0.html", '
+            'after = "viewer-2.0.0.html", shows_before = "2 fields", shows_after = "3 fields" }, ')))
+        self.assertEqual(could("tablet"), ["before"])   # one of its files cannot be read, and the other one is old
+        self.write("tablet/2.html", (self.home / "viewer-2.0.0.html").read_text())
+        self.assertEqual(could("tablet"), [])
+        self.server.broken = lambda *_: "before"
+        self.assertEqual(could("store"), ["before"])
+        self.server.broken = None
+        self.server.answer = lambda data: data.replace(b"price", b"wrong")
+        self.assertEqual(could("store"), [])
+        self.server.answer = None
+        self.server.stores["a"].update(f"DELETE WHERE {{ GRAPH ?g {{ <{B}price> ?p ?o }} }}")
+        self.assertEqual(could("store"), [])
+        with self.changed("delivery-2.0.0.toml", "fresh_days = 30", "fresh_days = 0"):   # the new side cannot be read
+            self.assertEqual((could("store"), could("tablet")), (["after"], ["after"]))
+            with self.changed("delivery-1.0.0.toml", "fresh_days = 30", "fresh_days = 0"):
+                self.assertEqual((could("store"), could("tablet")), (both, both))
+        self.write("current.json", "{")
+        self.assertEqual(could("store"), both)
+        (self.home / "current.json").unlink()
+        self.assertEqual(could("store"), both)
+
+    def test_a_file_that_does_not_show_its_side_proves_nothing(self):
+        """The viewer already shows the new release, and so does the file that says how the old one looks."""
+        self.write("viewer-1.0.0.html", (self.home / "viewer-2.0.0.html").read_text())
+        self.write("viewer/index.html", (self.home / "viewer-2.0.0.html").read_text())
+        report = self.assertStatus(1, "partial", "stop", "under way")
+        self.assertIn("viewer-1.0.0.html does not show '2 fields'", str(report["why"]))
+        self.assertEqual(report["units"][2]["could_be_on"], ["before", "after"])
+        with self.changed("delivery-2.0.0.toml", "fresh_days = 30", "fresh_days = 0"):   # the new side cannot be read
+            self.assertIn("viewer-1.0.0.html does not show '2 fields'", str(self.status()[1]["why"]))
+
+    def test_a_file_that_does_not_show_its_side_says_nothing_about_the_rest(self):
+        self.write("viewer-2.0.0.html", "Nothing.\n")
+        report = self.assertStatus(0, "before", "use", "not started")
+        self.assertIn("viewer-2.0.0.html does not show '3 fields'", str(report["why"]))
+        self.refresh("2.0.0", "tablet")
+        report = self.assertStatus(1, "partial", "stop", "under way")
+        self.assertEqual([(u["on"], u["could_be_on"]) for u in report["units"]], [
+            ("before", ["before"]), ("after", ["after"]), ("before", ["before", "after"])])
+        self.write("viewer/index.html", "Nothing.\n")   # as the file says that does not count
+        self.assertEqual(self.status()[1]["units"][2]["on"], "neither side")
+        self.edit("rollout.toml", ('id = "viewer"', 'id = "store"'))   # a copy may have the name that the store has
+        self.assertEqual(self.status()[1]["units"][0]["could_be_on"], ["before"])
+
+    def test_a_side_that_one_of_two_looks_ruled_out_is_ruled_out(self):
+        def look(on, could):
+            return [{"unit": "store", "on": on, "could_be_on": could}], []
+
+        with mock.patch.object(rollout, "look_once", side_effect=[look(0, 3), look(1, 1)]):
+            unit, = rollout.look_all(None, None, None)[0]
+        self.assertEqual((unit["on"], unit["could_be_on"]), (0, 1))
+        with mock.patch.object(rollout, "look_once", side_effect=[look(1, 1), look(2, 2)]):
+            unit, = rollout.look_all(None, None, None)[0]
+        self.assertEqual((unit["on"], unit["could_be_on"]), (0, 0))   # it was on each of them, and stayed on none
+
+    def test_an_answer_that_was_not_approved_rules_the_side_out(self):
+        record = json.loads((self.home / "current.json").read_text())
+        record["current"]["answers"] = []
+        self.write("current.json", json.dumps(record))
+        self.server.answer = lambda data: data.replace(b"price", b"wrong")
+        self.assertEqual(self.status()[1]["units"][0]["could_be_on"], [])
+        self.server.answer = lambda data: b"no reply that one can read"
+        self.assertEqual(self.status()[1]["units"][0]["could_be_on"], ["before"])
+
     def test_the_files_of_one_copy_are_on_one_side(self):
         self.edit(
             "rollout.toml",
@@ -854,14 +931,14 @@ class Consequences(Till):
     def test_an_entry_of_a_day_to_come_settles_nothing(self):
         self.held_invoice()
         day = deliver.now().date()
-        for recorded, code in ((day, 3), (day + timedelta(1), 2)):
+        for recorded, code in ((day, 3), (day + timedelta(1), 1)):
             with self.changed(
                 "corrections.toml",
                 "from = 2026-04-01\nrecorded = 2026-07-01",
                 f"from = 2026-04-01\nrecorded = {recorded}",
             ):
                 found, out = self.tool("status")
-                self.assertEqual((found, "a day to come" in out), (code, code == 2), out)
+                self.assertEqual((found, "a day to come" in out), (code, code == 1), out)
 
     def test_the_ledger_has_to_give_the_answer_that_was_acted_on(self):
         self.held_invoice()
@@ -872,6 +949,20 @@ class Consequences(Till):
             with self.changed("corrections.toml", old, new):
                 code, out = self.tool("status")
                 self.assertEqual((code, part in out), (3, True), out)
+
+    def test_the_ledger_is_read_once(self):
+        self.held_invoice()
+        ledger = self.home / "corrections.toml"
+        kept, read, other = ledger.read_bytes(), Path.read_bytes, b"from = 2026-06-01"
+
+        def replaced(path):
+            found = read(path)
+            if path.name == ledger.name:   # from now on, and until somebody reads it again, it says another day
+                ledger.write_bytes(kept if other in found else kept.replace(b"from = 2026-04-01", other))
+            return found
+
+        with mock.patch.object(Path, "read_bytes", replaced):
+            self.assertStatus(3, "after", "use", "repair open")
 
     def test_an_answer_that_is_not_settled_goes_to_its_owner(self):
         self.edit(
@@ -899,18 +990,22 @@ class Consequences(Till):
             self.assertStatus(3, "after", "use", "repair open")
             self.edit("consequences.toml", (str(day), str(today)))
         self.edit("consequences.toml", ('"R-1"', '"R-2"'))
-        self.assertEqual(self.tool("status")[0], 2)
+        report = self.assertStatus(1, "unknown", "stop", "under way")
+        self.assertIn("consequences.toml is about rollout R-2", str(report["why"]))
+        self.assertEqual({u["on"] for u in report["units"]}, {"after"})   # this much is known
 
     def test_a_question_the_ledger_does_not_have_is_refused(self):
         self.held_invoice()
         self.edit("consequences.toml", ("flour-invoice-needs-approval", "another"))
-        self.assertEqual(self.tool("status")[0], 2)
+        self.assertIn("the ledger has no question another",
+                      str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
 
     def test_two_consequences_with_one_id_are_refused(self):
         self.held_invoice()
         text = (self.home / "consequences.toml").read_text()
         self.write("consequences.toml", text + text[text.index("[[consequence]]") :])
-        self.assertEqual(self.tool("status")[0], 2)
+        self.assertIn("two consequences have the id",
+                      str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
 
     def test_a_repair_comes_after_the_entry_that_changed_the_answer(self):
         # entries of 1 June and 1 August have nothing to do with the answer, which changes on 1 July

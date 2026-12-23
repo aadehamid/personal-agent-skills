@@ -32,9 +32,10 @@ class Inputs:
     def name(self, path):
         return Path(os.path.relpath(Path(path).resolve(), self.home)).as_posix()
 
-    def read(self, path):
+    def read(self, path, data=None):
+        """The content of a file, which counts as read. data is that content when the caller has it already."""
         try:
-            data = Path(path).read_bytes()
+            data = Path(path).read_bytes() if data is None else data
         except (OSError, ValueError) as exc:
             raise BadInput(f"cannot read {path}: {getattr(exc, 'strerror', None) or exc}") from None
         digest = hashlib.sha256(data).hexdigest()
@@ -42,8 +43,8 @@ class Inputs:
             raise BadInput(f"{path} changed while it was being read; run again when nothing writes to it")
         return data
 
-    def digest(self, path):
-        self.read(path)
+    def digest(self, path, data=None):
+        self.read(path, data)
         return self.found[self.name(path)]
 
     def again(self):
