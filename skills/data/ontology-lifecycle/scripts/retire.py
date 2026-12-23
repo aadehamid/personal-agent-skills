@@ -69,9 +69,9 @@ not read for that. Answers are judged by check_answer.py of the ontology-validat
 for the same number. All RDF files of a package are read, by their suffix, and for the questions only its Turtle and
 its shapes. <module>.jsonld is taken for the copy that the package builder makes; any other JSON-LD stops the check. A
 package leads to every one that its manifest requires, and so on. All of them have to pass the check of the ontology
-skill, to have one header in their Turtle, with one version IRI and their own version, and to require the same in its
-header as in the manifest. A consumer has left when its record says that it is retired since a day that has come, and
-was attested on that day or later. That is a fact of the past, so it needs no newer attestation.
+skill, to have one header in their Turtle, with one version IRI and their own version as owl:versionInfo, and to
+require the same in its header as in the manifest. A consumer has left when its record says that it is retired since a
+day that has come, and was attested on that day or later. That is a fact of the past, so it needs no newer attestation.
 
 Exit 0: the stage may be in force, and the last line says "may be". 1: something is missing; each NO line says what.
 2: an input or argument is not valid.
@@ -270,7 +270,12 @@ class Packages:
         _, requires, wrong = header(module, version)
         if wrong:
             yield wrong
-        elif requires != {header(*package)[0] for package in self.asks(module, version).items()}:
+            return
+        needed = {package: header(*package) for package in self.asks(module, version).items()}
+        bad = [" ".join(package) for package, (_, _, wrong) in sorted(needed.items()) if wrong]
+        if bad:
+            yield f"requires {', '.join(bad)}, without a proper header"
+        elif requires != {own for own, _, _ in needed.values()}:
             yield "requires other versions in its header than in its manifest"
 
     def asks(self, module, version):

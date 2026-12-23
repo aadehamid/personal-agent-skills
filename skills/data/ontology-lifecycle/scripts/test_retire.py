@@ -1243,6 +1243,8 @@ class Release(Plan):
             with self.subTest(said, top=top):
                 self.package("releases", "cake", "1.0.0", record, top=top.replace("bread", "cake"))
                 self.refused(f"NO cake 1.0.0 {said.replace('bread', 'cake')}", only=False)
+                self.refused("NO shop 1.0.0 requires cake 1.0.0, without a proper header", only=False)
+                self.assertNotIn("requires other versions", self.check()[1])
 
 
 if __name__ == "__main__":

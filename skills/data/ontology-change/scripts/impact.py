@@ -371,12 +371,10 @@ def header(graph, module, version):
     if len(found) != 1:
         return None, None, f"describes {len(found)} ontologies in {module}.ttl, and its header has to be the only one"
     own, asked, named = (graph.objects(*found, p) for p in (OWL.versionIRI, DCTERMS.requires, OWL.versionInfo))
-    if len(own) != 1:
-        return None, None, f"has {len(own)} version IRIs in its header, and it needs one"
-    # 11.0.0 and 1.0.0-rc.1 do not name 1.0.0
-    in_iri = re.search(rf"(?<![\d.]){re.escape(version)}(?![\w.-])", str(*own))
-    if {str(v) for v in named} != {version} or not in_iri:
-        return None, None, "does not name this version, and no other, in its header"
+    if len(own) != 1 or not isinstance(*own, URIRef):
+        return None, None, f"has {sum(isinstance(v, URIRef) for v in own)} version IRIs in its header, and it needs one"
+    if {str(v) for v in named} != {version}:      # no rule says how a version IRI is written, so it proves nothing
+        return None, None, "does not give this version, and no other, as owl:versionInfo in its header"
     return *own, asked, None
 
 

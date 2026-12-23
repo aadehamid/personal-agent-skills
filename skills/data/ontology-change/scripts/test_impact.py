@@ -85,18 +85,16 @@ def class_rule(proposed: int, structure: int, meaning_kept: bool, broken: bool, 
 
 # Headers that no package may have, each with what is said about it. Rules 1 and 14 of release.md, ontology skill.
 OWN = f'<{B}bread> a owl:Ontology ; owl:versionIRI <{B}bread/1.0.0> ; owl:versionInfo "1.0.0" .\n'
+NOT_NAMED = "does not give this version, and no other, as owl:versionInfo in its header"
 BAD_HEADERS = (
     ("", "describes 0 ontologies in bread.ttl"),
     (OWN + "b:other a owl:Ontology .\n", "describes 2 ontologies in bread.ttl"),
     (OWN.replace(f"owl:versionIRI <{B}bread/1.0.0> ; ", ""), "has 0 version IRIs in its header"),
     (OWN + f"<{B}bread> owl:versionIRI b:other .\n", "has 2 version IRIs in its header"),
-    (OWN.replace(' ; owl:versionInfo "1.0.0"', ""), "does not name this version, and no other, in its header"),
-    *(
-        (OWN.replace("bread/1.0.0", f"bread/{other}"), "does not name this version, and no other, in its header")
-        for other in ("2.0.0", "11.0.0", "1.0.0-rc.1", "1.0.01", "2.1.0.0")
-    ),
-    (OWN.replace("1.0.0", "2.0.0"), "does not name this version, and no other, in its header"),
-    (OWN + f'<{B}bread> owl:versionInfo "2.0.0" .\n', "does not name this version, and no other, in its header"),
+    (OWN.replace(' ; owl:versionInfo "1.0.0"', ""), NOT_NAMED),
+    (OWN.replace(f"<{B}bread/1.0.0>", f'"{B}bread/1.0.0"'), "has 0 version IRIs in its header"),
+    (OWN.replace("1.0.0", "2.0.0"), NOT_NAMED),
+    (OWN + f'<{B}bread> owl:versionInfo "2.0.0" .\n', NOT_NAMED),
 )
 
 
@@ -738,8 +736,8 @@ class Packages(Bakery):
                 self.pins(baseline=("shop", "2.0.0"), candidate=("bread", "1.1.0-rc.1"))
                 self.assertOpen(f"bread 1.0.0 {said}")
 
-    def test_a_version_iri_may_have_any_form_that_names_the_version(self):
-        for form in ("bread-1.0.0", "releases/v1.0.0", "1.0.0/bread", "bread#1.0.0"):
+    def test_a_version_iri_may_have_any_form(self):
+        for form in ("bread-1.0.0", "releases/v1.0.0", "1.0.0/bread", "bread/1.0.0.owl", "bread/2026-12-23"):
             with self.subTest(form):
                 self.package("releases", "bread", "1.0.0", BREAD, top=OWN.replace("bread/1.0.0", form))
                 self.pins(baseline=("bread", "1.0.0"), candidate=("bread", "1.1.0-rc.1"))
