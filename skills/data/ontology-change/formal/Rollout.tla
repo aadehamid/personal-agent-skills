@@ -22,8 +22,9 @@
 (* invariants compare them with what the store and the copies really hold. *)
 (* At is of one moment. The script cannot stop time, so it looks at        *)
 (* everything twice and counts only what was the same both times.          *)
-(* Four constants break the rules on purpose, each by FALSE:               *)
+(* Five constants break the rules on purpose, each by FALSE:               *)
 (*   Binds         move compares the approval with the files               *)
+(*   ChecksLoad    deliver.py looks at the slot before the switch          *)
 (*   AsksCopies    status looks at every copy, not at the store alone      *)
 (*   LooksInside   status looks at the content, not at the version number  *)
 (*   AsksHarm      status asks what was done and cannot be switched back   *)
@@ -34,7 +35,7 @@
 (***************************************************************************)
 EXTENDS Naturals
 
-CONSTANTS Copies, Binds, AsksCopies, LooksInside, AsksHarm, MaxFaults
+CONSTANTS Copies, Binds, ChecksLoad, AsksCopies, LooksInside, AsksHarm, MaxFaults
 
 VARIABLES file,      \* the new release's files: "new", or "edited" after a change
           approved,  \* what a person approved
@@ -93,7 +94,7 @@ Part == /\ \E l \in loading : slot[l.into] = "empty" /\ slot' = [slot EXCEPT ![l
 Rest == /\ \E l \in loading : slot[l.into] = "half" /\ slot' = [slot EXCEPT ![l.into] = l.what]
         /\ UNCHANGED <<file, approved, current, loading, copy, asked, moved, harm, faults>>
 
-Switch == /\ \E l \in loading : /\ slot[l.into] = l.what
+Switch == /\ \E l \in loading : /\ ChecksLoad => slot[l.into] = l.what
                                 /\ current' = [slot |-> l.into, version |-> l.what]
           /\ loading' = {}
           /\ UNCHANGED <<file, approved, slot, copy, asked, moved, harm, faults>>
@@ -141,6 +142,7 @@ RestoredIsTrue == Verdict = "restored" => Whole("old") /\ harm # "open"
 
 (* A load that was cut off or that nobody approved never becomes the store's current copy. *)
 CurrentWasWhole == current.version \in {"old"} \cup approved
+SwitchesAreWhole == [][slot[current'.slot] = current'.version]_current
 
 (* False on purpose: the counterexamples show that a consumer can get there and come back. *)
 NeverMoved == Verdict # "moved"

@@ -96,6 +96,7 @@ def verdict(at: str, asked: str, open_consequences: bool) -> str:
 
 # ---- reading -----------------------------------------------------------------------------
 
+WEB = ("http://", "https://")
 SAID = {"role": A_TEXT, "words": A_TEXT, "on": A_DAY}
 ROLLOUT_FIELDS = {
     "id": A_NAME, "request": A_NAME, "consumer": A_NAME, "assessment": A_TEXT,
@@ -170,17 +171,21 @@ class Rollout:
         tool, wanted = deliver(), self.fields[name]
         try:
             delivery = tool.Delivery(self.home / wanted["delivery"], True)
-        except (tool.rs.BadInput, OSError, SyntaxError, ValueError) as exc:   # the last two: a file that is no RDF
+            record = os.path.realpath(delivery.record)
+        except Exception as exc:   # whatever is wrong with one side must not stop the way back to the other
             raise BadInput(f"{wanted['delivery']}: {exc}") from None
         if wanted["slot"] not in delivery.slots:
             raise BadInput(f"{wanted['delivery']} has no slot {wanted['slot']}")
         asked = [q[1]["question"] for q in delivery.questions]
         for question in sorted({q for q in asked if asked.count(q) > 1}):
             raise BadInput(f"{wanted['delivery']}: two contracts are named {question}, so one would hide the other")
+        places = [i["at"] if i["at"].startswith(WEB) else os.path.realpath(self.home / i["at"])
+                  for c in self.copies for i in c["files"]]
         return delivery, {
             "rollout": self.inputs.digest(self.path),
             "release": delivery.release, "terms": delivery.terms,
-            "slot": wanted["slot"], "urls": delivery.slots[wanted["slot"]], "record": os.path.realpath(delivery.record),
+            "slot": wanted["slot"], "slots": delivery.slots, "record": record,
+            "uses": sorted({record, *places, *(u for s in delivery.slots.values() for u in s.values())}),
             "copies": {c["id"]: {i["at"]: self.inputs.digest(self.home / i[name]) for i in c["files"]}
                        for c in self.copies}}
 
@@ -271,8 +276,9 @@ def check_rehearsal(report, f, parts):
         wrong.append("the rehearsal did not go to the new release and come back whole")
     if report["releases"] != {name: parts[name]["release"]["hash"] for name in SIDES}:
         wrong.append("the rehearsal was of other releases")
-    if {parts[name]["record"] for name in SIDES} & {report["record"]}:
-        wrong.append("the rehearsal used the record of this consumer, so it was not apart from it")
+    shared = sorted({u for name in SIDES for u in parts[name]["uses"]} & set(report["uses"]))
+    if shared:
+        wrong.append(f"the rehearsal used {', '.join(shared)}, which this consumer uses, so it was not apart from it")
     return wrong
 
 
@@ -328,7 +334,7 @@ class Journal:
 
 def read_copy(at, home):
     """The bytes of a copy as it is now, from its file or its address."""
-    if at.startswith(("http://", "https://")):
+    if at.startswith(WEB):
         request = urllib.request.Request(at, headers={"Cache-Control": "no-cache"})
         with urllib.request.urlopen(request, timeout=WAIT) as reply:
             return reply.read()
@@ -349,11 +355,12 @@ def look_store(parts, deliveries):
         if name in parts and current["release"]["hash"] == parts[name]["release"]["hash"]:
             found = tool.look(current, deliveries[name])
             why = [f"the store is {found['state']}: {w}" for w in found["why"]]
-            if current["urls"] not in deliveries[name].slots.values():
-                why.append("the store's record names a slot that the delivery file does not have")
+            if deliveries[name].slots.get(current["slot"]) != current["urls"]:
+                why.append(f"the store's record gives slot {current['slot']} other addresses than the delivery file")
             if found["state"] == "current" and not why:
                 try:   # the approved questions, because the record says itself which ones it holds
-                    why = [f"the store does not answer {r['question']} as approved: {r['diagnostic']}" for r in
+                    why = [f"the store does not answer {r['question']} as approved: "
+                           + (r["mismatch"] if isinstance(r["mismatch"], str) else r["diagnostic"]) for r in
                            tool.answers(deliveries[name], deliveries[name].dataset, current["urls"])
                            if r["status"] != "pass"]
                 except tool.rs.BadInput as exc:
@@ -407,9 +414,15 @@ def read_consequences(rollout, since):
         row = {"id": item["id"], "what": item["what"], "owner": item["owner"], "effective": answer["asked"]["on"],
                "known_then": answer["as_known"]["known"], "answer_then": then, "known_now": answer["now"]["known"],
                "answer_now": now, "answer_now_since": known, "changed_by": learned, "repair": None}
+        acted_on = answer["asked"].get("expect")
         if now not in SETTLED:
             row["state"] = "open"
             wrong.append(f"{item['id']}: the ledger gives no settled answer now ({now}); {item['owner']} decides")
+        elif then != acted_on:
+            row["state"] = "open"
+            wrong.append(f"{item['id']}: by what was known on {row['known_then']} the ledger says {then}, and the "
+                         f"question names {acted_on or 'nothing'} in expect as the answer that was acted on; "
+                         f"{item['owner']} says which is right")
         elif then == now:
             row["state"] = "stands"
         else:
@@ -546,7 +559,7 @@ def cmd_move(args):
               "stay. Nothing was written")
         return 1
     if not earlier:
-        units, why = look_all(rollout, parts, deliveries)
+        units, why, _ = look_all(rollout, parts, deliveries)
         if where([u["on"] for u in units]) != "before":
             print("\n".join([*(f"OPEN {w}" for w in why),
                              "REFUSED the consumer is not whole on the before side, so there is no way back to it. "
@@ -580,15 +593,17 @@ def cmd_back(args):
     return code
 
 
-def look_all(rollout, parts, deliveries):
-    """The store and every copy with the sides each is on, and why something is on none. It looks at everything twice:
-    what is the same both times was so at one moment, between the first look and the second."""
-    (units, reasons), (again, _) = (look_once(rollout, parts, deliveries) for _ in range(2))
+def look_all(rollout, parts, deliveries, between=lambda: None):
+    """The store and every copy with the sides each is on, why something is on none, and what between() gave. It looks
+    at everything twice: what is the same both times was so at one moment, the one at which between() ran."""
+    units, reasons = look_once(rollout, parts, deliveries)
+    found = between()
+    again, _ = look_once(rollout, parts, deliveries)
     for unit, later in zip(units, again):
         if unit["on"] != later["on"]:
             unit["on"] = 0
             reasons.append(f"{unit['unit']} changed while it was looked at; run it again")
-    return units, reasons
+    return units, reasons, found
 
 
 def look_once(rollout, parts, deliveries):
@@ -601,8 +616,9 @@ def look_once(rollout, parts, deliveries):
     return units, reasons
 
 
-def stand(rollout, journal):
-    """(the parts that still are what was approved, the units, the reasons, where the consumer is)"""
+def stand(rollout, journal, between=lambda: None):
+    """(the parts that still are what was approved, the units, the reasons, where the consumer is, what between() gave)
+    """
     move, parts, deliveries, reasons = journal.last("move"), {}, {}, []
     for name in SIDES:
         try:
@@ -614,22 +630,23 @@ def stand(rollout, journal):
             reasons.append(f"the {name} side changed after its approval, so nothing counts as being on it")
         else:
             deliveries[name], parts[name] = delivery, part
-    units, why = look_all(rollout, parts, deliveries)
+    units, why, found = look_all(rollout, parts, deliveries, between)
+    at = where([u["on"] for u in units])
     if Journal(rollout.journal).raw != journal.raw:
-        return parts, units, [*reasons, *why, "another run wrote to the journal meanwhile; run it again"], "unknown"
-    return parts, units, reasons + why, where([u["on"] for u in units])
+        why, at = [*why, "another run wrote to the journal meanwhile; run it again"], "unknown"
+    return parts, units, reasons + why, at, found
 
 
 def look_at(rollout, journal):
     """The whole status report."""
     now, move, back = deliver().now(), journal.last("move"), journal.last("back")
     asked = "" if not move else "before" if back else "after"
-    parts, units, why, at = stand(rollout, journal)
+    since = datetime.fromisoformat((back or move)["at"]) if move else None
+    parts, units, why, at, (rows, open_items) = stand(
+        rollout, journal, lambda: read_consequences(rollout, since.date()) if move else ([], []))
     if journal.events and journal.events[-1]["event"] != "ended":
         last = journal.events[-1]
         why.append(f"the step \"{last['event']}\" of {last['at']} was interrupted; what counts is what is there now")
-    since = datetime.fromisoformat((back or move)["at"]) if move else None
-    rows, open_items = read_consequences(rollout, since.date()) if move else ([], [])
     result = verdict(at, asked, bool(open_items))
     late = since and result in ("under way", "repair open") and now - since > timedelta(
         hours=rollout.fields["finish_within_hours"])
@@ -640,7 +657,7 @@ def look_at(rollout, journal):
         "environment": rollout.fields["environment"], "looked_at": now.isoformat(timespec="seconds"),
         "asked": asked or None, "at": at, "consumer_may": "use" if may_use(at, asked) else "stop", "verdict": result,
         "releases": {n: whole[n]["release"]["hash"] if n in whole else None for n in SIDES},
-        "record": next((whole[n]["record"] for n in SIDES if n in whole), None),
+        "uses": sorted({u for n in SIDES if n in whole for u in whole[n]["uses"]}),
         "went_over": any(e["event"] == "back" and e["came_from"] == "after" for e in journal.events),
         "units": [{**u, "on": names[u["on"]]} for u in units],
         "waits_for": [f"{u['holder']}: {u['unit']} is on {names[u['on']]}" for u in units

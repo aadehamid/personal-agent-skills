@@ -281,8 +281,34 @@ class ThereAndBack(Till):
 
     def test_a_record_that_names_another_store_counts_for_nothing(self):
         text = (self.home / "current.json").read_text()
-        self.write("current.json", text.replace("/a/data", "/b/data"))
-        self.assertIn("names a slot that", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
+        for old, new in (("/a/data", "/b/data"), ('"slot": "a"', '"slot": "b"')):
+            self.assertIn(old, text)
+            self.write("current.json", text.replace(old, new))
+            self.assertIn("other addresses than", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
+
+    def test_the_approved_days_count_and_not_those_in_the_record(self):
+        record = json.loads((self.home / "current.json").read_text())
+        record["current"]["loaded_at"] = (deliver.now() - timedelta(days=45)).isoformat()
+        record["current"]["fresh_days"] = 60
+        self.write("current.json", json.dumps(record))
+        self.assertIn("counts as fresh for 30", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
+
+    def test_restored_was_true_at_one_moment(self):
+        self.moved()
+        self.refresh("2.0.0")
+        self.held_invoice()
+        self.tool("back")
+        self.refresh("1.0.0")
+        self.assertStatus(3, "before", "use", "repair open")
+        real = rollout.read_consequences
+
+        def later(*args):  # the repair is recorded only after the viewer has left the old side
+            self.refresh("2.0.0", "viewer")
+            self.nothing_done()
+            return real(*args)
+
+        with mock.patch.object(rollout, "read_consequences", later):
+            self.assertStatus(1, "unknown", "stop", "under way")
 
     def test_what_changes_during_the_look_is_on_no_side(self):
         self.moved()
@@ -423,6 +449,32 @@ class Approved(Till):
             self.assertRefused("changed after the delivery was read", self.move(), touched=True)
         self.assertEqual((len(self.server.stores["b"]), self.current_slot()), (0, "a"))
 
+    def test_a_query_that_changes_during_the_load_never_reaches_the_store(self):
+        self.approve()
+        checks, ask, sent = deliver.checks, deliver.ask_store, []
+
+        def later(*args):
+            self.edit("contracts/cq1.rq", ("SELECT ?field", "SELECT DISTINCT ?field"))
+            return checks(*args)
+
+        def asked(slot, text, *more):
+            sent.append(text)
+            return ask(slot, text, *more)
+
+        with mock.patch.object(deliver, "checks", later), mock.patch.object(deliver, "ask_store", asked):
+            code, out = self.move()
+        self.assertEqual((code, self.current_slot()), (1, "a"), out)
+        self.assertFalse([text for text in sent if "DISTINCT ?field" in text])
+
+    def test_a_slot_that_nobody_approved_is_not_used(self):
+        self.approve()
+        for version in ("1.0.0", "2.0.0"):
+            with open(self.home / f"delivery-{version}.toml", "a") as f:
+                f.write(
+                    "[slots.c]\n" + "".join(f'{k} = "http://127.0.0.1:1/c/{k}"\n' for k in ("data", "query", "update"))
+                )
+        self.assertRefused("something changed after it", self.move())
+
     def test_a_rollout_file_that_changes_after_the_move_hides_nothing(self):
         self.moved()
         self.refresh("2.0.0")
@@ -480,6 +532,8 @@ class Approved(Till):
         self.assertEqual(self.tool("back")[0], 0)
         self.assertEqual(self.current_slot(), "a")
         new.unlink()
+        self.assertEqual(self.tool("back")[0], 0)
+        self.edit("delivery-2.0.0.toml", ('"current.json"', '"\\u0000"'))
         self.assertEqual(self.tool("back")[0], 0)
 
 
@@ -576,9 +630,14 @@ class Plans(Till):
         self.edit(
             "rollout.toml", ('environment = "rehearsal"', 'environment = "live"\nrehearsal = "rehearsal-status.json"')
         )
-        self.assertNotReady("the rehearsal used the record of this consumer")
+        self.assertNotReady("which this consumer uses")
         good = json.loads((self.home / "rehearsal-status.json").read_text())
-        good["record"] = "/elsewhere/current.json"
+        apart, used = "/elsewhere/current.json", good["uses"]
+        self.assertEqual(len(used), 9)
+        for one in used:
+            self.write("rehearsal-status.json", json.dumps({**good, "uses": [apart, one]}))
+            self.assertNotReady(f"the rehearsal used {one}, which")
+        good["uses"] = [apart]
         for change, part in (
             ({}, None),
             ({"went_over": False}, "did not go"),
@@ -802,6 +861,16 @@ class Consequences(Till):
                 found, out = self.tool("status")
                 self.assertEqual((found, "a day to come" in out), (code, code == 2), out)
 
+    def test_the_ledger_has_to_give_the_answer_that_was_acted_on(self):
+        self.held_invoice()
+        for old, new, part in (
+            ("known = 2026-05-15", "known = 2026-07-01", "the question names supported in expect"),
+            ('expect = "supported"', "", "the question names nothing in expect"),
+        ):
+            with self.changed("corrections.toml", old, new):
+                code, out = self.tool("status")
+                self.assertEqual((code, part in out), (3, True), out)
+
     def test_an_answer_that_is_not_settled_goes_to_its_owner(self):
         self.edit(
             "corrections.toml",
@@ -905,14 +974,15 @@ class Model(unittest.TestCase):
 
     def test_each_look_that_is_left_out_lets_something_wrong_through(self):
         for name, broken, step in (
-            ("Binds", "CurrentWasWhole", "Switch"),
-            ("AsksCopies", "UseIsWhole", "Refresh"),
-            ("LooksInside", "UseIsWhole", "Damage"),
-            ("AsksHarm", "RestoredIsTrue", "Act"),
+            ("Binds", "Invariant CurrentWasWhole", "Switch"),
+            ("ChecksLoad", "Action property SwitchesAreWhole", "Switch"),
+            ("AsksCopies", "Invariant UseIsWhole", "Refresh"),
+            ("LooksInside", "Invariant UseIsWhole", "Damage"),
+            ("AsksHarm", "Invariant RestoredIsTrue", "Act"),
         ):
             with self.subTest(name):
                 _, out, steps = self.tlc("Rollout.cfg", f"{name} = TRUE", f"{name} = FALSE")
-                self.assertIn(f"Invariant {broken} is violated", out)
+                self.assertIn(f"{broken} is violated", out)
                 self.assertIn(step, steps)
 
     def test_the_old_release_comes_back_only_when_everybody_does_their_part(self):

@@ -627,6 +627,20 @@ class Input(Base):
         with self.assertRaisesRegex(deliver.rs.BadInput, "changed after the delivery was read"):
             deliver.answers(delivery, delivery.dataset)
 
+    def test_the_terms_name_the_contract_that_was_parsed(self):
+        ca, path = deliver.checker(), self.dir / "days-1.0.0.toml"
+        read, good = ca.read_contract, path.read_text(encoding="utf-8")
+
+        def later(name):   # the file is put back as soon as it was parsed
+            found = read(name)
+            path.write_text(good, encoding="utf-8")
+            return found
+        path.write_text(good.replace("Lending rules", "Other rules"), encoding="utf-8")
+        with mock.patch.object(ca, "read_contract", later):
+            delivery = deliver.Delivery(self.dir / "delivery-1.0.0.toml", True)
+        self.assertEqual(delivery.terms["questions"][0], delivery.questions[0][3])
+        self.assertNotEqual(delivery.terms["questions"][0], deliver.digest(path))
+
     def test_a_blank_node_in_two_graphs_is_refused_before_any_request(self):
         self.write("two.nq", "_:x <e:p> <e:o> <e:g1> .\n_:x <e:p> <e:o> <e:g2> .\n")
         self.delivery("1.0.0", files=["two.nq"])

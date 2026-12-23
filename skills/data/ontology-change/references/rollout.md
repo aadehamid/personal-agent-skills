@@ -25,7 +25,7 @@ Done when `plan` prints a digest.
 
 ## Rehearse, then ask
 
-1. Rehearse on stores, copies and a record that no real consumer reads, with `environment = "rehearsal"`. Go there **and back**. Break it on purpose once: stop the load halfway, and leave one copy old.
+1. Rehearse on stores, copies and a record that no real consumer reads, with `environment = "rehearsal"`. The live `plan` refuses a rehearsal that names one of the same addresses or files. It compares them as they are written, so two names for one store are yours to rule out. Go there **and back**. Break it on purpose once: stop the load halfway, and leave one copy old.
 2. Keep the last status report. It must say `restored`. The live `rollout.toml` names it as `rehearsal`.
 3. Show the person who approves the live move the plan, the answers that change, the copies and who refreshes each one, the stop conditions, and what cannot be switched back. End your turn with that question.
 4. Write `approval.toml` from their words, with the digest that they were shown. When a file changes afterwards, `move` refuses. Run `plan` again and ask again.
@@ -61,8 +61,10 @@ When the store's own copy of the old release is damaged, `back` cannot load into
 
 A payment, a notice or a report that went out stays out after `back`. For each one, a ledger of the `ontology` skill's `conclusions.py` gives two answers for the day that counted: by what was known then, and by all that is recorded now.
 
+The ledger's question names in `expect` the answer that was acted on, and in `known` the day of the action. When the ledger gives another answer for that day, the consequence stays open until its owner says which is right.
+
 - **Same answer:** the action stands.
-- **Another answer:** the action needs a repair by its owner, with evidence, dated on or after the day from which the ledger gives the new answer. Leave the old entry in the ledger. It shows why the action was right by what was known.
+- **Another answer:** the action needs a repair by its owner, with evidence, dated on or after the day from which the ledger gives the new answer. `status` does not compare the names of the owner and of whoever repaired it. Leave the old entry in the ledger. It shows why the action was right by what was known.
 - **No settled answer:** its owner decides, and the ledger gets the entry that settles it.
 
 ## What always holds, and what holds only if people act

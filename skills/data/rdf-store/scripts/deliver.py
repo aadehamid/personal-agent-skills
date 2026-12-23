@@ -184,12 +184,12 @@ class Delivery:
                 raise rs.BadInput(str(exc)) from None
             self.questions.append((here / name, fields, expected, sha))
             self.inputs += [str(here / name), str((here / name).parent / fields["query"])]
-        try:
-            self.terms = {"questions": [digest(f) for f in self.inputs[1 + len(files):]],
+        try:   # each contract by the bytes that were parsed, each query by its file
+            self.queries = [digest(path.parent / fields["query"]) for path, fields, _, _ in self.questions]
+            self.terms = {"questions": [d for q, query in zip(self.questions, self.queries) for d in (q[3], query)],
                           **{k: data[k] for k in ("consumer", "fresh_days", "if_not_current")}}
         except OSError as exc:
             raise rs.BadInput(f"cannot read a question's query: {exc}") from None
-        self.queries = self.terms["questions"][1::2]   # the digest of each question's query, in the same order
 
 
 def file_graphs(path, named):
@@ -240,6 +240,8 @@ def answers(delivery, dataset, slot=None):
         scoped, asked = fields.get("graph_scope") == "named", {}
 
         def ask(graph, query, variables):
+            if hashlib.sha256(query.text.encode()).hexdigest() != query_sha:   # the checker has read the file again
+                raise rs.BadInput("the query changed after the delivery was read; run it again")
             graphs = sorted(map(str, expected.graphs)) if scoped else delivery.graphs
             asked.update(query=query.text, variables=variables, scope="named" if scoped else "default", graphs=graphs)
             rows = (ask_store(slot, query.text, [] if scoped else graphs, graphs if scoped else [])
@@ -247,8 +249,6 @@ def answers(delivery, dataset, slot=None):
             return [[row.get(Variable(v)) for v in variables] for row in rows]
         try:
             r = ca.evaluate(path, fields, expected, sha, named if scoped else merged, scoped, ask)
-            if r["query_sha256"] != query_sha:   # the checker reads the query each time it asks
-                raise rs.BadInput(f"the query of {path} changed after the delivery was read; run it again")
             result = {k: r.get(k) for k in RESULT}
         except ca.Invalid as exc:
             if not slot:
@@ -357,14 +357,15 @@ def look(current, wanted=None):
         reached = same_data = same_answers = False
         why = [f"the store did not answer: {type(exc).__name__}: {exc}"]
     age = (now() - datetime.fromisoformat(current["loaded_at"])).total_seconds() / 86400
+    fresh_days = wanted.data["fresh_days"] if wanted else current["fresh_days"]
     other = [] if wanted is None else [
         what for what, differs in (("another release", wanted.release["hash"] != current["release"]["hash"]),
                                    ("other release files", wanted.release["files"] != current["release"]["files"]),
                                    ("other questions or terms", wanted.terms != current["terms"])) if differs]
-    found = state(reached, same_data, same_answers, age, current["fresh_days"], bool(other))
+    found = state(reached, same_data, same_answers, age, fresh_days, bool(other))
     if found == "stale":
         why.append(f"the delivery file names {' and '.join(other)}; load it" if other else
-                   f"it was loaded {int(age)} days ago and counts as fresh for {current['fresh_days']}")
+                   f"it was loaded {int(age)} days ago and counts as fresh for {fresh_days}")
     fallback = wanted.data["if_not_current"] if wanted else current["if_not_current"]
     return {"state": found, "why": why, "slot": current["slot"], "graphs": current["release"]["graphs"],
             "loaded_at": current["loaded_at"],
