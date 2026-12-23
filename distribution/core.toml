@@ -282,6 +282,10 @@ path = 'skills/ontology-to-lpg/scripts/triplestore.py'
 what = 'the graph or triple store whose address its caller gives'
 
 [[fetch]]
+path = 'skills/ontology-validation/scripts/demo.py'
+what = 'the live source whose address the session file gives'
+
+[[fetch]]
 path = 'skills/rdf-store/scripts/rdfstore.py'
 what = 'the graph or triple store whose address its caller gives'
 

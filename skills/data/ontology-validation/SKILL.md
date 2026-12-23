@@ -4,9 +4,11 @@ description: >-
   Read-only check that an RDF ontology candidate returns the exact answer a question requires, not just a row:
   one typed term, or every row of a typed answer set with its units, tolerances, order and named graphs, under an
   answer contract frozen before the run; then a readiness verdict per intended use from those results, held-out
-  cases, exceptions and the owner's authorization. Use when someone asks whether a query returns exactly an
+  cases, exceptions and the owner's authorization. Also shows an ontology with labelled made-up records that can be
+  switched on, off and removed, and scans a release for traces of them. Use when someone asks whether a query returns exactly an
   expected value or set of rows; whether a candidate is ready for a use; when a reviewer must validate a candidate
-  or a third-party package without editing it; or when writing an answer contract or readiness profile. Not for
+  or a third-party package without editing it; when writing an answer contract or readiness profile; or when someone wants a demo or sample data
+  for an ontology. Not for
   building or releasing an ontology (the ontology skill), loading stores (rdf-store), or presence and absence
   regression alone (the ontology skill's run_regression.py).
 ---
@@ -15,7 +17,7 @@ description: >-
 
 You check a candidate. You never edit it and never approve a release: a pass is evidence for the people who
 decide, not a decision. `scripts/check_answer.py` checks each contract; `scripts/check_readiness.py` weighs those
-results for each intended use. Each docstring holds its file formats, its rules and its exit codes.
+results for each intended use; `scripts/demo.py` shows an ontology with made-up records. Each docstring holds its file formats, its rules and its exit codes.
 
 Use Python 3.11 or later for the TOML files. If uv picks an older interpreter,
 set `UV_PYTHON` to a compatible version for this session.
@@ -59,6 +61,14 @@ set `UV_PYTHON` to a compatible version for this session.
    with the same candidate files as step 4.
    Done when the run ended with exit 0 or 1, and you have given each use its status with the reasons, every check
    that is not a pass, and every exception or authorization the script did not apply, with why.
+7. **Show an ontology with made-up records, when asked for a demonstration.** Copy `templates/demo-session.toml` and
+   `templates/demo-pack.toml`; keep the pack in a folder of its own, apart from the ontology. Then use
+   `uv run --no-project --python=">=3.11" --with rdflib python scripts/demo.py on|off|remove|status <session.toml>` and
+   `... scripts/demo.py ask <session.toml> <question id> [--demo] [--export <new.json>]`.
+   Give the mode and the label with every answer you repeat.
+   Done when the demonstration is off or removed again, the `model_sha256` that `off` prints is the one `on` printed,
+   and `... scripts/demo.py scan <pack> --model <file> <path> ...` exits 0 on whatever leaves the project: the
+   release, its ZIP and a text export of the project's memory. Name each export with the label to the person.
 
 ## Rules
 
@@ -87,6 +97,10 @@ set `UV_PYTHON` to a compatible version for this session.
   candidates, or a pass its recorded observations do not give. A report edited so that the fields the check relies
   on agree with each other is not detected, so rely only on evidence you produced in step 4.
   After any change, run step 4 again; never edit a report.
-- **Write only the report.** The script refuses a report path that is a candidate, a contract or a query, or
+- **"No operational data connected" is the answer.** Say it as it is: neither zero, nor a value from the
+  demonstration. When a live source is unavailable, report that and stop; a demonstration needs its own session file.
+- **A demonstration shows the scenarios it names.** It is no evidence of how the organization works or that the
+  ontology is complete. Keep its records out of the ontology, of project memory and of a release.
+- **Write only the report.** `demo.py` writes only its state folder and a new export. The answer check refuses a report path that is a candidate, a contract or a query, or
   another name for one (a link, or a name that differs only in case). It writes the report before it prints, so a
   report it cannot write prints no verdict and exits 2. `check_readiness.py` refuses the same way for its inputs.

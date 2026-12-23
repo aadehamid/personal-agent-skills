@@ -1,0 +1,38 @@
+# Showing an ontology with made-up records that can be taken away again
+
+Status: Decided  
+Date: 2026-12-23  
+Answers: [2026-12-23-demo-switch-answers.md](2026-12-23-demo-switch-answers.md)
+
+## Context
+
+An ontology often exists before there are records to ask about. The owner wants to show colleagues how it will work, with made-up records that can be turned off, turned on again and removed. Until now the only way was to load such records beside the real ontology and to clean up afterwards. Two things could go wrong unseen: a made-up number is taken for a real one, for instance when the connection to the real source fails, and a made-up rule or record ends up in a release or in project memory.
+
+## Decision
+
+The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
+
+- **The demonstration is a pack of its own.** It lists every file with its digest, the version of the ontology it was made for, and the answers it must give. It may hold records in its own namespace only, and no class, property, concept or shape.
+- **On copies the pack into a folder beside the ontology.** The ontology's files are never written, and their digest is printed at each step. Off keeps that copy, so that the same demonstration can be switched on again. Remove deletes it.
+- **A made-up answer has to be asked for.** The switch alone changes nothing: the question must ask for the demonstration too. So a restart, or somebody else in the same folder, gets the ontology alone.
+- **A session has a demonstration or a live source, never both.** A source that fails is reported as unavailable. Nothing made up is there to take its place.
+- **No records is an answer of its own.** It says "No operational data connected. This is not the answer zero."
+- **Every made-up answer carries the label "Synthetic demonstration" with the name of its pack,** its version and the scenario, on the screen and in an export.
+- **A scan finds what was copied.** It looks for the namespace, the label, the wording of made-up rules and the pack's own texts in a release, a ZIP, an export or a copy of a memory. A file it cannot read counts as not clean.
+- **It belongs to ontology-validation,** whose answer contracts already say what the right answer is.
+
+## Consequences
+
+- An export that somebody already has cannot be switched off. It carries the label.
+- The scan does not find a paraphrase, a number on its own or encoded text. The person who makes up a rule has to write its wording in the pack.
+- The words "synthetic demonstration" alone are no trace. A project's memory may well say that demonstrations exist; the first trial on a real memory did.
+- A picture is reported as unread, so a release with pictures needs a person's look at each of them.
+- A live source is taken at its word. The tool cannot tell whether somebody loaded a demonstration into it, or which version of the ontology it holds.
+- The tool has no viewer of its own. The viewers in the other skills show the ontology without records.
+- Whoever can write to the demonstration's folder can also change its switch. The digests find a damaged pack, not somebody who changes both on purpose.
+
+## Alternatives considered
+
+- **Mark made-up records inside the ontology.** Every reader of the ontology would have to know the mark, and one that does not gives a made-up answer.
+- **Fall back to the demonstration when the source fails.** The reader would see an answer when the truth is that there is none.
+- **Delete the pack when it is switched off.** The next demonstration would then be another one, with nothing to compare it with.
