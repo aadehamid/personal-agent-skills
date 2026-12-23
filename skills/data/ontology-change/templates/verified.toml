@@ -1,0 +1,26 @@
+# Formally checked properties and the code that each one is about, read by scripts/assurance.py. Paths of code are
+# relative to the root of the checkout; evidence is relative to this file.
+verified = "verified-properties/1"
+
+[[property]]
+id = "no-lost-order"
+says = "Two tills that write at once never lose an order."
+
+# The approved text, word for word as the file states it. Only whoever approved it changes it.
+invariant = "NoLostOrder == written = Cardinality(book)"
+invariant_file = "model/Orders.tla"
+approved_in = "docs/decisions/0007-orders.md"
+
+# The Python functions, methods or classes that carry it out, and the other files that the check depends on.
+symbols = ["src/orders.py::Book.add"]
+inputs = ["model/Orders.tla", "model/Orders.cfg"]
+
+# Where code that can affect it lives, and the names of the state it protects.
+scope = ["src"]
+touches = ["_rows"]
+
+# The check, what it gave, and the commit it was run on, with its saved output and that file's SHA-256.
+check = "java -jar tla2tools.jar -config model/Orders.cfg model/Orders.tla"
+outcome = "VERIFIED_WITHIN_BOUNDS"
+revision = "0000000000000000000000000000000000000000"
+evidence = { "evidence/orders-tlc.txt" = "0000000000000000000000000000000000000000000000000000000000000000" }

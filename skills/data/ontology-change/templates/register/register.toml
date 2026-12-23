@@ -1,0 +1,17 @@
+# The one register of consumers, read by scripts/impact.py: this file, and one file per consumer beside it.
+# Keep it in the project that owns the ontology, not in a released package.
+register = "consumer-register/1"
+
+# After this many days a consumer's record, or a statement below, is out of date and counts as unknown.
+attest_days = 90
+
+# One per module: who states that every consumer of it is registered here. Without it an empty list proves nothing.
+[[coverage]]
+module = "bread"
+stated_by = "bakery owner"
+on = 2026-12-10
+words = "The till is the only thing that uses the bread module."
+
+# Modules from elsewhere that use none of this project's modules, each with the reason:
+# [independent]
+# foaf = "a public vocabulary; it imports nothing of ours"

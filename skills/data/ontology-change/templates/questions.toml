@@ -1,0 +1,12 @@
+# The one catalogue of competency questions, read by scripts/impact.py. Paths are relative to this file.
+catalogue = "question-catalogue/1"
+
+[[question]]
+id = "CQ1"
+text = "Which fields does a loaf have?"
+contract = "contracts/cq1.toml"   # an answer contract of the ontology-validation skill
+
+[[question]]
+id = "CQ2"
+text = "Which oven baked a loaf?"
+waits_for = "the oven module"     # no contract yet: a consumer that relies on this question is "unknown"
