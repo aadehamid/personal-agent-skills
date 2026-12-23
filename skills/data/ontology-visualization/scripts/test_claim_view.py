@@ -464,7 +464,7 @@ class Comments(Case):
                              ({"decision": "annotated", "feedback": " "}, {}),
                              ({"decision": "approved", "feedback": 1}, {}),
                              ({"decision": "approved"}, {"version": "0.30.0"}), ({"decision": "approved"}, {"exit": 3}),
-                             ('{"decision": "annotated", "feedback": "No", "decision": "approved"}', {}),
+                             ("[" * 100000, {}),
                              ({"decision": "approved"}, {"touch": True})):
             with self.subTest(answer=answer, plan=plan):
                 code, out, err = self.challenge(answer, **plan)
@@ -542,6 +542,30 @@ class Comments(Case):
         page = self.get(self.serve(), "claim", id=NUT)[1]
         self.assertIn(f'<blockquote class="kept">{claim_view.esc(words)}</blockquote>', page)
         self.assertIn(".kept{white-space:pre-wrap}", page)
+
+    def test_words_in_an_answer_that_is_not_used_are_given_back(self):
+        said = {"decision": "annotated", "feedback": "Please tell the buyer."}
+        twice = json.dumps(said)[:-1] + ', "decision": "approved"}'
+        for answer, plan in ((said, {"touch": True}), (said, {"exit": 3}), ({**said, "decision": "maybe"}, {}),
+                             (twice, {})):
+            with self.subTest(answer=answer, plan=plan):
+                code, out, err = self.challenge(answer, **plan)
+                self.assertEqual((code, out), (2, "NOTHING SENT. You wrote:\nPlease tell the buyer.\n"))
+                self.assertTrue(err.startswith("ERROR"))
+        self.assertEqual(self.comments(), [])
+
+    def test_a_comment_is_sent_only_under_the_name_of_who_read_the_rule(self):
+        command = [sys.executable, str(Path(reader.__file__)), "apply", str(self.dir / "later.toml"),
+                   "--state", str(self.state)]
+        for answer in ({"decision": "approved"}, {"decision": "annotated", "feedback": "Why?"}):
+            self.apply()
+            self.write("later.toml", self.access().replace('id = "reader"', 'id = "new-reader"').replace(
+                f"revision = {self.revision}\n", f"revision = {self.revision + 1}\n"))
+            self.revision += 1
+            code, out, _ = self.challenge(answer, meanwhile=command)
+            self.assertEqual((code, self.comments()), (1, []))
+            self.assertIn("your name in the access file", out)
+            self.assertEqual("Why?" in out, "feedback" in answer)
 
     def test_the_answer_is_read_on_the_revision_that_it_is_about(self):
         self.challenge({"decision": "annotated", "feedback": "Who <tells> the buyer?"})

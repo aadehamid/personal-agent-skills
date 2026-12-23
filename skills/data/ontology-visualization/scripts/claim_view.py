@@ -37,8 +37,8 @@ graph. An approval counts only while all of that is what the caller sees now, an
 It says that this person agrees with this claim. It releases nothing.
 
 Plannotator shows one claim at a time, so its answer cannot belong to another. It starts, and a comment is sent, under
-the same lock as a page: a withdrawal comes before or after, never between. A comment is sent only while the reader
-may still read all that they saw and it still says the same. Plannotator runs with a data folder of its own
+the same lock as a page: a withdrawal comes before or after, never between. A comment is sent only while the same
+reader may still read all that they saw and it still says the same. Plannotator runs with a data folder of its own
 that is removed afterwards, and with sharing, history, update checks and its usage message off. Its page has other
 features that can send text away, such as asking an AI; those stay the reader's choice.
 
@@ -567,6 +567,19 @@ def understood(result):
     return "approved with words" if decision == "approved" else decision, words
 
 
+def give_back(words, why=""):
+    """Say that nothing was sent, and let the reader keep what they wrote."""
+    print(f"NOTHING SENT{why}." + (f" You wrote:\n{words}" if words else ""))
+
+
+def words_in(result):
+    """The reader's words in an answer that is not used, as far as they can be read."""
+    with contextlib.suppress(OSError, ValueError, AttributeError, RecursionError):
+        words = json.loads(result.read_bytes()).get("feedback")
+        return words if isinstance(words, str) and words.strip() else ""
+    return ""
+
+
 def annotate(program, folder, open_page):
     """Run Plannotator on one page. open_page(start) calls start(title, content) when the page may leave."""
     env, shown, result = surroundings(folder), folder / "claim.html", folder / "answer.json"
@@ -583,12 +596,16 @@ def annotate(program, folder, open_page):
     try:
         if process.wait() != 0:
             raise ValueError
+        if shown.read_bytes() != content:
+            raise Invalid("the page changed while Plannotator showed it, so its answer is not used")
+        return understood(result.read_bytes())
+    except (OSError, ValueError, RecursionError):
+        if words := words_in(result):
+            give_back(words)
+        raise
     finally:
         process.kill()   # nothing when it has ended
         process.wait()
-    if shown.read_bytes() != content:
-        raise Invalid("the page changed while Plannotator showed it, so its answer is not used")
-    return understood(result.read_bytes())
 
 
 def challenge(viewer, iri, program):
@@ -600,7 +617,7 @@ def challenge(viewer, iri, program):
             raise Refused
         claim = revision.claims[iri]
         title = f"{claim['name']} ({'candidate ' if viewer.view.candidate else ''}{revision.name})"
-        return revision.about(iri), title, (
+        return (revision.about(iri), views["suggest"].who), title, (
             f"<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>{esc(title)}</title></head><body>"
             f"<main><h1>{esc(title)}</h1>{claim_body(claim, revision.passages(iri))}</main></body></html>\n").encode()
     read = []
@@ -616,33 +633,32 @@ def challenge(viewer, iri, program):
     try:
         with tempfile.TemporaryDirectory(prefix="claim-") as folder:
             decision, words = annotate(program, Path(folder), open_page)
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+    except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as exc:
         if isinstance(exc, Invalid):
             raise
         raise Invalid("Plannotator did not run to its end or gave no answer that can be read") from None
     if decision == "dismissed":
         print("NOTHING SENT: closed without an answer")
         return 1
-    about = read[0]
+    about, _ = read[0]
     note = {"about": json.dumps({**about, "decision": decision}, ensure_ascii=False), "change": words or AGREED,
             "reason": WORDS if words else NO_WORDS}
 
-    def send(made):   # only while the reader may still read all that they saw, and it still says the same
+    def send(made):   # only for the same reader, who may still read all that they saw, while it still says the same
         if isinstance(made, Exception):
             raise made
-        if made[0] != about:
+        if made[0] != read[0]:
             return None
         policy = viewer.current()
         return viewer.suggest(policy, policy.view(viewer.secret, viewer.view.purpose, "suggest"), viewer.view.purpose,
                               {"body": json.dumps(note)})
-    wrote = f" You wrote:\n{words}" if words else ""
     try:
         sent = viewer.whole(make, send)
     except (Refused, Unusable, Unavailable, Invalid):
-        print(f"NOTHING SENT.{wrote}")
+        give_back(words)
         raise
     if sent is None:
-        print(f"NOTHING SENT: what you read is no longer what the view shows. Read the rule again.{wrote}")
+        give_back(words, ": what you read, or your name in the access file, has changed. Read the rule again")
         return 1
     print(f"SENT {json.loads(sent[1])['received']}: {decision}, about {about['revision']}")
     return 0

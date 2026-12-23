@@ -63,8 +63,8 @@ words waits for the steward.
 it closed leaves a view. A page is made of several answers, so the view looks at
 every permission again, under the same lock, just before the page leaves. The
 same holds when a rule goes to Plannotator and when a comment goes to the intake
-folder. A comment is sent only while the reader may still read everything they
-saw and it still says the same. If it is not sent, the tool prints the reader's
+folder. A comment is sent only while the same reader may still read everything
+they saw and it still says the same. If it is not sent, the tool prints the reader's
 words back.
 
 **What Plannotator gets.** One rule on one page, in a temporary folder that is
