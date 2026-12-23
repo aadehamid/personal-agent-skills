@@ -138,6 +138,15 @@ permitted_rule = [
     'post: __return__',
 ]
 
+['skills/data/ontology-discovery/scripts/test_score.py']
+covering_rule = [
+    '(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int',
+    'pre: 0 <= a < b and 0 <= c < d and 0 <= e < f and 0 <= g < h',
+    'pre: (a, b) != (c, d) and (e, f) != (g, h)',
+    'post: (__return__ == 0) == (not (e <= a and b <= f) and not (g <= a and b <= h) and not (e <= c and d <= f) and not (g <= c and d <= h))',
+    'post: (__return__ == 2) == ((e <= a and b <= f and g <= c and d <= h) or (g <= a and b <= h and e <= c and d <= f))',
+]
+
 ['skills/data/ontology-discovery/scripts/test_workbook.py']
 treatment_rule = [
     '(protected_column: bool, workbook_protects: bool, formula: bool, repeats: bool, covered: bool, resolved: bool) -> str',
