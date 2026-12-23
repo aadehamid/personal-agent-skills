@@ -50,5 +50,6 @@ skipped question as agreement is recorded here.
 | 2026-12-23 | [Retiring a term or a release without losing its history](2026-12-23-retirement.md) | Decided |
 | 2026-12-23 | [Staging a release candidate that holds nothing private or undeclared](2026-12-23-release-candidate.md) | Decided |
 | 2026-12-23 | [Measuring an extraction before anyone relies on it](2026-12-23-score-extraction.md) | Decided |
+| 2026-12-23 | [Showing an ontology with made-up records that can be taken away again](2026-12-23-demo-switch.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.

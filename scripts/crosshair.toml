@@ -308,6 +308,16 @@ match_up_to_three = [
     'post: __return__ == brute_force_size(3, 3, lambda i, j: (e00, e01, e02, e10, e11, e12, e20, e21, e22)[i * 3 + j])',
 ]
 
+['skills/data/ontology-validation/scripts/test_demo.py']
+source_rule = [
+    '(reads_data: bool, live: bool, reached: bool, on: bool, asked: bool) -> str',
+    'post: (__return__ == "demo") == (reads_data and not live and on and asked)',
+    'post: (__return__ == "live") == (reads_data and live and reached)',
+    'post: (__return__ == "unavailable") == (reads_data and live and not reached)',
+    'post: (__return__ == "model") == (not reads_data)',
+    'post: (__return__ in ("off", "nothing")) == (reads_data and not live and not (on and asked))',
+]
+
 ['skills/data/ontology/scripts/test_identities.py']
 link_rule = [
     '(decided: bool, tested: bool, agree: bool, conflict: bool, unique: bool, affects: bool, waits: bool) -> bool',

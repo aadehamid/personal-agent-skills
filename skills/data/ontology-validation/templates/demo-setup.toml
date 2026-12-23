@@ -1,0 +1,19 @@
+# What demo.py may read (contract ontology-session/1). Paths are relative to this file. Nothing here is a record.
+session = 'ontology-session/1'
+model = ['releases/purchasing/1.0.0/purchasing.ttl']   # the approved ontology; never written to
+
+[[question]]
+id = 'open-differences'
+query = 'queries/open-differences.rq'   # a SELECT
+reads = 'data'                          # needs records: no answer when only the model is there
+
+[[question]]
+id = 'terms'
+query = 'queries/terms.rq'
+reads = 'model'                         # what the ontology itself says: the same answer in every session
+
+# One of the two, or neither. A session with a live source has no demonstration.
+[demo]
+pack = 'demo-pack'
+# [live]
+# query_url = 'https://store.example.org/purchasing/query'

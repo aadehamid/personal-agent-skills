@@ -139,7 +139,7 @@ echo "== ontology-discovery skill scripts =="
 # Reconciliation uses both.
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_OPENPYXL=1 REQUIRE_SPACY=1 uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 --with spacy==3.8.21 python -m unittest -q test_reconcile)
 echo "== ontology-validation skill scripts =="
-(cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python -m unittest -q test_check_answer test_answer_set test_readiness test_check_request)
+(cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python -m unittest -q test_check_answer test_answer_set test_readiness test_check_request test_demo)
 
 echo
 echo "== ontology-change skill scripts =="

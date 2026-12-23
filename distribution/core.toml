@@ -233,6 +233,11 @@ path = 'skills/ontology-to-lpg/scripts/test_engine_gate.py'
 text = '''NEO4J_PASSWORD": "sample-credential"'''
 reason = 'a made-up password for a test without a store'
 
+[[accepted]]
+path = 'skills/ontology-validation/scripts/test_demo.py'
+text = '''://user:pw@'''
+reason = 'a made-up address with a password, which the test refuses'
+
 [[fetch]]
 path = 'skills/ontology-to-lpg/scripts/copy_graph.py'
 what = 'the graph database whose address its caller gives'
@@ -280,6 +285,10 @@ what = 'the graph or triple store whose address its caller gives'
 [[fetch]]
 path = 'skills/ontology-to-lpg/scripts/triplestore.py'
 what = 'the graph or triple store whose address its caller gives'
+
+[[fetch]]
+path = 'skills/ontology-validation/scripts/demo.py'
+what = 'the live source whose address the session file gives'
 
 [[fetch]]
 path = 'skills/rdf-store/scripts/rdfstore.py'

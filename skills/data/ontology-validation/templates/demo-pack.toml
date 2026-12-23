@@ -1,0 +1,25 @@
+# A made-up set of records for showing one ontology (contract ontology-demo/1). Keep it in its own folder, apart from
+# the ontology, and put nothing real in it: no project record, no name of a person, no comment.
+demo = 'ontology-demo/1'
+id = 'short-delivery'
+version = '1'
+scenario = 'Ten units ordered and invoiced, eight received'
+namespace = 'https://demo.example/short-delivery/'   # every record's IRI starts with this, and nothing else does
+model_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'   # demo.py status prints it
+# Wording of rules that are made up for the show, so that a copy of one in the ontology is found.
+rules = ['A demonstration order is held when eight units arrive']
+
+[[file]]
+path = 'records.ttl'
+sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+
+# Each query that the expected answers use: a copy of the session's query of that question.
+[[query]]
+path = 'open-differences.rq'
+sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+
+# An answer contract (answer-contract.toml or answer-set-contract.toml) whose question is an id in the session file.
+# Expect at least a known answer, a missing value and an exception.
+[[expect]]
+path = 'open-differences.toml'
+sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
