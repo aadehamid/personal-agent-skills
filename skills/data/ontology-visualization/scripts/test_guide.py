@@ -396,11 +396,15 @@ Before a table
                      f"Ask first.[^1]\n\n[^1]: {old}", "- Never:\n\n  > ## Example\n  >\n  > Pay now."):
             self.quote(body, "Pay now.", 1)
         for body, quote in (("Consult the [lending policy](policy.md).", "Consult the lending policy."),
-                            ("**Pay now.** Go.", "Pay now."), ("Ask (first). Pay now.", "Pay now."), ("Pay *now*. Go.", "Pay now."), ("Pay R&amp;D.", "Pay R&D."),
+                            ("**Pay now.** Go.", "Pay now."), ("Pay now. `pay.py` does it. Go.", "Pay now."),
+                            ("Pay now. `pay.py` does it. Go.", "`pay.py` does it."), ("Go. (`pay.py` helps.)", "Go."),
+                            ("Ask (first). Pay now.", "Pay now."), ("Pay *now*. Go.", "Pay now."), ("Pay R&amp;D.", "Pay R&D."),
                             ("> Pay now.", "Pay now."), ("Pay \\*now\\*.", "Pay \\*now\\*.")):
             self.quote(body, quote, 0)
         self.assertIn("> Pay \\*now\\*.\n", self.quote("Pay \\*now\\*.", "Pay \\*now\\*.", 0))
         self.quote("A <br> b.", "A <br> b.", 1)
+        self.quote("Never use e.g. `rm`.", "`rm`.", 1)
+        self.quote("Never use the old way (Look. `rm` works. Go).", "`rm` works.", 1)
         self.assertIn("> Use `a|b`.\n", self.quote("Use `a|b`.", "Use `a|b`.", 0))
 
     def test_a_heading_inside_a_quotation_or_a_list_starts_no_section(self):

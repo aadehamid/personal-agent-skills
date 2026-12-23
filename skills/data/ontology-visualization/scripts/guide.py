@@ -385,13 +385,13 @@ def edges(text):
     nothing starts or ends inside code, brackets or quotation marks."""
     starts, ends = {0}, {len(text)} if re.search(r"[.!?][\"')\u201d]*$", text) else set()
     code = [range(m.start(), m.end()) for m in re.finditer("\ue000[^\ue001]*\ue001", text)]
-    for mark in re.finditer(r"([.!?])([\"')\u201d]*) (?=[\"'(\u201c]*(\w))", text):
+    for mark in re.finditer(r"([.!?])([\"')\u201d]*) (?=[\"'(\u201c]*([\w\ue000]))", text):
         word = re.search(r"((?:\w\.)*\w*)$", text[:mark.start()])[1]
         short = mark[1] == "." and (len(word) == 1 and word.isalpha() or "." in word or word.casefold() in SHORT)
         before = text[:mark.end() - 1]
         inside = (before.count("(") > before.count(")") or before.count("\u201c") > before.count("\u201d")
                   or before.count('"') % 2 or any(mark.start() in one for one in code))
-        if mark[3].isupper() and not short and not inside:
+        if (mark[3].isupper() or mark[3] == CODE[0]) and not short and not inside:
             ends.add(mark.end() - 1)
             starts.add(mark.end())
     return starts, ends
