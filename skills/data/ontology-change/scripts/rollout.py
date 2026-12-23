@@ -34,7 +34,10 @@ deliver.py calls it current for that side's delivery file and it answers that si
 a side when it is byte for byte that side's file, and that file shows what the rollout file says. From this:
   before, after   the store and every copy are on that side, and the side is still what was approved
   partial         they are on different sides
-  unknown         something could not be read, is on neither side, or changed between two looks
+  unknown         something could not be read, is on neither side, or changed between two looks. The list of
+                  consequences counts too: when it cannot be read, nobody can say what is still to be put right
+A file that does not show its side says nothing for that copy on that side, and status names it. What is known of the
+store and of the other copies stands.
 The consumer may use what it reads on "before", and on "after" while the move stands. After "back" was asked for,
 "after" is no longer good. Everywhere else it stops. The verdict is
   not started     nothing was moved
@@ -226,23 +229,25 @@ def compare_answers(rollout, before, after):
 
 
 def check_copies(rollout, parts):
-    """What is wrong with the files that say how each copy looks on each side."""
+    """What is wrong with the files that say how each copy looks on each side, as (copy, number of the side, words)."""
     wrong = []
     for copy in rollout.copies:
         for item in copy["files"]:
             data = {name: rollout.inputs.read(rollout.home / item[name]) for name in parts}
             for name in parts:
+                about = copy["id"], SIDES.index(name) + 1
                 if hashlib.sha256(data[name]).hexdigest() in {f["sha256"] for f in parts[name]["release"]["files"]}:
                     continue
                 text, other = item.get(f"shows_{name}"), data.get(SIDES[name == "before"])
                 here = f"copy {copy['id']}: {item[name]}"
                 if text is None:
-                    wrong.append(f"{here} is no file of that release; give in shows_{name} a text that only this side "
-                                 "shows")
+                    wrong.append((*about, f"{here} is no file of that release; give in shows_{name} a text that only "
+                                          "this side shows"))
                 elif text.encode() not in data[name]:
-                    wrong.append(f"{here} does not show {text!r}")
+                    wrong.append((*about, f"{here} does not show {text!r}"))
                 elif other not in (None, data[name]) and text.encode() in other:
-                    wrong.append(f"{here}: the other side shows {text!r} too, so it does not tell them apart")
+                    wrong.append((*about, f"{here}: the other side shows {text!r} too, so it does not tell them "
+                                          "apart"))
     return wrong
 
 
@@ -295,7 +300,7 @@ def make_plan(rollout):
     if before["release"]["hash"] == after["release"]["hash"]:
         wrong.append("both sides deliver the same release, so there is nothing to move")
     rows, more = compare_answers(rollout, deliveries["before"], deliveries["after"])
-    wrong += more + check_copies(rollout, parts) + check_report(
+    wrong += more + [says for *_, says in check_copies(rollout, parts)] + check_report(
         rollout, parts, "assessment", "change-impact/1", check_assessment) + check_report(
         rollout, parts, "rehearsal", STATUS, check_rehearsal)
     parts["evidence"] = {rollout.fields[k]: rollout.inputs.digest(rollout.home / rollout.fields[k])
@@ -605,10 +610,12 @@ def cmd_back(args):
     return code
 
 
-def look_all(rollout, parts, deliveries, between=lambda: None):
+def look_all(rollout, parts, deliveries, between=lambda: None, doubt=()):
     """The store and every copy with the sides each is on, why something is on none, and what between() gave. It looks
     at everything twice, so it notices whatever changed and stayed changed. What went there and back between the two
-    looks stays unseen: a store and its copies have no common moment at which a program could read them all."""
+    looks stays unseen: a store and its copies have no common moment at which a program could read them all. doubt
+    holds (copy, number of a side) for each file that does not show how that copy looks on that side. It says nothing
+    for that side, and nothing about any other copy."""
     units, reasons = look_once(rollout, parts, deliveries)
     found = between()
     again, _ = look_once(rollout, parts, deliveries)
@@ -617,6 +624,9 @@ def look_all(rollout, parts, deliveries, between=lambda: None):
         if unit["on"] != later["on"]:
             unit["on"] = 0
             reasons.append(f"{unit['unit']} changed while it was looked at; run it again")
+    for name, side in doubt:
+        for unit in (u for u in units if u["unit"] == name and u["kind"] != "store"):
+            unit["on"], unit["could_be_on"] = unit["on"] & ~side, unit["could_be_on"] | side
     return units, reasons, found
 
 
@@ -647,10 +657,8 @@ def stand(rollout, journal, between=lambda: None):
         else:
             deliveries[name], parts[name] = delivery, part
     wrong = check_copies(rollout, parts)   # before the first move no approval vouches for these files yet
-    if wrong:
-        reasons += wrong
-        deliveries, parts = {}, {}
-    units, why, found = look_all(rollout, parts, deliveries, between)
+    reasons += [says for *_, says in wrong]
+    units, why, found = look_all(rollout, parts, deliveries, between, [about for *about, _ in wrong])
     at = where([u["on"] for u in units])
     if Journal(rollout.journal).raw != journal.raw:
         why, at = [*why, "another run wrote to the journal meanwhile; run it again"], "unknown"
@@ -662,8 +670,16 @@ def look_at(rollout, journal):
     now, move, back = deliver().now(), journal.last("move"), journal.last("back")
     asked = "" if not move else "before" if back else "after"
     since = datetime.fromisoformat((back or move)["at"]) if move else None
-    parts, units, why, at, (rows, open_items) = stand(
-        rollout, journal, lambda: read_consequences(rollout, since.date()) if move else ([], []))
+
+    def consequences():
+        try:
+            return *(read_consequences(rollout, since.date()) if move else ([], [])), None
+        except (BadInput, OSError) as exc:   # what the store and the copies hold is known all the same
+            return [], [], f"nobody can say what the answers led to: {exc}"
+
+    parts, units, why, at, (rows, open_items, unread) = stand(rollout, journal, consequences)
+    if unread:
+        why, at = [*why, unread], "unknown"
     if journal.events and journal.events[-1]["event"] != "ended":
         last = journal.events[-1]
         why.append(f"the step \"{last['event']}\" of {last['at']} was interrupted; what counts is what is there now")
@@ -677,6 +693,7 @@ def look_at(rollout, journal):
         "environment": rollout.fields["environment"], "looked_at": now.isoformat(timespec="seconds"),
         "asked": asked or None, "at": at, "consumer_may": "use" if may_use(at, asked) else "stop", "verdict": result,
         "releases": {n: whole[n]["release"]["hash"] if n in whole else None for n in SIDES},
+        "compared_with": {n: digest(parts[n]) if n in parts else None for n in SIDES},
         "uses": sorted({u for n in SIDES if n in whole for u in whole[n]["uses"]}),
         "went_over": any(e["event"] == "back" and e["came_from"] == "after" for e in journal.events),
         "units": [{**u, "on": names[u["on"]], "could_be_on": [

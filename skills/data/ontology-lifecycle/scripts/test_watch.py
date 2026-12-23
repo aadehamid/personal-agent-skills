@@ -278,10 +278,19 @@ class Sources(Library):
         self.assertTrue(any("C1 reaches shelves, and no restriction" in s for _, s in self.told(report)))
 
     def test_a_clock_that_goes_back_between_two_readings_supports_nothing(self):
-        times = [START, START, START - timedelta(hours=1)]   # for the looks, the ledger and the status
-        with mock.patch.object(watch, "now", lambda: times.pop(0)):
-            self.assertEqual(self.run_("scan")[0], 2)
-        self.assertEqual(times, [])
+        def scan(turn, hours=2):
+            """The clock goes back an hour just before one reading of it."""
+            read = []
+            with mock.patch.object(watch, "now", lambda: read.append(1) or START + timedelta(
+                    hours=hours - (len(read) > turn))):
+                return *self.run_("scan"), len(read)
+
+        scan(99, 0)
+        count = scan(99, 0)[2]
+        # The last two readings are for the ledger and for the status.
+        for back, said in ((2, "the clock went back while"), (1, "later than this clock")):
+            code, out, _ = scan(count - back)
+            self.assertEqual((code, said in out), (2, True), out)
 
     def test_an_open_report_reaches_a_use_that_came_later(self):
         self.run_("report", "--item", "policy", "--by", "x", "--words", "14 days.", "--on", "2026-12-14")
@@ -833,6 +842,26 @@ class Terms(Library):
         self.document("\n" + text)
         self.again()
         self.assertEqual(self.found()[0], 0)
+
+    def test_a_use_that_comes_to_rely_on_a_changed_concept_is_reached_too(self):
+        """The new terms were approved, so the next looks find nothing, and shelves still has to be repaired."""
+        self.vocabulary(TERMS.LENDING.replace('"amount owed"@en', '"amount owed"@en, "sum at risk"@en'))
+        self.again()
+        self.run_("scan")
+        self.assertEqual([c["uses"] for c in self.status()["open_cases"]], [["reminders"]])
+        (self.dir / "base.json").unlink()
+        self.assertEqual(self.run_("baseline", "--item", "memo", "--out", self.dir / "base.json")[0], 0)
+        self.items["memo"]["look"]["sha256"] = self.sha("base.json")
+        self.run_("scan")
+        self.uses["shelves"]["concepts"].append(TERMS.L + "other")   # this one did not change
+        self.run_("scan")
+        self.assertEqual([c["uses"] for c in self.status()["open_cases"]], [["reminders"]])
+        self.uses["shelves"]["concepts"].append(TERMS.L + "exposure")
+        self.assertEqual([c["uses"] for c in self.status()["open_cases"]], [["reminders", "shelves"]])
+        self.run_("scan")
+        self.uses["shelves"]["concepts"] = [TERMS.L + "default"]   # and it stays reached
+        self.run_("scan")
+        self.assertEqual([c["uses"] for c in self.status()["open_cases"]], [["reminders", "shelves"]])
 
     def test_a_use_that_relies_on_more_concepts_needs_a_new_review(self):
         self.vocabulary(TERMS.LENDING.replace('"amount owed"@en, ', ""))

@@ -737,6 +737,115 @@ class Closing(Library):
         with mock.patch.object(watch, "look", new_owner):
             self.stays("only clerk")
 
+    def test_a_use_that_rested_on_the_item_for_a_moment_has_to_be_accepted(self):
+        self.repair()
+        self.run_("scan")
+        self.assertEqual(self.accept()[0], 0)
+        self.days(2)
+        self.items["policy"]["uses"] = ["reminders", "shelves"]
+        refused = self.run_("report", "--item", "absent", "--by", "x", "--words", "y", "--on", "2026-12-14")
+        self.assertEqual(refused[0], 2)
+        self.items["policy"]["uses"] = ["reminders"]
+        self.stays("shelves: head has not accepted the repair as it is now")
+        self.assertEqual(self.status()["open_cases"][0]["uses"], ["reminders", "shelves"])
+
+    def test_a_case_about_the_whole_item_reaches_a_use_whatever_concepts_it_lists(self):
+        self.uses["shelves"]["concepts"] = ["urn:x:loan"]
+        self.repair()   # C1, on a difference
+        self.run_("scan")
+        self.assertEqual(self.run_("report", "--item", "letters", "--by", "reader", "--words", "It is wrong.",
+                                   "--on", "2026-12-14")[0], 0)
+        for item in ("policy", "letters"):
+            self.items[item]["uses"] = ["reminders", "shelves"]
+        self.run_("scan")
+        for item in ("policy", "letters"):
+            self.items[item]["uses"] = ["reminders"]
+        self.run_("scan")
+        self.assertEqual([c["uses"] for c in self.status()["open_cases"]], [["reminders", "shelves"]] * 2)
+
+    def test_a_case_about_some_concepts_reaches_who_relies_on_them_or_does_not_say(self):
+        def scan(day, outcome, scope, *concepts, pin="p", item="terms"):
+            uses = [u for u, listed in scope.items() if set(concepts) & set(listed or [])]
+            return {"event": "scan", "at": f"2026-12-{day:02}", "found": {item: {
+                "outcome": outcome, "key": " ".join(concepts), "says": [], "pin": pin, "scope": scope, "uses": uses,
+                "respond_days": 1, "every_days": 9, **({"concepts": list(concepts)} if concepts else {})}}}
+
+        till = {"till": ["price"]}
+        later = {**till, "shop": ["price", "tax"], "van": ["tax"], "kiosk": None}
+        opened = [scan(1, "differs", till, "price"), scan(2, "same", till)]
+        case = watch.Standing([*opened, scan(3, "same", later), scan(4, "same", till)]).cases["C1"]
+        self.assertEqual(case["uses"], ["kiosk", "shop", "till"])
+        # C1 is closed and tax changes. Then the letter of C1 proves wrong: C2 takes over what C1 was about
+        closing = {"event": "close", "case": "C1", "at": "2026-12-05", "by": "", "words": "", "evidence": {},
+                   "gone": [], "rests_on": {"terms": "p", "letter": "l"}}
+        again = [closing, scan(6, "differs", till, "tax", pin="q"), scan(7, "differs", till, pin="l", item="letter")]
+        standing = watch.Standing([*opened, *again, scan(8, "same", {**till, "cart": ["price"]}, pin="q")])
+        self.assertEqual(standing.cases["C2"]["uses"], ["cart", "till"])
+
+    def test_a_slow_look_adds_no_time_to_the_others(self):
+        """The policy and the letters are read ten minutes too early, and a checker takes a quarter of an hour."""
+        self.item("printer", "checker", program=["true"], says="ok", seconds=1800)
+        self.uses["reminders"]["served_by"].append("printer")
+        with mock.patch.object(watch, "run", lambda *_: (0, "ok")):
+            self.repair()
+            self.run_("scan")
+            self.assertEqual(self.act("accept", "--use", "reminders", "--unchanged", "printer", by="head")[0], 0)
+            self.days(1)
+        first = self.clock
+
+        def slow(*_):
+            self.clock += timedelta(minutes=15)
+            return 0, "ok"
+
+        self.clock += DAY - timedelta(minutes=10)
+        self.receipt("14 days")
+        with mock.patch.object(watch, "run", slow):
+            self.stays("reminders: letters has to be found good for 2 days")
+            self.clock = first + DAY
+            self.receipt("14 days")
+        with mock.patch.object(watch, "run", lambda *_: (0, "ok")):
+            self.clock += timedelta(minutes=30)
+            self.assertEqual(self.close()[0], 0)
+
+    def test_one_slow_look_is_enough_where_no_time_is_asked_for(self):
+        def slow(*_):
+            self.clock += timedelta(minutes=15)
+            return 0, "ok"
+
+        self.item("printer", "checker", program=["true"], says="ok", seconds=1800)
+        self.uses["reminders"] |= {"served_by": ["letters", "van", "printer"], "observe_days": 0}
+        with mock.patch.object(watch, "run", slow):
+            self.repair()
+            self.run_("scan")
+            self.assertEqual(self.status()["open_cases"][0]["to_close"], [
+                "reminders: head has not accepted the repair as it is now"])
+            self.assertEqual(self.act("accept", "--use", "reminders", "--unchanged", "printer", by="head")[0], 0)
+            self.assertEqual(self.close()[0], 0)
+
+    def test_a_run_begins_when_its_first_look_is_over(self):
+        """Nobody knows when in a quarter of an hour a slow checker read what it checks."""
+        self.item("printer", "checker", program=["true"], says="ok", seconds=1800)
+        self.uses["reminders"] |= {"served_by": ["letters", "van", "printer"], "observe_days": 1}
+        first = self.clock
+
+        def slow(*_):
+            self.clock += timedelta(minutes=15)
+            return 0, "ok"
+
+        with mock.patch.object(watch, "run", slow):
+            self.repair()
+            self.run_("scan")
+            run = self.status()["open_cases"][0]["good"]["printer"]
+            self.assertEqual([datetime.fromisoformat(run[k]) - first for k in ("last", "first")],
+                             [timedelta(0), timedelta(minutes=15)])
+            self.assertEqual(self.act("accept", "--use", "reminders", "--unchanged", "printer", by="head")[0], 0)
+            for minutes, enough in ((10, False), (30, True)):
+                self.clock = first + DAY + timedelta(minutes=minutes)
+                self.receipt("14 days")
+                code, out = self.close()
+                self.assertEqual(code == 0, enough, out)
+                self.assertEqual("printer has to be found good for 1 days" in out, not enough, out)
+
     def test_a_use_that_came_and_went_without_a_scan_has_to_be_named(self):
         self.repair()
         self.run_("scan")
@@ -954,7 +1063,8 @@ class Closing(Library):
         path.unlink()
         for event in (e for e in events if e["event"] != "watched"):   # that version did not note the watch file
             for found in event["found"].values():
-                del found["every_days"]
+                for new in {"every_days", "as_of", "until", "against"} & set(found):
+                    del found[new]
             self.clock += timedelta(minutes=1)
             watch.Ledger(path).add({k: v for k, v in event.items() if k in ("event", "found")})
         self.clock += timedelta(minutes=1)
@@ -1121,6 +1231,41 @@ class Bakery(Till or unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("the last look at store did not find it good", out)
         self.assertEqual(self.ask("scan")[0], 1)
+
+    def test_an_acceptance_is_of_the_files_that_say_how_a_copy_should_look(self):
+        """Before the first move no approval keeps them the same. The page still shows what tells the sides apart."""
+        self.ready()
+        self.write("viewer-1.0.0.html", (self.home / "viewer-1.0.0.html").read_text() + "<p>Collect no price.</p>")
+        self.refresh("1.0.0", "viewer")
+        code, out = self.act("close", by="baker")
+        self.assertEqual(code, 2)
+        self.assertIn("till owner has not accepted the repair as it is now", out)
+        self.assertIn("store has to be found good for 1 days", out)
+        self.write("viewer-2.0.0.html", (self.home / "viewer-2.0.0.html").read_text() + "<p>Soon.</p>")
+        self.assertEqual(self.act("accept", "--use", "till", "--unchanged", "store", by="till owner")[0], 0)
+        self.clock += timedelta(days=1)   # how the release looks that is still to come is no part of this repair
+        self.write("viewer-2.0.0.html", (self.home / "viewer-2.0.0.html").read_text() + "<p>Very soon.</p>")
+        self.assertEqual(self.act("close", by="baker")[0], 0)
+
+    def test_what_is_wrong_elsewhere_does_not_hide_a_copy_that_is_wrong(self):
+        self.ready()
+        self.assertEqual(self.act("close", by="baker")[0], 0)
+        self.refresh("2.0.0", "tablet")
+        self.write("viewer-2.0.0.html", "Nothing.\n")
+        self.ask("scan")
+        self.assertEqual(self.case()["reopened"][0]["why"], "store differs")
+
+    def test_consequences_that_nobody_can_read_do_not_hide_a_copy_that_is_wrong(self):
+        self.closed()
+        self.assertEqual(self.act("close", by="baker")[0], 0)
+        self.held_invoice()
+        (self.home / "corrections.toml").unlink()
+        self.ask("scan")
+        self.assertIsNone(self.case())   # nothing is known to be wrong yet
+        self.assertIn("nobody can say what the answers led to", str(self.case("C2")["findings"]))
+        self.refresh("1.0.0", "viewer")
+        self.ask("scan")
+        self.assertEqual(self.case("C2")["contradicts"] or self.case()["reopened"][0]["why"], "store differs")
 
     def test_a_copy_that_recovers_during_the_look_opens_the_case_again(self):
         self.ready()

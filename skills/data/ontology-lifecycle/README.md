@@ -48,7 +48,7 @@ A property ends in one of four ways. It is *in sync*. It was *updated*: the mode
 
 - TLC checks this on a model of one case and one consumer over six days, with up to two closings, over 280,329 states. A second configuration without observation has 466,153. Each of the seven guards is removed in turn, and each time somebody accepts or closes a case wrongly.
 - CrossHair confirms the three pure rules: whether a look carries on an unbroken run of good looks, whether that run proves the repair, and when a case may be closed.
-- The tests deliver an old success after the reopening, and move a real store and its copies there and back. The model has no watch file, so only the tests show what happens when a pin, a use or an item is changed, taken out or put back. Two tests change the rollout file and the watch file before each single read that a command makes, and put it back before each later one.
+- The tests deliver an old success after the reopening, and move a real store and its copies there and back. The model has no watch file, and a look takes no time in it. So only the tests show what happens when a pin, a use or an item is changed, taken out or put back, and when a look takes long. Two tests change the rollout file and the watch file before each single read that a command makes, and put it back before each later one.
 
 The model assumes that a receipt is true. The models are kept in step with the script by hand.
 
@@ -67,7 +67,7 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - For `terms`, it says that a line holds no known term. It cannot say that the line holds a missing one. It trusts that `terms.py` wrote the report, and checks that the report is about the present files.
 - It cannot compare lines of a document that may not be read here. It counts them, and sends each new version of such a document to a person.
 - A report about something that nobody watches can be dismissed on evidence alone, because there is nothing to look at. To close such a case, every use still has to show the repair and its owner has to accept it.
-- It runs the check, the witness and the checker commands that the watch file names. It cannot stop such a command from writing files.
+- It runs the check, the witness and the checker commands that the watch file names. It cannot stop such a command from writing files, and it does not notice when the program behind a checker command becomes another one.
 - The ledger holds no text of a document. For a changed property it names the file, and `assurance.py` shows the lines. The words that a person gives to `report` or `dismiss` are kept as given.
 - The ledger shows an edited or missing line in the middle, not lines cut from the end. Keep it under version control or in a backup.
 - It needs a file system with `flock`, on macOS or Linux.
