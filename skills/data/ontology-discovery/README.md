@@ -83,7 +83,7 @@ The rule that picks a passage's status and the test for restricted lines are pur
 
 The rule that picks which lines spaCy may read is a pure function too: `test_extract.permitted_rule` is confirmed over all paths for files of up to six lines and one restricted range, and a test checks every file of up to six lines with up to two ranges. A test also checks the normalization map on every text of up to four characters from an alphabet with separate and combined accents.
 
-The matching of answers and candidates in `score.py` is a pure function as well. CrossHair confirms `test_score.covering_rule` over all paths, for any two answers and any two candidates at any place. A test also compares every choice of up to three answers and three candidates on four characters with the best result of trying every pairing.
+The matching of answers and candidates in `score.py` is a pure function as well. CrossHair confirms `test_score.covering_rule` over all paths, for two different answers and two different candidates at any place. A test also compares every choice of up to three answers and three candidates on four characters with the best result of trying every pairing.
 
 The rule for what becomes of a workbook cell (denied, withheld, merged, unresolved or shown) is a pure function as well. CrossHair confirms `test_workbook.treatment_rule` over all paths, and a test checks all 64 combinations of its six facts. The proof covers the rule, not openpyxl or the code that reads the cells and gathers the facts; the other tests cover those by example.
 

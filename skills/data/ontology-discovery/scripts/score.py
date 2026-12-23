@@ -66,7 +66,8 @@ def read_key(path):
     try:
         sha256 = hashlib.sha256(tc.read_regular(path, tc.INPUT_LIMIT)).hexdigest()
     except (OSError, ValueError):
-        sha256 = None   # read_toml says what is wrong
+        tc.read_toml(path, "key")   # says what is wrong
+        raise Invalid("the key was not there at first; run this again") from None
     data = tc.read_toml(path, "key", sha256)
     tc.fields(data, "the key", ("key", "task", "domain", "source", "sha256", "written_by", "item"))
     if data["key"] != KEY_VERSION:
@@ -139,13 +140,13 @@ def score(candidates_path, sources_path, key_path, said=()):
     if same_person(patterns.get("approved_by"), key["written_by"]):
         raise Invalid("the person who approved the patterns also wrote the key; somebody else has to write it")
     done = report.get("extraction") == "done"
-    if done:
-        code, lines = extract.replay_data(report, sources)
-        if code:
-            raise Invalid("the candidates do not replay, so they get no score: "
-                          + next(line for line in lines if not line.startswith("OK ")))
-        if any(entry.get("label") not in extract.LABELS for entry in items):
-            raise Invalid("a candidate has a label that the key cannot have")
+    # A skipped extraction is replayed too: what it could have read may be restricted by now.
+    code, lines = extract.replay_data(report, sources)
+    if code:
+        raise Invalid("the candidates do not replay, so they get no score: "
+                      + next(line for line in lines if not line.startswith("OK ")))
+    if any(entry.get("label") not in extract.LABELS for entry in items):
+        raise Invalid("a candidate has a label that the key cannot have")
     doc = extract.Text(source, "score")
     _, repeating, names, runs, _ = extract.screened(doc, source, sources)
     answers, critical, withheld = {}, set(), 0

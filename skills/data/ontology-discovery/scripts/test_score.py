@@ -262,7 +262,32 @@ class OneReading(Case):
             self.change_after_reading("key.toml", other)
 
 
+    def test_a_key_that_appears_after_the_first_reading_is_refused(self):
+        self.candidates()
+        path = self.key()
+        read, seen = tc.read_regular, []
+
+        def reading(where, limit):
+            if Path(where) == path and not seen:
+                seen.append(where)
+                raise FileNotFoundError
+            return read(where, limit)
+        with unittest.mock.patch.object(tc, "read_regular", reading), self.assertRaisesRegex(tc.Invalid, "not there at first"):
+            score.read_key(path)
+
+
 class Refusals(Case):
+    def test_a_missing_key(self):
+        self.candidates()
+        self.refused("cannot read the key: the file is missing")
+
+    def test_a_skipped_extraction_when_a_line_was_restricted_since(self):
+        self.key()
+        self.candidates([], extraction="skipped", profile=None)
+        self.p.sources[0]["restricted_lines"] = [[2, 2]]
+        self.p.write_sources()
+        self.refused("do not replay")
+
     def test_a_skipped_extraction_of_another_version(self):
         self.key()
         self.candidates(extraction="skipped", profile=None, source={"id": "S1", "sha256": "0" * 64})
