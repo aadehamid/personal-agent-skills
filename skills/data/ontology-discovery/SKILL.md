@@ -49,8 +49,8 @@ set `UV_PYTHON` to a compatible version for this session.
    place in the original file. Check it with `--replay <report> --sources sources.toml`, again whenever the sources
    record changes. Exit 3 means spaCy or its language data is missing: say so, and continue by hand from step 8.
    When the report says a person with access must check the candidates, say so before anyone shares them.
-   The rules find only the wordings they list. On eight documents they had not seen (README, "First measurement"),
-   they found every term but only 9 of 22 exceptions, so read all permitted text for exceptions yourself, also where nothing was found.
+   The rules find only the wordings they list, so read all permitted text for exceptions yourself, also where
+   nothing was found.
    Before anyone relies on the candidates without that reading, measure them: somebody other than the patterns'
    approver fills `templates/key.toml` for documents the patterns were not written from, before the first run. Then run
    `uv run --no-project --python=">=3.11" python scripts/score.py <report>.json --sources sources.toml --key key.toml --report <new-file>.json`

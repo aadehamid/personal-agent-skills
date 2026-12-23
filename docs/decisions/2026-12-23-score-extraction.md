@@ -22,6 +22,6 @@ The design below is the agent's, made under a standing delegation from the owner
 
 ## Consequences
 
-- The first measurement is in the skill's README: on documents they had not seen, the rules missed 8 of 13 critical exceptions. The skill now tells the agent to read all permitted text for exceptions, also where nothing was found.
+- In a first trial on documents they had not seen, the rules missed exceptions whose wording no pattern listed. The trial's documents and key stay out of this repository, so that nobody fits patterns to them, and so its figures are not given as facts here. The skill now tells the agent to read all permitted text for exceptions, also where nothing was found.
 - The patterns were not improved on these documents, because a score on documents that patterns were adjusted to says nothing about new ones. Better patterns need new documents and a new key.
 - Trained spaCy models, other local models and hosted models are not measured. They need a tool that writes the same candidates format, and hosted ones the owner's approval for the cost.
