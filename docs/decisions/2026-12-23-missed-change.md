@@ -21,10 +21,10 @@ The design below is the agent's, made under a standing delegation from the owner
 - **A use is supported only when everything it rests on was compared in time.** A use that nothing watches is unknown. A look counts only for the pin, the uses and the concepts that the watch file named at that moment.
 - **Restrictions are approved in advance, for each use.** Without one, the use is under review and its owner is asked.
 - **An unknown scope reaches every use.** So does a report about something that nobody watches.
-- **Only a false alarm can be dismissed here.** The dismissal names a digest of what was reviewed, looks again first, and covers that exact content and those uses only. A broken property, a lapsed exception and a pin that was ever moved while the case was open are not false alarms.
+- **Only a false alarm can be dismissed here.** The dismissal names a digest of what was reviewed, looks again first, and covers that exact content and those uses, with their concepts, only. A broken property, a lapsed exception and a pin that was ever moved while the case was open are not false alarms.
 - **A report about something unwatched is ended on evidence alone.** There is nothing to look at, so the person who states the coverage answers for it.
 - **A property needs a witness that runs the real code.** A failing check alone does not say whether the model or the code is wrong.
-- **For matched terms the baseline and the ledger hold digests, not text.** A changed label reaches only the uses that rely on its concept. Results that leave out readable lines are refused, and lines that may not be read are counted and sent to a person.
+- **For matched terms the baseline and the ledger hold digests, not text.** The baseline is the ordered list of readable lines, so a repeated, moved or removed line shows. A changed label reaches only the uses that rely on its concept. Results that leave out readable lines are refused, and lines that may not be read are counted and sent to a person.
 
 ## Consequences
 

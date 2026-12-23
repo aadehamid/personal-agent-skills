@@ -251,6 +251,25 @@ class Sources(Library):
         self.assertEqual(self.states(report), {"reminders": "suspended", "shelves": "under review"})
         self.assertTrue(any("C1 reaches shelves, and no restriction" in s for _, s in self.told(report)))
 
+    def test_a_clock_that_goes_back_between_two_readings_supports_nothing(self):
+        times = [START, START, START - timedelta(hours=1)]   # for the looks, the ledger and the status
+        with mock.patch.object(watch, "now", lambda: times.pop(0)):
+            self.assertEqual(self.run_("scan")[0], 2)
+        self.assertEqual(times, [])
+
+    def test_an_open_report_reaches_a_use_that_came_later(self):
+        self.run_("report", "--item", "policy", "--by", "x", "--words", "14 days.", "--on", "2026-12-14")
+        self.run_("scan")
+        self.items["policy"]["uses"] = ["reminders", "shelves"]
+        self.assertEqual(self.states(self.look()[1]), {"reminders": "under review", "shelves": "under review"})
+
+    def test_a_difference_that_went_away_reaches_a_use_that_came_later(self):
+        self.write("policy.md", "14 days.\n")
+        self.run_("scan")
+        self.write("policy.md", "A loan lasts at most 21 days.\n")
+        self.items["policy"]["uses"] = ["reminders", "shelves"]
+        self.assertEqual(self.states(self.look()[1])["shelves"], "under review")
+
     def test_a_restriction_applies_from_the_day_it_is_approved(self):
         self.uses["reminders"]["restriction"]["on"] = START.date() + timedelta(days=1)
         self.write("policy.md", "14 days.\n")
@@ -423,6 +442,25 @@ class FalseAlarms(Library):
         self.stays("which is a repair")
         self.stays("which is a repair", review=review)
 
+    def test_a_renewal_that_only_a_report_saw_counts_too(self):
+        kept = self.items["policy"]["look"]["sha256"]
+        self.items["policy"]["look"]["sha256"] = self.sha("policy.md")
+        self.run_("report", "--item", "policy", "--by", "x", "--words", "New.", "--on", "2026-12-14")
+        self.items["policy"]["look"]["sha256"] = kept
+        self.stays("which is a repair")
+
+    def test_who_may_dismiss_is_read_after_the_wait_for_the_lock(self):
+        review = self.status()["open_cases"][0]["review"]
+        lock = watch.fcntl.flock
+
+        def waited(*args):
+            self.items["policy"] |= {"owner": "head", "deputy": ""}
+            self.file()
+            return lock(*args)
+
+        with mock.patch.object(watch.fcntl, "flock", waited):
+            self.stays("only head may dismiss it", review=review)
+
     def test_a_case_that_reaches_more_uses_has_to_be_reviewed_again(self):
         review = self.status()["open_cases"][0]["review"]
         self.items["policy"]["uses"] = ["reminders", "shelves"]
@@ -589,6 +627,31 @@ class Properties(Library):
             self.assertEqual(self.shown()[:2], (0, "no case"))
         self.assertFalse(list(self.dir.rglob("__pycache__")))
 
+    def test_the_script_itself_leaves_no_bytecode_in_the_skills(self):
+        skills = self.dir / "skills"
+        shutil.copytree(watch.SKILLS, skills, ignore=shutil.ignore_patterns("__pycache__"))
+        clean = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+        done = subprocess.run([sys.executable, str(skills / "ontology-lifecycle" / "scripts" / "watch.py"), "status",
+                               str(self.file())], env=clean, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+        self.assertFalse(list(skills.rglob("__pycache__")))
+
+    def test_the_ledger_quotes_no_changed_line(self):
+        self.write("model/steps.txt", CODE + "# Seniors have a private exemption.\n")
+        code, _, says = self.shown()
+        self.assertEqual(code, 3)
+        self.assertIn("model/steps.txt changed", says)
+        self.assertIn("run assurance.py on verified.toml", says)
+        self.assertNotIn("exemption", (self.dir / "watch.toml.cases.jsonl").read_text())
+        self.write("model/steps.txt", CODE + "# Seniors must ask.\n")
+        self.shown()
+        self.assertEqual(len(self.status()["open_cases"][0]["findings"]), 2)   # another change is another finding
+
+    def test_a_pin_that_changes_during_the_look_gives_nothing(self):
+        self.write("model/witness.py", "open('verified.toml', 'a').write('# x\\n')\n" + WITNESS)
+        self.confirm()
+        self.assertIn("the pin changed during the look", self.shown()[2])
+
     def test_a_crash_cannot_be_named_as_a_violation(self):
         self.items["late"]["look"]["witness_fails"] = [1]
         self.assertEqual(self.run_("scan")[0], 2)
@@ -681,6 +744,64 @@ class Terms(Library):
         self.assertIn("hold no known term and are new", says)
         self.assertNotIn("forbearance", (self.dir / "watch.toml.cases.jsonl").read_text())
 
+    def test_one_of_two_equal_lines_and_the_order_of_lines_count(self):
+        twice = TERMS.MEMO + "\nA moratorium is new.\n"
+        for before, after in ((twice, TERMS.MEMO), (TERMS.MEMO, twice),
+                              (TERMS.MEMO + "\nOne.\n\nTwo.\n", TERMS.MEMO + "\nTwo.\n\nOne.\n")):
+            with self.subTest(after):
+                for name in ("again.json", "watch.toml.cases.jsonl"):
+                    (self.dir / name).unlink(missing_ok=True)
+                self.document(before)
+                self.again()
+                self.run_("baseline", "--item", "memo", "--out", self.dir / "again.json")
+                self.items["memo"]["look"] |= {"baseline": "again.json", "sha256": self.sha("again.json")}
+                self.assertEqual(self.found()[0], 0)
+                self.document(after)
+                self.again()
+                self.assertEqual(self.found()[1], {"reminders": "suspended", "shelves": "under review"})
+
+    def test_a_changed_passage_reaches_only_its_concept_and_stays_dismissed_when_lines_move_down(self):
+        text = TERMS.MEMO.replace("rose in May", "rose in June")
+        self.document(text)
+        self.again()
+        _, states, says = self.found()
+        self.assertEqual(states, {"reminders": "suspended", "shelves": "supported"}, says)
+        self.assertEqual(self.dismiss()[0], 0)
+        self.document("\n" + text)
+        self.again()
+        self.assertEqual(self.found()[0], 0)
+
+    def test_a_use_that_relies_on_more_concepts_needs_a_new_review(self):
+        self.vocabulary(TERMS.LENDING.replace('"amount owed"@en, ', ""))
+        self.again()
+        self.found()
+        review = self.status()["open_cases"][0]["review"]
+        self.uses["reminders"]["concepts"].append(TERMS.L + "default")
+        self.assertIn("not what was reviewed", self.dismiss(review=review)[1])
+        self.assertEqual(self.dismiss()[0], 0)
+        self.assertEqual(self.found()[0], 0)
+        self.uses["reminders"]["concepts"].append(TERMS.L + "other")
+        self.assertEqual(self.found()[0], 1)
+
+    def test_the_baseline_that_is_compared_is_the_one_that_was_approved(self):
+        self.document(TERMS.MEMO.replace("rose in May", "fell in May"))
+        self.again()
+        self.run_("baseline", "--item", "memo", "--out", self.dir / "other.json")
+        other, read = (self.dir / "other.json").read_bytes(), Path.read_bytes
+
+        def swapped(path):
+            data = read(path)
+            if path.name == "base.json":
+                path.write_bytes(other)
+            return data
+
+        with mock.patch.object(Path, "read_bytes", swapped):
+            self.assertEqual(self.run_("scan")[0], 1)
+
+    def test_a_baseline_of_another_shape_is_not_used(self):
+        self.rebase(lines={"1": "x"})
+        self.assertIn("does not have the shape", self.found()[2])
+
     def test_a_line_that_only_moved_or_was_spaced_is_no_change(self):
         self.document("\n" + TERMS.MEMO.replace("exposure rose", "exposure  rose").replace("is new", "is  new"))
         self.again()
@@ -703,7 +824,8 @@ class Terms(Library):
         self.document(TERMS.MEMO.replace("It uses PD, but it never uses pd.", "It uses none."))
         self.again()
         self.assertIn("default is no longer found", self.found()[2])
-        self.rebase(contexts={})
+        lines = json.loads((self.dir / "base.json").read_bytes())["lines"]
+        self.rebase(lines=[[n, d, [c for c in about if "exposure" not in c]] for n, d, about in lines])
         (self.dir / "watch.toml.cases.jsonl").unlink()
         self.assertIn("exposure is mentioned for the first time", self.found()[2])
 

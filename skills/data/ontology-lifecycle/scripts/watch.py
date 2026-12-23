@@ -47,8 +47,9 @@ A property also gets a disposition: "in sync"; "updated" (in sync against a pin 
 that the model is out of date, not that the code is wrong).
 
 A case opens on any outcome but "same" and on any report. An item has at most one open case; later findings and reports
-join it. It reaches the uses of the item. For terms it reaches those that rely on a concept that changed, or that do not
-list their concepts. When the scope is unknown it reaches every use. Each use gets one state:
+join it. It reaches the uses of the item, also one that is added while the case is open. For terms it reaches those that
+rely on a concept that changed, or that do not list their concepts. When the scope is unknown it reaches every use. Each
+use gets one state:
   suspended, restricted   an open case holds a difference, a lapsed exception or a broken property: the rule approved in
                           advance applies. Without such a rule the use is under review and its owner is told
   unknown                 something it rests on was not compared in time, or could not be, or was compared under
@@ -59,11 +60,11 @@ The case goes to the owner, to the deputy while the owner is away, and otherwise
 hears of an unknown scope and a missed deadline.
 
 Only a false alarm can be dismissed here: by the item's owner, deputy or escalation contact, with evidence, against the
-review digest that status printed, and only while a fresh look gives the same digest. A report about something that no
-item looks at has nothing to look at: whoever states the coverage ends it on the evidence alone. A case that ever held a
-broken property or a lapsed exception, one that cannot be verified now, and one whose pin was ever changed while it was
-open are not false alarms. They stay open, and so does the restriction, until the repair is verified through a governed
-change.
+review digest that status printed, and only while a fresh look gives the same digest. The digest covers the uses and
+their concepts. A report about something that no item looks at has nothing to look at: whoever states the coverage ends
+it on the evidence alone. A case that ever held a broken property or a lapsed exception, one that cannot be verified
+now, and one whose pin was ever changed while it was open are not false alarms. They stay open, and so does the
+restriction, until the repair is verified through a governed change.
 
 Exit 0: every use shown is supported. 1: at least one is suspended, restricted or under review. 3: none of these, but
 one is unknown. 2: an input or argument is not valid, or the dismissal is refused. report, dismiss and baseline exit 0
@@ -79,8 +80,10 @@ import subprocess
 import sys
 import tempfile
 from datetime import date, datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 
+sys.dont_write_bytecode = True   # before the first import from another skill: this script leaves no file behind
 SKILLS = Path(__file__).resolve().parents[2]
 sys.path.append(str(SKILLS / "ontology-change" / "scripts"))
 try:
@@ -137,11 +140,15 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def file_digest(path):
+def content(path):
     try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        return Path(path).read_bytes()
     except (OSError, ValueError) as exc:
         raise Unverified(f"cannot read {path}: {getattr(exc, 'strerror', None) or exc}") from None
+
+
+def file_digest(path):
+    return hashlib.sha256(content(path)).hexdigest()
 
 
 def write_new(path, value):
@@ -316,10 +323,14 @@ def look_property(watch, item, uses, today):
         raise Unverified("the code changed while it was being checked")
     facts = {"property": prop["says"], "last_verified_revision": prop["revision"], "claim": prop["outcome"]}
     facts["tried"] = tried_ = [prop["state"] == "current", check, witness]
-    says = [*prop["stale"], *prop["unknown"]]
+    whole_ = [*prop["stale"], *prop["unknown"]]
+    # assurance.py quotes the changed lines after a colon. The case keeps the reason and a digest, not the quote
+    says = [reason.partition(": ")[0] for reason in whole_]
+    if whole_:
+        says.append(f"run assurance.py on {look['map']} to read the changes")
     if witness == "fail":
         return result("broken", [f"the property does not hold on the present code: {witness_says}", *says],
-                      ["broken", says], uses, **facts)
+                      ["broken", whole_], uses, **facts)
     if disposition(*tried_, False) == "blocked":
         if witness == "none":
             says.append(f"the witness gave no result: {witness_says}")
@@ -328,17 +339,13 @@ def look_property(watch, item, uses, today):
         if check == "fail":
             says.append("the check fails" + (" and the witness holds, so the model is out of date and not the code"
                                              if witness == "pass" else ""))
-        return result("unverified", says, says, uses, **facts)
+        return result("unverified", says, [whole_, says], uses, **facts)
     return result("same", [], "", uses, **facts)
 
 
-def words_of(doc, numbers):
-    """A digest of some lines of a document, as written but for spacing."""
-    return digest(" ".join(" ".join(doc.line(n) for n in numbers).split()))
-
-
 def terms_now(watch, item):
-    """What a terms item holds now, in digests: no text of the document or of a label is kept."""
+    """What a terms item holds now: the labels, and every line that may be read, in order, with the concepts found on
+    it. Labels and lines are digests, and spacing does not count: no text is kept."""
     look = item["look"]
     terms = sibling("ontology-discovery", "terms")
     extract, tc = terms.extract, terms.tc
@@ -365,14 +372,11 @@ def terms_now(watch, item):
         code, said = extract.check_items(source, doc.sha256, report["items"], sources)
         if code:
             raise Unverified("the results do not replay: " + next(s for s in said if s.startswith("FAILED")))
-        blocks = [(a, b, words_of(doc, range(a, b + 1))) for a, b in parts]
-        contexts, seen, labels = {}, set(), {}
+        about, labels = {}, {}   # about: each line with a match, and its concepts
         for entry in report["items"]:
-            first, last = entry["lines"]
-            seen |= set(range(first, last + 1))
-            block = next(d for a, b, d in blocks if a <= first and last <= b)
-            for candidate in entry["candidates"]:
-                contexts.setdefault(candidate["concept"], []).append(block)
+            for n in range(entry["lines"][0], entry["lines"][1] + 1):
+                about.setdefault(n, set()).update(c["concept"] for c in entry["candidates"])
+        seen = set(about)
         for entry in matcher["entries"]:
             labels.setdefault(entry["concept"], []).append(digest(entry))
         quiet = {n for a, b in report["unmatched_lines"] for n in range(a, b + 1)}
@@ -382,22 +386,18 @@ def terms_now(watch, item):
         if readable - seen - quiet - withheld:
             raise Unverified("the results are stale or incomplete: they do not cover lines "
                              + ", ".join(map(str, sorted(readable - seen - quiet - withheld))))
-
-        def lines(numbers):
-            return {str(n): words_of(doc, [n]) for n in sorted(numbers)}
-
         return {
             "baseline": BASELINE, "source": source["id"], "document": doc.sha256,
             "policy": extract.read_sha256(doc, parts), "tools": [matcher["tool_sha256"], report["spacy"]],
             "labels": {c: sorted(v) for c, v in sorted(labels.items())},
-            "contexts": {c: sorted(v) for c, v in sorted(contexts.items())},
-            "matched": lines(seen), "unmatched": lines(quiet), 
+            "lines": [[n, digest(" ".join(doc.line(n).split())), sorted(about.get(n, ()))]
+                      for n in sorted(seen | quiet)],
             "closed": sum(bool(doc.line(n).strip()) for n in range(1, len(doc.starts) + 1)
                           if n not in readable - withheld),
         }
     except tc.Invalid as exc:
         raise Unverified(f"the results cannot be used: {exc}") from None
-    except (KeyError, TypeError, ValueError, StopIteration) as exc:
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise Unverified(f"the report does not have the shape that terms.py writes ({type(exc).__name__})") from None
 
 
@@ -410,21 +410,25 @@ def terms_changes(then, new):
             out.append((f"{len(old - now_)} approved labels of {concept} were retired or changed", concept))
         if now_ - old:
             out.append((f"{len(now_ - old)} approved labels of {concept} are new", concept))
-    for concept in sorted(then["contexts"].keys() | new["contexts"].keys()):
-        old, now_ = then["contexts"].get(concept, []), new["contexts"].get(concept, [])
-        if not old:
+    was, is_ = then["lines"], new["lines"]
+    touched, gone, fresh = set(), [], []   # concepts, and the numbers of lines without any concept
+    for step, a, b, c, d in SequenceMatcher(None, [x[1] for x in was], [x[1] for x in is_], False).get_opcodes():
+        if step == "equal":   # the same text, in which a concept may be found or lost all the same
+            for old, now_ in zip(was[a:b], is_[c:d]):
+                touched |= set(old[2]) ^ set(now_[2])
+        else:
+            touched |= {concept for x in was[a:b] + is_[c:d] for concept in x[2]}
+            gone += [str(x[0]) for x in was[a:b] if not x[2]]
+            fresh += [str(x[0]) for x in is_[c:d] if not x[2]]
+    for concept in sorted(touched):
+        if not any(concept in x[2] for x in was):
             out.append((f"{concept} is mentioned for the first time", concept))
-        elif not now_:
+        elif not any(concept in x[2] for x in is_):
             out.append((f"{concept} is no longer found", concept))
-        elif old != now_:
+        else:
             out.append((f"the passages that mention {concept} changed", concept))
-    # a line that was matched before and is not now lost its label, which is said above for its concept
-    before = {d for k in ("matched", "unmatched") for d in then[k].values()}
-    fresh = [n for n, d in new["unmatched"].items() if d not in before]
     if fresh:
         out.append((f"lines {', '.join(fresh)} hold no known term and are new: look whether a term is missing", None))
-    kept = {d for k in ("matched", "unmatched") for d in new[k].values()}
-    gone = [n for n, d in then["unmatched"].items() if d not in kept]
     if gone:
         out.append((f"lines {', '.join(gone)} of the approved version held no known term and are gone", None))
     if then["closed"] != new["closed"] or new["closed"] and then["document"] != new["document"]:
@@ -439,26 +443,28 @@ def terms_changes(then, new):
 
 def look_terms(watch, item, uses, today):
     look = item["look"]
-    path = watch.at(look["baseline"])
-    if file_digest(path) != look["sha256"]:
+    raw = content(watch.at(look["baseline"]))   # read once: what is compared is what was approved
+    if hashlib.sha256(raw).hexdigest() != look["sha256"]:
         raise Unverified(f"{look['baseline']} is not the baseline that was approved")
     try:
-        then = json.loads(path.read_bytes())
+        then = json.loads(raw)
     except ValueError:
         raise Unverified(f"{look['baseline']} is not JSON") from None
     if not isinstance(then, dict) or then.get("baseline") != BASELINE or then.get("source") != look["source"]:
         raise Unverified(f"{look['baseline']} is not a baseline of source {look['source']}")
     new = terms_now(watch, item)
-    changes = terms_changes(then, new)
+    try:
+        changes = terms_changes(then, new)
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        raise Unverified(f"{look['baseline']} does not have the shape that this script writes") from None
     if not changes:
         return result("same", [], "", uses)
     about = {concept for _, concept in changes}
     if uses is not None and None not in about:
         uses = [u for u in uses if "concepts" not in watch.uses[u] or about & set(watch.uses[u]["concepts"])]
     return result("differs", [says for says, _ in changes],
-                  [new[k] for k in ("labels", "contexts", "tools", "policy", "closed")] +
-                  [sorted(new[k].values()) for k in ("matched", "unmatched")] +
-                  [new["document"] if new["closed"] else ""], uses)
+                  [new[k] for k in ("labels", "tools", "policy", "closed")] +
+                  [[x[1:] for x in new["lines"]], new["document"] if new["closed"] else ""], uses)
 
 
 LOOK = {"source": look_source, "property": look_property, "exception": look_exception, "checker": look_checker,
@@ -490,10 +496,19 @@ def look(watch, name, today):
         more = {"tried": [False, "none", "none"]} if item["kind"] == "property" else {}
         said = str(exc).replace(f"{watch.home}{os.sep}", "")   # the same words on every computer
         found = result("unverified", [said], said, uses, **more)
-    return {**found, "pin": before, "scope": scope(watch, item), "respond_days": item["respond_days"]}
+    if pin(watch, item) != before:
+        found = result("unverified", ["the pin changed during the look"], "", uses,
+                       **{k: found[k] for k in ("tried",) if k in found})
+    return {**found, "pin": before, "rests": uses, "scope": scope(watch, item), "respond_days": item["respond_days"]}
 
 
 # ---- the ledger --------------------------------------------------------------------------
+
+def in_order(events, at):
+    """Refuse a clock that is behind the ledger, with the same reading of the clock that is used afterwards."""
+    if events and events[-1]["at"] > at:
+        raise BadInput(f"the last entry of the ledger is dated {events[-1]['at']}, later than this clock")
+
 
 class Ledger:
     """Every scan, report and dismissal, one JSON line each. Each line names the digest of the line before it."""
@@ -519,13 +534,10 @@ class Ledger:
             before = hashlib.sha256(line).hexdigest()
             self.lines.append(line)
             self.events.append(event)
-        if self.events and self.events[-1]["at"] > now().isoformat(timespec="seconds"):
-            raise BadInput(f"the last entry of {path} is dated {self.events[-1]['at']}, later than this clock")
 
     def add(self, *events):
         at = now().isoformat(timespec="seconds")
-        if self.events and self.events[-1]["at"] > at:
-            raise BadInput(f"the clock went back while {self.path} was written")
+        in_order(self.events, at)
         for event in events:
             before = hashlib.sha256(self.lines[-1]).hexdigest() if self.lines else ""
             full = {"ledger": LEDGER, "before": before, "at": at, **event}
@@ -545,15 +557,21 @@ class Ledger:
 
 @contextlib.contextmanager
 def alone(watch):
-    """One writer at a time, from the first look to the last line written."""
+    """One writer at a time, from the first look to the last line written. The watch file is read again under the lock:
+    it may have changed while this waited."""
     with open(str(watch.ledger) + ".lock", "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        yield Ledger(watch.ledger)
+        yield Watch(watch.path), Ledger(watch.ledger)
 
 
 def finding(found):
-    """What makes two findings the same: the outcome, the content and the uses it reaches."""
-    return [found["outcome"], found["key"], found["uses"]]
+    """What makes two findings the same: the outcome, the content, and the uses it reaches with their concepts."""
+    reached = found["scope"] if found["uses"] is None else found["uses"]
+    return [found["outcome"], found["key"], {use: found["scope"][use] for use in reached}]
+
+
+def widen(case, uses):
+    case["uses"] = None if case["uses"] is None or uses is None else sorted({*case["uses"], *uses})
 
 
 class Standing:
@@ -568,10 +586,13 @@ class Standing:
     def case(self, name, at, pin_):
         if name not in self.open:
             case = {"id": f"C{len(self.cases) + 1}", "item": name, "opened": at, "pin": pin_, "findings": [],
-                    "reports": [], "uses": [], "respond_days": None, "latest": None, "renewed": False,
-                    "dismissed": None}
+                    "reports": [], "uses": [], "respond_days": None, "latest": None, "dismissed": None,
+                    "renewed": False,   # whether another pin was ever seen while it was open
+                    "whole": False}     # whether it is about the whole item, and not only about some concepts
             self.cases[case["id"]] = self.open[name] = case
-        return self.open[name]
+        case = self.open[name]
+        case["renewed"] = case["renewed"] or pin_ != case["pin"]
+        return case
 
     def on_scan(self, event):
         for name, found in event["found"].items():
@@ -590,21 +611,21 @@ class Standing:
                 continue
             case = self.case(name, at, found["pin"])
             case["latest"] = found
-            case["renewed"] = case["renewed"] or found["pin"] != case["pin"]
             case["respond_days"] = case["respond_days"] or found["respond_days"]
-            if same:
-                continue
-            if all(finding(f) != finding(found) for f in case["findings"]):
-                case["findings"].append({"at": at, **found})
-            case["uses"] = (None if case["uses"] is None or found["uses"] is None
-                            else sorted({*case["uses"], *found["uses"]}))
+            if not same:
+                if all(finding(f) != finding(found) for f in case["findings"]):
+                    case["findings"].append({"at": at, **found})
+                widen(case, found["uses"])
+                case["whole"] = case["whole"] or found["uses"] == found["rests"]
+            if case["whole"]:
+                widen(case, found["rests"])   # a use that came to rest on the item since is reached too
 
     def on_report(self, event):
         case = self.case(event["item"], event["at"], event["pin"])
         case["reports"].append({k: event[k] for k in ("at", "by", "words", "on")})
         case["respond_days"] = case["respond_days"] or event["respond_days"]
-        case["uses"] = (None if case["uses"] is None or event["uses"] is None
-                        else sorted({*case["uses"], *event["uses"]}))
+        case["whole"] = True
+        widen(case, event["uses"])
 
     def on_dismiss(self, event):
         case = self.cases[event["case"]]
@@ -634,6 +655,7 @@ def reaches(found, use):
 
 def stand(watch, events, at):
     """Every use, every open case and everybody who has to act, from the ledger and the watch file."""
+    in_order(events, at.isoformat(timespec="seconds"))
     today, standing, tell = at.date(), Standing(events), []
     late = {}   # an item that was not compared in time, with the reason. What a comparison found is in its case
     known = {}   # for each item, what its last comparison was about
@@ -730,7 +752,7 @@ def show(report, only=None):
 # ---- the commands ------------------------------------------------------------------------
 
 def cmd_scan(watch, args):
-    with alone(watch) as ledger:
+    with alone(watch) as (watch, ledger):
         today = now().date()
         ledger.add({"event": "scan", "found": {name: look(watch, name, today) for name in watch.items}})
     return show(stand(watch, ledger.events, now()))
@@ -746,19 +768,20 @@ def cmd_status(watch, args):
 
 
 def cmd_report(watch, args):
-    item = watch.items.get(args.item)
-    if item is None and args.item != UNWATCHED:
-        raise BadInput(f'{args.item} is not an item of this file; "{UNWATCHED}" is for something that no item looks at')
     if not is_text(args.by) or not is_text(args.words):
         raise BadInput("--by and --words need text")
     try:
         on = str(date.fromisoformat(args.on))
     except ValueError:
         raise BadInput("--on must be a date such as 2026-12-01") from None
-    event = {"event": "report", "item": args.item, "by": args.by, "words": args.words, "on": on,
-             "uses": None if item is None or item["uses"] == "unknown" else sorted(item["uses"]),
-             "pin": pin(watch, item) if item else "", "respond_days": item["respond_days"] if item else 1}
-    with alone(watch) as ledger:
+    with alone(watch) as (watch, ledger):
+        item = watch.items.get(args.item)
+        if item is None and args.item != UNWATCHED:
+            raise BadInput(f'{args.item} is not an item of this file; "{UNWATCHED}" is for something that no item '
+                           "looks at")
+        event = {"event": "report", "item": args.item, "by": args.by, "words": args.words, "on": on,
+                 "uses": None if item is None or item["uses"] == "unknown" else sorted(item["uses"]),
+                 "pin": pin(watch, item) if item else "", "respond_days": item["respond_days"] if item else 1}
         if any(all(e.get(k) == event[k] for k in ("event", "item", "by", "words", "on")) for e in ledger.events):
             print("this report is on record already; nothing was added")
             return 0
@@ -776,7 +799,7 @@ def cmd_dismiss(watch, args):
             evidence[os.path.relpath(Path(name).resolve(), watch.home)] = file_digest(name)
         except Unverified as exc:
             raise BadInput(str(exc)) from None
-    with alone(watch) as ledger:
+    with alone(watch) as (watch, ledger):
         case = Standing(ledger.events).cases.get(args.case)
         if case is None or case["dismissed"]:
             raise BadInput(f"{args.case} is not an open case")

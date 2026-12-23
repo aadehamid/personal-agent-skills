@@ -4,7 +4,7 @@
 (* Scan, Report and Dismiss under one lock, so each is one step here.                                                *)
 (* The pin and the uses that rest on the item stay as they are here. The tests cover a change of either.            *)
 (* Assumed: a person who dismisses a case judges rightly what they have read. The model does not check judgement.   *)
-EXTENDS Naturals
+EXTENDS Naturals, Sequences
 
 CONSTANTS
   Benign, Harmful,   \* contents that differ from the pin: harmless ones, and ones that make the use wrong
@@ -19,7 +19,7 @@ CONSTANTS
 Pin == "pinned"
 Contents == {Pin} \cup Benign \cup Harmful
 None == "none"
-Unread == [found |-> {}, told |-> {}, latest |-> "unread"]
+Unread == [found |-> {}, told |-> <<>>, latest |-> "unread"]
 
 VARIABLES
   there,      \* what the source holds now
@@ -27,7 +27,7 @@ VARIABLES
   mail,       \* messages on their way
   open,       \* whether the item has an open case
   found,      \* the contents that the open case holds as findings
-  told,       \* the contents that the reports in the open case are about
+  told,       \* the reports in the open case, in order, each with the content it is about
   latest,     \* what the last look saw: a content, "failed" or "none"
   accepted,   \* contents dismissed as false alarms
   age,        \* days since the last comparison; Window + 1 stands for longer, and for never
@@ -42,7 +42,7 @@ Review == [found |-> found, told |-> told, latest |-> latest]
 Supported == ~open /\ (LooksExpire => age <= Window)
 
 Init ==
-  /\ there = Pin /\ up = TRUE /\ mail = {} /\ open = FALSE /\ found = {} /\ told = {} /\ latest = None
+  /\ there = Pin /\ up = TRUE /\ mail = {} /\ open = FALSE /\ found = {} /\ told = <<>> /\ latest = None
   /\ accepted = {} /\ age = Window + 1 /\ read = Unread /\ changes = 0 /\ faults = 0 /\ unseen = TRUE
   /\ real = Window + 1
 
@@ -78,7 +78,7 @@ Scan ==
   /\ UNCHANGED <<there, up, mail, told, accepted, read, changes, faults>>
 
 Report ==
-  /\ \E v \in mail : mail' = mail \ {v} /\ told' = told \cup {v}
+  /\ \E v \in mail : mail' = mail \ {v} /\ told' = Append(told, v)
   /\ open' = TRUE
   /\ UNCHANGED <<there, up, found, latest, accepted, age, read, changes, faults, unseen, real>>
 
@@ -97,7 +97,7 @@ Dismiss ==
         /\ latest' = seen
         /\ accepted' = IF seen \in {None, Pin} THEN accepted ELSE accepted \cup {seen}
   /\ IF LooksAgain THEN age' = 0 /\ unseen' = FALSE /\ real' = 0 ELSE UNCHANGED <<age, unseen, real>>
-  /\ open' = FALSE /\ found' = {} /\ told' = {} /\ read' = Unread
+  /\ open' = FALSE /\ found' = {} /\ told' = <<>> /\ read' = Unread
   /\ UNCHANGED <<there, up, mail, changes, faults>>
 
 Next == Change \/ GoDown \/ ComeUp \/ NextDay \/ Scan \/ Report \/ Read \/ Dismiss
@@ -112,6 +112,9 @@ SupportIsEarned == Supported => real <= Window /\ (there \in Harmful => unseen)
 HarmIsNeverAccepted == accepted \cap Harmful = {}
 (* A case ends only while the source holds what was read and judged. *)
 EndsOnWhatIsThere == [][open /\ ~open' => there \in accepted' \cup {Pin}]_vars
+
+(* A report that arrives after somebody read the case makes that reading void, also when it says nothing new. *)
+ReportsUnsettle == [][Len(told') > Len(told) => read # Review']_vars
 
 (* Progress, under stated conditions: the scans go on, and an unreachable source comes back. *)
 Fair == Spec /\ WF_vars(Scan) /\ WF_vars(ComeUp)

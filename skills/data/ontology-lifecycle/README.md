@@ -28,7 +28,7 @@ This README is for people. Agents read `SKILL.md`.
 | `property` | Checked code with the commit its check was confirmed at, using `assurance.py` of `ontology-change`. It then runs the check, and a witness that tries the property on the code itself. |
 | `exception` | Today with the exception's last day. |
 | `checker` | Whether a program is there and is the version expected. |
-| `terms` | The approved labels, the passages that mention each concept, and the lines without any known term, with an approved baseline. New, changed and removed passages count. It reads the report of `ontology-discovery`'s `terms.py`; the scan itself needs no spaCy. |
+| `terms` | The approved labels, the passages that mention each concept, and every readable line in order, with an approved baseline. New, changed, moved and removed lines count. It reads the report of `ontology-discovery`'s `terms.py`; the scan itself needs no spaCy. |
 
 A property ends in one of four ways. It is *in sync*. It was *updated*: the model was brought in line and confirmed again. It is a *bug*: the witness fails on the real code. Or it is *blocked*: a run is missing, did not finish, or the model is behind the code.
 
@@ -36,7 +36,7 @@ A property ends in one of four ways. It is *in sync*. It was *updated*: the mode
 
 **Property.** A use counts as supported only when everything it rests on was really compared within the agreed number of days, and no open case reaches it. **Harm if it breaks:** letters, payments or reports go out on a rule that no longer holds.
 
-- TLC checks this on the model for one item, two harmful and one harmless content, three changes and three failures, over 1,601,887 states. A second configuration shows that a harmful change that stays is found in the end, if scans go on and the source comes back. Each of the five guards is removed in turn, and each time the model fails.
+- TLC checks this on the model for one item, two harmful and one harmless content, three changes and three failures, over 2,393,559 states. A second configuration shows that a harmful change that stays is found in the end, if scans go on and the source comes back. Each of the five guards is removed in turn, and each time the model fails.
 - CrossHair confirms the four pure rules over all their paths: the state of a use, the disposition, who gets the case, and when it may be dismissed.
 - The tests run the script on real files, real git commits and real `terms.py` reports, with eight scans at once.
 
@@ -53,5 +53,6 @@ The model is kept in step with the script by hand.
 - It cannot compare lines of a document that may not be read here. It counts them, and sends each new version of such a document to a person.
 - A report about something that nobody watches is ended on evidence alone, because there is nothing to look at.
 - It runs the check, the witness and the checker commands that the watch file names. It cannot stop such a command from writing files.
+- The ledger holds no text of a document. For a changed property it names the file, and `assurance.py` shows the lines. The words that a person gives to `report` or `dismiss` are kept as given.
 - The ledger shows an edited or missing line in the middle, not lines cut from the end. Keep it under version control or in a backup.
 - It needs a file system with `flock`, on macOS or Linux.
