@@ -58,13 +58,13 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - A change is unseen until the next scan. `status` reports the last looks and makes none.
 - It knows only what the watch file lists. Somebody states what is left out, and the script cannot check that statement or any other person's words.
 - It cannot tell whether a receipt or an acceptance is true. For an acceptance it checks the role, the day and what it is about. For a receipt it checks the date and the item, and it repeats the name in `by` as written.
-- It sees the watch file only when it runs. What was changed and put back between two runs leaves no trace.
+- Every command except `status` and `baseline` notes what the watch file says. What was changed and put back between two runs leaves no trace.
 - It cannot find a consumer that no use names. A use without `served_by` keeps its cases open.
 - It does not retire a release or a term.
 - It calls a source changed when any byte differs, a new layout included. A person dismisses that once for each version.
 - For `terms`, it says that a line holds no known term. It cannot say that the line holds a missing one. It trusts that `terms.py` wrote the report, and checks that the report is about the present files.
 - It cannot compare lines of a document that may not be read here. It counts them, and sends each new version of such a document to a person.
-- A report about something that nobody watches is ended on evidence alone, because there is nothing to look at.
+- A report about something that nobody watches can be dismissed on evidence alone, because there is nothing to look at. To close such a case, every use still has to show the repair and its owner has to accept it.
 - It runs the check, the witness and the checker commands that the watch file names. It cannot stop such a command from writing files.
 - The ledger holds no text of a document. For a changed property it names the file, and `assurance.py` shows the lines. The words that a person gives to `report` or `dismiss` are kept as given.
 - The ledger shows an edited or missing line in the middle, not lines cut from the end. Keep it under version control or in a backup.

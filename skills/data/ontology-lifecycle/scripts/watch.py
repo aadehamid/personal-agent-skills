@@ -77,7 +77,8 @@ review digest that status printed, and only while a fresh look gives the same di
 their concepts. A report about something that no item looks at has nothing to look at: whoever states the coverage ends
 it on the evidence alone. A case that ever held a broken property or a lapsed exception, one that cannot be verified
 now, and one whose pin was ever changed while it was open are not false alarms. They stay open, and so does the
-restriction, until the case is closed.
+restriction, until the case is closed. A receipt that is older than a report, a reopening or another look that the case
+holds ends nothing.
 
 A case is closed after the repair, by the same roles, with evidence and against the review digest, after fresh looks at
 its item and at everything in served_by of each use that it reaches. All of these must hold for each such use:
@@ -89,8 +90,8 @@ its item and at everything in served_by of each use that it reaches. All of thes
     consumer that everybody forgot
 A run ends for good when a look goes wrong, cannot be made, comes too late or is older than the one before it, and when
 the item's pin or every_days changes. An acceptance ends with its runs, and when the use is described otherwise. Putting
-a thing back brings neither of them back. The script sees the watch file only when it scans, reports, accepts, dismisses
-or closes; what was changed and put back in between leaves no trace.
+a thing back brings neither of them back. Every command except status and baseline first notes in the ledger what the
+watch file says now. What was changed and put back between two of them leaves no trace.
 A use that the case reached and that is no longer in the watch file has to be named with --gone. So does an item that
 looked at what such a use reads and no longer does (--gone use/item).
 "to close" lines of status say what is missing. A closed case opens again, with its history, when an item that the
@@ -155,8 +156,10 @@ def disposition(covered: bool, check: str, witness: str, renewed: bool) -> str:
     return "updated" if renewed else "in sync"
 
 
-def may_dismiss(outcome: str, was_serious: bool, same_pin: bool, same_review: bool, accountable: bool) -> bool:
-    return outcome in ("same", "differs") and not was_serious and same_pin and same_review and accountable
+def may_dismiss(outcome: str, was_serious: bool, same_pin: bool, current: bool, same_review: bool,
+                accountable: bool) -> bool:
+    return (outcome in ("same", "differs") and not was_serious and same_pin and current and same_review
+            and accountable)
 
 
 def carries_on(last: int, seen: int, same_pin: bool, allowed: int) -> bool:
@@ -612,10 +615,11 @@ def look(watch, name, today):
 
 
 def around(watch):
-    """What every entry about a look or a report keeps of the watch file: what each item is compared with and how often,
-    and for each use its description and the items that look at what it reads."""
+    """What the ledger keeps of the watch file: what each item is compared with and how often, and for each use its
+    description and the items that look at what it reads."""
     pins = {name: pin(watch, item) for name, item in watch.items.items()}
-    return {"pins": pins, "rules": {name: rule(pins[name], item["every_days"]) for name, item in watch.items.items()},
+    return {"event": "watched", "pins": pins, "rules": {
+        name: rule(pins[name], item["every_days"]) for name, item in watch.items.items()},
             "known_uses": {name: [digest(use), use.get("served_by", [])] for name, use in watch.uses.items()}}
 
 
@@ -675,10 +679,16 @@ class Ledger:
 @contextlib.contextmanager
 def alone(watch):
     """One writer at a time, from the first look to the last line written. The watch file is read again under the lock:
-    it may have changed while this waited."""
+    it may have changed while this waited. What it says is noted before anything else, also when the command is refused
+    or has nothing to add, so that a change which is put back later stays on record."""
     with open(str(watch.ledger) + ".lock", "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        yield Watch(watch.path), Ledger(watch.ledger)
+        watch, ledger = Watch(watch.path), Ledger(watch.ledger)
+        said = around(watch)
+        noted = next((e for e in reversed(ledger.events) if e["event"] == "watched"), {})
+        if any(noted.get(k) != said[k] for k in said):
+            ledger.add(said)
+        yield watch, ledger
 
 
 def finding(found):
@@ -699,27 +709,26 @@ class Standing:
         self.accepted = {}   # (item, pin) to the findings that were dismissed as false alarms
         self.uses = {}       # each use that the watch file last named, with the items that look at what it reads
         self.turns = {}      # each use that it ever named: the last digest of its description, how often that changed
+        self.pins = {}       # what each item of the watch file was last compared with
         for event in events:
-            self.pins = event.get("pins", {})
-            self.settle(event)
-            getattr(self, "on_" + event["event"])(event)
-            for case in self.open.values():
-                self.remember(case)
+            self.note(event)
 
-    def settle(self, event):
-        """Take over what an entry says of the watch file. A changed rule ends the runs that it judged, for good."""
-        if "known_uses" in event:
-            known = event["known_uses"]
-            for name in {*self.turns, *known}:
-                now_ = known[name][0] if name in known else None   # a use that is taken out has changed too
-                before, times = self.turns.get(name, (now_, 0))
-                self.turns[name] = (now_, times + (before != now_))
-            self.uses = {name: served for name, (_, served) in known.items()}
-            for case in self.open.values():
-                case["runs"] = {n: r for n, r in case["runs"].items() if event["rules"].get(n) == r["rule"]}
-        for found in event.get("found", {}).values():   # all that an older ledger says of the uses
-            for name in found["scope"] if "known_uses" not in event else ():
-                self.uses.setdefault(name, [])
+    def note(self, event):
+        getattr(self, "on_" + event["event"])(event)
+        for case in self.open.values():
+            self.remember(case)
+
+    def on_watched(self, event):
+        """The watch file changed. A changed rule ends the runs that it judged, for good."""
+        self.pins, known = event["pins"], event["known_uses"]
+        for name in {*self.turns, *known}:
+            now_ = known[name][0] if name in known else None   # a use that is taken out has changed too
+            before, times = self.turns.get(name, (now_, 0))
+            self.turns[name] = (now_, times + (before != now_))
+        self.uses = {name: served for name, (_, served) in known.items()}
+        for case in self.open.values():
+            case["runs"] = {n: r for n, r in case["runs"].items() if event["rules"].get(n) == r["rule"]}
+            case["renewed"] = case["renewed"] or self.pins.get(case["item"], "") != case["pin"]
 
     def remember(self, case):
         """Keep every use that an open case reached, and every item that looked at what one of them reads."""
@@ -734,6 +743,8 @@ class Standing:
                     "held": dict(self.pins),   # what each item was compared with when it opened
                     "named": set(),     # every use that it ever reached, also one that left the watch file since
                     "incident": at,     # the last trouble: a look that was not good, a report or a reopening
+                    "questioned": "",   # the last report or reopening
+                    "newest": "",       # the date of the newest look that compared its item
                     "served": set(),    # (use, item): every item that ever looked at what one of these uses reads
                     "runs": {},         # for each item its unbroken run of good looks since then
                     "count": 0,         # how many runs there were. A run is known by its number, never by its dates
@@ -747,6 +758,8 @@ class Standing:
 
     def on_scan(self, event):
         for name, found in event["found"].items():
+            for use in found["scope"]:   # all that an older ledger says of the uses
+                self.uses.setdefault(use, [])
             at, kept = event["at"], self.items.setdefault(
                 name, {"attempted": None, "compared": None, "verified": None, "changed": None, "about": None,
                        "good": False, "last_rule": None, "bad": ""})
@@ -771,7 +784,7 @@ class Standing:
             if same and name not in self.open:
                 continue
             case = self.case(name, at, found["pin"])
-            case["latest"] = found
+            case["latest"], case["newest"] = found, max(case["newest"], kept["compared"] or "")
             case["respond_days"] = case["respond_days"] or found["respond_days"]
             if not same:
                 self.trouble(case, at)
@@ -821,10 +834,11 @@ class Standing:
             widen(newer, case["uses"])
             newer["named"] |= case["named"]
             newer["served"] |= case["served"]
+            newer["questioned"] = at
             self.trouble(newer, at)
             return newer
         case["reopened"].append({"at": at, "why": why, "ended": ended})
-        case["ended"] = None
+        case["ended"], case["questioned"] = None, at
         self.trouble(case, at)
         self.open[case["item"]] = case
         return case
@@ -834,6 +848,7 @@ class Standing:
         if old and old["ended"]:
             self.reopen(old, event["at"], f"reported by {event['by']}")
         case = self.case(event["item"], event["at"], event["pin"])
+        case["questioned"] = event["at"]
         self.trouble(case, event["at"])
         case["reports"].append({k: event[k] for k in ("at", "by", "words", "on")})
         case["respond_days"] = case["respond_days"] or event["respond_days"]
@@ -879,31 +894,39 @@ def reached(watch, case):
     return [u for u in watch.uses if case["uses"] is None or u in case["uses"]]
 
 
-def shown_by(watch, case, use):
-    """For each item that shows the repair to this use: its rule, and the number of its present run of good looks, or
-    None when there is no such run."""
+def shown_by(watch, case, names):
+    """For each of these items its rule, and the number of its present run of good looks, or None when there is no such
+    run."""
     out = {}
-    for name in shows(watch, case, use):
+    for name in names:
         run, now_ = case["runs"].get(name), rule(pin(watch, watch.items[name]), watch.items[name]["every_days"])
         out[name] = [now_, run["number"] if run and run["rule"] == now_ else None]
     return out
 
 
 def basis(watch, standing, case, use):
-    """What an acceptance is for: the use as it is described, and the runs that showed the repair. A description that
-    changed on record counts as another one, also when it changed back."""
-    return {"use": [digest(watch.uses[use]), standing.turns.get(use, (None, 0))[1]],
-            "shown": shown_by(watch, case, use)}
+    """What an acceptance is for: the runs that showed the repair, and the use as it is described, known by how often
+    its description changed. So one that changed back counts as another one."""
+    return {"use": standing.turns[use][1],
+            "shown": shown_by(watch, case, shows(watch, case, use))}
 
 
-def review(watch, case):
+def up_to_date(standing, case):
+    """Whether the last look at the item of a case answers everything that the case holds. An old receipt does not: it
+    was written before a report or a reopening, or before another look that is on record."""
+    seen = standing.items[case["item"]]["compared"] or ""
+    return seen > case["questioned"] and seen >= case["newest"]
+
+
+def review(watch, standing, case):
     """What a person who accepts, closes or dismisses a case has read: everything in it, the last look at its item, and
     what each use that it reaches rests on now. A look that only goes on finding the same does not change it."""
     latest = case["latest"] or {}
     return digest([case["id"], case["uses"], [finding(f) for f in case["findings"]], case["reports"],
                    case["reopened"], case["contradicts"], case["accepts"], latest and finding(latest),
-                   latest.get("pin"),
-                   {use: [digest(watch.uses[use]), shown_by(watch, case, use)] for use in reached(watch, case)}])[:16]
+                   latest.get("pin"), case["renewed"],
+                   shown_by(watch, case, [case["item"]] if case["item"] in watch.items else []),
+                   {use: basis(watch, standing, case, use) for use in reached(watch, case)}])[:16]
 
 
 def not_shown(watch, standing, case, name, days, at):
@@ -953,6 +976,7 @@ def stand(watch, events, at):
     """Every use, every open case and everybody who has to act, from the ledger and the watch file."""
     in_order(events, at.isoformat(timespec="seconds"))
     today, standing, tell = at.date(), Standing(events), []
+    standing.note(around(watch))   # as the next command will: the review digest shown here is the one it asks for
     late = {}   # an item that was not compared in time, with the reason. What a comparison found is in its case
     known = {}   # for each item, what its last comparison was about
     for name, item in watch.items.items():
@@ -977,7 +1001,7 @@ def stand(watch, events, at):
         shown = {"id": case["id"], "item": name, "opened": case["opened"], "assigned_to": role,
                  "contact": watch.people[role]["contact"], "respond_by": str(deadline),
                  "uses": case["uses"], "findings": case["findings"], "reports": case["reports"],
-                 "last_look": latest and latest["outcome"], "review": review(watch, case),
+                 "last_look": latest and latest["outcome"], "review": review(watch, standing, case),
                  "reopened": case["reopened"], "contradicts": case["contradicts"],
                  "good": {n: case["runs"].get(n) for u in reached(watch, case) for n in shows(watch, case, u)},
                  "to_close": missing(watch, standing, case, at)}
@@ -1061,8 +1085,7 @@ def show(report, only=None):
 def cmd_scan(watch, args):
     with alone(watch) as (watch, ledger):
         today = now().date()
-        ledger.add({"event": "scan", "found": {name: look(watch, name, today) for name in watch.items},
-                    **around(watch)})
+        ledger.add({"event": "scan", "found": {name: look(watch, name, today) for name in watch.items}})
     return show(stand(watch, ledger.events, now()))
 
 
@@ -1095,8 +1118,7 @@ def cmd_report(watch, args):
                            "looks at")
         event = {"event": "report", "item": name, "by": args.by, "words": args.words, "on": on, **about,
                  "uses": None if item is None or item["uses"] == "unknown" else sorted(item["uses"]),
-                 "pin": pin(watch, item) if item else "", "respond_days": item["respond_days"] if item else 1,
-                 **around(watch)}
+                 "pin": pin(watch, item) if item else "", "respond_days": item["respond_days"] if item else 1}
         if any(all(e.get(k) == event.get(k) for k in ("event", "item", "by", "words", "on", "case"))
                for e in ledger.events):
             print("this report is on record already; nothing was added. If this was seen again, say so in the words")
@@ -1125,7 +1147,7 @@ def look_again(watch, ledger, names):
     """Fresh looks, on record. A case that is dismissed, accepted or closed is judged by what is there now."""
     today = now().date()
     if names:
-        ledger.add({"event": "scan", "found": {name: look(watch, name, today) for name in names}, **around(watch)})
+        ledger.add({"event": "scan", "found": {name: look(watch, name, today) for name in names}})
 
 
 def accountable_for(watch, case):
@@ -1151,18 +1173,23 @@ def cmd_dismiss(watch, args):
         case = known_case(ledger, args.case, must_be_open=True)
         accountable = accountable_for(watch, case)
         look_again(watch, ledger, [case["item"]] if case["item"] in watch.items else [])
-        case = known_case(ledger, args.case)
+        standing = Standing(ledger.events)
+        case = standing.cases[args.case]
         latest = case["latest"]
         # Nothing looks at an unwatched report: the person who states the coverage decides on the evidence alone.
         outcome, same_pin = latest["outcome"] if latest else "same", not case["renewed"]
         facts = {"outcome": outcome, "was_serious": serious(case), "same_pin": same_pin,
-                 "same_review": args.review == review(watch, case), "accountable": args.by in accountable}
+                 "current": latest is None or up_to_date(standing, case),
+                 "same_review": args.review == review(watch, standing, case), "accountable": args.by in accountable}
         if not may_dismiss(**facts):
             refuse(args.case, (
                 (outcome not in ("same", "differs"), f"the last look gave {outcome}"),
                 (facts["was_serious"], "it held a broken property or a lapsed exception, which is no false alarm"),
                 (not same_pin, "what the item is compared with was changed since the case opened, which is a repair"),
-                (not facts["same_review"], f"the case is not what was reviewed; it is now {review(watch, case)}"),
+                (not facts["current"], f"the last look at {case['item']} is older than a report, a reopening or "
+                                       "another look that the case holds"),
+                (not facts["same_review"],
+                 f"the case is not what was reviewed; it is now {review(watch, standing, case)}"),
                 (not facts["accountable"], f"only {', '.join(sorted(accountable))} may dismiss it")))
         ledger.add({"event": "dismiss", "case": args.case, "by": args.by, "words": args.words, "evidence": evidence})
     print(f"{args.case} was dismissed as a false alarm")
@@ -1181,15 +1208,15 @@ def cmd_accept(watch, args):
         look_again(watch, ledger, names)
         standing = Standing(ledger.events)
         case = standing.cases[args.case]
-        kept = [n for n in use.get("served_by", []) if n not in args.unchanged and n != case["item"]
+        kept = [n for n in use.get("served_by", []) if n not in args.unchanged
                 and case["held"].get(n) in (None, pin(watch, watch.items[n]))]
         refuse(args.case, [
             ("served_by" not in use, f"served_by of {args.use} names nothing that looks at what it reads"),
             *((True, reason) for n in names if (reason := not_shown(watch, standing, case, n, 0, now()))),
             (kept, f"{', '.join(kept)} is compared with what it was compared with when the case opened, or was not "
                    "in the watch file then. If the repair needed no change there, name it with --unchanged"),
-            (args.review != review(watch, case),
-             f"the case is not what was reviewed; it is now {review(watch, case)}"),
+            (args.review != review(watch, standing, case),
+             f"the case is not what was reviewed; it is now {review(watch, standing, case)}"),
             (args.by != use["owner"], f"only {use['owner']} may accept it for {args.use}")])
         ledger.add({"event": "accept", "case": args.case, "use": args.use, "by": args.by, "words": args.words,
                     "evidence": evidence, "unchanged": sorted(args.unchanged),
@@ -1212,11 +1239,12 @@ def cmd_close(watch, args):
         standing = Standing(ledger.events)
         case = standing.cases[args.case]
         open_items = missing(watch, standing, case, now(), args.gone)
-        facts = {"shown": not open_items, "same_review": args.review == review(watch, case),
+        facts = {"shown": not open_items, "same_review": args.review == review(watch, standing, case),
                  "accountable": args.by in accountable}
         if not may_close(**facts):
             refuse(args.case, [(True, says) for says in open_items] + [
-                (not facts["same_review"], f"the case is not what was reviewed; it is now {review(watch, case)}"),
+                (not facts["same_review"],
+                 f"the case is not what was reviewed; it is now {review(watch, standing, case)}"),
                 (not facts["accountable"], f"only {', '.join(sorted(accountable))} may close it")])
         ledger.add({"event": "close", "case": args.case, "by": args.by, "words": args.words, "evidence": evidence,
                     "gone": sorted(args.gone), "rests_on": {n: standing.pins[n] for n in names}})

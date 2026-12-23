@@ -588,6 +588,128 @@ class Closing(Library):
                     self.days(3)
                     self.stays("reminders: head has not accepted")
 
+    def test_an_old_review_does_not_survive_a_change_that_was_put_back(self):
+        report = ("report", "--item", "plan", "--by", "reader", "--words", "Hm.")
+        self.repair()
+        self.run_("scan")
+        review = self.status()["open_cases"][0]["review"]
+        for owner in ("deputy", "head"):
+            self.uses["reminders"]["owner"] = owner
+            self.run_(*report, "--on", "2026-12-15" if owner == "head" else "2026-12-14")
+        code, out = self.accept(review=review)
+        self.assertEqual(code, 2)
+        self.assertIn("not what was reviewed", out)
+
+    def test_every_command_notes_what_the_watch_file_says(self):
+        report = ("report", "--item", "unwatched", "--by", "reader", "--words", "Hm.", "--on", "2026-12-14")
+        self.run_(*report)
+        self.repair()
+        for command, code in (("report", 0), ("dismiss", 0), ("dismiss", 2)):   # no news, no look to make, and refused
+            with self.subTest(command, code=code):
+                self.receipt("14 days")
+                self.run_("scan")
+                self.assertEqual(self.accept()[0], 0)
+                self.days(2)
+                self.uses["reminders"]["owner"] = "deputy"
+                self.assertEqual((self.run_(*report) if command == "report" else
+                                  self.act("dismiss", by="steward", case="C2"))[0], code)
+                self.uses["reminders"]["owner"] = "head"
+                self.stays("reminders: head has not accepted")
+
+    def test_a_consumer_that_opened_the_case_has_to_be_named_when_nothing_changed_there(self):
+        self.closed()
+        self.receipt("21 days")
+        self.run_("scan")   # this opens C1 again, and a case on the van itself
+        self.receipt("14 days")
+        self.run_("scan")
+        code, out = self.accept(case="C2")
+        self.assertEqual(code, 2)
+        self.assertIn("letters, van is compared with what it was compared with when the case opened", out)
+        code, out = self.act("accept", "--use", "reminders", "--unchanged", "letters", "van", by="head", case="C2")
+        self.assertEqual(code, 0, out)
+
+    def test_a_case_that_was_contradicted_is_not_dismissed_on_a_look_from_before(self):
+        self.closed()
+        self.receipt("21 days")
+        self.run_("scan")
+        self.receipt("14 days")
+        self.run_("scan")
+        self.act("accept", "--use", "reminders", "--unchanged", "letters", "van", by="head", case="C2")
+        self.days(2)
+        self.assertEqual(self.act("close", by="head", case="C2")[0], 0)
+        kept = (self.dir / "letters.txt").read_text()
+        self.write("letters.txt", "Late after 21 days.\n")
+        self.run_("scan")
+        self.write("letters.txt", kept)
+        code, out = self.act("dismiss", by="head", case="C2")
+        self.assertEqual(code, 2)
+        self.assertIn("older than a report, a reopening or another look", out)
+
+    def test_a_report_after_the_last_look_has_to_be_answered_by_another_look(self):
+        self.receipt("10 days")
+        self.run_("scan")
+        self.run_("report", "--item", "van", "--by", "reader", "--words", "It is wrong.", "--on", "2026-12-14")
+        self.assertIn("older than a report", self.act("dismiss", by="head", case="C2")[1])
+        self.receipt("10 days")
+        self.assertIn("not what was reviewed", self.act("dismiss", by="head", case="C2", review="0")[1])
+        self.assertEqual(self.act("dismiss", by="head", case="C2")[0], 0)
+
+    def test_a_look_that_failed_does_not_make_a_newer_receipt_old(self):
+        self.receipt("10 days")
+        self.run_("scan")
+        self.receipt("10 days")
+        kept = (self.dir / "van.toml").read_text()
+        self.write("van.toml", "")
+        self.clock += timedelta(minutes=1)
+        self.run_("scan")
+        self.write("van.toml", kept)
+        self.run_("scan")
+        self.assertEqual(self.act("dismiss", by="head", case="C2")[0], 0)
+
+    def dismissed(self):
+        """A case on the van that was a false alarm, and the time before it."""
+        before = self.clock
+        self.receipt("10 days")
+        self.run_("scan")
+        self.assertEqual(self.act("dismiss", by="head", case="C2")[0], 0)
+        return before
+
+    def test_an_old_receipt_ends_no_false_alarm(self):
+        """The case was opened again by a report, and then a receipt from before it arrives."""
+        before = self.dismissed()
+        self.run_("report", "--case", "C2", "--by", "reader", "--words", "It is wrong.", "--on", "2026-12-14")
+        self.receipt("21 days", at=before)
+        self.run_("scan")
+        code, out = self.act("dismiss", by="head", case="C2")
+        self.assertEqual(code, 2)
+        self.assertIn("older than a report, a reopening or another look", out)
+        self.receipt("21 days")
+        self.run_("scan")
+        self.assertEqual(self.act("dismiss", by="head", case="C2")[0], 0)
+
+    def test_an_older_look_than_the_last_one_ends_no_false_alarm(self):
+        self.repair()
+        before = self.clock
+        self.run_("scan")
+        self.receipt("21 days")
+        self.run_("scan")
+        for holds in ("14 days", "10 days"):   # an older look that is good, and an older one with something else
+            with self.subTest(holds):
+                self.receipt(holds, at=before)
+                self.run_("scan")
+                code, out = self.act("dismiss", by="head", case="C2")
+                self.assertEqual(code, 2)
+                self.assertIn("older than a report, a reopening or another look", out)
+
+    def test_a_pin_that_was_changed_and_put_back_is_no_false_alarm(self):
+        kept = copy.deepcopy(self.items)
+        self.items["policy"]["look"]["version"] += "!"
+        self.run_("report", "--item", "plan", "--by", "reader", "--words", "Hm.", "--on", "2026-12-14")
+        self.items = kept
+        code, out = self.act("dismiss", by="steward")
+        self.assertEqual(code, 2)
+        self.assertIn("was changed since the case opened, which is a repair", out)
+
     def test_another_pace_starts_the_days_again(self):
         self.repair()
         self.run_("scan")
@@ -648,7 +770,7 @@ class Closing(Library):
         self.run_("scan")
         events = self.ledger()
         (self.dir / "watch.toml.cases.jsonl").unlink()
-        for event in events:
+        for event in (e for e in events if e["event"] != "watched"):
             self.clock += timedelta(minutes=1)
             watch.Ledger(self.dir / "watch.toml.cases.jsonl").add(
                 {k: v for k, v in event.items() if k in ("event", "found")})
@@ -755,7 +877,7 @@ class Closing(Library):
         path = self.dir / "watch.toml.cases.jsonl"
         events = [json.loads(line) for line in path.read_text().splitlines()]
         path.unlink()
-        for event in events:
+        for event in (e for e in events if e["event"] != "watched"):   # that version did not note the watch file
             for found in event["found"].values():
                 del found["every_days"]
             self.clock += timedelta(minutes=1)

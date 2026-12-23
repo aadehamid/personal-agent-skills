@@ -238,11 +238,11 @@ disposition_rule = [
     'post: __return__ in ("in sync", "updated", "bug", "blocked")',
 ]
 dismiss_rule = [
-    '(outcome: str, was_serious: bool, same_pin: bool, same_review: bool, accountable: bool) -> bool',
+    '(outcome: str, was_serious: bool, same_pin: bool, current: bool, same_review: bool, accountable: bool) -> bool',
     'pre: outcome in ("same", "differs", "expired", "broken", "unverified")',
     'post: not __return__ or outcome in ("same", "differs")',
-    'post: not __return__ or (same_pin and same_review and accountable and not was_serious)',
-    'post: __return__ or was_serious or outcome in NO_ALARM or False in (same_pin, same_review, accountable)',
+    'post: not __return__ or (same_pin and current and same_review and accountable and not was_serious)',
+    'post: __return__ or was_serious or outcome in NO_ALARM or False in (same_pin, current, same_review, accountable)',
 ]
 assignee_rule = [
     '(owner_here: bool, deputy_here: bool) -> str',

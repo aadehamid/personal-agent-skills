@@ -55,14 +55,15 @@ def disposition_rule(covered: bool, check: str, witness: str, renewed: bool) -> 
     return watch.disposition(covered, check, witness, renewed)
 
 
-def dismiss_rule(outcome: str, was_serious: bool, same_pin: bool, same_review: bool, accountable: bool) -> bool:
+def dismiss_rule(outcome: str, was_serious: bool, same_pin: bool, current: bool, same_review: bool,
+                 accountable: bool) -> bool:
     """
     pre: outcome in ("same", "differs", "expired", "broken", "unverified")
     post: not __return__ or outcome in ("same", "differs")
-    post: not __return__ or (same_pin and same_review and accountable and not was_serious)
-    post: __return__ or was_serious or outcome in NO_ALARM or False in (same_pin, same_review, accountable)
+    post: not __return__ or (same_pin and current and same_review and accountable and not was_serious)
+    post: __return__ or was_serious or outcome in NO_ALARM or False in (same_pin, current, same_review, accountable)
     """
-    return watch.may_dismiss(outcome, was_serious, same_pin, same_review, accountable)
+    return watch.may_dismiss(outcome, was_serious, same_pin, current, same_review, accountable)
 
 
 def assignee_rule(owner_here: bool, deputy_here: bool) -> str:
@@ -750,6 +751,23 @@ class Terms(Library):
         self.assertEqual(self.dismiss()[0], 0)
         self.assertEqual(self.found()[0], 0)
 
+    def test_a_case_that_reaches_no_use_is_reviewed_with_its_pace(self):
+        self.uses["reminders"]["concepts"] = [TERMS.L + "default"]
+        self.vocabulary(TERMS.LENDING.replace('"amount owed"@en', '"amount owed"@en, "sum at risk"@en'))
+        self.again()
+        self.look()
+        self.vocabulary(TERMS.LENDING)
+        self.again()
+        self.look()
+        case, = self.status()["open_cases"]
+        self.assertEqual(case["uses"], [])
+        self.items["memo"]["every_days"] = 1
+        for review, code in ((case["review"], 2), (None, 0)):
+            review = review or self.status()["open_cases"][0]["review"]
+            out = self.run_("close", "--case", "C1", "--review", review, "--by", "steward", "--words", "Repaired.",
+                            "--evidence", self.dir / "why.md")
+            self.assertEqual(out[0], code, out)
+
     def test_a_retired_label_and_a_changed_passage_are_told_apart(self):
         self.vocabulary(TERMS.LENDING.replace('"amount owed"@en, ', ""))
         self.again()
@@ -995,7 +1013,8 @@ class TheLedger(Library):
             codes = pool.map(scan_now, [path] * 8)
         self.assertEqual(codes, [1] * 8)
         events = watch.Ledger(self.dir / "watch.toml.cases.jsonl").events
-        self.assertEqual((len(events), len(watch.Standing(events).cases)), (8, 1))
+        self.assertEqual([e["event"] for e in events], ["watched"] + ["scan"] * 8)
+        self.assertEqual(len(watch.Standing(events).cases), 1)
 
 
 def scan_now(path):
