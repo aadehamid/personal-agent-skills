@@ -48,7 +48,7 @@ A property ends in one of four ways. It is *in sync*. It was *updated*: the mode
 
 - TLC checks this on a model of one case and one consumer over six days, with up to two closings, over 280,329 states. A second configuration without observation has 466,153. Each of the seven guards is removed in turn, and each time somebody accepts or closes a case wrongly.
 - CrossHair confirms the three pure rules: whether a look carries on an unbroken run of good looks, whether that run proves the repair, and when a case may be closed.
-- The tests deliver an old success after the reopening, and move a real store and its copies there and back. The model has no watch file, so only the tests show what happens when a pin, a use or an item is changed, taken out or put back.
+- The tests deliver an old success after the reopening, and move a real store and its copies there and back. The model has no watch file, so only the tests show what happens when a pin, a use or an item is changed, taken out or put back. One test changes the rollout file before each single read that a command makes, and puts it back before each later one.
 
 The model assumes that a receipt is true. The models are kept in step with the script by hand.
 
@@ -59,6 +59,7 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - It knows only what the watch file lists. Somebody states what is left out, and the script cannot check that statement or any other person's words.
 - It cannot tell whether a receipt or an acceptance is true. For an acceptance it checks the role, the day and what it is about. For a receipt it checks the date and the item, and it repeats the name in `by` as written.
 - Every command except `status` and `baseline` notes what the watch file says. What was changed and put back between two runs leaves no trace.
+- A command judges by one version of the watch file and of the files that its pins name. When one of them changes before the command writes, the command starts again, three times at most, and then refuses.
 - It cannot find a consumer that no use names. A use without `served_by` keeps its cases open.
 - It does not retire a release or a term.
 - It calls a source changed when any byte differs, a new layout included. A person dismisses that once for each version.

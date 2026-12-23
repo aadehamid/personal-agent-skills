@@ -134,11 +134,12 @@ def load_json(data, name, key, version):
 class Rollout:
     """A rollout file, checked field by field. It reads the two sides only when they are asked for."""
 
-    def __init__(self, path):
-        self.path = Path(path)
+    def __init__(self, path, data=None):
+        """data is the content of the file for a caller that judges by one version of it. It is not read again then."""
+        self.path, self.data = Path(path), data
         self.inputs = Inputs(self.path.parent)
         self.home, name = self.inputs.home, self.path.name
-        self.fields = f = table(self.inputs.read(path), name, "rollout", ROLLOUT, ROLLOUT_FIELDS,
+        self.fields = f = table(self.inputs.read(path, data), name, "rollout", ROLLOUT, ROLLOUT_FIELDS,
                                 ("rehearsal", "copy", "no_copies"))
         if (f["environment"] == "live") != ("rehearsal" in f):
             raise BadInput(f"{name}: a live rollout names its rehearsal, and a rehearsal names none")
@@ -182,7 +183,7 @@ class Rollout:
         places = [i["at"] if i["at"].startswith(WEB) else os.path.realpath(self.home / i["at"])
                   for c in self.copies for i in c["files"]]
         return delivery, {
-            "rollout": self.inputs.digest(self.path),
+            "rollout": self.inputs.digest(self.path, self.data),
             "release": delivery.release, "terms": delivery.terms,
             "slot": wanted["slot"], "slots": delivery.slots, "record": record,
             "uses": sorted({record, *places, *(u for s in delivery.slots.values() for u in s.values())}),

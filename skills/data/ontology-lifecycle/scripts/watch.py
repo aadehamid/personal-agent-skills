@@ -101,8 +101,8 @@ content is no longer accepted. When the item has a newer open case, that one tak
 contradiction.
 
 Exit 0: every use shown is supported. 1: at least one is suspended, restricted or under review. 3: none of these, but
-one is unknown. 2: an input or argument is not valid, or what was asked is refused. report, dismiss, accept, close and
-baseline exit 0 when they wrote what was asked.
+one is unknown. 2: an input or argument is not valid, what was asked is refused, or a file keeps changing. report,
+dismiss, accept, close and baseline exit 0 when they wrote what was asked.
 """
 import argparse
 import contextlib
@@ -256,10 +256,11 @@ class Watch:
         self.home = self.path.resolve().parent
         self.ledger = self.path.with_name(self.path.name + ".cases.jsonl")
         try:
-            data = self.path.read_bytes()
+            self.data = self.path.read_bytes()
         except OSError as exc:
             raise BadInput(f"cannot read {path}: {exc.strerror}") from None
-        top = table(data, path, "watch", WATCH, {
+        self.kept = {}   # the content of each file that a pin names, or None when it cannot be read
+        top = table(self.data, path, "watch", WATCH, {
             "coverage": A_TABLE, **{k: (tables, f"[[{k}]] tables") for k in ("person", "use", "item")}})
         self.coverage = table(top["coverage"], "coverage", None, None, COVERAGE)
         self.people = self.named(top["person"], "person", "role", PERSON, ("away_from", "away_until"))
@@ -306,6 +307,16 @@ class Watch:
 
     def at(self, name):
         return self.home / name
+
+    def once(self, name):
+        """The content of a file that a pin names, read once: a command judges everything by one version of it."""
+        if name not in self.kept:
+            self.kept[name] = None
+            with contextlib.suppress(Unverified):
+                self.kept[name] = content(self.at(name))
+        if self.kept[name] is None:
+            raise Unverified(f"cannot read {name}")
+        return self.kept[name]
 
     def here(self, role, today):
         person = self.people.get(role)
@@ -362,7 +373,7 @@ def look_rollout(watch, item, uses, today):
     look = item["look"]
     rollout = sibling("ontology-change", "rollout")
     try:
-        plan = rollout.Rollout(watch.at(look["path"]))
+        plan = rollout.Rollout(watch.at(look["path"]), watch.once(look["path"]))
         found = rollout.look_at(plan, rollout.Journal(plan.journal))
     except (BadInput, OSError, ImportError) as exc:
         raise Unverified(f"rollout.py cannot look at it: {exc}") from None
@@ -403,10 +414,9 @@ def look_property(watch, item, uses, today):
     look, root = item["look"], watch.at(item["look"]["repository"])
 
     def compare():
-        path = watch.at(look["map"])
         try:
-            found, read = assurance.assess(path.read_bytes(), look["map"], root, path.parent)
-        except (OSError, BadInput, assurance.Unavailable) as exc:
+            found, read = assurance.assess(watch.once(look["map"]), look["map"], root, watch.at(look["map"]).parent)
+        except (OSError, BadInput, Unverified, assurance.Unavailable) as exc:
             raise Unverified(f"assurance.py cannot compare it: {exc}") from None
         one = next((p for p in found if p["id"] == look["id"]), None)
         if one is None:
@@ -582,7 +592,7 @@ def pin(watch, item):
     named = {"property": "map", "rollout": "path"}.get(item["kind"])
     if named:   # this file says what is looked at: the property, or the store and its copies
         with contextlib.suppress(Unverified):
-            parts.append(file_digest(watch.at(item["look"][named])))
+            parts.append(hashlib.sha256(watch.once(item["look"][named])).hexdigest())
     return digest(parts)
 
 
@@ -600,18 +610,14 @@ def scope(watch, item):
 def look(watch, name, today):
     item = watch.items[name]
     uses = None if item["uses"] == "unknown" else sorted(item["uses"])
-    before = pin(watch, item)
     try:
         found = LOOK[item["kind"]](watch, item, uses, today)
     except (Unverified, BadInput) as exc:
         more = {"tried": [False, "none", "none"]} if item["kind"] == "property" else {}
         said = str(exc).replace(f"{watch.home}{os.sep}", "")   # the same words on every computer
         found = result("unverified", [said], said, uses, **more)
-    if pin(watch, item) != before:
-        found = result("unverified", ["the pin changed during the look"], "", uses,
-                       **{k: found[k] for k in ("tried",) if k in found})
-    return {**found, "pin": before, "rests": uses, "scope": scope(watch, item), "respond_days": item["respond_days"],
-            "every_days": item["every_days"]}
+    return {**found, "pin": pin(watch, item), "rests": uses, "scope": scope(watch, item),
+            "respond_days": item["respond_days"], "every_days": item["every_days"]}
 
 
 def around(watch):
@@ -636,6 +642,7 @@ class Ledger:
 
     def __init__(self, path):
         self.path, self.lines, self.events = path, [], []
+        self.sure = lambda: None   # called before anything is written
         try:
             raw = path.read_bytes()
         except FileNotFoundError:
@@ -659,6 +666,7 @@ class Ledger:
     def add(self, *events):
         at = now().isoformat(timespec="seconds")
         in_order(self.events, at)
+        self.sure()
         for event in events:
             before = hashlib.sha256(self.lines[-1]).hexdigest() if self.lines else ""
             full = {"ledger": LEDGER, "before": before, "at": at, **event}
@@ -676,19 +684,46 @@ class Ledger:
             raise
 
 
-@contextlib.contextmanager
-def alone(watch):
-    """One writer at a time, from the first look to the last line written. The watch file is read again under the lock:
-    it may have changed while this waited. What it says is noted before anything else, also when the command is refused
-    or has nothing to add, so that a change which is put back later stays on record."""
-    with open(str(watch.ledger) + ".lock", "a") as f:
+class Moved(Exception):
+    """The watch file, or a file that a pin names, is not what the command started with. said: what is there now."""
+
+    def __init__(self, said):
+        super().__init__()
+        self.said = said
+
+
+def alone(path, command, args):
+    """Run one command that writes. There is one writer at a time, from the first look to the last line written.
+
+    The command judges everything by one version of the watch file and of the files that its pins name: the one that is
+    there when it starts under the lock. That version is noted before anything else, also when the command is refused or
+    has nothing to add. When another one is there as the command comes to write, that one is noted instead, and the
+    command starts again. So every version that a command read is on record."""
+    ledger_at = Watch(path).ledger
+    with open(str(ledger_at) + ".lock", "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        watch, ledger = Watch(watch.path), Ledger(watch.ledger)
-        said = around(watch)
-        noted = next((e for e in reversed(ledger.events) if e["event"] == "watched"), {})
-        if any(noted.get(k) != said[k] for k in said) or Standing(ledger.events).pins != said["pins"]:
-            ledger.add(said)
-        yield watch, ledger
+        for _ in range(3):
+            watch, ledger = Watch(path), Ledger(ledger_at)
+            note(ledger, around(watch))
+            ledger.sure = lambda started=watch: unmoved(started)
+            try:
+                return command(watch, ledger, args)
+            except Moved as exc:
+                ledger.sure = lambda: None
+                note(ledger, exc.said)
+    raise BadInput(f"{path}, or a file that it names, changes all the time; run again when nothing writes to it")
+
+
+def unmoved(started):
+    there = Watch(started.path)
+    if there.data != started.data or around(there) != around(started):
+        raise Moved(around(there))
+
+
+def note(ledger, said):
+    noted = next((e for e in reversed(ledger.events) if e["event"] == "watched"), {})
+    if any(noted.get(k) != said[k] for k in said):
+        ledger.add(said)
 
 
 def finding(found):
@@ -746,7 +781,7 @@ class Standing:
             case = {"id": f"C{len(self.cases) + 1}", "item": name, "opened": at, "pin": pin_, "findings": [],
                     "reports": [], "uses": [], "respond_days": None, "latest": None,
                     "ended": None,      # how it ended, while it is not open
-                    "held": dict(self.pins),   # what each item was compared with when it opened
+                    "held": {**self.pins, name: pin_},   # what each item was compared with when it opened
                     "named": set(),     # every use that it ever reached, also one that left the watch file since
                     "incident": at,     # the last trouble: a look that was not good, a report or a reopening
                     "questioned": "",   # the last report or reopening
@@ -763,7 +798,7 @@ class Standing:
         return case
 
     def on_scan(self, event):
-        # The file that a pin names can change after the watch file was noted: what counts is what the look used.
+        # An older ledger has no "watched" entries. Its scans say what each item was compared with.
         self.compared_with({**self.pins, **{name: found["pin"] for name, found in event["found"].items()}})
         for name, found in event["found"].items():
             for use in found["scope"]:   # all that an older ledger says of the uses
@@ -855,8 +890,6 @@ class Standing:
         old = self.cases.get(event.get("case"))
         if old and old["ended"]:
             self.reopen(old, event["at"], f"reported by {event['by']}")
-        if event["pin"]:
-            self.compared_with({**self.pins, event["item"]: event["pin"]})
         case = self.case(event["item"], event["at"], event["pin"])
         case["questioned"] = event["at"]
         self.trouble(case, event["at"])
@@ -1301,11 +1334,9 @@ def main(argv=None):
     reads = {"status": cmd_status, "baseline": cmd_baseline}
     writes = {"scan": cmd_scan, "report": cmd_report, "dismiss": cmd_dismiss, "accept": cmd_accept, "close": cmd_close}
     try:
-        watch = Watch(args.watch)
         if args.command in reads:
-            return reads[args.command](watch, args)
-        with alone(watch) as (watch, ledger):   # also what is refused at once comes after the note in the ledger
-            return writes[args.command](watch, ledger, args)
+            return reads[args.command](Watch(args.watch), args)
+        return alone(args.watch, writes[args.command], args)   # also what is refused at once comes after the note
     except (BadInput, OSError) as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return 2

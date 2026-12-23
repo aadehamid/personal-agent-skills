@@ -673,10 +673,26 @@ class Properties(Library):
         self.shown()
         self.assertEqual(len(self.status()["open_cases"][0]["findings"]), 2)   # another change is another finding
 
+    def test_a_map_that_is_another_one_for_a_moment_changes_nothing(self):
+        kept, look = (self.dir / "verified.toml").read_text(), watch.look
+
+        def for_a_moment(*args):
+            self.write("verified.toml", kept.replace("[[property]]", "[[other]]"))
+            found = look(*args)
+            self.write("verified.toml", kept)
+            return found
+
+        with mock.patch.object(watch, "look", for_a_moment):
+            self.assertEqual(self.shown()[0], 0)
+
     def test_a_pin_that_changes_during_the_look_gives_nothing(self):
         self.write("model/witness.py", "open('verified.toml', 'a').write('# x\\n')\n" + WITNESS)
         self.confirm()
-        self.assertIn("the pin changed during the look", self.shown()[2])
+        code, out = self.run_("scan")
+        self.assertEqual(code, 2)
+        self.assertIn("watch.toml, or a file that it names, changes all the time", out)
+        events = watch.Ledger(self.dir / "watch.toml.cases.jsonl").events
+        self.assertEqual([e["event"] for e in events[-3:]], ["watched"] * 3)   # each version is on record
 
     def test_a_crash_cannot_be_named_as_a_violation(self):
         self.items["late"]["look"]["witness_fails"] = [1]

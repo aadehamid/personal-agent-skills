@@ -722,6 +722,21 @@ class Closing(Library):
                 self.assertEqual(code, 2)
                 self.assertIn("older than a report, a reopening or another look", out)
 
+    def test_who_may_close_is_judged_by_the_file_that_is_there_in_the_end(self):
+        self.repair()
+        self.run_("scan")
+        self.accept()
+        self.days(2)
+        look = watch.look
+
+        def new_owner(*args):
+            text = (self.dir / "watch.toml").read_text()
+            self.write("watch.toml", text.replace('"steward"', '"clerk"'))
+            return look(*args)
+
+        with mock.patch.object(watch, "look", new_owner):
+            self.stays("only clerk")
+
     def test_a_receipt_that_is_too_old_ends_no_false_alarm(self):
         self.receipt("10 days")
         self.run_("scan")
@@ -929,6 +944,10 @@ class Closing(Library):
         self.run_("scan")
         held = watch.Standing(watch.Ledger(path).events).cases["C1"]["held"]
         self.assertEqual({"policy", "letters", "van"} - set(held), set())   # its scans say what they compared with
+        looks = next(e for e in events if e["event"] == "scan")
+        opened = watch.Standing([looks, {"event": "report", "item": "van", "pin": "p", "at": "2026-12-14", "by": "",
+                                             "words": "", "on": "", "respond_days": 1, "uses": []}])
+        self.assertEqual(opened.cases["C1"]["held"]["van"], "p")   # and a report says it of its own item
         self.assertEqual(self.accept()[0], 0)
         self.days(2)
         self.assertEqual(self.close()[0], 0)
@@ -1002,61 +1021,95 @@ class Bakery(Till or unittest.TestCase):
         self.assertEqual(self.ask("scan")[0], 1)
         self.assertEqual(self.case()["reopened"][0]["why"], "store differs")
 
-    def test_what_counts_is_the_pin_that_the_look_used(self):
-        """The rollout file is edited after the watch file was noted and before the first look."""
+    def at_every_moment(self, other, command):
+        """Run a command again and again from the same state. Each time the rollout file is other from one of the reads
+        of it on, and is put back before one of the later reads, or stays. Yields what came of it, and what was read."""
+        plan, ledger = self.home / "rollout.toml", self.home / "watch.toml.cases.jsonl"
+        kept, before, clock, read = plan.read_bytes(), ledger.read_bytes(), self.clock, Path.read_bytes
+        first, back = 1, 2
+        while True:
+            seen = []
+
+            def reading(path):
+                if path.name != plan.name:
+                    return read(path)
+                if len(seen) + 1 in (first, back):
+                    plan.write_bytes(other if len(seen) + 1 == first else kept)
+                seen.append(read(path))
+                return seen[-1]
+
+            plan.write_bytes(kept)
+            ledger.write_bytes(before)
+            self.clock = clock
+            with mock.patch.object(Path, "read_bytes", reading):
+                code, out = command()
+            events = watch.Ledger(ledger).events
+            self.assertLessEqual({self.pin_with(data) for data in seen},
+                                 {e["pins"]["store"] for e in events if e["event"] == "watched"}, (first, back))
+            yield code, out, seen, watch.Standing(events)
+            if len(seen) < first:   # the file was never changed: every moment was tried
+                break
+            first, back = (first, back + 1) if back <= len(seen) else (first + 1, first + 2)
+        plan.write_bytes(kept)
+        ledger.write_bytes(before)
+
+    def pin_with(self, data):
+        seen = watch.Watch(self.watch_file())
+        seen.kept["rollout.toml"] = data
+        return watch.pin(seen, seen.items["store"])
+
+    def ready(self):
+        """The rule was repaired, the owner of the till accepted that, and the days are over."""
         self.ask("scan")
-        plan, look, edited = self.home / "rollout.toml", watch.look, []
         self.write("rule.md", "Name the price and what is in it.\n")
-
-        def edit_first(*args):
-            if not edited:
-                edited.append(plan.read_text())
-                plan.write_text(plan.read_text() + "# the owner explains the plan\n")
-            return look(*args)
-
-        with mock.patch.object(watch, "look", edit_first):
-            self.ask("scan")
+        self.ask("scan")
         self.pins["rule"] = watch.file_digest(self.home / "rule.md")
         self.ask("scan")
-        code, out = self.act("accept", "--use", "till", by="till owner")
-        self.assertEqual(code, 2)
-        self.assertIn("store is compared with what it was compared with when the case opened", out)
-        # The edit is taken back. What the ledger holds is the other text, so the next command has to note this one.
-        plan.write_text(edited[0])
+        self.assertEqual(self.act("accept", "--use", "till", "--unchanged", "store", by="till owner")[0], 0)
+        self.clock += timedelta(days=1)
+        self.ask("scan")
+
+    def close_with(self):
+        review = self.case()["review"]
+        return lambda: self.ask("close", "--case", "C1", "--review", review, "--by", "baker", "--words", "Done.",
+                                "--evidence", self.home / "rule.md")
+
+    def test_a_case_closes_on_one_version_of_the_rollout_file(self):
+        self.ready()
+        plan, tried = (self.home / "rollout.toml").read_bytes(), set()
+        for code, out, seen, standing in self.at_every_moment(plan + b"# explained\n", self.close_with()):
+            self.assertEqual(code, 0 if set(seen) == {plan} else 2, out)
+            self.assertEqual(bool(standing.cases["C1"]["ended"]), set(seen) == {plan})
+            tried.add(code)
+        self.assertEqual(tried, {0, 2})
+
+    def test_a_copy_that_leaves_the_rollout_file_for_a_moment_is_not_forgotten(self):
+        self.ready()
+        close = self.close_with()
+        self.refresh("2.0.0", "tablet")   # the tablet moved without a word
+        plan = (self.home / "rollout.toml").read_text()
+        start, end = plan.index('[[copy]]\nid = "tablet"'), plan.index('[[copy]]\nid = "viewer"')
+        for code, out, _, _ in self.at_every_moment((plan[:start] + plan[end:]).encode(), close):
+            self.assertEqual(code, 2, out)
+
+    def test_what_a_case_opened_with_is_what_was_there_when_it_was_written(self):
+        self.ask("scan")
+        plan = (self.home / "rollout.toml").read_bytes()
+        self.write("rule.md", "Name the price and what is in it.\n")
+        report = ("report", "--item", "rule", "--by", "baker", "--words", "Look.", "--on", self.clock.date())
+        for command in (lambda: self.ask("scan"), lambda: self.ask(*report)):
+            for _, _, seen, standing in self.at_every_moment(plan + b"# explained\n", command):
+                self.assertEqual(standing.cases["C1"]["held"]["store"], self.pin_with(seen[-1]))
+
+    def test_a_pin_that_a_command_saw_changed_is_no_false_alarm(self):
+        self.ask("scan")
+        plan = (self.home / "rollout.toml").read_bytes()
         self.ask("report", "--item", "store", "--by", "baker", "--words", "Look.", "--on", self.clock.date())
-        edited.clear()
-        with mock.patch.object(watch, "look", edit_first):
-            self.ask("scan")
-        plan.write_text(edited[0])
         self.ask("scan")
-        code, out = self.ask("dismiss", "--case", "C2", "--review", self.case("C2")["review"], "--by", "baker",
-                             "--words", "x", "--evidence", self.home / "rule.md")
-        self.assertEqual(code, 2)
-        self.assertIn("was changed since the case opened", out)
-        # The same when the look was the last thing on record, and when the file changes just before a report.
-        edited.clear()
-        with mock.patch.object(watch, "look", edit_first):
+        for _, _, seen, _ in self.at_every_moment(plan + b"# explained\n", lambda: self.ask("scan")):
+            (self.home / "rollout.toml").write_bytes(plan)
             self.ask("scan")
-        plan.write_text(edited[0])
-        self.ask("report", "--item", "unwatched", "--by", "baker", "--words", "Look.", "--on", self.clock.date())
-
-        case = watch.Standing(watch.Ledger(self.home / "watch.toml.cases.jsonl").events).cases["C3"]
-        now_ = watch.Watch(self.watch_file())
-        self.assertEqual(case["held"]["store"], watch.pin(now_, now_.items["store"]))
-
-    def test_a_case_that_a_report_opens_holds_the_pin_of_that_report(self):
-        self.ask("scan")
-        plan, around = self.home / "rollout.toml", watch.around
-
-        def edit_after(seen):
-            said = around(seen)
-            plan.write_text(plan.read_text() + "# more\n")
-            return said
-
-        with mock.patch.object(watch, "around", edit_after):
-            self.ask("report", "--item", "store", "--by", "baker", "--words", "Look.", "--on", self.clock.date())
-        case = watch.Standing(watch.Ledger(self.home / "watch.toml.cases.jsonl").events).cases["C1"]
-        self.assertEqual(case["held"]["store"], case["pin"])
+            self.assertEqual(self.act("dismiss", by="baker")[0], 0 if set(seen) == {plan} else 2)
 
     def test_one_copy_that_cannot_be_read_does_not_hide_another_that_is_wrong(self):
         self.moved()
