@@ -599,7 +599,7 @@ def step_text(guide, step, where, earlier):
         if run["id"] in earlier:
             out.append(f"**{label}**, in the same run as step {earlier[run['id']]}.")
         else:
-            out.append(f"**{label}** on {run['date']} by {by}: {subject}. Result: {result} "
+            out.append(f"**{label}** on {run['date']} by {by}: {subject}. Result, in the author's words: {result} "
                        f"(evidence: {code_span(run['path'])}, sha256 {run['sha256'][:12]}).")
         done = run["kind"] if run["complete"] else "begun"
     elif "open" in step:

@@ -161,7 +161,7 @@ class Steps(Case):
         for words in ("> A clerk pays an invoice line only up to the quantity that was received.\n", "**Quoted** from *Pay only what was received*, below "
                       f"\"Decision\" (a decision; policy 4; sha256 {sha(DECISION)[:12]}).",
                       "**Not done.** No owner has been asked. Nothing here says how it would end.",
-                      "**Shown on made-up material** on 2026-12-22 by the agent: a small lending ontology. Result: the "
+                      "**Shown on made-up material** on 2026-12-22 by the agent: a small lending ontology. Result, in the author's words: the "
                       "old answers came back.", "**The question:** May this invoice be paid?",
                       "**Counted by the tool:** Of 3 steps, 0 were done on real material, 1 shown on made-up material, 1 not done and 1 explained "
                       "only. None of them is a finished review.", "(evidence: `run.txt`, sha256 ",
