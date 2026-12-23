@@ -401,6 +401,7 @@ class RealModel(Checkout):
             done = subprocess.run(
                 [
                     os.environ.get("JAVA", "java"),
+                    f"-Djava.io.tmpdir={states}",
                     "-XX:+UseParallelGC",
                     "-jar",
                     os.environ["TLA2TOOLS"],
