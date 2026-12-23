@@ -345,7 +345,7 @@ class Revocation(Case):
 
 class Comments(Case):
     def test_a_comment_keeps_its_words_and_what_it_is_about(self):
-        words = "On \"needs no label\": who tells the buyer? é <b>"
+        words = "\n  On \"needs no label\":\n    who tells the buyer? é <b>\n"
         code, out, _ = self.challenge({"decision": "annotated", "feedback": words})
         self.assertEqual(code, 0)
         note = json.loads(self.comments()[0].read_text(encoding="utf-8"))
@@ -377,6 +377,7 @@ class Comments(Case):
                              ({"decision": "annotated", "feedback": " "}, {}),
                              ({"decision": "approved", "feedback": 1}, {}),
                              ({"decision": "approved"}, {"version": "0.30.0"}), ({"decision": "approved"}, {"exit": 3}),
+                             ('{"decision": "annotated", "feedback": "No", "decision": "approved"}', {}),
                              ({"decision": "approved"}, {"touch": True})):
             with self.subTest(answer=answer, plan=plan):
                 code, out, err = self.challenge(answer, **plan)
@@ -405,6 +406,35 @@ class Comments(Case):
         self.assertIn("This is about Revision 2, where this rule was different. It says nothing of the rule as it is "
                       "now", page)
 
+    def test_an_answer_says_when_what_it_is_about_has_changed(self):
+        self.challenge({"decision": "annotated", "feedback": "Who tells the buyer?"})
+        self.respond(self.comments()[0])
+        server = self.serve()
+
+        def said():
+            return Outline(self.get(server, "claim", id=NUT)[1]).words
+        self.assertIn("This is about Revision 2. ", said())
+        self.write("rules2.ttl", (self.dir / "rules2.ttl").read_text().replace("half price", "a third off"))
+        self.apply()
+        self.assertIn("This is about Revision 2 as it was before. It has changed since, but the words of this rule are "
+                      "the same.", said())
+        old = self.sha("notes.txt")
+        self.write("notes.txt", (self.dir / "notes.txt").read_text().replace("tell the buyer", "ask the buyer"))
+        self.write("sources.toml", (self.dir / "sources.toml").read_text().replace(old, self.sha("notes.txt")))
+        self.apply()
+        self.assertIn("when the sources that this rule rests on were different. Read the evidence again", said())
+        self.roles["reviewer"][3].clear()
+        self.apply()
+        self.assertIn("this view cannot tell whether the evidence is still the same", said())
+
+    def test_an_answer_keeps_everything_that_the_comment_was_tied_to(self):
+        self.challenge({"decision": "annotated", "feedback": "Who tells the buyer?"})
+        sent = json.loads(json.loads(self.comments()[0].read_text())["about"])
+        self.respond(self.comments()[0])
+        graph = claim_view.Graph().parse(next(self.dir.glob("answer-*.ttl")))
+        kept = json.loads(str(next(graph.objects(None, claim_view.RV.about))))
+        self.assertEqual({**kept, "decision": "annotated"}, sent)
+
     def test_an_answer_is_closed_with_the_revision_that_it_is_about(self):
         self.challenge({"decision": "annotated", "feedback": "Who tells the buyer?"})
         self.respond(self.comments()[0], reading_confirmed="by mail, 2027-01-30")
@@ -422,7 +452,8 @@ class Comments(Case):
     def test_answers_that_are_not_complete_are_not_written(self):
         self.challenge({"decision": "annotated", "feedback": "Why?"})
         comment = self.comments()[0]
-        for fields in ({"change": None}, {"decision": "closed"}, {"authority": " "}, {"reading": None},
+        for fields in ({"change": None}, {"decision": "closed"}, {"decision": ["accepted"]}, {"authority": " "},
+                       {"reading": None},
                        {"comment": "another"}, {"answer": "x"}, {"more": "x"}, {"on": "today"}):
             with self.subTest(fields):
                 self.assertEqual(self.respond(comment, **fields)[0], 2)
@@ -478,10 +509,11 @@ class Standing(Case):
 
     def test_an_approval_with_words_waits_for_the_steward(self):
         self.approve("preview.toml", DAY, RYE)
-        self.challenge({"decision": "approved", "feedback": "Fine, but tell the buyer."})
-        code, found = self.standing()
-        entry = found["claims"][NUT]
-        self.assertEqual((code, entry["approved_by"], len(entry["waiting"])), (1, [], 1))
+        for n, words in enumerate(("Fine, but tell the buyer.", claim_view.AGREED, " x "), 1):
+            self.challenge({"decision": "approved", "feedback": words})
+            code, found = self.standing()
+            entry = found["claims"][NUT]
+            self.assertEqual((code, entry["approved_by"], len(entry["waiting"])), (1, [], n))
 
     def test_words_in_a_note_that_says_approved_still_wait(self):
         self.approve("preview.toml", NUT)
@@ -574,6 +606,29 @@ class Pages(Case):
             self.assertIn(said, words)
         self.assertEqual(words.count("This could not be tested."), 2)
 
+    def test_answers_that_only_look_the_same(self):
+        for one, two, said in (("b:q b:v 7 .", 'b:q b:v "7" .', "XMLSchema#integer"),
+                               ('b:q b:v "x"@en .', 'b:q b:v "x"@fr .', "fr"),
+                               ('b:q b:left "x" .', 'b:q b:right "x" .', "?right = “x”")):
+            with self.subTest(two):
+                for name, more in (("rules1.ttl", one), ("rules2.ttl", two)):
+                    self.write(name, rules(more=more))
+                self.apply()
+                self.view("asked.toml", more=f'[[question]]\ntext = "Q"\nask = """PREFIX b: <{B}> SELECT * WHERE {{ '
+                          '{ b:q b:v ?v } UNION { b:q b:left ?left } UNION { b:q b:right ?right } }"""\n')
+                words = Outline(self.get(self.serve("asked.toml"), "changes")[1]).words
+                self.assertIn("The answer changed.", words)
+                self.assertIn(said, words)
+        self.write("rules1.ttl", rules(more="b:q b:v [] ."))
+        self.write("rules2.ttl", rules(more="b:q b:v [] . # again"))
+        self.apply()
+        self.assertIn("nodes without a name", self.get(self.serve("asked.toml"), "changes")[1])
+
+    def test_the_order_of_an_answer_is_no_change(self):
+        rows = [{"v": {"type": "literal", "value": value}} for value in "ab"]
+        old, new = (mock.Mock(rows=lambda query, found=found: found) for found in (rows, rows[::-1]))
+        self.assertIn("The answer is the same: a; b.", claim_view.Viewer.asked(old, new, ""))
+
     def test_the_differences_in_words(self):
         rule = {"name": "N", "text": "T", "exceptions": {"e": {"name": "E", "text": "X"}},
                 "evidence": [("s", "1", "2")]}
@@ -585,7 +640,8 @@ class Pages(Case):
         self.assertIn("is new in Two", said(None, rule)[0])
         self.assertIn("has other words. One said: “T” Two says: “U”", said(rule, {**rule, "text": "U"})[0])
         self.assertIn("A new name alone does not change a rule", said(rule, {**rule, "name": "M"})[0])
-        self.assertIn("is gone, so the rule now covers those cases too", said(rule, {**rule, "exceptions": {}})[0])
+        self.assertEqual(said(rule, {**rule, "exceptions": {}}),
+                         ["Two no longer records the exception “E”. One said: “X”"])
         self.assertIn("a new exception, “E”", said({**rule, "exceptions": {}}, rule)[0])
         self.assertIn("under the name “E”", said(rule, {**rule, "exceptions": {"e": {"name": "F", "text": "X"}}})[0])
         self.assertIn("other passages", said(rule, {**rule, "evidence": []})[0])

@@ -86,8 +86,11 @@ REAL_PLANNOTATOR="$(command -v plannotator)" uv run --no-project --python=">=3.1
   has features that send text away, such as asking an AI.
 - Whoever has the printed address and works on the same computer reads as that
   caller.
-- The comparison is of words and of the answers to the view's questions. It does
-  not judge whether other words mean something else.
+- The comparison is of words and of the answers to the view's questions, in any
+  order. It does not judge what other words mean, or what follows when an
+  exception is no longer there.
+- A steward's answer keeps the digest of each source that the comment rested on.
+  Whoever may query the answer's graph can read that digest.
 - The words of a comment go into the answer as they are. The steward checks that
   they quote nothing that readers of the answer may not see.
 - An approval says who agreed, not that they still have the role.

@@ -28,6 +28,9 @@ The view file (assets/claims-view.toml, contract ontology-claims-view/1):
   question   optional tables, text and ask (a SPARQL SELECT or ASK): asked of both revisions
 A caller who may not read every graph of the revision gets nothing at all, because a part could mislead.
 
+Revisions are compared by the words of their rules and by the whole answers to the questions, in any order. What
+other words mean is for a person to say.
+
 A comment is tied to the claim, a digest of its words, exceptions and evidence, the revision, and the digest of each
 graph. An approval counts only while all of that is what the caller sees now, and only when it came without words.
 It says that this person agrees with this claim. It releases nothing.
@@ -67,12 +70,12 @@ VIEW, COMMENT, ANSWER = "ontology-claims-view/1", "ontology-claim-comment/1", "o
 OA, RV = Namespace("http://www.w3.org/ns/oa#"), Namespace("urn:ontology-review:")
 TESTED = ("0.29.19",)   # the Plannotator versions whose answers were tried
 AGREED = "No objection."   # what an approval without words says in the intake folder
+WITH_WORDS = "approved with words"
 DECISIONS = {"accepted": "Accepted", "rejected": "Rejected", "needs-evidence": "Needs more evidence"}
 ANSWERS = f"""PREFIX oa: <{OA}> PREFIX dcterms: <{DCTERMS}> PREFIX rv: <{RV}>
-SELECT ?comment ?claim ?words ?by ?revision ?digest ?steward ?authority ?decision ?reason ?reading ?confirmed ?change
-  ?on WHERE {{ GRAPH ?g {{
-  ?comment rv:claim ?claim ; oa:bodyValue ?words ; dcterms:creator ?by ; rv:revision ?revision ;
-    rv:claimDigest ?digest .
+SELECT ?comment ?claim ?words ?by ?about ?steward ?authority ?decision ?reason ?reading ?confirmed ?change ?on
+WHERE {{ GRAPH ?g {{
+  ?comment rv:claim ?claim ; oa:bodyValue ?words ; dcterms:creator ?by ; rv:about ?about .
   ?answer oa:hasTarget ?comment ; oa:motivatedBy oa:replying ; oa:bodyValue ?reason ; dcterms:creator ?steward ;
     rv:authority ?authority ; rv:decision ?decision ; rv:reading ?reading ; dcterms:created ?on .
   OPTIONAL {{ ?answer rv:readingConfirmed ?confirmed }} OPTIONAL {{ ?answer rv:change ?change }} }} }}"""
@@ -118,6 +121,13 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def once(pairs):
+    """A JSON object that says nothing twice."""
+    if len({name for name, _ in pairs}) != len(pairs):
+        raise ValueError("a name stands twice")
+    return dict(pairs)
+
+
 def gather(rows):
     """The rows of the claims query as {claim: name, text, exceptions, evidence}."""
     claims = {}
@@ -152,6 +162,25 @@ def counts(decision, words, about, now):
     return decision == "approved" and not words and about == now
 
 
+def since(about, now, every_passage):
+    """What a comment is about, and how that differs from what the reader sees now."""
+    said = f"This is about {about['revision']}"
+    if about["claim_sha256"] != now["claim_sha256"]:
+        return (f"{said}, where this rule was different. It says nothing of the rule as it is now: comment again if "
+                "you still disagree.")
+    if not every_passage:
+        said += (". You cannot see every passage that this rule rests on, so this view cannot tell whether the "
+                 "evidence is still the same")
+    elif about["evidence"] != now["evidence"]:
+        return (f"{said}, when the sources that this rule rests on were different. Read the evidence again: it may not "
+                "say what the comment and the answer refer to.")
+    if about["graphs"] == now["graphs"]:
+        return f"{said}."
+    if about["revision"] == now["revision"]:
+        return f"{said} as it was before. It has changed since, but the words of this rule are the same."
+    return f"{said}. The words of this rule are the same in {now['revision']}."
+
+
 def differences(old, new, before, after):
     """What changed in one claim between two revisions, as sentences. An empty list: nothing did."""
     if old is None:
@@ -169,14 +198,13 @@ def differences(old, new, before, after):
         if was is None:
             out.append(f"There is a new exception, “{now['name']}”: “{now['text']}”")
         elif now is None:
-            out.append(f"The exception “{was['name']}” is gone, so the rule now covers those cases too. "
-                       f"{before} said: “{was['text']}”")
+            out.append(f"{after} no longer records the exception “{was['name']}”. {before} said: “{was['text']}”")
         elif was != now:
             named = "" if was["name"] == now["name"] else f", under the name “{was['name']}”"
             out.append(f"The exception “{now['name']}” is different. {before} said{named}: “{was['text']}” "
                        f"{after} says: “{now['text']}”")
     if old["evidence"] != new["evidence"]:
-        out.append("It rests on other passages than before.")
+        out.append("It names other passages as its evidence.")
     return out
 
 
@@ -349,10 +377,12 @@ class Viewer(reader.Reader):
             if iri not in revision.claims:
                 raise Refused
             claim, about = revision.claims[iri], revision.about(iri)
-            answers = [self.answer_body(row, about) for row in self.answers(policy, views) if row["claim"] == iri]
+            passages = revision.passages(iri)
+            answers = [self.answer_body(row, about, None not in passages)
+                       for row in self.answers(policy, views) if row["claim"] == iri]
             graphs = "".join(f"<li><code>{esc(g)}</code>, SHA-256 <code>{sha}</code></li>"
                              for g, sha in about["graphs"])
-            return page(self.view, claim["name"], claim_body(claim, revision.passages(iri)) +
+            return page(self.view, claim["name"], claim_body(claim, passages) +
                         "<h2>Comments and answers</h2>" +
                         ("".join(answers) or "<p>No answered comment that you may read is about this rule.</p>") +
                         "<h2>What you are reading</h2>"
@@ -363,18 +393,16 @@ class Viewer(reader.Reader):
         return make
 
     @staticmethod
-    def answer_body(row, about):
-        when = f"This is about {esc(row['revision'])}"
-        if row["digest"] != about["claim_sha256"]:
-            when += (", where this rule was different. It says nothing of the rule as it is now: comment again if you "
-                     "still disagree")
-        elif row["revision"] != about["revision"]:
-            when += ", which says the same of this rule"
+    def answer_body(row, about, every_passage):
+        try:
+            when = esc(since(json.loads(row["about"]), about, every_passage))
+        except (ValueError, KeyError, TypeError):
+            raise Invalid("a graph holds an answer that this tool did not write") from None
         confirmed = (f"{esc(row['by'])} confirmed this reading ({esc(row['confirmed'])})." if "confirmed" in row else
                      f"{esc(row['by'])} has not confirmed this reading.")
         change = f"<p>What follows: {esc(row['change'])}</p>" if "change" in row else ""
         return (f"<h3>{esc(DECISIONS.get(row['decision'], row['decision']))}: comment by {esc(row['by'])}</h3>"
-                f"<p>{when}.</p>"
+                f"<p>{when}</p>"
                 f"<p>{esc(row['by'])} said, as Plannotator passed it on:</p>{quote(row['words'].splitlines())}"
                 f"<p>The steward understood: {esc(row['reading'])} {confirmed}</p>"
                 f"<p>{esc(row['steward'])} answered on {esc(row['on'])}, as {esc(row['authority'])}: "
@@ -406,15 +434,21 @@ class Viewer(reader.Reader):
         got = []
         for revision in (old, new):
             try:
-                rows = revision.rows(query)
-                got.append(sorted(", ".join(v["value"] for _, v in sorted(row.items())) for row in rows))
+                got.append(sorted(sorted((name, *(v.get(k, "") for k in ("value", "type", "datatype", "xml:lang")))
+                                         for name, v in row.items()) for row in revision.rows(query)))
             except (Unusable, Unavailable, Invalid):
                 return "<p>This could not be tested.</p>"
-        def said(rows):
-            return esc("; ".join(rows)) or "nothing found"
+        if any(cell[2] == "bnode" for rows in got for row in rows for cell in row):   # their names mean nothing
+            return "<p>This could not be tested, because the answer holds nodes without a name.</p>"
+
+        def said(rows, whole=False):
+            return "; ".join(", ".join(f"?{name} = “{value}” ({' '.join(filter(None, more))})" if whole else value
+                                       for name, value, *more in row) for row in rows) or "nothing found"
         if got[0] == got[1]:
-            return f"<p>The answer is the same: {said(got[1])}.</p>"
-        return f"<p>The answer changed. {esc(old.name)}: {said(got[0])}. {esc(new.name)}: {said(got[1])}.</p>"
+            return f"<p>The answer is the same: {esc(said(got[1]))}.</p>"
+        whole = said(got[0]) == said(got[1])   # they differ in what a short answer leaves out
+        return (f"<p>The answer changed. {esc(old.name)}: {esc(said(got[0], whole))}. "
+                f"{esc(new.name)}: {esc(said(got[1], whole))}.</p>")
 
     def links(self):
         changes = [("changes", f"What changed since {self.view.before[0]}")] if self.view.before else []
@@ -489,14 +523,14 @@ def plannotator(program, content, title):
                             str(result)], stdout=subprocess.DEVNULL, env=env, check=True)
             if shown.read_bytes() != content:
                 raise Invalid("the page changed while Plannotator showed it, so its answer is not used")
-            found = json.loads(result.read_bytes())
+            found = json.loads(result.read_bytes(), object_pairs_hook=once)
     except (OSError, subprocess.SubprocessError, ValueError):
         raise Invalid("Plannotator did not run to its end or gave no answer that can be read") from None
     decision, words = (found.get("decision"), found.get("feedback", "")) if isinstance(found, dict) else (None, "")
     if decision not in ("approved", "annotated", "dismissed") or not isinstance(words, str) or \
             decision == "annotated" and not words.strip():
         raise Invalid("Plannotator gave an answer that this tool does not know")
-    return decision, words.strip()
+    return decision, words if words.strip() else ""
 
 
 def challenge(viewer, iri, program):
@@ -519,6 +553,8 @@ def challenge(viewer, iri, program):
         print("NOTHING SENT: closed without an answer")
         return 1
     viewer.whole(make)   # refused when the claim was closed to the caller meanwhile
+    if decision == "approved" and words:
+        decision = WITH_WORDS
     given = {"about": json.dumps({**about, "decision": decision}, ensure_ascii=False),
              "change": words or AGREED,
              "reason": "The text as Plannotator returned it." if words else "Approved without words."}
@@ -535,8 +571,8 @@ def challenge(viewer, iri, program):
 def read_comment(path):
     """A comment from the intake folder: (suggestion, what it is about, decision, words), or None for another one."""
     try:
-        raw = json.loads(Path(path).read_bytes())
-        about = json.loads(raw["about"])
+        raw = json.loads(Path(path).read_bytes(), object_pairs_hook=once)
+        about = json.loads(raw["about"], object_pairs_hook=once)
         if raw["suggestion"] != reader.SUGGESTION or about["comment"] != COMMENT:
             return None
         decision = about.pop("decision")
@@ -567,7 +603,8 @@ def respond(answer, comment, out):
         raise Invalid(f"answer must be {ANSWER!r}, and comment the id of this comment")
     if type(said["on"]) is not date:
         raise Invalid("on must be a date, such as 2027-01-31")
-    if said["decision"] not in DECISIONS:
+    written = {name: text(value, name) for name, value in said.items() if name != "on"}
+    if written["decision"] not in DECISIONS:
         raise Invalid(f"decision must be among {', '.join(DECISIONS)}")
     if said["decision"] == "accepted" and "change" not in said:
         raise Invalid("an accepted comment needs change: the change request that follows from it")
@@ -577,7 +614,7 @@ def respond(answer, comment, out):
     graph.bind("rv", RV)
     for p, o in ((RDF.type, OA.Annotation), (RV.claim, URIRef(about["claim"])), (OA.hasTarget, URIRef(about["claim"])),
                  (OA.bodyValue, Literal(raw["change"])), (DCTERMS.creator, Literal(raw["from"])),
-                 (RV.revision, Literal(about["revision"])), (RV.claimDigest, Literal(about["claim_sha256"]))):
+                 (RV.about, Literal(json.dumps(about, ensure_ascii=False, sort_keys=True)))):
         graph.add((this, p, o))
     for p, o in ((RDF.type, OA.Annotation), (OA.hasTarget, this), (OA.motivatedBy, OA.replying),
                  (DCTERMS.created, Literal(said["on"].isoformat(), datatype=XSD.date))):
@@ -585,8 +622,8 @@ def respond(answer, comment, out):
     for name, p in (("reason", OA.bodyValue), ("steward", DCTERMS.creator), ("authority", RV.authority),
                     ("decision", RV.decision), ("reading", RV.reading), ("reading_confirmed", RV.readingConfirmed),
                     ("change", RV.change)):
-        if name in said:
-            graph.add((reply, p, Literal(text(said[name], name))))
+        if name in written:
+            graph.add((reply, p, Literal(written[name])))
     data = graph.serialize(format="turtle", encoding="utf-8")
     reader.write_new(out, data)
     print(f"[[graph]]\niri = \"{reply}\"\nfile = {json.dumps(Path(out).name)}\n"
