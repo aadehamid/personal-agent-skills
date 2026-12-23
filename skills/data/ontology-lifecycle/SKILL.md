@@ -85,15 +85,19 @@ approval. **A quiet usage log is never the only ground**: it shows that nobody w
    grounds with evidence, the replacement or why there is none, the days, and what may be kept.
    Done when `retire.py digest retirement.toml --stage deprecated` prints a digest.
 2. **Deprecate.** The new release marks the term and keeps every statement about it. `ontology-change` builds it.
-3. **Tell everyone who runs the module or relies on the subject,** also who moved already, and add a `[[notice]]` for each one with the day.
-4. **Ask before each stage.** Run
+3. **Settle what still names the term.** Run the check of step 5 for `retired`. It lists each statement in a newest
+   release that names the term. Remove it in a new release, or show it to the approver. When they let it stay, write
+   their words, the digest of the line and whether it passes a use on into `[[still_named]]`.
+   Done when no `NO` line speaks of `still_named`.
+4. **Tell everyone who runs the module or relies on the subject,** also who moved already, and add a `[[notice]]` for each one with the day.
+5. **Ask before each stage.** Run
    `uv run --no-project --python=">=3.11" --with rdflib --with pyshacl python scripts/retire.py check retirement.toml --stage <stage> --approvals approvals.toml`.
    Each `NO` line names what is missing. For a consumer that still relies on the subject, show its owner the reasons in
    that line. They move away, or accept those reasons until a last day; then write the digest of the line into `covers`.
    Then show the approver the plan and what `retire.py digest` prints for the stage, and write down their
    approval.
    Done when the check exits 0 for the stage.
-5. **Keep asking.** Add a `checker` item to the watch file that runs this check for `retired` and looks for
+6. **Keep asking.** Add a `checker` item to the watch file that runs this check for `retired` and looks for
    `may be retired`. A consumer that comes back then opens a case.
    Done when a scan finds the item the same.
 

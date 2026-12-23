@@ -54,7 +54,7 @@ A property ends in one of four ways. It is *in sync*. It was *updated*: the mode
 - CrossHair confirms the three pure rules: whether a look carries on an unbroken run of good looks, whether that run proves the repair, and when a case may be closed.
 - The tests deliver an old success after the reopening, and move a real store and its copies there and back. The model has no watch file, and a look takes no time in it. So only the tests show what happens when a pin, a use or an item is changed, taken out or put back, and when a look takes long. Two tests change the rollout file and the watch file before each single read that a command makes, and put it back before each later one.
 
-**Property.** A term or a release counts as retired only while no registered consumer relies on it unless its owner accepted exactly that, no newest release uses it, and its history still answers. **Harm if it breaks:** something that is still used is switched off, or old records come to mean something else.
+**Property.** A term or a release counts as retired only while no registered consumer relies on it unless its owner accepted exactly that, no newest release names it unless the approver let exactly that stay, and its history still answers. **Harm if it breaks:** something that is still used is switched off, or old records come to mean something else.
 
 - `retire.py` keeps no state between runs, so it has no TLA+ model. CrossHair confirms its four pure rules: what counts as a ground (for up to three grounds), when a consumer stands in the way, whether a notice came in time, and when a consumer has left.
 - The tests break each condition in turn and see the retirement refused.
@@ -72,7 +72,7 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - A store and its copies have no common moment at which a program could read them all. A look reads each of them twice. It misses only what goes wrong and right again between its reads.
 - It cannot find a consumer that no use names. A use without `served_by` keeps its cases open.
 - It does not find a consumer that nobody registered, before a retirement or after it. It judges a consumer by the terms, the releases and the questions in its record, and by the packages that these lead to. What the record leaves out stays unseen.
-- It finds a term in statements, datatypes, and the queries of shapes and questions, also through other deprecated terms. It does not see through a query that puts an IRI together while it runs, and it does not look into the code or the data of a consumer.
+- It finds a term in statements, datatypes, and the queries of shapes and questions. It does not judge whether a statement that names the term does harm: a person decides that for each one, and says whether it passes a use on. It does not see through a query that puts an IRI together while it runs, and it does not look into the code or the data of a consumer.
 - It compares what a release says about a term itself. A new statement about another term, an equivalent or a broader one, can still change what a reasoner concludes about it. The review of that other change has to see this.
 - It takes the end of a consumer as a fact of the past. A retired record needs no newer attestation; the statement that the register is complete has to cover a consumer that came back.
 - It deletes and archives nothing. The retention rule is recorded, and nothing checks that somebody follows it.

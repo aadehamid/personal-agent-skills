@@ -59,6 +59,22 @@ class Inputs:
         return out
 
 
+def tree(folder):
+    """Every path in a folder that is read as a whole. What cannot be seen may be the very file that matters, so a
+    folder that is closed, or that a link leads to, is refused."""
+    def closed(exc):
+        raise BadInput(f"cannot look into {exc.filename}: {exc.strerror}")
+
+    found = []
+    for here, folders, files in os.walk(folder, onerror=closed):
+        for name in folders:
+            if (Path(here) / name).is_symlink():
+                raise BadInput(f"{Path(here) / name} is a link to a folder, and what is in it would not be read; put "
+                               "the folder itself there")
+        found += [Path(here) / name for name in (*folders, *files)]
+    return sorted(found)
+
+
 def table(data, where, version_key, version, fields, optional=()):
     """A TOML table with exactly these fields; fields maps each name to its test and what it must be."""
     found = data

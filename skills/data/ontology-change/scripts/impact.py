@@ -74,7 +74,7 @@ from pyshacl.shapes_graph import ShapesGraph
 import assurance
 from assurance import BadInput, is_text
 from reading import (A_DAY, A_LIST, A_NAME, A_TABLE, A_TEXT, ANY_PINS, NAME, SHA256, SOME_PINS, Inputs, one_of,
-                     sibling, table, tables)
+                     sibling, table, tables, tree)
 
 ASSESSMENT, REGISTER = "change-assessment/1", "consumer-register/1"
 CONSUMER, CATALOGUE, REPORT = "ontology-consumer/1", "question-catalogue/1", "change-impact/1"
@@ -156,11 +156,7 @@ def read_register(inputs, folder):
     if not (folder / "register.toml").is_file():
         raise BadInput(f"{folder} holds no register.toml")
     top, consumers = None, {}
-    for path in sorted(folder.rglob("*")):
-        if path.is_symlink() and path.is_dir():
-            raise BadInput(f"{inputs.name(folder)}: {path.name} is a link to a folder, and the records in it would "
-                           "not be read; put the folder itself there")
-    for path in sorted(folder.rglob("*.toml")):
+    for path in (p for p in tree(folder) if p.suffix == ".toml"):
         where = inputs.name(path)
         if path == folder / "register.toml":
             top = table(inputs.read(path), where, "register", REGISTER, {
@@ -404,8 +400,10 @@ class Joined:
         return {s for g in self.graphs.values() for s in g.subjects(p, o)}
 
     def without(self, term):
-        """The same dataset after every statement with this term in it is taken out."""
+        """The same dataset after every statement with this term in it is taken out, also as the datatype of a value."""
         for g in self.graphs.values():
+            for t in [t for t in g if isinstance(t[2], Literal) and t[2].datatype == term]:
+                g.remove(t)
             for place in ((term, None, None), (None, term, None), (None, None, term)):
                 g.remove(place)
         return self

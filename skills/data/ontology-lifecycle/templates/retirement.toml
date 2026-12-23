@@ -39,6 +39,15 @@ told_on = 2026-10-15
 by = "bread steward"
 evidence = "notice.md"
 
+# What may go on naming the term although nobody should use it. The check for "retired" lists each such thing with a digest
+# that covers all that its package says of it. passes_on: true when to use that thing is to use the term, as with a property
+# that is defined by it. Then everyone who uses that thing counts as a user of the term. Whoever is told rests on this too,
+# so run that check before the notices go out.
+# [[still_named]]
+# covers = "0000000000000000000000000000000000000000000000000000000000000000"
+# passes_on = false
+# words = "The list of old terms names it."
+
 # A consumer that goes on using it. Its owner accepts that until a day, and accepts exactly what the check lists as its
 # reasons: covers is the digest that the check prints with them. When the consumer comes to run or use something else, it
 # has to be accepted again.
