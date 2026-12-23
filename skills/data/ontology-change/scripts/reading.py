@@ -27,7 +27,7 @@ class Inputs:
     """Every file this run reads, by its path from the assessment's folder, with the digest of what was read."""
 
     def __init__(self, home):
-        self.home, self.found = Path(home).resolve(), {}
+        self.home, self.found, self.asked = Path(home).resolve(), {}, {}   # asked: each path as given, to its name
 
     def name(self, path):
         return Path(os.path.relpath(Path(path).resolve(), self.home)).as_posix()
@@ -38,8 +38,8 @@ class Inputs:
             data = Path(path).read_bytes() if data is None else data
         except (OSError, ValueError) as exc:
             raise BadInput(f"cannot read {path}: {getattr(exc, 'strerror', None) or exc}") from None
-        digest = hashlib.sha256(data).hexdigest()
-        if self.found.setdefault(self.name(path), digest) != digest:
+        digest, name = hashlib.sha256(data).hexdigest(), self.name(path)
+        if self.asked.setdefault(os.path.abspath(path), name) != name or self.found.setdefault(name, digest) != digest:
             raise BadInput(f"{path} changed while it was being read; run again when nothing writes to it")
         return data
 
@@ -48,14 +48,31 @@ class Inputs:
         return self.found[self.name(path)]
 
     def again(self):
-        """The digest of every file now."""
+        """The digest of every file now. A path that leads to another file now has changed too."""
         out = {}
         for name in sorted(self.found):
             try:
                 out[name] = hashlib.sha256((self.home / name).read_bytes()).hexdigest()
             except OSError:
                 out[name] = "missing"
+        out |= {name: "elsewhere" for path, name in self.asked.items() if self.name(path) != name}
         return out
+
+
+def tree(folder):
+    """Every path in a folder that is read as a whole. What cannot be seen may be the very file that matters, so a
+    folder that is closed, or that a link leads to, is refused."""
+    def closed(exc):
+        raise BadInput(f"cannot look into {exc.filename}: {exc.strerror}")
+
+    found = []
+    for here, folders, files in os.walk(folder, onerror=closed):
+        for name in folders:
+            if (Path(here) / name).is_symlink():
+                raise BadInput(f"{Path(here) / name} is a link to a folder, and what is in it would not be read; put "
+                               "the folder itself there")
+        found += [Path(here) / name for name in (*folders, *files)]
+    return sorted(found)
 
 
 def table(data, where, version_key, version, fields, optional=()):

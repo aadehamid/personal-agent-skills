@@ -541,6 +541,17 @@ class Consumers(Bakery):
         self.write("register/register.toml", whole[: whole.index("[[coverage]]")])
         self.assertOpen("who uses bread is unknown: nobody has stated")
 
+    def test_a_folder_behind_a_link_is_refused_and_not_passed_over(self):
+        (self.home / "elsewhere").mkdir()
+        (self.home / "register/market").symlink_to(self.home / "elsewhere")
+        with self.assertRaisesRegex(impact.BadInput, "market is a link to a folder"):
+            self.assess()
+
+    def test_a_question_reads_the_datatype_that_its_query_names(self):
+        self.query(f'SELECT ?field WHERE {{ VALUES ?field {{ <{B}weight> }} ?field ?p ?o '
+                   f'FILTER (?o != "3"^^<{B}Money>) }}')
+        self.assertIn(f"{B}Money", self.assess()["questions"][0]["reads"])
+
     def test_a_consumer_in_a_subfolder_is_read(self):
         (self.home / "register/shop").mkdir()
         (self.home / "register/till.toml").rename(self.home / "register/shop/till.toml")
