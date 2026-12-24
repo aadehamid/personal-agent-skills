@@ -109,14 +109,15 @@ The leak rule works on words, which CrossHair does not settle. A test therefore 
 
 ## On Windows
 
-On each change, CI runs the tests of these scripts, those with spaCy and openpyxl too, on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+On each change, CI runs the tests of these scripts, those with spaCy and openpyxl too, on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints, except the one with both language models, whose packages take gigabytes. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
 
-- Skipped there: the tests of a disk that is full, because they need a limit on file size. The CrossHair conditions are checked on Linux.
+- Skipped there: the tests of a disk that is full, because they need a limit on file size. The tests of `find_exceptions.py` use stand-ins for both models. The CrossHair conditions are checked on Linux.
 
 ## Status
 
 - **Traces one claim** to permitted documents, compiled copies and interview transcripts, with its exception and contrary evidence.
 - **Finds candidates locally** in one permitted original with spaCy 3.8.21's blank pipeline and approved phrases, with offsets that replay, as long as no line has been restricted since.
+- **Says where to look first for exceptions**, with two open models on this computer, and lists every other sentence too.
 - **Measures an extraction** against a key: found, missed and added, with critical exceptions first.
 - **Reads one sheet of a workbook** as typed cells, with protected columns denied.
 - **Shows a clause and a cell together** when a person has joined them, with every disagreement visible.
@@ -135,5 +136,6 @@ On each change, CI runs the tests of these scripts, those with spaCy and openpyx
   - Reuse: one term per question. A definition can be cited from any document that `trace_claim.py` reads. One in a workbook or a scan cannot be verified here: record it as `unread`, and have a person compare it. Labels count as the same when their words are the same, ignoring case; a plural or a synonym is not flagged. The tool cannot tell whether a scope comparison is right, only whether someone made it.
   - Views: the tool checks that quoted words are in their source, not that they support the place. What a boundary holds cites no evidence. A comparison is only as good as the earlier report it is given: the tool cannot tell whether a person confirmed that report's changes, and the digest shows that a report was edited, not who wrote it. It does not compare what a linked glossary or decision says, nor a quotation or a link that was not found. Evidence in a workbook's cells cannot be cited. Phrases come from one candidates report per run.
   - Qualifiers: one document per run. The tool finds only the approved words, so a limit in other words or in a picture is missed. Amounts are not converted or compared as numbers. A condition that a person words anew counts as present; whether it says the same is for the reviewer. A sentence ends at a full stop, a question mark or an exclamation mark before a space, so an abbreviation can cut one short; what follows is then listed as standing beside the claim. No trained parser is supported yet: the report names the points where one could propose an answer.
-  - Local extraction: patterns are phrases only, one source per run. A sentence ends at spaCy's sentencizer punctuation, a blank line or a heading, so a list item without a full stop runs into the next line. A block longer than spaCy reads at once (1,000,000 characters) is not read; the report lists its lines for a person to check. Trained spaCy components and other models are not part of this tool, and none has been measured.
+  - Local extraction: patterns are phrases only, one source per run. A sentence ends at spaCy's sentencizer punctuation, a blank line or a heading, so a list item without a full stop runs into the next line. A block longer than spaCy reads at once (1,000,000 characters) is not read; the report lists its lines for a person to check. Trained spaCy components and other models are not part of this tool, and no trained spaCy component has been measured.
+  - Exceptions: the two models miss some, critical ones too, and about half of their marks are wrong, so a person reads the whole document. They were tried on made-up documents only. Another model, or another version of one, has to be measured again.
   - Measuring: a score speaks for the documents in the key only. The tool cannot see when a key was written or by whom, only what it says, so record the digests of the key and the patterns before the first run. The reviewer's minutes, the seconds and the cost are typed in, not measured.
