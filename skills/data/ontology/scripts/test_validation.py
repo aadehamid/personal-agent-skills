@@ -107,6 +107,28 @@ class Regression(Files):
         self.assertEqual(code, 1)
         self.assertIn("Q1 q2-unlabelled.rq: 1 row(s), expected none", out)
 
+    def test_a_row_whose_variables_are_all_unbound_counts(self):
+        select = "WHERE { ?b a <https://id.example.org/library/Book> OPTIONAL { ?b <https://id.example.org/library/reviewer> ?r } }"
+        self.write("other.ttl", "lib:emma a lib:Book .\n")
+        for names, files, rows in (("?r", [self.data], 1), ("?r", [self.data, os.path.join(self.dir, "other.ttl")], 2),
+                                   ("DISTINCT ?r", [self.data, os.path.join(self.dir, "other.ttl")], 1), ("?b ?r", [self.data], 1)):
+            with self.subTest(names=names, rows=rows):
+                self.write("queries/unbound.rq", f"# Books (must be none)\nSELECT {names} {select}\n", False)
+                code, out = self.run_rows("1,answerable,unbound.rq,", files=files)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"Q1 unbound.rq: {rows} row(s), expected none", out)
+                self.write("queries/unbound.rq", f"SELECT {names} {select}\n", False)
+                self.assertEqual(self.run_rows("1,answerable,unbound.rq,", files=files)[0], 0)
+
+    def test_a_construct_counts_its_triples(self):
+        for kind, rows in (("Book", 1), ("Magazine", 0)):
+            text = f"CONSTRUCT {{ ?b a <urn:seen> }} WHERE {{ ?b a <https://id.example.org/library/{kind}> }}\n"
+            with self.subTest(kind=kind):
+                self.write("queries/made.rq", "# (must be none)\n" + text, False)
+                self.assertEqual(self.run_rows("1,answerable,made.rq,")[0], 1 if rows else 0)
+                self.write("queries/made.rq", text, False)
+                self.assertEqual(self.run_rows("1,answerable,made.rq,")[0], 0 if rows else 1)
+
     def test_rdf_dataset_inputs_with_only_default_graph_facts_are_checked(self):
         unlabelled = self.write("default.trig", "lib:emma a lib:Book .\n")
         code, out = self.run_rows("1,answerable,q2-unlabelled.rq,", files=[self.data, unlabelled])
