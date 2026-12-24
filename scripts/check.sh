@@ -126,7 +126,11 @@ echo "== ontology-engineering skill scripts =="
 (cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_portable test_resume test_route test_budget test_compare_routes)
 (cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with rdflib --with owlrl python -m unittest -q test_reader)
 echo "== ontology-discovery skill scripts =="
-(cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_trace_claim test_check_request test_extract test_workbook test_reconcile test_reuse test_terms test_views test_qualifiers test_score)
+(cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_trace_claim test_check_request test_extract test_workbook test_reconcile test_reuse test_terms test_views test_qualifiers test_score test_documents test_find_exceptions)
+# Documents again with the optional pypdf and spaCy: quotes from a PDF, and extraction from a Word file.
+(cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_PYPDF=1 REQUIRE_SPACY=1 uv run --no-project --with pypdf==7.4.2 --with spacy==3.8.21 python -m unittest -q test_documents)
+# The exception finder again with its optional spaCy. A small server and a made-up module stand in for the two models.
+(cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_SPACY=1 uv run --no-project --with spacy==3.8.21 python -m unittest -q test_find_exceptions)
 # Local extraction again with its optional spaCy; REQUIRE_SPACY turns a missing spaCy into a failure, not a skip.
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_SPACY=1 uv run --no-project --with spacy==3.8.21 python -m unittest -q test_extract test_score.Real)
 # Overlapping phrases again with spaCy, compared with its longest-match filter.
