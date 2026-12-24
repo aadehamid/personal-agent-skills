@@ -642,7 +642,7 @@ class InvalidRecords(ProjectCase):
         searchless.chmod(0o400)   # its names can be listed, but nothing in it can be looked up
         self.addCleanup(searchless.chmod, 0o755)
         cases = []
-        if os.geteuid() != 0:   # root reads a folder whatever its mode
+        if hasattr(os, "geteuid") and os.geteuid() != 0:   # root, and Windows, read a folder whatever its mode
             cases += [("a file in a folder that cannot be read", "private/x.md"),
                       ("a missing file in a folder that cannot be searched", "searchless/x.md")]
         for name, path in cases:
@@ -652,6 +652,7 @@ class InvalidRecords(ProjectCase):
                 self.save(record)
                 self.refused(self.resume(), "artifact policy")
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "Windows has no named pipe among its files")
     def test_a_named_pipe_is_refused_rather_than_waited_on(self):
         fifo = self.root / "fifo"
         os.mkfifo(fifo)
@@ -768,7 +769,8 @@ class InvalidRecords(ProjectCase):
         self.addCleanup((self.root / "a").chmod, 0o755)
         code, out = run([str(self.dir / "project.toml"), "--report", str(self.root / "a" / "link" / ".." / "r.json")])
         self.assertEqual(code, 0, out)
-        self.assertTrue((self.root / "b" / "r.json").exists())   # '..' after the link, as the system reads it
+        # '..' after the link, as the system reads it: Windows takes it away together with the name before it
+        self.assertTrue((self.root / ("a" if sys.platform == "win32" else "b") / "r.json").exists())
 
     def test_an_output_folder_changed_after_the_check_cannot_redirect_the_write(self):
         safe = self.root / "safe"
@@ -795,7 +797,7 @@ class InvalidRecords(ProjectCase):
         real_link, installs = os.link, []
 
         def failing_second_install(source, target, **kwargs):
-            if str(source).startswith(".resume-") and not str(source).endswith(".old"):
+            if Path(source).name.startswith(".resume-") and not str(source).endswith(".old"):
                 installs.append(target)
                 if len(installs) == 2:
                     raise PermissionError(1, "Operation not permitted", str(target))
@@ -840,7 +842,7 @@ class InvalidRecords(ProjectCase):
         real_link, failed = os.link, []
 
         def failing_second_install(source, target, **kwargs):
-            if str(source).startswith(".resume-") and not str(source).endswith(".old") and target == "summary.json":
+            if Path(source).name.startswith(".resume-") and not str(source).endswith(".old") and Path(target).name == "summary.json":
                 failed.append(target)
                 raise PermissionError(1, "Operation not permitted", str(target))
             return real_link(source, target, **kwargs)
@@ -854,7 +856,7 @@ class InvalidRecords(ProjectCase):
         @contextlib.contextmanager
         def unlink_fails(failed):
             def unlink(name, **kwargs):
-                if failed and name == "report.json":
+                if failed and Path(name).name == "report.json":
                     raise PermissionError(1, "Operation not permitted", name)
                 return real_unlink(name, **kwargs)
             with mock.patch.object(resume.os, "unlink", unlink):
@@ -895,7 +897,7 @@ class InvalidRecords(ProjectCase):
         real_link = os.link
 
         def move_input_first(source, target, **kwargs):
-            if target == dest.name and policy.exists():
+            if Path(target).name == dest.name and policy.exists():
                 policy.rename(dest)   # another process moves an input onto the name just before the install
             return real_link(source, target, **kwargs)
 
@@ -912,8 +914,8 @@ class InvalidRecords(ProjectCase):
         real_rename = os.rename
 
         def move_input_first(source, target, **kwargs):
-            if source == dest.name and policy.exists():
-                policy.rename(dest)   # the input replaces the old output just before it is moved aside
+            if Path(source).name == dest.name and policy.exists():
+                policy.replace(dest)   # the input replaces the old output just before it is moved aside
             return real_rename(source, target, **kwargs)
 
         with mock.patch.object(resume.os, "rename", move_input_first):
@@ -932,8 +934,12 @@ class Races(ProjectCase):
         real = resume.hash_files
 
         def swap_folder(root_fd, artifacts):
-            self.dir.rename(self.root / "old")
-            self.dir.symlink_to(outside)
+            try:
+                self.dir.rename(self.root / "old")
+                self.dir.symlink_to(outside)
+            except PermissionError:   # Windows refuses it while the folder is held
+                if sys.platform != "win32":
+                    raise
             return real(root_fd, artifacts)
 
         with mock.patch.object(resume, "hash_files", swap_folder):
@@ -944,15 +950,15 @@ class Races(ProjectCase):
     def test_a_file_replaced_by_a_link_before_it_is_opened_is_refused(self):
         outside = self.root / "outside.md"
         outside.write_bytes((self.dir / "sources" / "policy.md").read_bytes())
-        policy, real_open = self.dir / "sources" / "policy.md", os.open
+        policy, real_open = self.dir / "sources" / "policy.md", resume.Folder.open
 
-        def swap_first(path, flags, *args, **kwargs):
-            if str(path).endswith("policy.md") and policy.is_file() and not policy.is_symlink():
+        def swap_first(folder, name, *args, **kwargs):
+            if name == "policy.md" and policy.is_file() and not policy.is_symlink():
                 policy.unlink()
                 policy.symlink_to(outside)
-            return real_open(path, flags, *args, **kwargs)
+            return real_open(folder, name, *args, **kwargs)
 
-        with mock.patch.object(resume.os, "open", swap_first):
+        with mock.patch.object(resume.Folder, "open", swap_first):
             self.refused(self.resume(), "artifact policy")
 
     def test_a_folder_replaced_by_a_link_after_it_is_listed_is_refused(self):
@@ -971,15 +977,15 @@ class Races(ProjectCase):
 
     def test_a_folder_replaced_by_a_link_just_before_it_is_opened_is_refused(self):
         moved = self.root / "moved-sources"
-        sources, real_open = self.dir / "sources", os.open
+        sources, real_init = self.dir / "sources", resume.Folder.__init__
 
-        def swap_first(path, flags, *args, **kwargs):
-            if str(path).endswith("sources") and not sources.is_symlink():
+        def swap_first(folder, path, **kwargs):
+            if path == "sources" and not sources.is_symlink():
                 sources.rename(moved)
                 sources.symlink_to(moved)
-            return real_open(path, flags, *args, **kwargs)
+            return real_init(folder, path, **kwargs)
 
-        with mock.patch.object(resume.os, "open", swap_first):
+        with mock.patch.object(resume.Folder, "__init__", swap_first):
             self.refused(self.resume(), "artifact policy")
 
 class Provenance(ProjectCase):

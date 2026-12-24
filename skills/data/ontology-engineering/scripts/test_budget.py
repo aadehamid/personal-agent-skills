@@ -328,6 +328,7 @@ class InvalidInput(LedgerCase):
         self.assertEqual(code, 2, out)
         self.assertIn("already exists", out)
 
+    @unittest.skipUnless(hasattr(os, "fork"), "needs a second process from here")
     def test_a_crash_while_creating_the_ledger_leaves_none_and_init_can_run_again(self):
         values = {"owner": "o", "unit": "u", "limit": 10, "started_at": 0, "max_elapsed_seconds": 10,
                   "localities": ["local"], "max_workers": 1, "max_attempts": 1}

@@ -473,6 +473,23 @@ class Git(Workspace):
         self.assertIn("lending.ttl differs from the copy tagged lending-v1.0.0", out)
         self.assertNotIn("differs from a fresh build", out)
 
+    def test_verify_says_when_only_git_changed_the_line_endings(self):
+        git("init", "-q", cwd=self.root)
+        git("config", "core.autocrlf", "true", cwd=self.root)
+        path = self.write_answers()
+        self.assertEqual(run(["build", path, "--releases", self.releases])[0], 0)
+        self.commit_all()
+        shutil.rmtree(os.path.join(self.releases, "lending"))
+        git("checkout", "-q", "--", ".", cwd=self.root)
+        code, out = run(["verify", path, "--releases", self.releases])
+        self.assertEqual(code, 1)
+        self.assertIn("lending.ttl differs from a fresh build only in its line endings", out)
+        with open(os.path.join(self.root, ".gitattributes"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("* -text\n")
+        shutil.rmtree(os.path.join(self.releases, "lending"))
+        git("checkout", "-q", "--", ".", cwd=self.root)
+        self.assertEqual(run(["verify", path, "--releases", self.releases])[0], 0)
+
     def test_the_tag_goes_on_the_package_commit_not_a_later_one(self):
         git("init", "-q", cwd=self.root)
         path = self.write_answers()
@@ -490,6 +507,7 @@ class Git(Workspace):
         bare = self.enterContext(tempfile.TemporaryDirectory())
         git("init", "-q", "--bare", "-b", "main", cwd=bare)
         git("init", "-q", "-b", "main", cwd=self.root)
+        git("config", "core.autocrlf", "false", cwd=self.root)   # git for Windows may change line endings by default
         git("remote", "add", "origin", bare, cwd=self.root)
         with open(os.path.join(self.root, "README"), "w", encoding="utf-8", newline="\n") as f:
             f.write("project\n")
@@ -511,6 +529,7 @@ class Git(Workspace):
         bare = self.enterContext(tempfile.TemporaryDirectory())
         git("init", "-q", "--bare", "-b", "main", cwd=bare)
         git("init", "-q", "-b", "main", cwd=self.root)
+        git("config", "core.autocrlf", "false", cwd=self.root)   # git for Windows may change line endings by default
         git("remote", "add", "origin", bare, cwd=self.root)
         with open(os.path.join(self.root, "README"), "w", encoding="utf-8", newline="\n") as f:
             f.write("project\n")
@@ -742,6 +761,7 @@ class Git(Workspace):
         bare = self.enterContext(tempfile.TemporaryDirectory())
         git("init", "-q", "--bare", "-b", "main", cwd=bare)
         git("init", "-q", "-b", "main", cwd=self.root)
+        git("config", "core.autocrlf", "false", cwd=self.root)   # git for Windows may change line endings by default
         git("remote", "add", "origin", bare, cwd=self.root)
         with open(os.path.join(self.root, "README"), "w", encoding="utf-8", newline="\n") as f:
             f.write("project\n")

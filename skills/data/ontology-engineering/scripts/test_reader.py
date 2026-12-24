@@ -26,6 +26,7 @@ import urllib.parse
 from rdflib import Dataset, URIRef
 from rdflib.plugins.stores.sparqlstore import SPARQLStore
 
+import portable
 import reader
 from test_budget import TLC_SHA256
 
@@ -779,7 +780,7 @@ class Answers(Case):
         self.assertEqual(status, 200)
         (note,) = (self.dir / "intake").iterdir()
         kept = json.loads(note.read_text(encoding="utf-8"))
-        self.assertEqual((note.stem, note.stat().st_mode & 0o777), (json.loads(body)["received"], 0o600))
+        self.assertEqual((note.stem, portable.private(note)), (json.loads(body)["received"], True))
         self.assertEqual((kept["from"], kept["purpose"], kept["change"]), ("waiter", "buy", "Delete b:rye"))
         self.assertEqual(files(), before)
         for bad in ({"change": ""}, {"more": "x"}, {"reason": 5}):
@@ -835,7 +836,7 @@ class Files(Case):
         self.assertEqual(self.ask("agent", "query", query=SELECT)[0], 403)
 
     def test_the_state_folder_is_private(self):
-        self.assertEqual({p.stat().st_mode & 0o077 for p in (self.state, *self.state.iterdir())}, {0})
+        self.assertEqual({portable.private(p) for p in (self.state, *self.state.iterdir())}, {True})
         self.state.chmod(0o755)
         self.refused("open to its owner only")
 
@@ -846,7 +847,7 @@ class Files(Case):
         SECRETS["agent"], old = (self.dir / "agent.secret").read_text(encoding="utf-8"), SECRETS["agent"]
         self.addCleanup(SECRETS.update, agent=old)
         self.assertEqual(made.stdout, f'token_sha256 = "{sha(SECRETS["agent"])}"\n')
-        self.assertEqual((self.dir / "agent.secret").stat().st_mode & 0o777, 0o600)
+        self.assertTrue(portable.private(self.dir / "agent.secret"))
         self.assertEqual(run("token", "--out", self.dir / "agent.secret").returncode, 2)
         self.assertEqual(run("serve", "--state", self.dir / "never").returncode, 2)
         self.revision = 2

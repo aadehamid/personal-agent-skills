@@ -115,7 +115,7 @@ class Case(unittest.TestCase):
         return json.loads(self.out) if code == 0 else said
 
     def tree(self):
-        return {str(p.relative_to(self.dir)): p.read_bytes() if p.is_file() else None for p in self.dir.rglob("*")}
+        return {p.relative_to(self.dir).as_posix(): p.read_bytes() if p.is_file() else None for p in self.dir.rglob("*")}
 
 
 class Switch(Case):
@@ -613,6 +613,8 @@ class Scan(Case):
                 ("compact.json", json.dumps({"@context": {"d": SPACE[:21]}, "@id": "d:short-delivery/order-1", "d:x": 1}), "the namespace"),
                 ("long.txt", note.replace(" ", "\\U00000020"), "a text of the pack"))):
             with self.subTest(name):
+                if ":" in name and sys.platform == "win32":
+                    self.skipTest("Windows allows no colon in a file name")
                 shutil.rmtree(out, ignore_errors=True)
                 out.mkdir()
                 (out / name).write_bytes(data if isinstance(data, bytes) else data.encode())
@@ -656,11 +658,12 @@ class Scan(Case):
         (out / "j.json").write_text('{"@graph": [{"@context": [{"@import": "http://127.0.0.1:9/context"}], "@id": "x:y"}]}', encoding="utf-8", newline="\n")
         (out / "l.json").write_text('{"@context": ["http://127.0.0.1:9/context"], "@id": "x:y"}', encoding="utf-8", newline="\n")
         (out / "k").mkdir()
-        (out / "k").chmod(0)
+        shut = ["k"] if hasattr(os, "geteuid") and os.geteuid() != 0 else []   # root, and Windows, look in whatever the mode
+        (out / "k").chmod(0 if shut else 0o700)
         self.addCleanup((out / "k").chmod, 0o700)
         (out / "g.png").write_bytes(b"\x89PNG" + b"a" * 9000 + b"\0")
         said = self.scan(out, code=1)
-        for name in ("empty.zip", "part.xlsx", "a.gz", "a.bz2", "b.zip", "c.ttl", "d", "e.txt", "f.pdf", "g.png", "h.txt", "i.jsonld", "j.json", "k"):
+        for name in ("empty.zip", "part.xlsx", "a.gz", "a.bz2", "b.zip", "c.ttl", "d", "e.txt", "f.pdf", "g.png", "h.txt", "i.jsonld", "j.json", *shut):
             self.assertIn(f"TRACE {name}: UNREAD", said)
         self.assertIn("a.gz: UNREAD, compressed", said)
         for name in ("i.jsonld", "j.json", "l.json"):
@@ -670,6 +673,7 @@ class Scan(Case):
         (self.dir / "empty").mkdir()
         self.assertIn("in 0 files", self.scan(self.dir / "empty", code=1))
 
+    @unittest.skipIf(sys.platform == "win32", "Windows allows no colon in the name of a folder")
     def test_the_names_of_folders(self):
         top = self.dir / "Synthetic demonstration: short-delivery"
         (top / "synthetic demonstration: short-delivery 2").mkdir(parents=True)

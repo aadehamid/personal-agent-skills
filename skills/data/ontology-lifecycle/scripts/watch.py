@@ -1223,8 +1223,11 @@ def known_case(ledger, name, must_be_open=False):
 
 def files(watch, names):
     """Each evidence file with its digest, named as the watch file sees it."""
+    def named(path):   # a file on another Windows drive has no path from here, so it keeps its own
+        return Path(os.path.relpath(path, watch.home) if path.drive.lower() == Path(watch.home).drive.lower() else path).as_posix()
+
     try:
-        return {Path(os.path.relpath(Path(name).resolve(), watch.home)).as_posix(): file_digest(name) for name in names}
+        return {named(Path(name).resolve()): file_digest(name) for name in names}
     except Unverified as exc:
         raise BadInput(str(exc)) from None
 

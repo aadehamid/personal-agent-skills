@@ -400,8 +400,11 @@ def verify(answers, releases):
             fails.append(f"{name} is missing")
             continue
         with open(path, "rb") as f:  # bytes, so a changed line ending is a difference too
-            if f.read() != body.encode("utf-8"):
-                fails.append(f"{name} differs from a fresh build")
+            found, right = f.read(), body.encode("utf-8")
+            if found != right:
+                fails.append(f"{name} differs from a fresh build" + (
+                    " only in its line endings; git changes them on some computers, which '* -text' in .gitattributes stops"
+                    if found.replace(b"\r\n", b"\n") == right else ""))
     setup, top, _ = git_setup(releases)
     if setup != "none":
         tag = tag_name(a)

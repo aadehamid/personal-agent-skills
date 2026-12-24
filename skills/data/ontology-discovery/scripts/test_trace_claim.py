@@ -1241,6 +1241,8 @@ class AuthorScreen(unittest.TestCase):
     def test_equivalent_spellings_of_restricted_names_are_caught(self):
         cases = {"a path with ./": ({"path": "evidence/internal-memo.md"}, "./evidence/internal-memo.md",
                                     "See evidence/internal-memo.md for the background."),
+                 "a path with the other slash": ({"path": "evidence/internal-memo.md"}, "evidence/internal-memo.md",
+                                                 "See evidence\\internal-memo.md for the background."),
                  "a decomposed title": ({"title": "Caf\u00e9 expansion plan"}, "memo.md",
                                         "The Cafe\u0301 expansion plan sets the dates.")}
         for label, (meta, path, inference) in cases.items():

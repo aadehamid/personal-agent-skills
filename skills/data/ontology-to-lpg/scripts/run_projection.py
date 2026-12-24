@@ -374,6 +374,8 @@ def graph_names(files, mapping, base):
             names[path] = (v, "owl:versionIRI")
         elif path in mapping:
             names[path] = (mapping[path], "graphs")
+        elif os.path.splitdrive(path)[0].lower() != os.path.splitdrive(base)[0].lower():
+            raise Failed(f"{os.path.basename(path)} is on another drive than the run configuration; name its graph in graphs")
         else:
             names[path] = (FILE_GRAPH + urllib.parse.quote(os.path.relpath(path, base).replace(os.sep, "/"), safe="/"), "file name")
     taken = [g for g, _ in names.values()]

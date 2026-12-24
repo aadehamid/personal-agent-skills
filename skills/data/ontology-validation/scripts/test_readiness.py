@@ -333,7 +333,7 @@ class InvalidInputs(ReadinessCase):
     def refused(self, outcome, words):
         code, out, report = outcome
         self.assertEqual((code, report), (2, None), out)
-        self.assertIn(words, out)
+        self.assertIn(words, out.replace("\\", "/"))
 
     def test_a_malformed_profile_is_refused(self):
         cases = {

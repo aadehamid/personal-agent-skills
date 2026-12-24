@@ -48,6 +48,8 @@ if WINDOWS:
                      wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(_Overlapped))
     _unlock = _declare(_k32, "UnlockFileEx", wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
                        wintypes.DWORD, ctypes.POINTER(_Overlapped))
+    _final = _declare(_k32, "GetFinalPathNameByHandleW", wintypes.DWORD, wintypes.HANDLE, wintypes.LPWSTR,
+                      wintypes.DWORD, wintypes.DWORD)
     _free = _declare(_k32, "LocalFree", ctypes.c_void_p, ctypes.c_void_p)
     _security = _declare(_adv, "GetNamedSecurityInfoW", wintypes.DWORD, wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD,
                          ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
@@ -74,6 +76,14 @@ if WINDOWS:
         if not _about(handle, 9, ctypes.byref(tag), ctypes.sizeof(tag)):
             raise _failed()
         return tag.tag if tag.attributes & 0x400 else 0
+
+    def _place(handle):
+        """The path of what the handle has open, with no link in it, or None on a drive that cannot say."""
+        text = ctypes.create_unicode_buffer(32768)
+        if not 0 < _final(handle, text, len(text), 0) < len(text):
+            return None
+        path = text.value
+        return "\\\\" + path[8:] if path.startswith("\\\\?\\UNC\\") else path[4:] if path.startswith("\\\\?\\") else path
 
     def _is_link(tag):
         """A symbolic link or a junction stands for another name. A file that a cloud folder keeps online does not."""
@@ -197,6 +207,8 @@ class Folder:
         try:
             if inside is not None and _is_link(_reparse(self.handle)):
                 raise OSError(errno.ELOOP, "it is a link", self.path)
+            if inside is None:   # a link on the way here can be pointed elsewhere; the folder that is held cannot
+                self.path = _place(self.handle) or os.path.realpath(self.path, strict=True)
             if not stat.S_ISDIR(os.stat(self.path).st_mode):
                 raise NotADirectoryError(errno.ENOTDIR, "it is not a folder", self.path)
         except BaseException:

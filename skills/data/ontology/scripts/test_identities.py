@@ -984,8 +984,8 @@ class EveryShortHistory(Base):
                 state, _ = identities.replay(read(data))
                 got = {x: (state.now(x)[0], sorted(state.records(state.now(x)[0]))) for x in ("p1", "p2", "p3")}
                 applied += 1
-            except identities.Invalid:
-                got, refused = None, refused + 1
+            except identities.Invalid as exc:
+                got, refused, story = None, refused + 1, (story, str(exc))
             self.assertEqual(got, expected, story)
         self.assertGreater(min(refused, applied), 100)
 
