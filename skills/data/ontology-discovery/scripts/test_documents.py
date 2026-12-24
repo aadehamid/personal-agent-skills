@@ -4,10 +4,10 @@ Run: uv run --no-project --python=">=3.11" --with pypdf==7.4.2 python -m unittes
 Without pypdf the PDF tests are skipped, unless REQUIRE_PYPDF is set.
 """
 import contextlib
-import hashlib
 import importlib.util
 import io
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -70,12 +70,12 @@ def table(rows, props=""):
 
 def word(body, **parts):
     """A Word file. parts: footnotes, comments, styles, header1 and so on -> the XML inside the part's root."""
-    roots = {"header1": "hdr", "footer1": "ftr"}
+    roots = {f"{long}{n}": short for long, short in (("header", "hdr"), ("footer", "ftr")) for n in "123"}
     files, rels = {"word/document.xml": f"<w:document {SPACES}><w:body>{body}</w:body></w:document>"}, []
     for name, xml in parts.items():
         root = roots.get(name, name)
         files[f"word/{name}.xml"] = f"<w:{root} {SPACES}>{xml}</w:{root}>"
-        rels.append((f"r_{name}", name.rstrip("1"), f"{name}.xml"))
+        rels.append((f"r_{name}", name.rstrip("123"), f"{name}.xml"))
     return package(files, {"": [("r1", "officeDocument", "word/document.xml")], "word/document.xml": rels})
 
 
@@ -107,20 +107,21 @@ def slides(*pages):
     return package(files, {**links, "ppt/presentation.xml": main})
 
 
-def pdf(*pages, extra="", root="", pictures=()):
-    """A PDF file whose pages draw these lines. A page is a list of (text, text mode), or None for an empty page."""
+def pdf(*pages, extra="", root="", pictures=(), resources="", before="", more=(), drawn=""):
+    """A PDF file whose pages draw these lines. A page is a list of (text, text mode), or None for an empty page. before:
+    what every page draws first. more: further objects, numbered from 4 + 2 * the number of pages + the pictures."""
     objects = [f"<< /Type /Catalog /Pages 2 0 R {root} >>",
                f"<< /Type /Pages /Count {len(pages)} /Kids [{' '.join(f'{4 + 2 * i} 0 R' for i in range(len(pages)))}] >>",
                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
-    shown = " ".join(f"/X{k} {4 + 2 * len(pages) + k} 0 R" for k in range(len(pictures)))
+    shown = " ".join(f"/X{k} {4 + 2 * len(pages) + k} 0 R" for k in range(len(pictures))) + drawn
     for i, page in enumerate(pages):
-        draw = "".join(f"BT /F1 12 Tf {mode} Tr 72 {720 - 20 * k} Td ({text}) Tj ET\n"
+        draw = before + "".join(f"BT /F1 12 Tf {mode} Tr 72 {720 - 20 * k} Td ({text}) Tj ET\n"
                        for k, (text, mode) in enumerate(page or ()))
         objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {5 + 2 * i} 0 R "
-                       f"/Resources << /Font << /F1 3 0 R >> /XObject << {shown} >> >> {extra} >>")
+                       f"/Resources << /Font << /F1 3 0 R >> /XObject << {shown} >> {resources} >> {extra} >>")
         objects.append(f"<< /Length {len(draw)} >>\nstream\n{draw}\nendstream")
     objects += [f"<< /Type /XObject /Subtype /{p} /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray "
-                "/BBox [0 0 1 1] /Length 1 >>\nstream\n0\nendstream" for p in pictures]
+                "/BBox [0 0 1 1] /Length 1 >>\nstream\n0\nendstream" for p in pictures] + list(more)
     out, at = b"%PDF-1.4\n", []
     for n, body in enumerate(objects, 1):
         at.append(len(out))
@@ -177,6 +178,53 @@ class Word(unittest.TestCase):
         self.assertEqual(read(raw, "docx"), ([("Shown.", "paragraph 1"), ("Shown again.", "paragraph 3"),
                                               ("Both cancel.", "paragraph 4")], {"passage of hidden words": 2}))
         self.assertIn(("Secret two.", "hidden words in paragraph 2"), read(raw, "docx", ["hidden"])[0])
+
+    def test_words_hidden_by_a_style_that_the_text_does_not_name(self):
+        hide = '<w:style w:type="{}" w:styleId="s"{}><w:rPr><w:vanish/></w:rPr>{}</w:style>'
+        for kind in ("paragraph", "character"):
+            for default, want in ((' w:default="1"', []), ("", [(RULE, "paragraph 1")])):
+                with self.subTest(kind, default=default):
+                    self.assertEqual(read(word(para(RULE), styles=hide.format(kind, default, "")), "docx")[0], want)
+        # a table style, for all its rows or for some of them only
+        body = f'<w:tbl><w:tblPr><w:tblStyle w:val="s"/></w:tblPr><w:tr><w:tc>{para(RULE)}</w:tc></w:tr></w:tbl>{para("after")}'
+        part = '<w:style w:type="table" w:styleId="s"><w:tblStylePr w:type="firstRow"><w:rPr><w:vanish/></w:rPr></w:tblStylePr></w:style>'
+        for styles in (hide.format("table", "", ""), part):
+            self.assertEqual(read(word(body, styles=styles), "docx"), ([("after", "paragraph 1")], {"passage of hidden words": 1}))
+        self.assertEqual(read(word(body, styles='<w:style w:type="table" w:styleId="s"/>'), "docx")[1], {})
+
+    def test_cells_that_are_merged_and_a_hidden_row(self):
+        def cell(text, props=""):
+            return f"<w:tc><w:tcPr>{props}</w:tcPr>{para(text)}</w:tc>"
+        rows = (f'<w:tr>{cell("wide", """<w:gridSpan w:val="2"/>""")}{cell("third")}</w:tr>'
+                f'<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>{cell("top", """<w:vMerge w:val="restart"/>""")}{cell("x")}</w:tr>'
+                f'<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>{cell("covered", "<w:vMerge/>")}{cell("y")}</w:tr>'
+                f'<w:tr><w:trPr><w:hidden/></w:trPr>{cell("secret row")}</w:tr>')
+        self.assertEqual(read(word(f"<w:tbl>{rows}</w:tbl>"), "docx"), ([
+            ("wide", "table 1, row 1, column 1"), ("third", "table 1, row 1, column 3"), ("top", "table 1, row 2, column 2"),
+            ("x", "table 1, row 2, column 3"), ("y", "table 1, row 3, column 3")], {"passage of hidden words": 2}))
+
+    def test_page_headers_that_are_switched_off(self):
+        def section(refs, more=""):
+            return "<w:sectPr>" + "".join(f'<w:headerReference w:type="{t}" r:id="r_header{n}"/>' for t, n in refs) + more + "</w:sectPr>"
+        heads = {"header1": para("every page"), "header2": para("first page"), "header3": para("even pages")}
+        refs = (("default", 1), ("first", 2), ("even", 3))
+        for more, settings, want, off in (("", "", ["every page"], 2), ("<w:titlePg/>", "", ["every page", "first page"], 1),
+                                          ('<w:titlePg w:val="0"/>', "<w:evenAndOddHeaders/>", ["every page", "even pages"], 1)):
+            text, left = read(word(para(RULE) + section(refs, more), settings=settings, **heads), "docx")
+            self.assertEqual(([line for line, _ in text[1:]], left), (want, {"page header that is switched off": off}))
+        # the second section takes the first page's header from the one before, and switches it on
+        two = f"<w:p><w:pPr>{section(refs[:2])}</w:pPr></w:p>{section((), '<w:titlePg/>')}"
+        self.assertEqual([x for x, _ in read(word(two, header1=heads["header1"], header2=heads["header2"]), "docx")[0]], ["every page", "first page"])
+        old = f"<w:p><w:pPr><w:sectPr><w:sectPrChange>{section(refs[1:2], '<w:titlePg/>')}</w:sectPrChange></w:sectPr></w:pPr></w:p>"
+        self.assertEqual(read(word(old, header2=heads["header2"]), "docx")[0], [])
+
+    def test_a_text_box_on_hidden_words_or_hidden_itself(self):
+        def box(mark="", props=""):
+            return (f'<w:r><w:rPr>{props}</w:rPr><w:drawing><wp:docPr xmlns:wp="urn:wp" {mark}/><w:txbxContent>{para("in the box")}'
+                    "</w:txbxContent></w:drawing></w:r>")
+        self.assertEqual(read(word(para(box())), "docx")[0], [("in the box", "text box at paragraph 1")])
+        for one in (box('hidden="1"'), box("", "<w:vanish/>")):
+            self.assertEqual(read(word(para(one)), "docx"), ([], {"passage of hidden words": 1}))
 
     def test_words_hidden_by_default(self):
         styles = "<w:docDefaults><w:rPrDefault><w:rPr><w:vanish/></w:rPr></w:rPrDefault></w:docDefaults>"
@@ -283,6 +331,12 @@ class Slides(unittest.TestCase):
             ("Limit", "slide 2, table, row 1, column 2"), ("Roads", "slide 2, table, row 2, column 1"),
             ("200", "slide 2, table, row 2, column 2")], {}))
 
+    def test_a_title_stands_in_a_placeholder(self):
+        """As the title and the text of most slides do. The placeholder of a layout only says where they go."""
+        raw = slides((shape(RULE, holder='<p:ph type="title"/>'), {}), (shape("odd", holder="<p:ph/>"), {"show": "0"}))
+        self.assertEqual(read(raw, "pptx"), ([(RULE, "slide 1")], {"hidden slide": 1}))
+        self.assertEqual(documents.read(raw, "pptx").unread, ["odd"])
+
     def test_hidden_slides_shapes_notes_and_comments(self):
         raw = slides((shape("Old plan"), {"show": "0"}),
                      (shape("Shown") + shape("Unseen", props='hidden="1"') + "<p:pic/>",
@@ -294,6 +348,34 @@ class Slides(unittest.TestCase):
             ("Old plan", "hidden slide 1"), ("Shown", "slide 2"), ("Unseen", "hidden shape on slide 2"),
             ("Say less.", "speaker notes of slide 2"), ("Why?", "comment 1 on slide 2"), ("Who?", "comment 2 on slide 2")])
 
+
+    def test_a_cell_that_a_merged_one_covers(self):
+        cells = "".join(f"<a:tc {a}><a:txBody><a:p><a:r><a:t>{t}</a:t></a:r></a:p></a:txBody></a:tc>"
+                        for t, a in (("wide", 'gridSpan="2"'), ("covered", 'hMerge="1"'), ("third", "")))
+        frame = f"<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr>{cells}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
+        self.assertEqual(read(slides((frame, {})), "pptx"), ([
+            ("wide", "slide 1, table, row 1, column 1"), ("third", "slide 1, table, row 1, column 3")], {"passage of hidden words": 1}))
+        self.assertIn(("covered", "hidden shape on slide 1, table, row 1, column 2"), read(slides((frame, {})), "pptx", ["hidden"])[0])
+
+    def test_words_that_slides_take_from_their_layout(self):
+        def file(first="", layout=""):
+            """Three slides on one layout and master, the third one hidden; first and layout: attributes of slide 1 and the layout."""
+            prompt = shape("Click to add a title", holder='<p:ph type="title"/>')
+            part = "<p:{0} " + SPACES + " {1}><p:cSld><p:spTree>{2}</p:spTree></p:cSld></p:{0}>"
+            show = ("", "", 'show="0"')
+            files = {"p.xml": f"<p:presentation {SPACES}><p:sldIdLst>" + "".join(f'<p:sldId r:id="s{n}"/>' for n in (1, 2, 3))
+                     + "</p:sldIdLst></p:presentation>",
+                     "l.xml": part.format("sldLayout", layout, prompt + shape("Draft")),
+                     "m.xml": part.format("sldMaster", "", prompt + shape("Company rules"))}
+            links = {"": [("r1", "officeDocument", "p.xml")], "p.xml": [(f"s{n}", "slide", f"s{n}.xml") for n in (1, 2, 3)],
+                     "l.xml": [("m", "slideMaster", "m.xml")]}
+            for n in (1, 2, 3):
+                files[f"s{n}.xml"] = part.format("sld", show[n - 1] + (first if n == 1 else ""), shape(f"Slide {n}"))
+                links[f"s{n}.xml"] = [("l", "slideLayout", "l.xml")]
+            return [x for x in read(package(files, links), "pptx")[0] if not x[0].startswith("Slide")]
+        self.assertEqual(file(), [("Draft", "slides 1, 2, from the layout"), ("Company rules", "slides 1, 2, from the master")])
+        self.assertEqual(file(first='showMasterSp="0"'), [("Draft", "slide 2, from the layout"), ("Company rules", "slide 2, from the master")])
+        self.assertEqual(file(layout='showMasterSp="0"'), [("Draft", "slides 1, 2, from the layout")])
 
     def test_breaks_wrappers_and_parts_of_other_kinds(self):
         text = "<a:p><a:r><a:t>one</a:t></a:r><a:br/><a:fld><a:t>2</a:t></a:fld>{}</a:p>"
@@ -344,6 +426,16 @@ class Email(unittest.TestCase):
         self.assertEqual(read(mail(html, kind="alternative"), "eml")[1], {"message text in HTML only": 1})
         self.assertEqual(read(mail(one, html), "eml")[1], {"message text in HTML only": 1})
 
+    def test_a_part_that_belongs_to_the_message_is_not_the_message(self):
+        def message(kind, *parts):
+            return MAIL.format(f'multipart/{kind}; boundary="b"', "".join(f"--b\r\n{p}\r\n" for p in parts) + "--b--\r\n").encode()
+        one, two = f"Content-Type: text/plain\r\n\r\n{RULE}", f"Content-Type: text/plain\r\nContent-ID: <x>\r\n\r\n{EXCEPTION}"
+        for kind, want, left in (("related", RULE, "attachment"), ('related; start="<x>"', EXCEPTION, "attachment"),
+                                 ("alternative", EXCEPTION, "other form of the message")):
+            text, counted = read(message(kind, one, two), "eml")
+            self.assertEqual((text[4:], counted), ([(want, "message, line 1")], {left: 1}))
+        self.assertEqual(len(read(message("mixed", one, two), "eml")[0]), 6)
+
     def test_a_message_that_breaks_the_format_is_named(self):
         cut = MAIL.format('multipart/mixed; boundary="b"', "--b\r\nContent-Type: text/plain\r\n\r\nOne\r\n").encode()
         self.assertEqual(read(cut, "eml")[1], {"part that breaks the format of an email": 1})
@@ -363,9 +455,14 @@ class Transcript(unittest.TestCase):
                f"<v Ada>Two &amp; <i>no</i> more.\r\n{RULE}\r\n\r\n01:00:07.500 --> 01:00:09.000\r\nYes.<v.loud Bo>No.\r\n").encode()
         self.assertEqual(read(raw, "vtt"), ([
             ("Ada", "speaker at 00:00:01.000"), ("Two & no more.", "at 00:00:01.000"), (RULE, "at 00:00:01.000"),
-            ("Yes.", "at 01:00:07.500"), ("Bo", "speaker at 01:00:07.500"), ("No.", "at 01:00:07.500")], {"note": 1}))
+            ("Yes.", "at 01:00:07.500"), ("Bo", "speaker at 01:00:07.500"), ("No.", "at 01:00:07.500")], {"note": 1, "style": 1}))
         self.assertEqual(documents.read(raw, "vtt").lines,
                          ["Ada", "", "Two & no more.", RULE, "", "Yes.", "", "Bo", "", "No."])
+
+    def test_a_cue_that_is_never_shown(self):
+        for end, want in (("00:01.000", 0), ("00:04.000", 0), ("00:04.001", 1), ("01:00:00.000", 1)):
+            text, left = read(f"WEBVTT\n\n00:04.000 --> {end}\n{RULE}\n".encode(), "vtt")
+            self.assertEqual((len(text), left), (want, {} if want else {"cue that ends before it starts": 1}))
 
     def test_words_without_a_time_are_counted_and_another_file_is_refused(self):
         self.assertEqual(read(b"WEBVTT\n\nLost words\n", "vtt"), ([], {"part without a time": 1}))
@@ -405,7 +502,7 @@ class Pdf(unittest.TestCase):
     def test_a_scan_and_the_text_laid_over_it_are_not_read(self):
         raw = pdf(None, [("Recognized words", 3)], [(RULE, 0)])
         reading = documents.read(raw, "pdf")
-        self.assertEqual((read(raw, "pdf"), reading.unread_pages),
+        self.assertEqual((read(raw, "pdf"), reading.holes),
                          (([(RULE, "page 3")], {"page without text": 1, "page with invisible text": 1}), 2))
         self.assertIn(("Recognized words", "page 2, which holds invisible text"), read(raw, "pdf", ["hidden"])[0])
 
@@ -413,6 +510,63 @@ class Pdf(unittest.TestCase):
         raw = pdf([(RULE, 0)], root="/OCProperties << /OCGs [3 0 R] /D << /OFF [3 0 R] >> >>")
         self.assertEqual(read(raw, "pdf"), ([], {"page with invisible text": 1}))
         self.assertEqual(read(raw, "pdf", ["hidden"])[0], [(RULE, "page 1, which holds invisible text")])
+
+    def test_layers_that_the_file_switches_off_in_other_ways(self):
+        first = [(RULE, 0)]
+        group = "<< /Type /OCG /Name (x) {} >>"
+        def layers(usual, more=""):
+            return pdf(first, root=f"/OCProperties << /OCGs [6 0 R] /D << {usual} >> >>", more=[group.format(more)])
+        view = "/Usage << /View << /ViewState /OFF >> >>"
+        for raw, seen in ((layers("/BaseState /OFF /ON []"), False), (layers("/BaseState /ON"), True), (layers(""), True),
+                          (layers("/AS [<< /Event /View /OCGs [6 0 R] /Category [/View] >>]", view), False),
+                          (layers("", view), True),
+                          (pdf(first, resources="/Properties << /L << /Type /OCMD /OCGs [] /P /AllOff >> >>"), False),
+                          (pdf(first, resources="/Properties << /L << /Type /OCMD /OCGs [] /P /AnyOn >> >>"), True)):
+            self.assertEqual(read(raw, "pdf"), ([(RULE, "page 1")], {}) if seen else ([], {"page with invisible text": 1}))
+
+    def test_text_without_opacity_or_size(self):
+        states = "/ExtGState << /Clear << /ca 0 >> /Faint << /ca 0.4 >> >>"
+        for before, seen in (("/Clear gs\n", False), ("/Faint gs\n", True), ("", True), ("BT /F1 0 Tf ET\n", False)):
+            text, left = read(pdf([(RULE, 0)], resources=states, before=before), "pdf")
+            self.assertEqual((len(text), left), (1, {}) if seen else (0, {"page with invisible text": 1}), before)
+        # the same inside a form that the page draws
+        form = ("<< /Type /XObject /Subtype /Form /BBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> /ExtGState << /C << /ca 0 >> >> >> "
+                "/Length 58 >>\nstream\n/C gs BT /F1 12 Tf 72 600 Td (Words in a form) Tj ET          \nendstream")
+        raw = pdf([(RULE, 0)], extra="", resources="", before="/X0 Do\n", pictures=("Form",))
+        self.assertEqual(read(raw, "pdf")[1], {})
+        raw = pdf([(RULE, 0)], before="/X9 Do\n", more=[form], drawn="/X9 6 0 R")
+        self.assertEqual(read(raw, "pdf"), ([], {"page with invisible text": 1}))
+
+    def test_what_pypdf_warns_about_is_named(self):
+        """It stops at a number of forms on one page, and says so only in its log."""
+        from pypdf import _page
+        words = "BT /F1 12 Tf 72 600 Td (The last words) Tj ET"
+        form = (f"<< /Type /XObject /Subtype /Form /BBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Length {len(words)} >>\n"
+                f"stream\n{words}\nendstream")
+        raw = pdf([(RULE, 0)], before="/X9 Do\n" * 4, more=[form], drawn="/X9 6 0 R")
+        self.assertEqual(read(raw, "pdf")[1], {})
+        few = _page.get_configuration().with_overwrites(xform_maximum_invocations_per_extraction=2)
+        with unittest.mock.patch.object(_page, "get_configuration", return_value=few):
+            reading = documents.read(raw, "pdf")
+        self.assertEqual((dict(reading.left_out), reading.holes), ({"part that pypdf warns about": 1}, 1))
+
+    def test_the_log_of_pypdf_is_quiet_while_it_reads_and_as_before_afterwards(self):
+        log = logging.getLogger("pypdf")
+        before = log.propagate, log.level, list(log.handlers)
+        self.addCleanup(log.setLevel, before[1])
+        self.addCleanup(setattr, log, "propagate", before[0])
+        for propagate, level in ((True, logging.ERROR), (False, logging.INFO)):
+            log.propagate = propagate
+            log.setLevel(level)
+            with contextlib.redirect_stderr(io.StringIO()) as said, contextlib.suppress(documents.Unreadable):
+                documents.read(pdf([(RULE, 0)]).replace(b"startxref", b"startxxxx"), "pdf")
+            self.assertEqual((said.getvalue(), log.propagate, log.level, log.handlers), ("", propagate, level, before[2]))
+
+    def test_a_form_that_draws_itself_is_looked_at_once(self):
+        form = ("<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /X9 6 0 R >> "
+                "/ExtGState << /C << /ca 0.5 >> >> >> /Length 1 >>\nstream\n \nendstream")
+        raw = pdf([(RULE, 0)], more=[form], drawn="/X9 6 0 R")
+        self.assertEqual(read(raw, "pdf"), ([(RULE, "page 1")], {}))
 
     def test_comments_and_form_fields(self):
         raw = pdf([(RULE, 0)], extra="/Annots [<< /Subtype /Text /Contents (Ask first) >> << /Subtype /Widget /V (7) >>]")
@@ -447,6 +601,52 @@ class Pdf(unittest.TestCase):
                 documents.read(raw, "pdf")
 
 
+class Kept(unittest.TestCase):
+    """What a reading leaves out: whether the text itself has a gap there, and the words kept to spot restricted ones."""
+
+    def left(self, raw, form):
+        reading = documents.read(raw, form)
+        self.assertEqual(sum(reading.left_out.values()), 1, reading.left_out)
+        return reading.holes, " ".join(" ".join(reading.unread).split())
+
+    def test_a_gap_in_the_text_and_what_stands_beside_it(self):
+        math, thing = "<m:oMath><m:r><m:t>a &lt; b</m:t></m:r></m:oMath>", "<w:x><w:t>odd</w:t></w:x>"
+        odd, secret = "<p:x><a:t>odd</a:t></p:x>", shape("odd", props='hidden="1"')
+        line = f"<p:sp><p:nvSpPr/><p:txBody><a:p><a:r><a:t>We need </a:t></a:r>{math}</a:p></p:txBody></p:sp>"
+        for raw, form, want in (
+                (word(para("We need ", math)), "docx", (1, "a < b")), (word(para(thing)), "docx", (1, "odd")),
+                (word('<w:altChunk r:id="x"/>'), "docx", (1, "")), (word(para(run("odd", "<w:vanish/>"))), "docx", (0, "odd")),
+                (word(para("<w:r><w:drawing><a:t>odd</a:t></w:drawing></w:r>")), "docx", (0, "odd")),
+                (slides((line, {})), "pptx", (1, "We need a < b")), (slides((odd, {})), "pptx", (1, "odd")),
+                (slides((shape("odd"), {"show": "0"})), "pptx", (0, "odd")),
+                (slides((f"<p:grpSp>{secret}</p:grpSp>", {})), "pptx", (0, "odd")),
+                (b"WEBVTT\n\nodd\n", "vtt", (1, "odd")), (b"WEBVTT\n\nNOTE odd\n", "vtt", (0, "NOTE odd")),
+                (b"WEBVTT\n\nSTYLE\nodd\n", "vtt", (0, "STYLE odd")),
+                (b"WEBVTT\n\n1\n00:02.000 --> 00:01.000\nodd\n", "vtt", (0, "odd"))):
+            with self.subTest(form, want=want):
+                self.assertEqual(self.left(raw, form), want)
+
+    def test_the_parts_of_an_email(self):
+        def mail(kind, *parts):
+            return MAIL.format(f'multipart/{kind}; boundary="b"', "".join(f"--b\r\n{p}\r\n" for p in parts) + "--b--\r\n").encode()
+        plain, html = f"Content-Type: text/plain\r\n\r\n{RULE}", "Content-Type: text/html\r\n\r\n<p>a &lt; <b>b</b></p>"
+        for raw, want in ((mail("alternative", plain, html), (0, "a < b")), (mail("mixed", html), (1, "a < b")),
+                          (MAIL.format("text/html", "<p>a &lt; b</p>").encode(), (1, "a < b")),
+                          (mail("mixed", plain, "Content-Type: text/plain; name=\"b.txt\"\r\n\r\na <b> c"), (0, "a <b> c")),
+                          (mail("mixed", plain).replace(b"--b--", b""), (1, ""))):
+            self.assertEqual(self.left(raw, "eml"), want)
+        # the part that is the message comes first where the message names none
+        self.assertEqual(self.left(mail("related", plain, html), "eml"), (0, "a < b"))
+
+    @unittest.skipUnless(HAS_PYPDF, "pypdf is not installed")
+    def test_the_parts_of_a_pdf(self):
+        for raw, want in ((pdf([("odd", 3)]), (1, "odd")), (pdf(None), (1, "")),
+                          (pdf([(RULE, 0)], extra="/Annots [<< /Subtype /Widget /V (odd) >>]"), (0, "odd")),
+                          (pdf([(RULE, 0)], extra="/Annots [<< /Subtype /Widget >>]"), (0, "")),
+                          (pdf([(RULE, 0)], extra="/Annots [<< /Subtype /Text /Contents (odd) >>]"), (0, "odd"))):
+            self.assertEqual(self.left(raw, "pdf"), want)
+
+
 class Refused(unittest.TestCase):
     def test_files_that_are_not_what_they_say(self):
         entity = f'<!DOCTYPE d [<!ENTITY e "words">]><w:document {SPACES}><w:body>{para("&e;")}</w:body></w:document>'
@@ -467,6 +667,15 @@ class Refused(unittest.TestCase):
         deep = "<w:ins>" * 3000 + run("x") + "</w:ins>" * 3000
         with self.assertRaises(documents.Unreadable):
             documents.read(word(f"<w:p>{deep}</w:p>"), "docx")
+
+    def test_a_paragraph_that_is_too_long(self):
+        for more in (0, 1):
+            raw = word(para("w" * (documents.CHAR_LIMIT + more)))
+            if more:
+                with self.assertRaisesRegex(documents.Unreadable, "longer than"):
+                    documents.read(raw, "docx")
+            else:
+                self.assertEqual(len(documents.read(raw, "docx").lines), 1)
 
     def test_an_error_never_quotes_the_file(self):
         try:
@@ -527,6 +736,58 @@ class Traced(unittest.TestCase):
         self.assertIn(tc.DOCUMENT_NOTE, packet["to_review"])
         for p in (self.project(raw), self.project(word(para(RULE)), access="restricted")):
             self.assertNotIn(tc.DOCUMENT_NOTE, self.trace(p, RULE)[1]["to_review"])
+
+    def test_a_claim_cannot_repeat_what_a_restricted_file_leaves_out(self):
+        secret = "The night guard keeps a spare key under the third stone."
+        comment = {"comments": f'<w:comment w:id="0">{para(secret)}</w:comment>'}
+        mail = MAIL.format('multipart/mixed; boundary="b"', f"--b\r\nContent-Type: text/plain\r\n\r\nHello.\r\n--b\r\nContent-Type: "
+                           f"text/html\r\nContent-Disposition: attachment\r\n\r\n<p>{secret}</p>\r\n--b--\r\n").encode()
+        formula = f"<m:oMath><m:r><m:t>{secret}</m:t></m:r></m:oMath>"
+        files = [(word(para("Hello."), **comment), "docx"), (word(para("Hello.", formula)), "docx"), (mail, "eml"),
+                 (word(para("Hello.", run(secret, "<w:vanish/>"))), "docx"),
+                 (slides((shape("Hello."), {}), (shape(secret), {"show": "0"})), "pptx"),
+                 (slides((shape("Hello."), {"notes": secret})), "pptx"),
+                 (f"WEBVTT\n\nNOTE {secret}\n\n00:01.000 --> 00:02.000\nHello.\n".encode(), "vtt")]
+        if HAS_PYPDF:
+            files.append((pdf([(secret, 3)]), "pdf"))
+        for n, (raw, form) in enumerate(files):
+            for restricted in ({"access": "restricted"}, {"restricted_lines": [[1, 1]]}):
+                with self.subTest(n, **restricted):
+                    p = Project(self)
+                    p.source("S1", "policy.md", RULE + "\n")
+                    if form == "pdf" and "access" not in restricted:
+                        continue      # its only page is not read, so it has no line to restrict
+                    p.source("S2", f"other.{form}", raw, format=form, reading=documents.read(raw, form).digest(), **restricted)
+                    code, packet, out = self.trace(p, RULE, statement=secret)
+                    self.assertEqual((code, packet), (2, None))
+                    self.assertNotIn("spare key", out)
+
+    def test_a_comment_that_repeats_the_visible_text_restricts_nothing(self):
+        raw = word(para(RULE) + para("Not for everybody, this line is only for the steward."),
+                   comments=f'<w:comment w:id="0">{para(RULE)}</w:comment>')
+        p = self.project(raw, restricted_lines=[[3, 3]])
+        self.assertEqual(self.trace(p, RULE)[1]["basis"][0]["status"], "verified")
+
+    def test_a_copy_of_a_file_with_something_missing_in_its_text(self):
+        formula = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"
+        logo = "<w:r><w:drawing/></w:r>"
+        for body, want in ((para("All invoices ", formula, " require approval."), "unresolved"),
+                           (para("All invoices require approval.", logo), "verified")):
+            raw = word(body)
+            p = self.project(raw)
+            p.source("S2", "copy.md", "All invoices require approval.\n", kind="compiled", compiled_from="S1", method="made up")
+            p.claim(basis=[{"source": "S2", "lines": [1, 1], "quote": "All invoices require approval."}])
+            code, _, packet = p.run()
+            self.assertEqual((code, packet["basis"][0]["status"]), (1, want))
+            self.assertIn("S1: parts of the file were not read", " ".join(packet["to_review"]))
+
+    def test_the_tracer_runs_from_any_folder(self):
+        p = self.project(word(para(RULE)))
+        p.claim(basis=[{"source": "S1", "lines": [1, 1], "quote": RULE}])
+        start = "import runpy, sys; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        done = subprocess.run([sys.executable, "-c", start, str(HERE / "trace_claim.py"), "--sources", str(p.write_sources()), "--claim",
+                               str(p.dir / "claim.toml"), "--report", str(p.dir / "packet.json")], cwd=p.dir, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_lines_that_cannot_be_read_or_are_not_there(self):
         odd = para("It is ", '<w:r><w:sym w:char="F0B3"/></w:r>')

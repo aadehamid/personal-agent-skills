@@ -99,7 +99,7 @@ def tool_sha256():
     """The digest of this script and of every script it loads: they decide who may approve a matcher, what enters it
     and how it is compared. None when a file no longer holds the code that was loaded from it."""
     digest = hashlib.sha256()
-    for module in (sys.modules[__name__], extract, request, reuse, tc):
+    for module in (sys.modules[__name__], extract, request, reuse, tc, tc.documents):
         try:
             with open(module.__file__, "rb") as f:
                 source = f.read()

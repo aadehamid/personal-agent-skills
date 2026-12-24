@@ -23,8 +23,10 @@ The lines in a claim, and restricted_lines, are lines of the reading.
 What is a line: a paragraph, a table cell, a header field or a line of an email, a line of a PDF page or of a
 transcript. A blank line stands between the parts of a file, so words from two paragraphs never read as one
 sentence. Spacing is normalized.
-  docx  the text as it stands when every tracked change is accepted, then footnotes, endnotes, page headers and footers
-  pptx  the slides in their order, each shape in the order of the file, which can differ from the order on the screen
+  docx  the text as it stands when every tracked change is accepted, then footnotes, endnotes, and the page headers and
+        footers that a section uses. A column is counted as it stands on the page, so a wide cell takes several
+  pptx  the slides in their order, each shape in the order of the file, which can differ from the order on the screen,
+        then the words that the slides take from their layouts and masters
   eml   From, To, Cc, Subject and Date, then the plain text of the message
   pdf   the text layer of each page, in the order that pypdf gives it
   vtt   what is said, with the time at which it starts. A speaker's name is a line of its own, so a name to withhold is
@@ -32,8 +34,12 @@ sentence. Spacing is normalized.
 
 Left out and counted, never dropped in silence: the parts above that include does not name; pictures, charts, drawings,
 formulas and embedded files; an email's HTML version and its attachments; PDF pages without text, which are
-usually scans; form fields; a transcript's notes. The numbers that Word gives to headings and list items are not in the file's text, so they
-are not in the reading. Words that are covered, off the page or in the colour of the page cannot be told from others.
+usually scans; what pypdf warns that it did not read; form fields; a transcript's notes, and a cue that ends before it
+starts. When something is missing within the text itself, such as a formula, a compiled copy of the file cannot be
+checked. The numbers that Word gives to headings and list items are not in the file's text, so they are not in the
+reading. A PDF page counts as one with invisible text when the file switches a layer off, or the page uses text without
+ink, without size or without opacity. Words that are covered, masked, off the page or in the colour of the page cannot
+be told from others.
 
 A picture of words is not read here. A machine's reading of a scan is a compiled copy in the sources record, and what
 it says stays unresolved until a person compares it with the page.
@@ -60,6 +66,8 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 
+LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
+
 FORMATS = ("docx", "pptx", "eml", "pdf", "vtt")
 PARTS = ("comments", "notes", "hidden", "deleted")
 READING_VERSION = "ontology-reading/1"
@@ -67,6 +75,7 @@ PYPDF = "7.4.2"
 UNPACKED_LIMIT = 64 << 20      # the file's parts once unpacked
 DEPTH_LIMIT = 200              # tables in tables, groups in groups
 LINE_LIMIT = 200_000
+CHAR_LIMIT = 200_000           # in one line, which is one paragraph
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
@@ -86,21 +95,24 @@ class Missing(Unreadable):
 
 class Reading:
     """The lines of a file, the place of each, and what was left out. A line is None when the file does not say how to
-    read all of it; loose then still holds the words that can be read, for spotting restricted ones."""
+    read all of it; loose then still holds the words that can be read, for spotting restricted ones. unread holds the
+    words of what was left out, as far as they can be read, for the same use only. holes counts what is missing within
+    the text itself."""
 
     def __init__(self, include=()):
         self.include, self.lines, self.places = frozenset(include), [], []
         self.loose = []
         self.left_out = collections.Counter()
-        self.unread_pages = 0
+        self.unread, self.holes = [], 0
 
     def add(self, text, place, apart=True):
         """One line, unless it holds no text."""
+        if len(text) > CHAR_LIMIT:
+            raise Unreadable(f"a paragraph or line of it is longer than {CHAR_LIMIT} characters")
         text = " ".join(text.split())
         if not text:
             return
-        loose = "".join(" " if unicodedata.category(ch) in ("Cc", "Co", "Cn", "Cs") or ch == "\ufffd" else ch
-                        for ch in text)
+        loose = self.loosened(text)
         if apart and self.lines:
             self.lines.append("")
             self.loose.append("")
@@ -111,13 +123,26 @@ class Reading:
         if len(self.lines) > LINE_LIMIT:
             raise Unreadable(f"it holds more than {LINE_LIMIT} lines")
 
+    @staticmethod
+    def loosened(text):
+        """The text with a space for each character that stands for nothing."""
+        return "".join(" " if unicodedata.category(ch) in ("Cc", "Co", "Cn", "Cs") or ch == "\ufffd" else ch
+                       for ch in text)
+
+    def leave(self, what, text="", hole=False):
+        """Count something that is not read. hole: it stands within the text."""
+        self.left_out[what] += 1
+        self.holes += hole
+        if text and text.strip():
+            self.unread.append(self.loosened(text))
+
     def part(self, kind, what, text, place):
         """A line of a part that readers do not see at once: read when the record includes it, counted otherwise."""
         if text.strip():
             if kind in self.include:
                 self.add(text, place)
             else:
-                self.left_out[what] += 1
+                self.leave(what, text)
 
     def digest(self):
         content = [READING_VERSION, sorted(self.include), list(zip(self.places, self.lines)),
@@ -215,14 +240,17 @@ class Word:
         if body is None:
             raise Unreadable("its main part has no body")
         self.links = self.package.links(self.main)
-        self.styles, self.default = self.read_styles()
+        self.concealed = 0        # how many hidden things around the words being read hide them too
+        self.read_styles()
         self.notes = {"footnote": [], "endnote": []}      # the notes in the order that the text refers to them
         self.paragraphs = self.tables = 0
         self.blocks(body, "", False)
         for kind in ("footnote", "endnote"):
             self.read_notes(kind)
+        sections = [s for p in body.iter(W + "pPr") for s in p.iterfind(W + "sectPr")] + body.findall(W + "sectPr")
+        even = any(on(el) for el in self.linked("settings", W + "settings") if el.tag == W + "evenAndOddHeaders")
         for kind in ("header", "footer"):
-            self.read_edges(body, kind)
+            self.read_edges(sections, kind, even)
         for n, comment in enumerate(self.linked("comments", W + "comments"), 1):
             text = self.all_text(comment)
             reading.part("comments", "comment", text, f"comment {n}")
@@ -233,33 +261,51 @@ class Word:
         return list(self.package.xml(found[0], root)) if found else []
 
     def read_styles(self):
-        """What each style says about hidden words, with the styles it is based on."""
-        own, base, default = {}, {}, False
+        """What each style says about hidden words, with the styles it is based on, and the styles that apply where
+        the text names none."""
+        own, base, self.default, self.usual = {}, {}, False, {}
         for s in self.linked("styles", W + "styles"):
             if s.tag == W + "docDefaults":
-                default = on(s.find(f"{W}rPrDefault/{W}rPr/{W}vanish")) or False
+                self.default = on(s.find(f"{W}rPrDefault/{W}rPr/{W}vanish")) or False
             elif s.tag == W + "style":
-                own[s.get(W + "styleId")] = on(s.find(f"{W}rPr/{W}vanish"))
+                if s.get(W + "default") in ("1", "true", "on"):
+                    self.usual[s.get(W + "type")] = s.get(W + "styleId")
+                if s.get(W + "type") == "table":     # it can hide the words of some rows only: then they all count
+                    own[s.get(W + "styleId")] = any(on(v) for v in s.iter(W + "vanish")) or None
+                else:
+                    own[s.get(W + "styleId")] = on(s.find(f"{W}rPr/{W}vanish"))
                 parent = s.find(W + "basedOn")
                 base[s.get(W + "styleId")] = None if parent is None else parent.get(W + "val")
-        out = {}
+        self.styles = {}
         for sid in own:
             at, seen = sid, set()
             while at in own and at not in seen and own[at] is None:
                 seen.add(at)
                 at = base[at]
-            out[sid] = own.get(at) or False
-        return out, default
+            self.styles[sid] = own.get(at) or False
+
+    def style_hides(self, kind, element, path):
+        """Whether the style that an element names, or else the usual one of this kind, hides words."""
+        named = element.find(path)
+        return self.styles.get(self.usual.get(kind) if named is None else named.get(W + "val"), False)
 
     def hidden(self, run, paragraph):
         """Whether the words of a run are hidden: its own setting, or else its styles'. Two styles that both hide
         cancel each other, as the format says."""
+        if self.concealed:
+            return True
         own = on(run.find(f"{W}rPr/{W}vanish"))
         if own is not None:
             return own
-        by_run, by_paragraph = run.find(f"{W}rPr/{W}rStyle"), paragraph.find(f"{W}pPr/{W}pStyle")
-        named = [self.styles.get(s.get(W + "val"), False) for s in (by_run, by_paragraph) if s is not None]
-        return sum(named) == 1 or (self.default and not any(named))
+        by_style = (self.style_hides("character", run, f"{W}rPr/{W}rStyle")
+                    + self.style_hides("paragraph", paragraph, f"{W}pPr/{W}pStyle"))
+        return by_style == 1 or (self.default and not by_style)
+
+    def conceal(self, hides, read, *args):
+        """Read something, whose words are hidden when hides says so."""
+        self.concealed += bool(hides)
+        read(*args)
+        self.concealed -= bool(hides)
 
     def blocks(self, parent, where, gone, depth=0):
         """The paragraphs and tables of a body, a cell or a text box. where: the place around them. gone: a tracked
@@ -272,13 +318,14 @@ class Word:
                 self.paragraph(el, where or f"paragraph {self.paragraphs}", gone, depth)
             elif el.tag == W + "tbl":
                 self.tables += 1
-                self.table(el, f"table {self.tables}", gone, depth)
+                self.conceal(self.style_hides("table", el, f"{W}tblPr/{W}tblStyle"), self.table, el,
+                             f"table {self.tables}", gone, depth)
             elif el.tag in self.PASS or el.tag in self.GONE:
                 self.blocks(el, where, gone or el.tag in self.GONE, depth + 1)
             elif el.tag == MC + "AlternateContent":
                 self.blocks(self.choice(el), where, gone, depth + 1)
             elif el.tag == W + "altChunk":
-                self.out.left_out["embedded document"] += 1
+                self.out.leave("embedded document", hole=True)
             else:
                 self.unknown(el)
 
@@ -302,9 +349,21 @@ class Word:
                     self.unknown(el)
         for i, row in enumerate(rows(table), 1):
             row_gone = gone or row.find(f"{W}trPr/{W}del") is not None
-            for j, cell in enumerate(cells(row), 1):
+            row_hidden = on(row.find(f"{W}trPr/{W}hidden"))
+            j = 1 + self.count(row.find(f"{W}trPr/{W}gridBefore"), 0)
+            for cell in cells(row):
                 cell_gone = row_gone or cell.find(f"{W}tcPr/{W}cellDel") is not None
-                self.blocks(cell, f"{place}, row {i}, column {j}", cell_gone, depth + 1)
+                # A cell that continues a merged one is not shown, whatever it holds.
+                merged = [cell.find(f"{W}tcPr/{W}{way}") for way in ("vMerge", "hMerge")]
+                covered = any(m is not None and m.get(W + "val", "continue") == "continue" for m in merged)
+                self.conceal(row_hidden or covered, self.blocks, cell, f"{place}, row {i}, column {j}", cell_gone, depth + 1)
+                j += self.count(cell.find(f"{W}tcPr/{W}gridSpan"), 1)
+
+    @staticmethod
+    def count(el, usual):
+        """The number that an element gives, or the usual one."""
+        value = "" if el is None else el.get(W + "val", "")
+        return int(value) if re.fullmatch(r"[0-9]{1,4}", value) else usual
 
     @staticmethod
     def choice(alternate):
@@ -315,8 +374,13 @@ class Word:
 
     def unknown(self, el):
         """An element without a rule here: counted when it holds words."""
-        if any(t.tag in (W + "t", W + "delText", A + "t", M + "t") and (t.text or "").strip() for t in el.iter()):
-            self.out.left_out["part of an unknown kind"] += 1
+        text = self.any_text(el)
+        if text.strip():
+            self.out.leave("part of an unknown kind", text, hole=True)
+
+    @staticmethod
+    def any_text(el):
+        return "".join(t.text or "" for t in el.iter() if t.tag in (W + "t", W + "delText", A + "t", M + "t"))
 
     def paragraph(self, p, place, gone, depth):
         shown, hidden, deleted, boxes = [], [], [], []
@@ -324,8 +388,8 @@ class Word:
         self.out.add("".join(shown), place)
         self.out.part("hidden", "passage of hidden words", "".join(hidden), f"hidden words in {place}")
         self.out.part("deleted", "passage deleted by a tracked change", "".join(deleted), f"deleted words in {place}")
-        for box, box_gone in boxes:
-            self.blocks(box, f"text box at {place}", box_gone, depth + 1)
+        for box, state in boxes:
+            self.conceal(state == "hidden", self.blocks, box, f"text box at {place}", state == "deleted", depth + 1)
 
     def runs(self, parent, p, gone, into, boxes, depth):
         """Sort the words of a paragraph into shown, hidden and deleted."""
@@ -342,7 +406,7 @@ class Word:
             elif el.tag == MC + "AlternateContent":
                 self.runs(self.choice(el), p, gone, into, boxes, depth + 1)
             elif el.tag in (M + "oMath", M + "oMathPara"):
-                self.out.left_out["formula"] += 1
+                self.out.leave("formula", self.any_text(el), hole=True)
             elif el.tag != W + "pPr":
                 self.unknown(el)
 
@@ -362,7 +426,7 @@ class Word:
             elif el.tag in (W + "footnoteReference", W + "endnoteReference") and state == "shown":
                 self.notes[el.tag[len(W):].removesuffix("Reference")].append(el.get(W + "id"))
             elif el.tag in (W + "drawing", W + "pict", W + "object"):
-                self.drawing(el, state == "deleted", boxes)
+                self.drawing(el, state, boxes)
             elif el.tag == MC + "AlternateContent":
                 self.run(self.choice(el), state, into, boxes, p, depth + 1)
             elif el.tag == W + "ruby":
@@ -370,11 +434,13 @@ class Word:
             elif el.tag not in (W + "rPr", W + "instrText", W + "fldChar"):
                 self.unknown(el)
 
-    def drawing(self, el, gone, boxes):
+    def drawing(self, el, state, boxes):
         found = self.boxes_in(el)
-        boxes += [(box, gone) for box in found]
+        if state == "shown" and any(c.tag.endswith("}docPr") and c.get("hidden") in ("1", "true") for c in el.iter()):
+            state = "hidden"
+        boxes += [(box, state) for box in found]
         if not found:
-            self.out.left_out["picture, chart or drawing"] += 1
+            self.out.leave("picture, chart or drawing", self.any_text(el))
 
     def boxes_in(self, el):
         """The text boxes of a drawing, not those inside another text box, and one form of each."""
@@ -390,18 +456,27 @@ class Word:
                 raise Unreadable(f"its text refers to a {kind} that is not there")
             self.blocks(found[nid], f"{kind} {n}", False)
 
-    def read_edges(self, body, kind):
-        """The page headers or footers that a section of the document uses, each once."""
-        seen = []
-        for ref in body.iter(f"{W}{kind}Reference"):
-            part = self.links.get(ref.get(R + "id"), (None, None))[1]
-            if part and part not in seen:
-                seen.append(part)
-        links = self.links
-        for n, part in enumerate(seen, 1):
+    def read_edges(self, sections, kind, even):
+        """The page headers or footers that a section of the document uses, each once. One for the first page or for
+        even pages is used only where that is switched on; a section without its own takes the one before."""
+        seen, used, now = [], [], {}
+        for section in sections:
+            for ref in section.iterfind(f"{W}{kind}Reference"):
+                part = self.links.get(ref.get(R + "id"), (None, None))[1]
+                if part:
+                    now[ref.get(W + "type", "default")] = part
+                    seen.append(part)
+            switched_on = {"default": True, "first": on(section.find(W + "titlePg")), "even": even}
+            used += [part for which, part in now.items() if switched_on.get(which)]
+        links, root = self.links, W + ("hdr" if kind == "header" else "ftr")
+        for n, part in enumerate(dict.fromkeys(used), 1):
             self.links = self.package.links(part)
-            self.blocks(self.package.xml(part, W + ("hdr" if kind == "header" else "ftr")), f"page {kind} {n}", False)
+            self.blocks(self.package.xml(part, root), f"page {kind} {n}", False)
         self.links = links
+        for part in dict.fromkeys(p for p in seen if p not in used):
+            text = self.any_text(self.package.xml(part, root))
+            if text.strip():
+                self.out.leave(f"page {kind} that is switched off", text)
 
     @staticmethod
     def all_text(el):
@@ -417,21 +492,40 @@ class Slides:
         main = self.package.main()
         links = self.package.links(main)
         root = self.package.xml(main, P + "presentation")
+        behind = {}       # each layout and master, and the slides that show its words
         for n, ref in enumerate(root.iterfind(f"{P}sldIdLst/{P}sldId"), 1):
             part = links.get(ref.get(R + "id"), (None, None))[1]
             if part is None:
                 raise Unreadable("it names a slide that is not there")
-            self.slide(part, n)
+            self.slide(part, n, behind)
+        for (part, what), numbers in behind.items():
+            place = f"{'slide' if len(numbers) == 1 else 'slides'} {', '.join(map(str, numbers))}, from the {what}"
+            self.shapes(self.tree_of(self.package.xml(part, P + ("sldLayout" if what == "layout" else "sldMaster")), own=False),
+                        place, False)
 
-    def slide(self, part, n):
+    @staticmethod
+    def tree_of(slide, own=True):
+        """The shapes of a slide. Of a layout or a master, a slide shows those that are no placeholders."""
+        found = slide.find(f"{P}cSld/{P}spTree")
+        return [el for el in (() if found is None else found) if own or el.find(f"*/{P}nvPr/{P}ph") is None]
+
+    def slide(self, part, n, behind):
         slide, place = self.package.xml(part, P + "sld"), f"slide {n}"
         unseen = slide.get("show") in ("0", "false")
         if unseen and "hidden" not in self.out.include:
-            self.out.left_out["hidden slide"] += 1
+            out, self.out = self.out, Reading()
+            self.shapes(self.tree_of(slide), place, False)
+            aside, self.out = self.out, out
+            self.out.leave("hidden slide", " ".join(aside.loose + aside.unread))
         else:
-            shapes = slide.find(f"{P}cSld/{P}spTree")
-            self.shapes(() if shapes is None else shapes, f"hidden {place}" if unseen else place, unseen)
-        comments = 0
+            self.shapes(self.tree_of(slide), f"hidden {place}" if unseen else place, unseen)
+        comments, at, here = 0, part, slide
+        for what in () if unseen else ("layout", "master"):
+            at = next((target for kind, target in self.package.links(at).values() if kind == f"slide{what.title()}"), None)
+            if at is None or here.get("showMasterSp") in ("0", "false"):
+                break
+            behind.setdefault((at, what), []).append(n)
+            here = self.package.xml(at, P + ("sldLayout" if what == "layout" else "sldMaster"))
         for kind, target in self.package.links(part).values():
             if kind == "notesSlide":
                 notes = self.package.xml(target, P + "notes")
@@ -473,23 +567,24 @@ class Slides:
             elif el.tag == P + "graphicFrame":
                 table = el.find(f"{A}graphic/{A}graphicData/{A}tbl")
                 if table is None:
-                    self.out.left_out["picture, chart or drawing"] += 1
+                    self.out.leave("picture, chart or drawing", Word.any_text(el))
                     continue
                 for i, row in enumerate(table.iterfind(A + "tr"), 1):
                     for j, cell in enumerate(row.iterfind(A + "tc"), 1):
+                        # A cell that a merged one covers is not shown, whatever it holds.
+                        covered = any(cell.get(way) in ("1", "true") for way in ("hMerge", "vMerge"))
                         for p in cell.iter(A + "p"):
-                            self.line(p, f"{place}, table, row {i}, column {j}", hidden, unseen)
+                            self.line(p, f"{place}, table, row {i}, column {j}", hidden or covered, unseen)
             elif el.tag == P + "pic":
-                self.out.left_out["picture, chart or drawing"] += 1
+                self.out.leave("picture, chart or drawing")
             elif el.tag == MC + "AlternateContent":
                 self.shapes(Word.choice(el), place, unseen, depth + 1)
-            elif el.tag not in (P + "nvGrpSpPr", P + "grpSpPr", P + "cxnSp") and \
-                    any((t.text or "").strip() for t in el.iter(A + "t")):
-                self.out.left_out["part of an unknown kind"] += 1
+            elif el.tag not in (P + "nvGrpSpPr", P + "grpSpPr", P + "cxnSp") and Word.any_text(el).strip():
+                self.out.leave("part of an unknown kind", Word.any_text(el), hole=True)
 
     def line(self, p, place, hidden, unseen):
         if any(el.tag not in (A + "r", A + "fld", A + "br", A + "pPr", A + "endParaRPr") for el in p):
-            self.out.left_out["formula"] += 1
+            self.out.leave("formula", Word.any_text(p), hole=True)
         text = self.words(p)
         if hidden:
             self.out.part("hidden", "passage of hidden words", text, place if unseen else f"hidden shape on {place}")
@@ -498,6 +593,19 @@ class Slides:
 
 
 # Email.
+
+def text_of(part):
+    """The words of a part of an email that is not read, as far as they can be read."""
+    out = []
+    for p in part.walk():
+        if p.get_content_maintype() == "text":
+            try:
+                text = p.get_content(errors="replace")
+            except (UnicodeError, LookupError, AttributeError, TypeError, ValueError, IndexError):
+                continue
+            out.append(html.unescape(re.sub(r"<[^>]*>", " ", text)) if p.get_content_subtype() == "html" else text)
+    return " ".join(out)
+
 
 def read_email(raw, out):
     try:
@@ -516,17 +624,30 @@ def read_email(raw, out):
             defects = defects or bool(part.defects)
             kind = part.get_content_type()
             if part is not message and (part.is_attachment() or part.get_filename()):
-                out.left_out["attachment"] += 1
+                out.leave("attachment", text_of(part))
             elif part.is_multipart() and kind != "message/rfc822":
-                kinds = [p.get_content_type() for p in part.iter_parts()]
-                for p in part.iter_parts():
-                    walk(p, kind == "multipart/alternative" and "text/plain" in kinds)
+                parts = list(part.iter_parts())
+                plain = [p for p in parts if p.get_content_type() == "text/plain"]
+                shown = parts
+                if kind == "multipart/related":        # one part is the message; the others are its pictures and the like
+                    start = part.get_param("start")
+                    shown = [p for p in parts if start and p.get("Content-ID") == start][:1] or parts[:1]
+                elif kind == "multipart/alternative":  # the same message several times, the best form last
+                    shown = [p for p in parts if p not in plain[:-1]]
+                for p in parts:
+                    if any(p is s for s in shown):
+                        walk(p, kind == "multipart/alternative" and bool(plain))
+                    else:
+                        out.leave("other form of the message" if kind == "multipart/alternative" else "attachment", text_of(p))
             elif kind == "text/plain":
                 bodies.append(part)
             elif kind == "text/html":
-                out.left_out["HTML version of the message" if alternative else "message text in HTML only"] += 1
+                if alternative:
+                    out.leave("HTML version of the message", text_of(part))
+                else:
+                    out.leave("message text in HTML only", text_of(part), hole=True)
             else:
-                out.left_out["attachment"] += 1
+                out.leave("attachment", text_of(part))
         walk(message, False)
         for b, part in enumerate(bodies, 1):
             place = "message" if len(bodies) == 1 else f"message, part {b}"
@@ -537,74 +658,137 @@ def read_email(raw, out):
                     out.add(line, f"{place}, line {n}", apart=fresh)
                 fresh = not line.strip()
         if defects:
-            out.left_out["part that breaks the format of an email"] += 1
+            out.leave("part that breaks the format of an email", hole=True)
     except (UnicodeError, LookupError, AttributeError, TypeError, ValueError, IndexError, KeyError) as exc:
         raise Unreadable(f"its text cannot be decoded ({type(exc).__name__})") from None
 
 
 # PDF.
 
+class Counting(logging.Handler):
+    """Counts pypdf's warnings, whose words can quote the file and so are not shown."""
+
+    def __init__(self):
+        super().__init__(logging.WARNING)
+        self.seen = 0
+
+    def emit(self, record):
+        self.seen += 1
+
+
 def read_pdf(raw, out):
     try:
         import pypdf
     except ImportError:
         raise Missing(f"reading a PDF needs pypdf {PYPDF}, which is not installed") from None
-    logging.getLogger("pypdf").setLevel(logging.CRITICAL + 1)      # its warnings can quote the file
+    log, warnings = logging.getLogger("pypdf"), Counting()
+    before = log.propagate, log.level
+    log.propagate = False
+    log.setLevel(logging.WARNING)
+    log.addHandler(warnings)
     try:
         pdf = pypdf.PdfReader(io.BytesIO(raw))
         if pdf.is_encrypted:
             raise Unreadable("it is protected by a password")
         root = pdf.trailer["/Root"].get_object()
-        layers = root.get("/OCProperties")
-        off = bool(layers and layers.get_object().get("/D", {}).get_object().get("/OFF"))
+        off = layer_off(root)
         names = root.get("/Names")
         if names and "/EmbeddedFiles" in names.get_object():
-            out.left_out["attachment"] += 1
+            out.leave("attachment")
         for n, page in enumerate(pdf.pages, 1):
             pdf_page(page, n, off, out)
+        if warnings.seen:
+            out.leave("part that pypdf warns about", hole=True)
     except Unreadable:
         raise
     except Exception as exc:        # pypdf raises many kinds for a damaged file, and their messages can quote it
         raise Unreadable(f"pypdf cannot read it ({type(exc).__name__})") from None
+    finally:
+        log.removeHandler(warnings)
+        log.propagate = before[0]
+        log.setLevel(before[1])
+
+
+def got(value, *keys):
+    """What stands under these keys, each step followed to the object it names; None when one is missing."""
+    for key in keys:
+        value = value.get_object() if value is not None else None
+        value = value.get(key) if hasattr(value, "get") else None
+    return value.get_object() if value is not None else None
+
+
+def layer_off(root):
+    """Whether the file switches a layer off when it is opened or printed. Which words stand on it is not told."""
+    usual = got(root, "/OCProperties", "/D")
+    if usual is None:
+        return False
+    if got(usual, "/OFF") or got(usual, "/BaseState") == "/OFF":
+        return True
+    groups = [g for use in got(usual, "/AS") or () for g in got(use, "/OCGs") or ()]
+    return any(got(g, "/Usage", *path) == "/OFF" for g in groups for path in (("/View", "/ViewState"), ("/Print", "/PrintState")))
+
+
+def resources_of(page):
+    """The resources of a page and of the forms that it draws, each once."""
+    todo, seen = [got(page, "/Resources")], set()
+    while todo:
+        one = todo.pop()
+        if one is None or id(one) in seen:
+            continue
+        seen.add(id(one))
+        yield one
+        todo += [got(form, "/Resources") for form in (got(one, "/XObject") or {}).values()]
 
 
 def pdf_page(page, n, off, out):
-    unseen = []
+    unseen, clear = [], set()
+    for resources in resources_of(page):
+        clear |= {name for name, state in (got(resources, "/ExtGState") or {}).items()
+                  if (alpha := got(state, "/ca")) is not None and float(alpha) < 0.01}
+        # A set of layers can show its words only while the layers are off.
+        unseen += [True for layer in (got(resources, "/Properties") or {}).values()
+                   if got(layer, "/VE") or got(layer, "/P") in ("/AllOff", "/AnyOff")]
 
     def operand(operator, operands, matrix, text_matrix):
         # Text mode 3 draws nothing and 7 only clips: the text that recognition software lays over a scan.
-        if operator == b"Tr" and operands and int(operands[0]) in (3, 7):
+        if operator == b"Tr" and operands and int(operands[0]) in (3, 7) or \
+                operator == b"gs" and operands and operands[0] in clear or \
+                operator == b"Tf" and len(operands) > 1 and float(operands[1]) == 0:
             unseen.append(True)
     text = page.extract_text(visitor_operand_before=operand)
     lines = [line for line in text.splitlines() if line.strip()]
     if not lines:
-        out.left_out["page without text"] += 1
-        out.unread_pages += 1
+        out.leave("page without text", hole=True)
     elif (unseen or off) and "hidden" not in out.include:
-        out.left_out["page with invisible text"] += 1
-        out.unread_pages += 1
+        out.leave("page with invisible text", " ".join(lines), hole=True)
     else:
         place = f"page {n}, which holds invisible text" if unseen or off else f"page {n}"
         for k, line in enumerate(lines):
             # The usual encoding of a PDF font shows its unused codes as a bullet, and writers use 0x7F for one. Only
             # in front of a line is it surely the mark of a list item.
             out.add(re.sub(r"^\s*\x7f", "\u2022 ", line), place, apart=k == 0)
-    resources = page.get("/Resources")
-    pictures = resources.get_object().get("/XObject") if resources else None
-    for picture in (pictures.get_object().values() if pictures else ()):
-        out.left_out["picture, chart or drawing"] += picture.get_object().get("/Subtype") == "/Image"
-    for k, note in enumerate(page.get("/Annots") or (), 1):
+    for resources in resources_of(page):
+        for picture in (got(resources, "/XObject") or {}).values():
+            if got(picture, "/Subtype") == "/Image":
+                out.leave("picture, chart or drawing")
+    for k, note in enumerate(got(page, "/Annots") or (), 1):
         note = note.get_object()
         if note.get("/Subtype") == "/Widget":
-            out.left_out["form field"] += 1
+            out.leave("form field", str(got(note, "/V") or ""))
         elif note.get("/Subtype") != "/Popup" and note.get("/Contents"):
             out.part("comments", "comment", str(note["/Contents"]), f"comment {k} on page {n}")
 
 
 # Transcripts.
 
-CUE = re.compile(r"((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{3})[ \t]+-->[ \t]+(?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{3}(?:[ \t].*)?")
+CUE = re.compile(r"((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{3})[ \t]+-->[ \t]+((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{3})(?:[ \t].*)?")
 VOICE = re.compile(r"<v(?:\.[^\s>]*)?[ \t]+([^>]*)>")
+
+
+def seconds(time):
+    """A time of a transcript as whole thousandths of a second."""
+    *hours, minutes, rest = time.split(":")
+    return ((int(hours[0]) if hours else 0) * 60 + int(minutes)) * 60_000 + int(rest.replace(".", ""))
 
 
 def read_transcript(raw, out):
@@ -619,13 +803,15 @@ def read_transcript(raw, out):
         lines = block.strip("\n").split("\n")
         at = next((i for i, line in enumerate(lines[:2]) if CUE.fullmatch(line.strip())), None)
         if at is None:
-            if re.match(r"(?:STYLE|REGION)[ \t]*$", lines[0]):
-                continue
+            kind = re.match(r"(STYLE|REGION)[ \t]*$|NOTE(?:[ \t]|$)", lines[0])
             if any(line.strip() for line in lines):
-                what = "note" if re.match(r"NOTE(?:[ \t]|$)", lines[0]) else "part without a time"
-                out.left_out[what] += 1
+                out.leave("part without a time" if kind is None else "style" if kind[1] else "note", block, hole=kind is None)
             continue
-        place, fresh = f"at {CUE.fullmatch(lines[at].strip())[1]}", True
+        start, end = CUE.fullmatch(lines[at].strip()).groups()
+        if seconds(end) <= seconds(start):
+            out.leave("cue that ends before it starts", " ".join(lines[at + 1:]))
+            continue
+        place, fresh = f"at {start}", True
         for line in lines[at + 1:]:
             for piece in re.split(r"(?=<v[ \t.])", line):
                 voice = VOICE.match(piece)

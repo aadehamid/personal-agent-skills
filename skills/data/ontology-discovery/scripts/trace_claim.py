@@ -79,7 +79,9 @@ import tomllib
 import unicodedata
 from pathlib import Path
 
-import documents
+if str(Path(__file__).parent) not in sys.path:     # also when this file is run or loaded by its path
+    sys.path.insert(0, str(Path(__file__).parent))
+import documents  # noqa: E402
 
 LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
 
@@ -508,7 +510,7 @@ class Document:
         return self.error is None
 
     def all_readable(self):
-        return self.error is None and None not in self.lines and not (self.reading and self.reading.unread_pages)
+        return self.error is None and None not in self.lines and not (self.reading and self.reading.holes)
 
     def places_of(self, first, last):
         """Where lines first..last stand in a file that was read by its format, each place once."""
@@ -641,6 +643,11 @@ def restricted_material(sources, docs):
         ranges = sorted(s["ranges"])
         for a, b in ranges:
             runs |= windows(doc.loose_text(a, b))
+        # What the reading left out, such as a comment, is not for this audience either, except where it only repeats
+        # what this audience may see.
+        if doc.reading:
+            seen = " ".join(line for n, line in enumerate(doc.loose, 1) if not overlaps((n, n), ranges))
+            runs |= windows(" ".join(doc.reading.unread)) - (set() if hidden else windows(seen))
         # The ranges read one after another as well, so a run of words across adjacent ranges, or across a gap of
         # blank lines, counts.
         runs |= windows(" ".join(doc.loose_text(a, b) for a, b in ranges))
@@ -766,7 +773,9 @@ def build(claim, sources, docs, runs):
     if unread_parts(sources, docs):
         to_review.append(DOCUMENT_NOTE)
     every = basis + exception_basis + contrary
-    for sid in sorted({item["locator"]["source"] for item in every if item["status"] != "withheld"}):
+    shown = [item for item in every if item["status"] != "withheld"]
+    for sid in sorted({item["locator"]["source"] for item in shown}
+                      | {item["compiled_from"]["source"] for item in shown if "compiled_from" in item}):
         left_out = documents.leftovers(docs[sid].reading) if docs[sid].reading else []
         if left_out:
             to_review.append(f"{sid}: parts of the file were not read ({'; '.join(left_out)}); look at them in the file")
