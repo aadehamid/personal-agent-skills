@@ -6,7 +6,8 @@ Run (uv run --no-project --with rdflib --with pyyaml --with pyshacl python build
   build_package.py build  <answers.yaml> --releases <dir>   write <dir>/<module>/<version>/, then check it
   build_package.py verify <answers.yaml> --releases <dir>   fail unless the written package equals a fresh
                                                              build (and, in git, its tag's copy)
-  build_package.py tag    <answers.yaml> --releases <dir>   git only: tag the package's commit locally
+  build_package.py tag    <answers.yaml> --releases <dir>   git only: tag the package's commit locally; refuse a
+                                                             tag on another commit and a release that changed
   build_package.py git    --releases <dir>                  say which of the three setups applies
 
 The answers file (templates/package-answers.yaml is a filled example) names one release of one module:
@@ -365,12 +366,13 @@ def tag_name(a):
 
 
 def tag_on_remotes(top, remotes, tag):
-    """The remotes that hold the tag (git ls-remote; reads only, never pushes)."""
-    held = []
+    """{remote: the commit its tag is on} for the remotes that hold the tag (git ls-remote; reads only, never
+    pushes). A tag with a message is an object of its own, and its ^{} line names the commit."""
+    held = {}
     for r in remotes:
-        out = git("ls-remote", "--tags", r, f"refs/tags/{tag}", cwd=top)
+        out = git("ls-remote", "--tags", r, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}", cwd=top)
         if out.returncode == 0 and out.stdout.strip():
-            held.append(r)
+            held[r] = sorted(line.split("\t")[::-1] for line in out.stdout.splitlines())[-1][1]
     return held
 
 
@@ -441,17 +443,29 @@ def tag(answers, releases):
         # package folder is exactly this release's folder: the merge commit after a merge, the squash commit after
         # a squash, the package's own commit after a fast-forward. A later commit that edits the folder never wins.
         released = git("rev-parse", f"{commit}:{rel}", cwd=top).stdout.strip()
-        brought = ""
+        brought, before = "", ""
         if head_sha:
             for c in git("log", "--first-parent", "--reverse", "--format=%H", head_sha, "--", rel, cwd=top).stdout.split():
                 if git("rev-parse", f"{c}:{rel}", cwd=top).stdout.strip() == released:
                     brought = c
                     break
+                before = before or c
         if not brought:
             return 1, [f"{rel} is not on {r}'s default branch yet: tag it after the release merges (release.md, rule 16)"]
         commit = brought
     lines = []
-    if git("rev-parse", "-q", "--verify", f"refs/tags/{name}", cwd=top).returncode == 0:
+    here = git("rev-parse", "-q", "--verify", f"refs/tags/{name}^{{commit}}", cwd=top).stdout.strip()
+    there = tag_on_remotes(top, remotes, name)
+    wrong = [f"{name} is on {on[:7]} {where}, and the release's commit is {commit[:7]}: nothing tagged"
+             for where, on in [("here", here), *((f"on {r}", on) for r, on in there.items())] if on and on != commit]
+    if wrong:
+        return 1, wrong
+    if setup == "remote" and before and not here and "-" not in a["version"]:
+        # A release is cut in one commit and never changes (release.md, rules 10 and 15), so a person has to say.
+        return 1, [f"{a['module']} {a['version']} changed on {remotes[0]}'s default branch, from {before[:7]} to "
+                   f"{commit[:7]}, and a release never changes: cut a new release, or, if {commit[:7]} is what was "
+                   f"approved, tag it yourself: git tag {name} {commit}"]
+    if here:
         lines.append(f"{name} already exists; nothing tagged")
     else:
         made = git("tag", name, commit, cwd=top)
@@ -459,12 +473,11 @@ def tag(answers, releases):
             return 1, [f"git tag failed: {made.stderr.strip()}"]
         lines.append(f"tagged {name} on {commit[:7]}, the commit that holds the package (local)")
     if setup == "remote":
-        held = tag_on_remotes(top, remotes, name)
-        missing = [r for r in remotes if r not in held]
+        missing = [r for r in remotes if r not in there]
         if missing:
             lines.append(f"{name} is not on {', '.join(missing)}; push it when you are ready: git push {missing[0]} {name}")
         else:
-            lines.append(f"{name} is on {', '.join(held)}")
+            lines.append(f"{name} is on {', '.join(there)}")
     return 0, lines
 
 

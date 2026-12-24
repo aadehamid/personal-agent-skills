@@ -551,6 +551,91 @@ class Git(Workspace):
         self.assertEqual(git("rev-list", "-n", "1", "lending-v1.0.0", cwd=self.root).stdout.strip(), merge_commit)
         self.assertEqual(run(["verify", path, "--releases", self.releases])[0], 0)
 
+    def merged(self):
+        """A release that is merged and pushed, and its merge commit."""
+        path = self.remote_with_release_branch()
+        git("-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "-m", "merge", "release", cwd=self.root)
+        git("push", "-q", "origin", "main", cwd=self.root)
+        return path, self.head()
+
+    def head(self):
+        return git("rev-parse", "HEAD", cwd=self.root).stdout.strip()
+
+    def later_commit(self):
+        with open(os.path.join(self.root, "notes.txt"), "a", encoding="utf-8") as f:
+            f.write("an unrelated change\n")
+        self.commit_all()
+        return self.head()
+
+    def rebuilt(self):
+        """The same version removed, and then there again with another title."""
+        shutil.rmtree(os.path.join(self.releases, "lending", "1.0.0"))
+        self.commit_all()
+        self.assertEqual(run(["build", self.write_answers(title="Another title"), "--releases", self.releases])[0], 0)
+        self.commit_all()
+        return self.head()
+
+    def refused(self, path, *said):
+        tags = git("fetch", "-q", "--all", cwd=self.root) and git("for-each-ref", "refs/tags", cwd=self.root).stdout
+        code, out = run(["tag", path, "--releases", self.releases])
+        self.assertEqual(code, 1, out)
+        for part in said:
+            self.assertIn(part, out)
+        self.assertEqual(git("for-each-ref", "refs/tags", cwd=self.root).stdout, tags)
+
+    def test_a_release_that_changed_after_its_merge_is_not_tagged(self):
+        path, merge = self.merged()
+        later = self.rebuilt()
+        git("push", "-q", "origin", "main", cwd=self.root)
+        self.refused(path, "1.0.0 changed on origin's default branch", merge[:7], f"git tag lending-v1.0.0 {later}")
+        git("tag", "lending-v1.0.0", merge, cwd=self.root)      # tagged in time, and changed later
+        self.refused(path, f"lending-v1.0.0 is on {merge[:7]} here, and the release's commit is {later[:7]}")
+        git("tag", "-f", "lending-v1.0.0", later, cwd=self.root)    # a person said which of the two it is
+        code, out = run(["tag", path, "--releases", self.releases])
+        self.assertEqual(code, 0, out)
+
+    def test_a_candidate_may_change_before_it_is_tagged(self):
+        path = self.remote_with_release_branch()
+        path = self.write_answers(version="1.0.0-rc.1", issued=None, approval=None)
+        for title in ("One", "Two"):
+            shutil.rmtree(os.path.join(self.releases, "lending"), ignore_errors=True)
+            path = self.write_answers(version="1.0.0-rc.1", issued=None, approval=None, title=title)
+            code, out = run(["build", path, "--releases", self.releases])
+            self.assertEqual(code, 0, out)
+            self.commit_all()
+        git("push", "-q", "origin", "main", cwd=self.root)
+        code, out = run(["tag", path, "--releases", self.releases])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(git("rev-list", "-n", "1", "lending-v1.0.0-rc.1", cwd=self.root).stdout.strip(), self.head())
+
+    def test_an_existing_tag_has_to_be_on_the_commit_of_the_release(self):
+        path, merge = self.merged()
+        later = self.later_commit()
+        git("push", "-q", "origin", "main", cwd=self.root)
+        for how in ((), ("-a", "-m", "release")):       # a plain tag, and one with a message
+            git("-c", "user.name=t", "-c", "user.email=t@t", "tag", "-f", *how, "lending-v1.0.0", later, cwd=self.root)
+            self.refused(path, f"lending-v1.0.0 is on {later[:7]} here, and the release's commit is {merge[:7]}")
+            git("push", "-q", "-f", "origin", "lending-v1.0.0", cwd=self.root)
+            git("tag", "-d", "lending-v1.0.0", cwd=self.root)      # a fetch brings the one of the remote again
+            self.refused(path, f"lending-v1.0.0 is on {later[:7]} on origin, and the release's commit is {merge[:7]}")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "tag", "-f", *how, "lending-v1.0.0", merge, cwd=self.root)
+            self.refused(path, f"lending-v1.0.0 is on {later[:7]} on origin")
+            git("push", "-q", "-f", "origin", "lending-v1.0.0", cwd=self.root)
+            code, out = run(["tag", path, "--releases", self.releases])
+            self.assertEqual(code, 0, out)
+            self.assertIn("lending-v1.0.0 is on origin", out)
+
+    def test_without_a_remote_an_existing_tag_is_checked_too(self):
+        git("init", "-q", cwd=self.root)
+        path = self.write_answers()
+        self.assertEqual(run(["build", path, "--releases", self.releases])[0], 0)
+        self.commit_all()
+        release, later = self.head(), self.later_commit()
+        git("tag", "lending-v1.0.0", later, cwd=self.root)
+        self.refused(path, f"lending-v1.0.0 is on {later[:7]} here, and the release's commit is {release[:7]}")
+        git("tag", "-f", "lending-v1.0.0", release, cwd=self.root)
+        self.assertEqual(run(["tag", path, "--releases", self.releases])[0], 0)
+
     def test_with_a_remote_a_package_only_on_a_side_branch_is_not_tagged(self):
         bare = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, bare)
