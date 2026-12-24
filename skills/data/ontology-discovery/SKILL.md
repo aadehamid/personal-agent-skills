@@ -45,16 +45,16 @@ set `UV_PYTHON` to a compatible version for this session.
    and copy the fields it prints into the entry. Tell the source's owner each `LEFT OUT` line, and add `include` only for
    a part they permit: comments, speaker notes, hidden words or deleted words. Then read the file as
    `uv run --no-project --python=">=3.11" --with pypdf==7.4.2 python scripts/documents.py --sources sources.toml --source <id> --lines <new-file>.txt`
-   writes it, and cite those line numbers. While `sources.toml` lists a PDF, add `--with pypdf==7.4.2` to every later
-   command here that reads `sources.toml`: uv keeps a package for one command only, and without it a quote from the PDF
-   ends as unresolved. Without a PDF, leave it out of the two commands above as well. Exit 3 means pypdf is missing: say so, and quote the page by hand as
-   unresolved. For a scan, cite a machine's reading as a `compiled` copy. It stays unresolved until a person has
-   compared it with the page.
+   writes it, and cite those line numbers. A PDF needs pypdf, and uv keeps a
+   package for one command only. So while `sources.toml` lists a PDF, add `--with pypdf==7.4.2` to each later
+   command marked "PDF". Without a PDF, leave it out of the two commands above. Exit 3 means pypdf is missing: say so,
+   and quote the page by hand as unresolved. For a scan, cite a machine's reading as a `compiled` copy. It stays
+   unresolved until a person has compared it with the page.
    Done when every file you will cite has an entry, and each permitted one names who permitted it in the request
    or the project record.
 2. **Optionally, find candidates locally.** When the owner has approved patterns, copy `templates/patterns.toml`
    and run
-   `uv run --no-project --python=">=3.11" --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --report <new-file>.json --draft-claim <new-file>.toml`
+   `uv run --no-project --python=">=3.11" --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --report <new-file>.json --draft-claim <new-file>.toml` (PDF: add `--with pypdf==7.4.2`)
    on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
    against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
    place in the original file. Check it with `--replay <report> --sources sources.toml`, again whenever the sources
@@ -64,14 +64,14 @@ set `UV_PYTHON` to a compatible version for this session.
    nothing was found.
    Before anyone relies on the candidates without that reading, measure them: somebody other than the patterns'
    approver fills `templates/key.toml` for documents the patterns were not written from, before the first run. Then run
-   `uv run --no-project --python=">=3.11" python scripts/score.py <report>.json --sources sources.toml --key key.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" python scripts/score.py <report>.json --sources sources.toml --key key.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    Its exit 1 means that an exception was missed or that extraction was skipped. ontology-engineering's `compare_routes.py` decides whether a route
    qualifies, from the `[[attempt]]` that `--route` prints.
    Done when the report exists and replays with exit 0, or exit 3 is reported, and you have read the permitted text
    for exceptions.
 3. **Read a workbook, when one is evidence.** Copy `templates/workbook-profile.toml`, fill in the sheet, its key
    column and the columns to read, and have someone who knows the sheet review it. Then run
-   `uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/workbook.py --sources sources.toml --profile workbook-profile.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/workbook.py --sources sources.toml --profile workbook-profile.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    Each value keeps its cell, type, number format and unit. Give each value with its cell reference, exactly as the
    report has it: an `empty` cell is empty, not zero, and a `held` record is not one row or the other. Exit 3 means
    openpyxl is missing: say so, and record the cells by hand as the report describes.
@@ -80,7 +80,7 @@ set `UV_PYTHON` to a compatible version for this session.
    `templates/identifiers.toml`. Propose each link from the two reports, and have someone who knows both sources
    check it: the record, the column and, where given, what the clause states. Keep each link's number from one run to
    the next. Then run
-   `uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/reconcile.py --sources sources.toml --extraction <candidates>.json --profile workbook-profile.toml --identifiers identifiers.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/reconcile.py --sources sources.toml --extraction <candidates>.json --profile workbook-profile.toml --identifiers identifiers.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    Add `--previous <earlier-report>.json` when you have reconciled these sources before, and keep the earlier report.
    Show both accounts for every pair that is not `agrees`, and leave the choice to their owners. Exit 3 means
    openpyxl is missing: say so, and set the two accounts side by side by hand.
@@ -89,7 +89,7 @@ set `UV_PYTHON` to a compatible version for this session.
    `templates/terms.toml` and have the person who approves the labels, by the authority roster, sign it. Build the
    matcher, then match one permitted original:
    `uv run --no-project --python=">=3.11" --with rdflib python scripts/terms.py build --profile terms.toml --authority authority.toml --matcher <new-file>.json`
-   `uv run --no-project --python=">=3.11" --with spacy==3.8.21 python scripts/terms.py match --profile terms.toml --matcher <matcher>.json --sources sources.toml --source <id> --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" --with spacy==3.8.21 python scripts/terms.py match --profile terms.toml --matcher <matcher>.json --sources sources.toml --source <id> --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    Show the approver what build prints as `left out`: a high count can mean a wrong scheme, language or approval.
    When the tool refuses a matcher because something changed, ask the steward to approve the change in the profile,
    then build again. Exit 3 means rdflib or spaCy is missing: say so, and compare by hand.
@@ -101,7 +101,7 @@ set `UV_PYTHON` to a compatible version for this session.
    Save what each search returned as a source and quote the words that show it; record one you could not run as
    `not_run`. Save each definition and licence you read as a source, list it under
    `saved` in the search of the place it came from, compare scope and meaning, and run
-   `uv run --no-project --python=">=3.11" python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    When definitions disagree, record the conflict: offer `wayfinder` for the open decision and `grill-with-docs` to put
    the alternatives to the expert, and run either only after an explicit yes. Without them, or when you may not publish
    to a tracker, keep a local record and link it. Start research agents only with permission.
@@ -121,7 +121,7 @@ set `UV_PYTHON` to a compatible version for this session.
    When one word has several meanings, give each meaning its own item. Offer `grill-with-docs` for the workshop, and
    `wayfinder` when the decision needs another session. Run either only after an explicit yes, and without them write
    the same record by hand. Link the glossary entry and the decision, and leave the definition with its item. Then run
-   `uv run --no-project --python=">=3.11" python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    In a later session, add `--previous <earlier-report>.json`, and keep the earlier report. Each change since then
    blocks the uses it touches until a person confirms it. Only then compare the next record with the new report.
    When step 2 found terms, give each approved pattern its item in a `[[phrase]]`, and add
@@ -140,7 +140,7 @@ set `UV_PYTHON` to a compatible version for this session.
    restricted passage, title or path.
 9. **Check what limits the claim.** Copy `templates/cues.toml`, replace the examples with the words this kind of
    document uses, and have the person who approves them sign it. Run
-   `uv run --no-project --python=">=3.11" python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source <id> --claim claim.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source <id> --claim claim.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    and add `--candidates <candidates>.json` to read every claim that step 2 found. The tool reads the whole sentence
    around each quotation. When it says that your words leave something out, put it back: a condition, an exception, an
    amount or a date belongs in the statement, or in `[exception]`. The tool settles no limit, and neither do you:
@@ -155,7 +155,7 @@ set `UV_PYTHON` to a compatible version for this session.
    claim to its glossary entry and decision record.
    Done when the transcript is recorded as a source and the claim names both links.
 11. **Trace the claim.**
-   `uv run --no-project --python=">=3.11" python scripts/trace_claim.py --sources sources.toml --claim claim.toml --report <new-file>.json`
+   `uv run --no-project --python=">=3.11" python scripts/trace_claim.py --sources sources.toml --claim claim.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read its ERROR line, correct the
    record or the claim, and run again with a new report path.
 12. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
