@@ -526,6 +526,8 @@ class Answers(Base):
         self.receipts(came(1, "MATCH", 10, 9, PO_LINE_LOCATION_ID=""))
         self.expect("unknown", None, None, "receipt record 1 names no order line, so it may belong to this one")
         self.assertEqual([r["id"] for r in self.run_(1)[1]["receipts_not_placed"]], ["1"])
+        self.receipts(came(1, "CORRECT", 5, 2, PO_LINE_LOCATION_ID=""), came(2, "CORRECT", 5, 1, PO_LINE_LOCATION_ID=""))
+        self.expect("unknown", None, None, "receipt record 1 names no order line")   # the two are about each other
 
     def test_a_billed_total_is_not_compared_with_another_unit(self):
         self.receipts(came(1, "RECEIVE", 10), QUANTITY_RECEIVED="10", QUANTITY_BILLED="10")

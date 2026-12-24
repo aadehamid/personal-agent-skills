@@ -276,7 +276,7 @@ def join(records):
             line["billing"].append(f"order line {i} is there {len(known[i])} times")
     for group in families(records["receipts"]):
         if not any(r["order"] for r in group):
-            tops = [r for r in group if not r["parent"] or r["parent"] not in receipts] or group[:1]   # a circle has no top
+            tops = [r for r in group if r["parent"] not in receipts] or group[:1]   # a circle has no top
             adrift += [{"id": r["id"], "kind": r["kind"], "source": r["at"]} for r in tops]
         for i in {r["order"] for r in group} & lines.keys():
             line = lines[i]
