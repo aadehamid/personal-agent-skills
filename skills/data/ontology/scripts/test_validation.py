@@ -20,6 +20,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rdflib import Graph
 
@@ -151,8 +152,26 @@ class Regression(Files):
                 self.assertEqual(code, 1, out)
                 self.assertIn("Q1 dataset.rq: uses GRAPH or FROM. Use a project regression harness.", out)
 
+    def test_a_query_that_calls_another_server_is_refused_without_a_call(self):
+        self.write("queries/away.rq", "", False)
+        there = "<http://192.0.2.1/sparql> { ?s ?p ?o }"
+        with mock.patch("socket.socket.connect", side_effect=AssertionError("the query opened a connection")) as call:
+            for query in (f"SELECT ?s WHERE {{ SERVICE {there} }}",
+                          f"SELECT ?s WHERE {{ ?s ?p ?o OPTIONAL {{ SERVICE SILENT {there} }} }}",
+                          f"ASK {{ ?s ?p ?o FILTER EXISTS {{ SERVICE SILENT {there} }} }}",
+                          f"SELECT ?s WHERE {{ {{ SELECT ?s WHERE {{ SERVICE {there} }} }} }}",
+                          "SELECT ?s WHERE { ?s ?p ?where SERVICE ?where { ?a ?b ?c } }"):
+                for marker in ("", "# (must be none)\n"):
+                    with self.subTest(query=query, marker=marker):
+                        self.write("queries/away.rq", f"{marker}{query}\n", False)
+                        code, out = self.run_rows("1,answerable,away.rq,")
+                        self.assertEqual(code, 1, out)
+                        self.assertIn("Q1 away.rq: uses SERVICE, which calls another server. Save a copy of that "
+                                      "data in the project and ask it as a named graph in a project regression harness.", out)
+        call.assert_not_called()
+
     def test_dataset_keywords_in_comments_and_literals_are_ordinary_text(self):
-        self.write("queries/terms.rq", '# GRAPH and FROM\nASK { BIND ("FROM NAMED" AS ?term) }\n', False)
+        self.write("queries/terms.rq", '# GRAPH, SERVICE and FROM\nASK { BIND ("FROM NAMED SERVICE" AS ?term) }\n', False)
         code, out = self.run_rows("1,answerable,terms.rq,")
         self.assertEqual(code, 0, out)
 
