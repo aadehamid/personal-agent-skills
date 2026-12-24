@@ -5,6 +5,7 @@ each with its place in the original file. It finds approved words. It settles no
     uv run --no-project --python=">=3.11" python qualifiers.py --sources SOURCES.toml --cues CUES.toml --source ID --report NEW.json \\
         [--candidates CANDIDATES.json] [--claim CLAIM.toml]
     uv run --no-project --python=">=3.11" python qualifiers.py --compare FIRST.json N SECOND.json M --sources SOURCES.toml [--on DAY]
+    a PDF source also needs: --with pypdf==7.4.2
 
 SOURCES is the record trace_claim.py reads. CUES (ontology-cues/1, templates/cues.toml) holds the approved words, by
 what they do. Give at least one of

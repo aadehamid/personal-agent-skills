@@ -5,6 +5,7 @@ disagree. Neither account is changed, preferred or approved.
     uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python reconcile.py --sources SOURCES.toml \\
         --extraction CANDIDATES.json --profile PROFILE.toml --identifiers IDENTIFIERS.toml --report RECONCILED.json \\
         [--previous EARLIER.json]
+    a PDF source also needs: --with pypdf==7.4.2
 
 SOURCES is the record trace_claim.py reads, CANDIDATES a report extract.py wrote, and PROFILE the profile workbook.py
 reads. IDENTIFIERS (ontology-identifiers/1, templates/identifiers.toml) says who reviewed it, the sha256 of the

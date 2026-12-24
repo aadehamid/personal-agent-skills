@@ -2,6 +2,7 @@
 """Trace one proposed claim to the passages it cites, and write a review packet. Nothing here approves anything.
 
     uv run --no-project --python=">=3.11" python trace_claim.py --sources SOURCES.toml --claim CLAIM.toml --report PACKET.json
+    a PDF source also needs: --with pypdf==7.4.2
 
 Two files go in, both TOML; nothing is changed and one new file is written.
 
@@ -11,7 +12,9 @@ SOURCES (ontology-sources/1, templates/sources.toml) records each source the cla
   restricted), and optionally restricted_lines, a list of [first, last] line ranges withheld from a permitted
   source. A compiled source (a converted copy) also gives compiled_from, the id of an original source, and
   method, how it was made. An interview source (a transcript) also gives speaker, attribution (named or withheld),
-  date (YYYY-MM-DD) and scope.
+  date (YYYY-MM-DD) and scope. An original or an interview that is a Word, PowerPoint, email, PDF or WebVTT file
+  also gives format, reading and optionally include, which documents.py prints and explains: its lines are then the lines of that
+  reading, and the packet names the place of each cited line in the file.
 
 CLAIM (ontology-claim/1, templates/claim.toml) is one proposal for review:
   id, statement (the claim in the proposer's words), disposition (open, disputed, accepted-for-review or rejected;
@@ -30,7 +33,7 @@ Each cited passage gets one status, decided in this order:
   unresolved  the file cannot be read, is not the version recorded (sha256), the lines run past its end, or a
               cited line holds bytes that are not UTF-8 or a replacement character (unreadable material). For a
               compiled copy, the copy and its original must both be readable in full, and the original must be
-              the version recorded. Unresolved
+              the version recorded. For a file with a format, the reading must be the one recorded. Unresolved
               material is listed, never dropped.
   rejected    a compiled copy whose words differ from its original's in any way: a changed, dropped or added
               word (spacing and line breaks aside). Cite the original instead.
@@ -76,6 +79,10 @@ import sys
 import tomllib
 import unicodedata
 from pathlib import Path
+
+if str(Path(__file__).parent) not in sys.path:     # also when this file is run or loaded by its path
+    sys.path.insert(0, str(Path(__file__).parent))
+import documents  # noqa: E402
 
 LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
 
@@ -294,15 +301,28 @@ def read_sources(path, sha256=None):
             raise Invalid(f"{where}: kind must be one of {', '.join(KINDS)}")
         extra = {"original": (), "compiled": ("compiled_from", "method"),
                  "interview": ("speaker", "attribution", "date", "scope"), "workbook": ()}[s["kind"]]
+        if "format" in s:
+            extra += ("format", "reading")
         # A workbook has columns, not lines: its owner protects whole columns instead.
         optional = ("access", "protected_columns") if s["kind"] == "workbook" else ("access", "restricted_lines")
+        if "format" in s:
+            if s["kind"] not in ("original", "interview") or s["format"] not in documents.FORMATS:
+                raise Invalid(f"{where}: format is for an original or an interview, and is one of "
+                              f"{', '.join(documents.FORMATS)}")
+            optional += ("include",)
         fields(s, where, ("id", "path", "sha256", "version", "title", "kind") + extra, optional)
         sid = ident(s["id"], f"{where} id")
         if sid in sources:
             raise Invalid(f"{where}: its id is given to an earlier source too")
         if not isinstance(s["sha256"], str) or not SHA256.fullmatch(s["sha256"]):
             raise Invalid(f"{where}: sha256 must be 64 lowercase hex digits")
-        for key in ("version", "title") + tuple(k for k in extra if k != "compiled_from"):
+        if "format" in s and not (isinstance(s["reading"], str) and SHA256.fullmatch(s["reading"])):
+            raise Invalid(f"{where}: reading must be the 64 lowercase hex digits that documents.py prints")
+        include = s.get("include", [])
+        if not isinstance(include, list) or not all(isinstance(p, str) and p in documents.PARTS for p in include) \
+                or len(set(include)) != len(include):
+            raise Invalid(f"{where} include must be a list of {', '.join(documents.PARTS)}, each once")
+        for key in ("version", "title") + tuple(k for k in extra if k not in ("compiled_from", "format", "reading")):
             text(s[key], f"{where} {key}")
         if s["kind"] == "interview":
             if s["attribution"] not in ("named", "withheld"):
@@ -319,7 +339,7 @@ def read_sources(path, sha256=None):
         sources[sid] = {**s, "position": i, "real": inside(base, s["path"], f"{where} path"),
                         "restricted": s.get("access") != "permitted",
                         "ranges": [line_range(r, f"{where} restricted_lines") for r in ranges],
-                        "protected": sorted(protected, key=lambda c: (len(c), c))}
+                        "protected": sorted(protected, key=lambda c: (len(c), c)), "include": sorted(include)}
     for sid, s in sources.items():
         if s["kind"] == "compiled":
             origin = sources.get(s["compiled_from"]) if isinstance(s["compiled_from"], str) else None
@@ -363,8 +383,9 @@ def is_current(source):
 
 
 def in_force(source, sources):
-    """The restrictions in force on a source: withheld whole, the lines withheld, or the columns protected."""
-    return withheld_whole(source, sources), source["ranges"], source["protected"]
+    """The restrictions in force on a source: withheld whole, the lines withheld, the columns protected, or the parts
+    of a file that are read although its readers do not see them at once."""
+    return withheld_whole(source, sources), source["ranges"], source["protected"], source["include"]
 
 
 def read_passages(tables, where, sources, note=False):
@@ -438,9 +459,11 @@ def split_lines(data):
 
 
 class Document:
-    """A source file's lines as read: each line's text, or None where its bytes are not readable text."""
+    """A source file's lines as read: each line's text, or None where its bytes are not readable text. A file with a
+    format has the lines of its reading (documents.py), with the place of each in places."""
 
     def __init__(self, source):
+        self.reading, self.places, self.missing = None, None, False
         self.error, self.lines, self.digest, self.current = None, [], None, False
         self.loose = []        # every line, its unreadable bytes read as spaces: for spotting restricted words
         self._words = None
@@ -451,6 +474,10 @@ class Document:
             return
         self.digest = hashlib.sha256(raw).hexdigest()
         self.current = self.digest == source["sha256"]
+        if "format" in source:
+            if self.current:       # another version of the file may have any lines, and none of them is trusted
+                self.read_as(source, raw)
+            return
         for line in split_lines(raw):
             try:
                 decoded = line.decode("utf-8")
@@ -463,11 +490,32 @@ class Document:
             if kept and kept[0]:
                 kept[0] = kept[0].removeprefix(BOM)
 
+    def read_as(self, source, raw):
+        try:
+            self.reading = documents.read(raw, source["format"], source["include"])
+        except documents.Unreadable as exc:
+            self.missing = isinstance(exc, documents.Missing)
+            self.error = f"the file cannot be read as {source['format']}: {exc}"
+            return
+        self.lines, self.loose, self.places = self.reading.lines, self.reading.loose, self.reading.places
+        self.current = self.reading.digest() == source["reading"]
+
+    def stale(self):
+        """Why a readable file is not the one recorded."""
+        if self.reading:
+            return ("documents.py now gives another reading of the file than the one recorded, so its line numbers can "
+                    "mean other lines; record the source again")
+        return "the file is not the version recorded (its sha256 differs)"
+
     def readable(self):
         return self.error is None
 
     def all_readable(self):
-        return self.error is None and None not in self.lines
+        return self.error is None and None not in self.lines and not (self.reading and self.reading.holes)
+
+    def places_of(self, first, last):
+        """Where lines first..last stand in a file that was read by its format, each place once."""
+        return list(dict.fromkeys(p for p in self.places[first - 1:last] if p))
 
     def text(self, first=1, last=None):
         return " ".join(line for line in self.lines[first - 1:last] if line is not None)
@@ -516,6 +564,8 @@ def trace(passage, sources, docs, runs):
         return {"status": "withheld", "reason": "restricted evidence"}
     item = {"status": result, "locator": {"source": source["id"], "lines": [first, last],
                                           "version": source["version"], "title": source["title"]}}
+    if doc.places and in_range and current:
+        item["locator"]["places"] = doc.places_of(first, last)
     if source["kind"] == "interview":
         item["interview"] = {"speaker": source["speaker"] if source["attribution"] == "named" else "withheld",
                              "date": source["date"], "scope": source["scope"]}
@@ -545,9 +595,11 @@ def unresolved_reason(doc, origin, original, current, in_range):
     if origin is not None and not original.all_readable():
         return f"its original {origin['id']} cannot be read in full, so the copy cannot be checked against it"
     if not current:
-        return "the file is not the version recorded (its sha256 differs)"
+        return doc.stale() if not doc.current else original.stale()
     if not in_range:
         return f"the cited lines run past the end of the file ({len(doc.lines)} lines)"
+    if doc.reading:
+        return "unreadable material in the cited lines (characters that the file does not say how to read)"
     return "unreadable material in the cited lines (bytes that are not text)"
 
 
@@ -556,9 +608,9 @@ def unresolved_reason(doc, origin, original, current, in_range):
 def unchecked(doc, ranges):
     """Why a file's restricted material cannot be checked as recorded, or None."""
     if not doc.readable():
-        return "the file cannot be read in full"
+        return "the file cannot be read in full" + (", since pypdf is not installed" if doc.missing else "")
     if not doc.current:
-        return "the file is not the version recorded (its sha256 differs)"
+        return doc.stale()
     if any(b > len(doc.loose) for _, b in ranges):
         return "its restricted_lines run past the end of the file"
     return None
@@ -592,6 +644,15 @@ def restricted_material(sources, docs):
         ranges = sorted(s["ranges"])
         for a, b in ranges:
             runs |= windows(doc.loose_text(a, b))
+        # What the reading left out, such as a comment, is not for this audience either, except where it only repeats
+        # what this audience may see.
+        if doc.reading:
+            seen = "" if hidden else " ".join(line for n, line in enumerate(doc.loose, 1) if not overlaps((n, n), ranges))
+            whole, plain = windows(seen), f" {' '.join(words(seen))} "
+            for passage in doc.reading.unread:
+                # A passage of one word stays out: a hidden "no" would withhold every line that holds this word.
+                runs |= {run for run in windows(passage) - whole if len(run) == WINDOW or (
+                    len(run) > 1 and f" {' '.join(run)} " not in plain)}
         # The ranges read one after another as well, so a run of words across adjacent ranges, or across a gap of
         # blank lines, counts.
         runs |= windows(" ".join(doc.loose_text(a, b) for a, b in ranges))
@@ -605,6 +666,17 @@ def unread_workbooks(sources):
 
 WORKBOOK_NOTE = ("the sources record holds a restricted workbook or protected columns, whose cells this tool does not "
                  "read; a person with access must check that nothing here repeats them")
+
+
+DOCUMENT_NOTE = ("the sources record holds a restricted file with parts that are not read (such as comments, notes, "
+                 "hidden words or pictures); a person with access must check that nothing here repeats them")
+
+
+def unread_parts(sources, docs):
+    """Whether a file with restricted material has parts that its reading leaves out, so nothing could be compared
+    with them."""
+    return any(docs[sid].reading and docs[sid].reading.left_out for sid, s in sources.items()
+               if withheld_whole(s, sources) or s["ranges"])
 
 
 def discard(path, what):
@@ -703,7 +775,15 @@ def build(claim, sources, docs, runs):
             to_review.append(f"the {key} link {claim[key]} does not resolve")
     if unread_workbooks(sources):
         to_review.append(WORKBOOK_NOTE)
+    if unread_parts(sources, docs):
+        to_review.append(DOCUMENT_NOTE)
     every = basis + exception_basis + contrary
+    shown = [item for item in every if item["status"] != "withheld"]
+    for sid in sorted({item["locator"]["source"] for item in shown}
+                      | {item["compiled_from"]["source"] for item in shown if "compiled_from" in item}):
+        left_out = documents.leftovers(docs[sid].reading) if docs[sid].reading else []
+        if left_out:
+            to_review.append(f"{sid}: parts of the file were not read ({'; '.join(left_out)}); look at them in the file")
     return {
         "packet": PACKET_VERSION,
         "claim": {"id": claim["id"], "status": "proposed", "statement": claim["statement"],
@@ -797,7 +877,8 @@ def console(packet):
                 lines.append(f"{title} {i}: WITHHELD restricted evidence")
                 continue
             loc = item["locator"]
-            where = f"{loc['source']} lines {loc['lines'][0]}-{loc['lines'][1]} ({loc['title']}, {loc['version']})"
+            at = "".join(f", {place}" for place in loc.get("places", ()))
+            where = f"{loc['source']} lines {loc['lines'][0]}-{loc['lines'][1]}{at} ({loc['title']}, {loc['version']})"
             if item["status"] == "verified":
                 lines.append(f"{title} {i}: VERIFIED {where}: original wording \"{item['original_wording']}\"")
             else:

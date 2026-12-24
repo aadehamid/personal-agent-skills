@@ -44,7 +44,13 @@ This file lists what the ontology-discovery skill draws on: what the skill took 
 - **What the skill took:** keep every qualifier that can change an answer; keep effective time, recorded time and the day evidence became available apart; leave what a limit reaches, and an unclear date, to a person; name where a trained parser could help.
 - **How to check for an update:** read `docs/decisions/README.md` for a later record that changes how discovery treats qualifiers.
 
-## 8. Tools
+## 8. The decision on document files
+
+- **What it is:** `docs/decisions/2026-12-24-document-evidence.md` in this repository.
+- **What the skill took:** a claim quotes the original file, read again at each check; hidden parts are counted and shown only when the record includes them; a machine's reading of a scan stays unresolved.
+- **How to check for an update:** read `docs/decisions/README.md` for a later record that changes how discovery reads files.
+
+## 9. Tools
 
 | Tool | Version | Where used | What was taken |
 |---|---|---|---|
@@ -54,6 +60,9 @@ This file lists what the ontology-discovery skill draws on: what the skill took 
 | rdflib, https://rdflib.readthedocs.io/ | not pinned, as in the ontology skill's checks; the matcher file names the version that built it | `scripts/terms.py`, `scripts/test_terms.py` | The Turtle parser and the SKOS, OWL and DCMI Metadata Terms namespaces. Optional: without it, no matcher is built. |
 | SKOS Reference, https://www.w3.org/TR/skos-reference/ | W3C Recommendation, 18 August 2009 | `scripts/terms.py` | The label properties, and the rule that a concept has at most one preferred label in each language, checked for the profile's language and its regional forms. |
 | openpyxl, https://openpyxl.readthedocs.io/ | 3.1.5 (released 28 June 2024), MIT licence, with its one dependency et-xmlfile 2.0.0 (MIT) | `scripts/workbook.py`, and through it `scripts/reconcile.py`; `scripts/test_workbook.py`, `scripts/test_reconcile.py` | `ExcelReader` and its package reader, to find the sheets, the calendar and the linked parts; the built-in number formats; and `Translator`, for a shared formula. `workbook.py` reads the cells, strings, number formats and merged ranges from the file itself, because openpyxl moves a hyperlink into a cell, drops a formula that a merged cell covers, accepts an index that points nowhere and rounds early dates. Optional: without it, `workbook.py` reports that the workbook was not read. |
+| pypdf, https://pypdf.readthedocs.io/ | 7.4.2, BSD-3-Clause licence, written in Python only and without dependencies from Python 3.11 on | `scripts/documents.py`, `scripts/test_documents.py` | `PdfReader` and `extract_text` in its plain mode, with its hook for drawing commands, to find invisible text. Optional: without it, no PDF is read. A new pin can change the order or the breaks of lines. The digest of the reading then differs, and each PDF source has to be recorded again. |
+| Office Open XML, ECMA-376, https://ecma-international.org/publications-and-standards/standards/ecma-376/ | the transitional form that Word and PowerPoint save by default | `scripts/documents.py` | The elements for paragraphs, tables, runs, tracked changes, hidden text and its styles, notes, comments and slides. |
+| WebVTT, https://www.w3.org/TR/webvtt1/ | the W3C's text of the format | `scripts/documents.py` | The header, cues, times, voice tags and notes of a transcript. |
 | grill-with-docs and wayfinder, https://github.com/mattpocock/skills | not pinned; a route pins the version the tools profile lists | offered by `scripts/check_request.py` through `request.py`, and by `SKILL.md` for a definition conflict or a word with several meanings | The interview companion offered for a focused expert interview, and the one offered for a decision that spans sessions. Optional: the skill works without them. |
 
 How to check for updates: read the CrossHair decision record for a new pin, and the routing decision for a change to the companions offered. For spaCy, read its release notes (https://pypi.org/project/spacy/#history); a new pin changes the version here, in the docstrings of `extract.py`, `terms.py`, `test_extract.py` and `test_terms.py`, in `SKILL.md`, in `README.md`, in `templates/patterns.toml` and in the repository's `scripts/check.sh`, and the tests must pass with it. For openpyxl, read its change log (https://openpyxl.readthedocs.io/en/stable/changes.html); a new pin changes the version here, in the docstrings of `workbook.py`, `reconcile.py` and their two test files, in `SKILL.md`, in `README.md` and in `scripts/check.sh`. Check that `ExcelReader.read_manifest`, `read_workbook` and the parser's `find_sheets` and `rels` still work as `Package` in `workbook.py` uses them.

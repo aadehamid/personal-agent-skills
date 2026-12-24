@@ -68,6 +68,13 @@ imports = ["spacy"]
 needed_for = "finding candidates and approved terms in a document by rule: stage the local-nlp profile for it"
 
 [[optional_package]]
+name = "pypdf"
+version = "7.4.2"
+licence = "BSD-3-Clause"
+imports = ["pypdf"]
+needed_for = "quoting from a PDF"
+
+[[optional_package]]
 name = "morph-kgc"
 version = "2.10.0"
 licence = "Apache-2.0"

@@ -3,6 +3,7 @@
 
     uv run --no-project --python=">=3.11" python reuse.py --sources SOURCES.toml --question REUSE.toml --report REPORT.json
         [--authority AUTHORITY.toml]
+    a PDF source also needs: --with pypdf==7.4.2
 
 SOURCES is the sources record of trace_claim.py. Every definition, licence, search result and research answer is a
 passage in one of its sources: lines and exact words, opened and checked as trace_claim.py checks a claim's passages.

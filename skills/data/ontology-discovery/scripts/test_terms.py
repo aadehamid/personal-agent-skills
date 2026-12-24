@@ -703,7 +703,7 @@ class Match(unittest.TestCase):
             copy = Path(d).resolve() / "a folder"
             shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns("__pycache__"))
             first, loaded = version(copy)
-            self.assertLessEqual({"terms.py", "extract.py", "request.py", "reuse.py", "trace_claim.py"}, set(loaded))
+            self.assertLessEqual({"terms.py", "extract.py", "request.py", "reuse.py", "trace_claim.py", "documents.py"}, set(loaded))
             for name in loaded:
                 text = (copy / name).read_text(encoding="utf-8")
                 (copy / name).write_text(text + "# changed\n", encoding="utf-8", newline="\n")

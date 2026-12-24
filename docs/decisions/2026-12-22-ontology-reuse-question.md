@@ -47,3 +47,6 @@ The design below is the agent's, made under a standing delegation from the owner
 - **Let the tool search registries.** It would need the network and would turn a listing into evidence.
 - **Accept a ruling without its words.** Nobody could later tell a real ruling from an assumed one.
 - **Find the ruling inside an interview transcript.** This was built first. A question could be read as an answer, a second ruling could be missed, and a short code tied the words to only part of the evidence.
+
+Note, 2026-12-24: [Quoting a Word, PowerPoint, email or PDF file itself](2026-12-24-document-evidence.md) amends the point about PDF files. This tool now verifies a definition in a PDF, Word, PowerPoint, email or
+WebVTT file. One in a workbook or a scan still cannot be verified.
