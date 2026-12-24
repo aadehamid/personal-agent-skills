@@ -127,7 +127,10 @@ def rows_of(value, where):
 def pinned(folder, entry, where):
     """The bytes of a file inside the setup's folder, when they are the ones that the setup names."""
     name = words(entry["path"], f"{where}: path")
-    real = (folder / name).resolve()
+    try:
+        real = (folder / name).resolve()
+    except (OSError, ValueError) as exc:
+        raise Invalid(f"{where}: cannot read {name!r}: {type(exc).__name__}") from None
     if Path(name).anchor or not real.is_relative_to(folder):
         raise Invalid(f"{where}: path must stay in the setup's folder")
     try:
@@ -210,6 +213,8 @@ def compare(order):
     problems = list(order["problems"])
     came, more = net(order["events"])
     problems += more
+    if came < 0:
+        problems.append(f"the receipts add up to less than zero ({plain(came)}): more went back than came")
     live = [b for b in order["bills"] if b["live"]]
     billed = sum((b["quantity"] for b in live if b["quantity"] is not None), Decimal(0))
     units = {b["unit"] for b in live} | {order["unit"]} | {e["unit"] for e in order["events"].values() if e["effect"] != 0}
@@ -331,7 +336,7 @@ def check(path):
         raise Invalid(f"check must be {VERSION!r}")
     for k in ("product", "release", "permitted_by", "reviewer"):
         words(setup[k], k)
-    if setup["layout"] not in LAYOUTS:
+    if words(setup["layout"], "layout") not in LAYOUTS:
         raise Invalid(f"layout must be one of {', '.join(LAYOUTS)}")
     layout = __import__(LAYOUTS[setup["layout"]])
     if (setup["product"], setup["release"]) != (layout.PRODUCT, layout.RELEASE):

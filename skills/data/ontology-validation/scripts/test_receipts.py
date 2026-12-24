@@ -152,6 +152,10 @@ class Answers(Base):
         self.receipts(came(1, "RECEIVE", -8))
         self.expect("unknown", None, None, "below zero")
 
+    def test_more_goes_back_than_came(self):
+        self.receipts(came(1, "RECEIVE", 2), came(2, "RETURN TO VENDOR", 5, 1))
+        self.expect("unknown", None, None, "add up to less than zero")
+
     def test_a_correction_of_a_correction_follows_the_first_record(self):
         self.receipts(came(1, "RECEIVE", 10), came(2, "RETURN TO VENDOR", 3, 1), came(3, "CORRECT", -2, 2), came(4, "CORRECT", 1, 3))
         self.expect("not enough", "8", "2")
@@ -337,6 +341,18 @@ class Inputs(Base):
         for path in ("../policy.md", "/etc/hosts", *(("C:policy.md",) if os.name == "nt" else ())):
             (self.dir / "setup.toml").write_text(setup.replace("'policy.md'", f"'{path}'"), encoding="utf-8", newline="\n")
             self.assertIn("must stay in the setup's folder", receipts_exit(self.dir)[1])
+
+    def test_a_value_of_the_wrong_kind_is_refused_and_not_a_crash(self):
+        self.run_(1)
+        setup = (self.dir / "setup.toml").read_text(encoding="utf-8")
+        for a, b, words in (("layout = 'oracle-fusion-26d'", "layout = ['oracle-fusion-26d']", "layout must be a text"),
+                            ("path = 'policy.md'", 'path = "policy\\u0000.md"', "cannot read"), ("path = 'policy.md'", "path = 7", "path must be a text")):
+            with self.subTest(b):
+                self.assertEqual(setup.count(a), 1)
+                (self.dir / "setup.toml").write_text(setup.replace(a, b), encoding="utf-8", newline="\n")
+                code, out = receipts_exit(self.dir)
+                self.assertEqual(code, 2)
+                self.assertIn(words, out)
 
     def test_an_existing_report_is_kept(self):
         self.run_(1)
