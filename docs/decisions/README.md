@@ -54,5 +54,6 @@ skipped question as agreement is recorded here.
 | 2026-12-23 | [Showing an ontology with made-up records that can be taken away again](2026-12-23-demo-switch.md) | Decided |
 | 2026-12-23 | [Teaching how an ontology was made, from its own decisions and evidence](2026-12-23-teaching-guide.md) | Decided |
 | 2026-12-24 | [Quoting a Word, PowerPoint, email or PDF file itself](2026-12-24-document-evidence.md) | Decided |
+| 2026-12-24 | [Two open models point at possible exceptions](2026-12-24-exception-finder.md) | Decided |
 
 Existing skills' source and change notes remain where their READMEs identify them.

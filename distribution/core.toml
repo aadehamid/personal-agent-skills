@@ -75,6 +75,43 @@ imports = ["pypdf"]
 needed_for = "quoting from a PDF"
 
 [[optional_package]]
+name = "gliner2"
+version = "2.2.2"
+licence = "Apache-2.0"
+imports = ["gliner2"]
+needed_for = "marking the sentences that may state an exception; its model is a folder that you fetch yourself"
+
+[[optional_package]]
+name = "torch"
+version = "2.9.1"
+licence = "BSD-3-Clause"
+needed_for = "gliner2"
+
+[[optional_package]]
+name = "transformers"
+version = "4.57.6"
+licence = "Apache-2.0"
+needed_for = "gliner2"
+
+[[optional_package]]
+name = "protobuf"
+version = "7.37.1"
+licence = "BSD-3-Clause"
+needed_for = "gliner2"
+
+[[optional_package]]
+name = "sentencepiece"
+version = "0.2.3"
+licence = "Apache-2.0"
+needed_for = "gliner2"
+
+[[optional_package]]
+name = "tiktoken"
+version = "0.14.0"
+licence = "MIT"
+needed_for = "gliner2"
+
+[[optional_package]]
 name = "morph-kgc"
 version = "2.10.0"
 licence = "Apache-2.0"
@@ -256,6 +293,10 @@ reason = 'a made-up password for a test without a store'
 path = 'skills/ontology-validation/scripts/test_demo.py'
 text = '''://user:pw@'''
 reason = 'a made-up address with a password, which the test refuses'
+
+[[fetch]]
+path = 'skills/ontology-discovery/scripts/find_exceptions.py'
+what = 'the model server on this computer whose address its caller gives; any other address is refused'
 
 [[fetch]]
 path = 'skills/ontology-to-lpg/scripts/copy_graph.py'
