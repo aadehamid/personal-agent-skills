@@ -13,6 +13,7 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional, Tuple
+from unittest import mock
 
 import oracle_fusion_26d as fusion
 import receipts
@@ -722,6 +723,25 @@ class Inputs(Base):
         (self.dir / "new.json").write_text("mine", encoding="utf-8", newline="\n")
         code, out = receipts_exit(self.dir)
         self.assertEqual((code, (self.dir / "new.json").read_text(encoding="utf-8")), (2, "mine"), out)
+
+    def test_a_report_that_cannot_be_written_in_full_is_closed_and_then_removed(self):
+        self.run_(1)
+        report, seen = self.dir / "new.json", []
+
+        def full(number):
+            seen.append(number)
+            raise OSError("disk full")
+
+        def remove(path, missing_ok=False):
+            with self.assertRaises(OSError):   # Windows deletes no file that is still open
+                os.fstat(seen[0])
+            os.unlink(path)
+
+        report.unlink(missing_ok=True)
+        with mock.patch.object(receipts.os, "fsync", full), mock.patch.object(Path, "unlink", remove):
+            code, out = receipts_exit(self.dir)
+        self.assertEqual((code, report.exists(), len(seen)), (2, False, 1), out)
+        self.assertIn("cannot write the report", out)
 
     def test_the_template_names_the_tables_and_keys_that_the_tool_reads(self):
         import tomllib

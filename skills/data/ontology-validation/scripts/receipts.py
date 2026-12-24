@@ -77,7 +77,8 @@ def settle(live, billed, received, billing, receiving, rows, complete, stated):
     live: how many invoice lines count. billing, receiving: how many reasons there are to doubt what was billed, and what
     was received. rows: how many records say that goods came in. complete: whether the records say that no receipt is
     missing. stated: the total received that the order gives, or None. It must agree with the receipts, and only an
-    order line without any can do without it. test_receipts.settle_rule says in full which answer each case must get, and CrossHair confirms it."""
+    order line without any can do without it. test_receipts.settle_rule says in full which answer each case must get,
+    and CrossHair confirms it."""
     if billing:
         return UNKNOWN, None, None
     if not live:
@@ -606,16 +607,16 @@ def main(argv=None):
     try:
         report = check(args.setup)
         body = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
+        made = False
         try:
             with open(args.report, "x", encoding="utf-8", newline="\n") as f:
-                try:
-                    f.write(body)
-                    f.flush()
-                    os.fsync(f.fileno())
-                except OSError:
-                    os.unlink(args.report)
-                    raise
+                made = True
+                f.write(body)
+                f.flush()
+                os.fsync(f.fileno())
         except OSError as exc:
+            if made:   # after the file is closed, because Windows deletes no open file
+                Path(args.report).unlink(missing_ok=True)
             raise Invalid(f"cannot write the report: {type(exc).__name__}") from None
     except Invalid as exc:
         print(f"ERROR {exc}", file=sys.stderr)
