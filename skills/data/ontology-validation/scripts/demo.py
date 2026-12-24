@@ -492,15 +492,13 @@ class Elsewhere(Exception):
 
 @contextlib.contextmanager
 def nothing_from_elsewhere():
-    """While this holds, rdflib loads no JSON-LD context from outside the document. rdflib has no setting for it, so
-    this takes the place of the one function through which it loads a context. test_demo.py shows that it does."""
+    """While this holds, rdflib loads no JSON-LD context by its address. rdflib has no setting for it, so this takes
+    the place of the one function through which it loads a context. test_demo.py shows that it does."""
     read = jsonld.source_to_json
 
-    def held(source, *rest, **more):
-        if not str(source).startswith("data:"):   # a data: address holds the context itself
-            raise Elsewhere
-        return read(source, *rest, **more)
-    jsonld.source_to_json = held
+    def refuse(*_, **__):
+        raise Elsewhere
+    jsonld.source_to_json = refuse
     try:
         yield
     finally:
@@ -530,7 +528,7 @@ def traces_in(name, data, marks):
     texts += [re.sub(r"<[^<>]*>", gap, t) for t in texts[:] for gap in ("", " ")]   # a text with markup inside it
     suffix = Path(name).suffix.lower()
     kind = SUFFIXES.get(suffix)
-    if (suffix, True) in ((".json", any('"@context"' in plain(t) for t in texts)), (".xml", str(RDF) in texts[0])):
+    if (suffix, True) in ((".json", any('"@context"' in re.sub(r"\\u(00[0-9a-fA-F]{2})", lambda m: chr(int(m[1], 16)), t) for t in texts)), (".xml", str(RDF) in texts[0])):
         kind = {".json": "json-ld", ".xml": "xml"}[suffix]
     if kind:
         terms, wrong = rdf_terms(name, data, kind)

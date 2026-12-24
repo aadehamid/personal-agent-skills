@@ -17,8 +17,8 @@ The marker sits in the query file itself: a query whose first non-blank line is 
 query counts as one row when it answers true and none when it answers false. A row counts even when none of its
 variables has a value.
 The runner merges RDF graph inputs and evaluates them without a reasoner. It rejects files
-with named-graph triples, a JSON-LD file whose context lies outside the file, and queries using
-GRAPH, FROM or SERVICE, so the result depends only on the files given. Every .rq file in the query directory must appear in the inventory. See regression.md,
+with named-graph triples, a JSON-LD file that names a context by its address, and queries using
+GRAPH, FROM or SERVICE, so neither a file nor a query reads anything but the files given. Every .rq file in the query directory must appear in the inventory. See regression.md,
 rule 13, for selecting the harness.
 
 Prints one line of coverage, then one FAIL line per failure. Exit 0 when nothing fails, 1 when anything

@@ -343,16 +343,22 @@ class OnlyTheFiles(Files):
             for script, (code, out) in self.every_script(self.document(name, context, **more)):
                 with self.subTest(name=name, script=script):
                     self.assertEqual(code, 2, out)
-                    self.assertIn(f"names a context outside the file ({url})", out)
+                    self.assertIn(f"names a context by its address ({url})", out)
                     self.assertIn("copy that context into the file", out)
         self.assertEqual(self.calls, [])
+
+    def test_a_context_written_as_a_data_address_is_refused(self):
+        for script, (code, out) in self.every_script(self.document("data.jsonld", "data:application/ld+json,%7B%7D")):
+            with self.subTest(script):
+                self.assertEqual(code, 2, out)
+                self.assertIn("names a context by its address (data:", out)
 
     def test_a_context_in_another_file_is_refused(self):
         self.write("context.jsonld", '{"@context": {"title": "https://id.example.org/library/title"}}', prefixes=False)
         for script, (code, out) in self.every_script(self.document("near.jsonld", "context.jsonld")):
             with self.subTest(script):
                 self.assertEqual(code, 2, out)
-                self.assertIn("/context.jsonld). To check it from the file alone", out)
+                self.assertIn("/context.jsonld). To check the file on its own", out)
 
     def test_a_context_in_the_file_still_works(self):
         path = self.document("own.jsonld", [None, {"title": "https://id.example.org/library/title"}])
@@ -366,17 +372,17 @@ class OnlyTheFiles(Files):
     def test_a_file_means_what_it_means_to_rdflib(self):
         for name, text in (("a.ttl", "<> <#p> <b> ."), ("no-ending", "<> <#p> <b> ."), ("a#b %20.nt", "<urn:a> <urn:p> <urn:b> ."),
                            ("a.jsonld", '{"@id": "", "https://id.example.org/p": {"@id": "b"}}'),
+                           ("latin.rdf", '<?xml version="1.0" encoding="iso-8859-1"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about=""><rdf:value>caf\u00e9</rdf:value></rdf:Description></rdf:RDF>'),
                            ("a.rdf", '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about=""><rdf:value rdf:resource="b"/></rdf:Description></rdf:RDF>')):
             with self.subTest(name):
-                path, graph = self.write(name, text, prefixes=False), Graph()
+                path, graph = os.path.join(self.dir, name), Graph()
+                Path(path).write_bytes(text.encode("iso-8859-1"))   # the character set that latin.rdf names
                 read_rdf.load(graph, path)
                 self.assertEqual((len(graph), set(graph)), (1, set(Graph().parse(path))))
 
     def test_what_only_looks_like_a_context_elsewhere_is_read(self):
-        data = "data:application/ld+json,%7B%22%40context%22%3A%7B%22title%22%3A%22https%3A%2F%2Fid.example.org%2Flibrary%2Ftitle%22%7D%7D"
         for name, text in (("value.jsonld", {"@id": "urn:s", "urn:p": {"@type": "@json", "@value": {"@context": self.url}}}),
-                           ("term.jsonld", {"@context": {"p": {"@id": "urn:p", "@type": "@json"}}, "@id": "urn:s", "p": {"@context": self.url, "@import": self.url}}),
-                           ("data.jsonld", {"@context": data, "@id": "urn:s", "title": "A"})):
+                           ("term.jsonld", {"@context": {"p": {"@id": "urn:p", "@type": "@json"}}, "@id": "urn:s", "p": {"@context": self.url, "@import": self.url}})):
             with self.subTest(name):
                 path, graph = self.write(name, json.dumps(text), prefixes=False), Graph()
                 read_rdf.load(graph, path)

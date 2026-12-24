@@ -609,6 +609,7 @@ class Scan(Case):
                 ("compact.jsonld", json.dumps({"@context": {"d": SPACE[:21]}, "@id": "d:short-delivery/order-1", "d:x": 1}), "the namespace"),
                 ("compact.json", json.dumps({"@context": {"d": SPACE[:21]}, "@id": "d:short-delivery/order-1", "d:x": 1}), "the namespace"),
                 ("value.jsonld", json.dumps({"@id": "urn:s", "urn:p": {"@type": "@json", "@value": {"@context": "http://127.0.0.1:9/"}}}), None),
+                ("settings.json", '{"%40context": "ordinary JSON", "@reverse": true}', None),
                 ("long.txt", note.replace(" ", "\\U00000020"), "a text of the pack"))):
             with self.subTest(name):
                 shutil.rmtree(out, ignore_errors=True)
