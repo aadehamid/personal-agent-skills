@@ -13,7 +13,8 @@ A clerk has an invoice for ten lamps. The order says ten and the receipts say ei
 The owner chose the version of the system, made-up records and policy, and who reviews. The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
 
 - **Four answers.** Enough, not enough with the shortage, nothing billed, or unknown with every reason.
-- **Missing is unknown.** An answer needs a sign that no receipt is missing. That is the total received on the order when the receipts add up to it, or the date up to which the receipts are complete, written by whoever made the extract. An earlier version answered without such a sign and only added a note. An extract that lacked one return then gave "enough". Without any receipt, only the date counts, and the answer is then zero received.
+- **Missing is unknown.** An answer needs two counts that agree: the total received that the order gives, and the sum of the receipts. Earlier versions looked for reasons to doubt a single count, and each review found one more way for it to be wrong. One extract was complete up to a date and held a later receipt but not its return, and gave "enough". Two counts from two tables rarely go wrong by the same amount.
+- **Zero needs a written word.** An order line without any receipt gets the answer zero received only when whoever made the extract wrote down the date up to which it is complete. A total on the order, where there is one, must be zero too. Where there is none, a receipt that names no order line gives unknown, because it may belong here.
 - **All records are put together first, and each order line is judged after that.** A return or a correction on another order line, or an id that is there twice, then counts against every order line it touches. A first version sorted the records by order line and checked them after that. It called ten lamps received that had all gone back, because the return stood on another line.
 - **Contradictions are unknown.** That holds for totals that do not add up, two units without a conversion on record, a unit name that stands for no unit or for two, a record that is there twice, a record about one that is missing, more goods back than came, and a kind of receipt record that the tool does not know. The tool does not choose which record is right.
 - **The policy is quoted and never applied.** A person names the passage that applies and the order line it is about. The tool checks that the quote is in the policy, word for word, and prints it beside the result. A tolerance or an exception changes no number and no answer.
@@ -31,7 +32,8 @@ The owner chose the version of the system, made-up records and policy, and who r
 - Tried on made-up records only. Units, matching and corrections differ between companies, so a company's own records need a check of their own first.
 - Oracle's pages do not say whether the quantity of a correction carries its sign. The tool assumes that it does, and compares with the order's total where there is one.
 - Services billed by amount, consignment stock, prepayments, credits and corrections of earlier invoices are not compared. An extract has to hold the columns that mark them; without these columns it is refused.
-- When receipts are later than the date up to which they are complete, they count too, and the report says that others may be missing.
+- An order line with receipts and without a total received is unknown, also when its receipts are complete.
+- A mistake that Oracle carried into both tables passes into the answer.
 
 ## Alternatives considered
 

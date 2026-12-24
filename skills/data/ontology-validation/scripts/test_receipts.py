@@ -91,7 +91,8 @@ class Base(unittest.TestCase):
 
     def two_orders(self, *rows, **bill):
         """Order lines 1 and 2, each ordered and billed with ten, and receipts for both. The two results."""
-        self.tables[fusion.ORDERS] = [ORDER, ORDER | {"LINE_LOCATION_ID": "2"}]
+        order = ORDER | {"QUANTITY_RECEIVED": "10"}
+        self.tables[fusion.ORDERS] = [order, order | {"LINE_LOCATION_ID": "2"}]
         self.tables[fusion.BILLS] = [BILL | bill, BILL | {"LINE_NUMBER": "2", "PO_LINE_LOCATION_ID": "2"}]
         self.tables[fusion.RECEIPTS] = list(rows)
         return self.run_()[1]["results"]
@@ -103,6 +104,9 @@ class Base(unittest.TestCase):
         return report["results"][0]
 
     def expect(self, answer, received, short, why=""):
+        """Run and compare. Where a number is expected and the order gives no total received, the order gets that number."""
+        if received is not None:
+            self.tables[fusion.ORDERS] = [o | {"QUANTITY_RECEIVED": o["QUANTITY_RECEIVED"] or received} for o in self.tables[fusion.ORDERS]]
         r = self.one(0 if answer in ("enough", "nothing billed") else 1)
         self.assertEqual((r["answer"], r["received"], r["short"]), (answer, received, short), r)
         self.assertIn(why, " | ".join(r["why"]))
@@ -149,9 +153,12 @@ class Answers(Base):
                       came(3, "MATCH", "0.5", 1, unit="BOX", PRIMARY_QUANTITY="10", PRIMARY_UOM_CODE="EA"))
         self.expect("enough", "10", "0")   # half a box is left, and half a box is matched
         for weight, answer in (("8", "enough"), ("10", "unknown")):
-            self.receipts(came(1, "UNORDERED", 10, SECONDARY_QUANTITY="8", SECONDARY_UOM_CODE="KG", **blank), came(2, "MATCH", 10, 1, SECONDARY_QUANTITY=weight, SECONDARY_UOM_CODE="KG"))
+            self.receipts(came(1, "UNORDERED", 10, SECONDARY_QUANTITY="8", SECONDARY_UOM_CODE="KG", **blank), came(2, "MATCH", 10, 1, SECONDARY_QUANTITY=weight, SECONDARY_UOM_CODE="KG"), QUANTITY_RECEIVED="10")
             self.assertEqual(self.one()["answer"], answer)
         self.assertIn("10 KG was matched to orders, and only 8 KG came", self.one()["why"][0])
+        self.receipts(came(1, "UNORDERED", 10, SECONDARY_QUANTITY="8", SECONDARY_UOM_CODE="KG", **blank),   # one match gives no weight
+                      came(2, "MATCH", 9, 1, SECONDARY_QUANTITY="10", SECONDARY_UOM_CODE="KG"), came(3, "MATCH", 1, 1), QUANTITY_RECEIVED="10")
+        self.expect("unknown", None, None, "10 KG was matched to orders, and only 8 KG came")
         self.receipts(came(1, "UNORDERED", 10, **blank), came(2, "MATCH", 12, 1), came(3, "CORRECT", -2, 2))
         self.expect("enough", "10", "0")
 
@@ -279,7 +286,7 @@ class Answers(Base):
         self.expect("unknown", None, None, "applies a prepayment")
 
     def test_a_line_without_an_order_line_is_listed_as_unknown(self):
-        self.receipts(came(1, "RECEIVE", 10))
+        self.receipts(came(1, "RECEIVE", 10), QUANTITY_RECEIVED="10")
         for change, words in (({"PO_LINE_LOCATION_ID": ""}, "names no order line"), ({"PO_LINE_LOCATION_ID": "7"}, "order line 7 is not among"),
                               ({"LINE_TYPE_LOOKUP_CODE": "FREIGHT"}, "line of type FREIGHT")):
             self.tables[fusion.BILLS] = [BILL, BILL | {"LINE_NUMBER": "2"} | change]
@@ -328,7 +335,7 @@ class Answers(Base):
                 self.tables[fusion.BILLS] = [BILL | {"UNIT_MEAS_LOOKUP_CODE": name}]
                 self.assertIsNone(self.expect("unknown", None, None, why)["billed"])
         self.tables[fusion.BILLS] = [BILL, BILL | {"LINE_NUMBER": "2", "UNIT_MEAS_LOOKUP_CODE": "Box"}]
-        self.receipts(came(1, "RECEIVE", 10), QUANTITY_BILLED="15")
+        self.receipts(came(1, "RECEIVE", 10), QUANTITY_BILLED="15", QUANTITY_RECEIVED="10")
         r = self.expect("unknown", None, None, "BX, EA")
         self.assertEqual((r["billed"], len(r["why"])), (None, 1))   # no sum of lamps and boxes, in the reason neither
         self.receipts(came(1, "RECEIVE", 10))
@@ -369,16 +376,20 @@ class Answers(Base):
     def test_sums_are_exact(self):
         most = "999999999999999999.999999999999"
         self.tables[fusion.BILLS] = [BILL | {"QUANTITY_INVOICED": most}]
-        self.receipts(came(1, "RECEIVE", most[:-1] + "8"))
+        self.receipts(came(1, "RECEIVE", most[:-1] + "8"), QUANTITY_RECEIVED=most[:-1] + "8")
         self.assertEqual(self.one(1)["short"], "0.000000000001")
-        self.receipts(came(1, "RECEIVE", most), came(2, "RECEIVE", most))
-        self.assertEqual(self.one(0)["received"], "1999999999999999999.999999999998")
+        half = "499999999999999999.999999999999"
+        self.receipts(came(1, "RECEIVE", half), came(2, "RECEIVE", half), QUANTITY_RECEIVED="999999999999999999.999999999998")
+        self.assertEqual((self.one(1)["received"], self.one(1)["short"]), ("999999999999999999.999999999998", "0.000000000001"))
 
     def test_records_later_than_the_date_of_completeness(self):
         self.tables[fusion.COMPLETE] = [{"PO_LINE_LOCATION_ID": "1", "RECEIPTS_COMPLETE_TO": "2026-11-30"}]
         self.receipts(came(1, "RECEIVE", 10, TRANSACTION_DATE="2026-12-01T08:30:00"))
-        note = self.expect("enough", "10", "0")["notes"][0]
-        self.assertIn("up to 2026-11-30; 1 later receipt records are counted too, and others may be missing", note)
+        self.expect("unknown", None, None, "nothing confirms the count of the receipts")   # a later return can be missing
+        self.receipts(came(1, "RECEIVE", 10, TRANSACTION_DATE="2026-12-01T08:30:00"), QUANTITY_RECEIVED="8")
+        self.expect("unknown", None, None, "the order says 8 received, and the receipts add up to 10")
+        self.receipts(came(1, "RECEIVE", 10, TRANSACTION_DATE="2026-12-01T08:30:00"), QUANTITY_RECEIVED="10")
+        self.assertEqual(self.expect("enough", "10", "0")["notes"], [])
         self.receipts(came(1, "RECEIVE", 10, TRANSACTION_DATE=""))
         self.expect("unknown", None, None, "TRANSACTION_DATE is empty")
         self.receipts(came(1, "RECEIVE", 10, TRANSACTION_DATE="2026-13-01"))
@@ -430,13 +441,41 @@ class Answers(Base):
         self.tables[fusion.COMPLETE] = None
         for quantity in (8, 10):
             self.receipts(came(1, "RECEIVE", quantity))
-            self.expect("unknown", None, None, "nothing shows that no receipt is missing")
+            self.expect("unknown", None, None, "nothing confirms the count of the receipts")
         self.receipts(came(1, "RECEIVE", 10), QUANTITY_RECEIVED="10")
         self.assertEqual(self.expect("enough", "10", "0")["notes"], [])
         self.receipts(came(1, "RECEIVE", 8), QUANTITY_RECEIVED="8")
         self.expect("not enough", "8", "2")
         self.receipts(came(1, "RECEIVE", 8), QUANTITY_RECEIVED="10")
         self.assertEqual(self.expect("unknown", None, None)["why"], ["the order and the receipts disagree: the order says 10 received, and the receipts add up to 8"])
+
+    def test_a_receipt_that_names_no_order_line_is_shown(self):
+        self.receipts(came(1, "RECEIVE", 10, PO_LINE_LOCATION_ID=""), came(2, "DELIVER", 10, 1, PO_LINE_LOCATION_ID=""))
+        self.expect("unknown", None, None, "receipt record 1 names no order line, so it may belong to this one")
+        self.receipts(came(1, "RECEIVE", 10, PO_LINE_LOCATION_ID=""), came(2, "DELIVER", 10, 1, PO_LINE_LOCATION_ID=""), QUANTITY_RECEIVED="10")
+        _, report, out = self.run_(1)
+        self.assertEqual((report["results"][0]["answer"], report["receipts_not_placed"]), ("unknown", [{"id": "1", "kind": "RECEIVE", "source": "RCV_TRANSACTIONS row 2"}]))
+        self.assertIn("RECEIPT NOT PLACED 1, RECEIVE (RCV_TRANSACTIONS row 2)", out)
+        self.receipts(came(1, "RECEIVE", 10), came(2, "RECEIVE", 3, PO_LINE_LOCATION_ID="7"))
+        self.assertEqual(self.run_()[1]["receipts_not_placed"], [])
+        self.receipts(came(1, "RECEIVE", 10), came(2, "RECEIVE", 3, PO_LINE_LOCATION_ID=""))   # two counts agree without it
+        self.expect("enough", "10", "0")
+
+    def test_receipts_in_two_units_are_not_added_up(self):
+        blank = {"PO_LINE_LOCATION_ID": ""}
+        self.receipts(came(1, "UNORDERED", 8, **blank), came(2, "MATCH", 8, 1), came(3, "UNORDERED", 1, unit="BOX", **blank),
+                      came(4, "MATCH", 1, 3, unit="BOX"), QUANTITY_RECEIVED="18")
+        self.assertNotIn("add up", " ".join(self.expect("unknown", None, None, "the units differ")["why"]))
+
+    def test_small_things_that_a_reader_sees(self):
+        self.tables[fusion.BILLS] = [BILL | {"QUANTITY_INVOICED": "1"}]
+        self.receipts(came(1, "RECEIVE", 1, unit="EA", PRIMARY_QUANTITY="0.5", PRIMARY_UOM_CODE="PR"))
+        shown = self.expect("enough", "1", "0")["receipts"][0]
+        self.assertEqual((shown["quantity"], shown["unit"]), ("1", "EA"))   # as recorded, not as converted
+        gone = BILL | {"LINE_NUMBER": "2", "PO_LINE_LOCATION_ID": "2", "RCV_TRANSACTION_ID": "1", "DISCARDED_FLAG": "Y"}
+        first, _ = self.two_orders(came(1, "RECEIVE", 10), came(2, "RECEIVE", 10, PO_LINE_LOCATION_ID="2"))
+        self.tables[fusion.BILLS] += [gone | {"LINE_NUMBER": "3"}]   # it no longer counts, so what it names does not matter
+        self.assertEqual([first["answer"], self.run_()[1]["results"][0]["answer"]], ["enough", "enough"])
 
     def test_every_reason_is_given(self):
         self.tables[fusion.COMPLETE] = None
@@ -518,7 +557,7 @@ class HoldsAndPolicy(Base):
         self.assertIn("it names no order line; hold: on record", out)
 
     def test_an_exception_is_quoted_and_changes_no_answer(self):
-        before = self.one()
+        before = self.expect("not enough", "8", "2")
         self.extra = ("[[policy.passage]]\nkind = 'exception'\nquote = 'Lamps on the opening order may be paid before all of them arrive.'\n"
                       "by = 'the shop manager'\norders = ['1']\n[[policy.passage]]\nkind = 'threshold'\n"
                       "quote = 'A difference of one lamp is accepted.'\nby = 'the shop manager'\n")
@@ -705,8 +744,8 @@ def settle_rule(live: int, billed: int, received: int, billing: int, receiving: 
     pre: live >= 0 and billing >= 0 and receiving >= 0 and rows >= 0
     post: len(__return__) == 3
     post: (__return__[0] == "nothing billed") == (billing == 0 and live == 0)
-    post: (__return__[0] == "enough") == (billing == 0 and live > 0 and receiving == 0 and (complete or rows > 0 and stated is not None) and stated in (None, received) and received >= billed)
-    post: (__return__[0] == "not enough") == (billing == 0 and live > 0 and receiving == 0 and (complete or rows > 0 and stated is not None) and stated in (None, received) and received < billed)
+    post: (__return__[0] == "enough") == (billing == 0 and live > 0 and receiving == 0 and (rows > 0 and stated == received or rows == 0 and complete and stated in (None, received)) and received >= billed)
+    post: (__return__[0] == "not enough") == (billing == 0 and live > 0 and receiving == 0 and (rows > 0 and stated == received or rows == 0 and complete and stated in (None, received)) and received < billed)
     post: __return__[0] in ("nothing billed", "enough", "not enough", "unknown")
     post: __return__[1] == (received if __return__[0] in ("enough", "not enough") else None)
     post: __return__[2] == {"unknown": None, "not enough": billed - received}.get(__return__[0], 0)
@@ -775,9 +814,9 @@ class Rules(unittest.TestCase):
         known = [{"id": str(n), "parent": "" if p is None else str(p), "kind": k, "effect": fusion.EFFECT[k], "first": k in fusion.FIRST,
                   "about": fusion.ABOUT.get(k), "order": line, "date": "2026-11-03",
                   "amounts": [(Decimal(q), "EA"), (None, "")], "at": f"row {n}", "doubts": [], "amount_doubts": []} for n, (k, p, q, line) in enumerate(rows)]
-        order = {"unit": "EA", "ordered": Decimal(1), "received": None, "billed": None, "at": "order", "doubts": [], "billing_doubts": []}
+        order = {"unit": "EA", "ordered": Decimal(1), "received": Decimal(0), "billed": None, "at": "order", "doubts": [], "billing_doubts": []}
         bill = {"invoice": "I", "line": "1", "order": "1", "receipt": "", "quantity": Decimal(1), "unit": "EA", "live": True, "other": None, "at": "bill", "doubts": []}
-        lines, _, _ = receipts.join({"orders": [order | {"id": "1"}, order | {"id": "2"}], "receipts": known, "invoices": [{"id": "I", "doubts": []}], "bills": [bill], "holds": [], "complete": []})
+        lines, *_ = receipts.join({"orders": [order | {"id": "1"}, order | {"id": "2"}], "receipts": known, "invoices": [{"id": "I", "doubts": []}], "bills": [bill], "holds": [], "complete": []})
         return None if lines[0]["receiving"] else lines[0]["total"]
 
 

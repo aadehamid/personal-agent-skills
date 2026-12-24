@@ -20,16 +20,17 @@ one of two invoice lines, because no record says whose it is. The answer is one 
   enough            at least as much was received as is billed.
   not enough        less was received; short gives the difference.
   nothing billed    no live invoice line is left on it.
-  unknown           with every reason why. Data that is missing is unknown. An answer needs a sign that no receipt is
-                    missing: the total received that the order gives, or a date up to which the receipts are complete.
-                    Without any receipt, only the date is enough.
+  unknown           with every reason why. Data that is missing is unknown. An answer needs two counts that agree: the
+                    total received that the order gives, and the sum of the receipts. Without any receipt it needs a
+                    date up to which the receipts are complete, and no receipt here that names no order line.
 All records are put together before any order line is judged, so a contradiction counts for every order line it touches.
 These give unknown: a total on the order that the receipts or the invoice lines do not add up to, two units without a
 conversion on record, a kind of receipt this tool does not know, an id used twice, a receipt that is about a record on
 another order line or about one that is missing, more goods back than came, more matched to orders than came without one,
 a line that still counts on a cancelled invoice or on one that is no ordinary one, and a line that is not billed by quantity.
 A hold stands where its record puts it: on the whole invoice, or on one invoice line, order line or receipt of it. One
-that fits nowhere here is listed under holds_not_placed. Two hold records with one id make the hold unclear.
+that fits nowhere here is listed under holds_not_placed, and goods that came in without any order line under
+receipts_not_placed. Two hold records with one id make the hold unclear.
 
 What the report never does: it applies no tolerance, exception or price rule of the policy. It quotes the passage beside
 the difference, and the reviewer applies it. A difference is no hold: a hold is stated only when a hold record says so.
@@ -75,13 +76,13 @@ def settle(live, billed, received, billing, receiving, rows, complete, stated):
 
     live: how many invoice lines count. billing, receiving: how many reasons there are to doubt what was billed, and what
     was received. rows: how many records say that goods came in. complete: whether the records say that no receipt is
-    missing. stated: the total received that the order gives, or None; with a receipt, a total that agrees shows it too. test_receipts.settle_rule says in full which
-    answer each case must get, and CrossHair confirms it."""
+    missing. stated: the total received that the order gives, or None. It must agree with the receipts, and only an
+    order line without any can do without it. test_receipts.settle_rule says in full which answer each case must get, and CrossHair confirms it."""
     if billing:
         return UNKNOWN, None, None
     if not live:
         return NOTHING, None, 0
-    if receiving or not (complete or (rows > 0 and stated is not None)) or stated not in (None, received):
+    if receiving or stated != received and (rows or stated is not None) or not (rows or complete):
         return UNKNOWN, None, None
     return (ENOUGH, received, 0) if received >= billed else (SHORT, received, billed - received)
 
@@ -201,21 +202,23 @@ def tally(group, unit):
 
 
 def over(source, matched, group, known):
-    """The doubts when more was given to order lines than the unordered receipt brought, in any unit that all of these
-    records give."""
+    """The doubts when more was given to order lines than the unordered receipt brought, in any unit that says all of
+    what it brought and some of what was given."""
     def rows(bases):
         return [{u: q for q, u in r["amounts"] if q is not None and u} for r in group if any(corrected(r, known) is b for b in bases)]
     brought, given = rows([source]), rows(matched)
-    shared = set.intersection(*map(set, brought + given))
-    if not shared:
+    whole = set.intersection(*map(set, brought)) if brought else set()
+    if not whole.intersection(*map(set, given)):
         return [f"{source['at']}: what came without an order and what was matched have no unit in common"]
-    sums = [(sum((r[u] for r in given), Decimal(0)), sum((r[u] for r in brought), Decimal(0)), u) for u in sorted(shared)]
+    sums = [(sum((r[u] for r in given if u in r), Decimal(0)), sum((r[u] for r in brought), Decimal(0)), u)
+            for u in sorted(whole.intersection(set().union(*given)))]
     return [f"{source['at']}: {plain(a)} {u} was matched to orders, and only {plain(b)} {u} came" for a, b, u in sums if a > b]
 
 
 def join(records):
-    """(the order lines that an invoice line names, the invoice lines that are not compared, the holds without a place)."""
-    known, lines, loose, spots, bills, receipts, heads = {}, {}, [], [], {}, {}, {}
+    """(the order lines that an invoice line names, the invoice lines that are not compared, the holds without a place,
+    the receipts without an order line)."""
+    known, lines, loose, spots, bills, receipts, heads, adrift = {}, {}, [], [], {}, {}, {}, []
     for o in records["orders"]:
         known.setdefault(o["id"], []).append(o)
     for r in records["receipts"]:
@@ -259,12 +262,17 @@ def join(records):
         if len(known[i]) > 1:
             line["billing"].append(f"order line {i} is there {len(known[i])} times")
     for group in families(records["receipts"]):
+        if not any(r["order"] for r in group):
+            adrift += [{"id": r["id"], "kind": r["kind"], "source": r["at"]} for r in group if r["first"]]
         for i in {r["order"] for r in group} & lines.keys():
             line = lines[i]
             total, rows, units, doubts = tally(group, line["unit"])
             line["total"], line["rows"], line["units"] = line["total"] + total, line["rows"] + rows, line["units"] | units
             line["receiving"] += doubts
             line["receipts"] += group
+    for line in lines.values():
+        if adrift and not line["rows"] and line["received"] is None:
+            line["receiving"].append(f"{adrift[0]['source']}: receipt record {adrift[0]['id']} names no order line, so it may belong to this one")
     for c in records["complete"]:
         if c["order"] in lines:
             line = lines[c["order"]]
@@ -272,7 +280,7 @@ def join(records):
             if line["complete_to"] and c["to"] and c["to"] != line["complete_to"]:
                 line["receiving"].append(f"{c['at']}: a second date for the same order line")
             line["complete_to"] = line["complete_to"] or c["to"]
-    return list(lines.values()), loose, place(records["holds"], spots, receipts, lines)
+    return list(lines.values()), loose, place(records["holds"], spots, receipts, lines), adrift
 
 
 def place(holds, spots, receipts, lines):
@@ -325,15 +333,13 @@ def compare(line):
     if live and line["rows"] == 0 and to is None:
         why.append("receipt records are missing: there are none for this order line, and nothing says that they are "
                    "complete. This does not show that nothing was delivered")
-    if live and line["rows"] and to is None and stated is None:
-        why.append("nothing shows that no receipt is missing: the order gives no total received, and the records give no date up to which they are complete")
-    if live and stated is not None and stated != came:
+    if live and line["rows"] and stated is None:
+        why.append("the order gives no total received, so nothing confirms the count of the receipts")
+    if live and stated is not None and stated != came and not line["units"] - {line["unit"]}:
         why.append(f"the order and the receipts disagree: the order says {plain(stated)} received, and the receipts add up to {plain(came)}")
     if answer in (ENOUGH, SHORT):
-        later = [r for r in line["receipts"] if to is not None and r["date"] > to]
-        if to is not None:
-            notes.append(f"the records say that they hold every receipt up to {to}" + (
-                f"; {len(later)} later receipt records are counted too, and others may be missing" if later else ". What came or went back later is not here"))
+        if not line["rows"]:
+            notes.append(f"the records say that they hold every receipt up to {to}. What came later is not here")
     return {"order_line": line["id"], "answer": answer, "ordered": plain(line["ordered"]), "received": plain(received),
             "billed": None if billing else plain(billed), "short": plain(short), "unit": line["unit"] or None, "why": list(dict.fromkeys(why)) if answer == UNKNOWN else [],
             "notes": notes, "hold": state(line["holds"]), "holds": line["holds"],
@@ -554,7 +560,7 @@ def check(path):
     if not tables[layout.BILLS]:
         raise Invalid(f"{layout.BILLS} has no rows, so there is nothing to check")
     with localcontext(EXACT):
-        orders, loose, unplaced = join(layout.read(tables, number, day))
+        orders, loose, unplaced, adrift = join(layout.read(tables, number, day))
         results = [compare(o) for o in orders]
     ids = {r["order_line"] for r in results}
     for p in passages:
@@ -568,7 +574,8 @@ def check(path):
             "permitted_by": setup["permitted_by"], "reviewer": setup["reviewer"], "note": NOTE, "files": files,
             "policy": {k: policy[k] for k in ("title", "path", "sha256")}, "mentions": mentions,
             "kinds_not_found": missing, "results": results,
-            "invoice_lines_not_compared": [x | {"hold": state(x["holds"])} for x in loose], "holds_not_placed": unplaced}
+            "invoice_lines_not_compared": [x | {"hold": state(x["holds"])} for x in loose], "holds_not_placed": unplaced,
+            "receipts_not_placed": adrift}
 
 
 def summary(report):
@@ -583,6 +590,8 @@ def summary(report):
         yield f"UNKNOWN invoice {b['invoice']} line {b['line']}: {b['why']}; hold: {b['hold']}"
     for h in report["holds_not_placed"]:
         yield f"HOLD NOT PLACED {h['id']} ({h['source']}): {h['why']}"
+    for r in report["receipts_not_placed"]:
+        yield f"RECEIPT NOT PLACED {r['id']}, {r['kind']} ({r['source']}): it names no order line, so it counts for none"
     for k in report["kinds_not_found"]:
         yield f"NOT FOUND in the policy by the vocabulary: {k}. This does not show that the policy has none." + (
             f" {len(report['mentions']['skipped'])} parts of the policy were not searched." if report["mentions"]["skipped"] else "")
