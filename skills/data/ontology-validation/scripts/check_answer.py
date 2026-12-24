@@ -766,8 +766,8 @@ def write_report(report, inputs, text):
     """
     check_report_path(report, inputs)
     path = Path(report)
-    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.",
-                                         delete=False)
+    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=path.parent,
+                                         prefix=f".{path.name}.", delete=False)
     try:
         with handle:
             handle.write(text)
@@ -801,7 +801,7 @@ def main(argv):
         after = {f: sha256(f) for f in args.files}
     except Invalid as exc:
         return error(exc)
-    candidates = [{"path": f, "format": rdf_format, "base_iri": base, "sha256_before": before[f],
+    candidates = [{"path": f.replace(os.sep, "/"), "format": rdf_format, "base_iri": base, "sha256_before": before[f],
                    "sha256_after": after[f]} for f in args.files for rdf_format, base in [parse_context(f)]]
     changed = before != after
     tools = {"check_answer": CONTRACT_VERSION, "python": platform.python_version(), "rdflib": rdflib.__version__}

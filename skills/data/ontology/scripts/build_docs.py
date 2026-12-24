@@ -60,7 +60,8 @@ def build(jar, releases, docs, module, version, java="java"):
     try:
         run = subprocess.run([java, "-jar", jar, "-ontFile", os.path.join(package, f"{module}.ttl"), "-outFolder",
                               staging, "-rewriteAll", "-noPlaceHolderText", "-lang", "en"],
-                             capture_output=True, text=True, stdin=subprocess.DEVNULL, encoding="utf-8")
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL, encoding="utf-8",
+                             errors="replace")   # Java writes in the computer's own character set
         if run.returncode != 0 or not os.path.isfile(os.path.join(staging, "index-en.html")):
             print(f"FAIL widoco: {module} {version}: {(run.stdout + run.stderr).strip()[-500:]}")
             return False

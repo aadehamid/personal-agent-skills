@@ -394,8 +394,9 @@ def main(argv=None, serving=None):
     parser.add_argument("--tools", required=True, help="the skills and checkers on this host (ontology-tools/1)")
     parser.add_argument("--json", action="store_true", help="print the route as JSON")
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):   # the same bytes on every host, whatever the locale
-        sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
+    for stream, errors in ((sys.stdout, "surrogateescape"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=errors)
     try:
         inputs, parsed = {}, {}
         for name, path, reader in (("request", args.request, read_request), ("authority", args.authority, read_roster),

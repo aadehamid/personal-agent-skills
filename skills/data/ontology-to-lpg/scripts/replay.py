@@ -617,7 +617,7 @@ def new_place(path):
 
 def write_report(path, report):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
 
 

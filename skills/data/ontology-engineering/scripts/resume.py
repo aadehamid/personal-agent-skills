@@ -624,7 +624,7 @@ def write_outputs(outputs, files):
                 fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644,
                              dir_fd=out.fd)
                 temps.append((out, temp, identity(os.fstat(fd))))
-                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
                     stream.write(as_json(value) + "\n")
             for out, temp, made in temps:
                 kept = None
@@ -698,8 +698,9 @@ def main(argv=None):
     parser.add_argument("--summary", help="write a summary a memory store may keep")
     parser.add_argument("--memory", help="a summary from a memory store, to check against the records")
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):   # the console report is UTF-8 on every host, whatever the locale
-        sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")   # a path's own bytes, as given
+    for stream, errors in ((sys.stdout, "surrogateescape"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=errors)
     try:
         if args.memory == "":
             raise Invalid("--memory must name a file")

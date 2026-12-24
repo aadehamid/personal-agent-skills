@@ -69,6 +69,7 @@ import functools
 import hashlib
 import json
 import os
+import posixpath
 import re
 import stat
 import sys
@@ -579,7 +580,8 @@ def restricted_material(sources, docs):
                           "written")
         if hidden:
             names += [(f"a restricted source's {key}", s[key]) for key in ("id", "title", "path", "version", "sha256")]
-            names.append(("a restricted source's path", os.path.normpath(s["path"])))
+            plain = posixpath.normpath(s["path"].replace("\\", "/"))   # a text may name the file with either slash
+            names += [("a restricted source's path", plain), ("a restricted source's path", plain.replace("/", "\\"))]
             # A workbook's bytes are compressed, so they hold no words to compare; unread_workbooks says so.
             if s["kind"] != "workbook":
                 runs |= windows(doc.loose_text())
@@ -855,8 +857,9 @@ def main(argv=None):
     parser.add_argument("--claim", required=True)
     parser.add_argument("--report", required=True)
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=errors)
     try:
         code, summary = run(args.sources, args.claim, args.report)
     except Invalid as exc:

@@ -28,7 +28,6 @@ LENDING_TTL = """@prefix owl: <http://www.w3.org/2002/07/owl#> .
 """
 
 
-@unittest.skipIf(sys.platform == "win32", "the stand-in for java is a shell script")
 class Docs(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
@@ -163,6 +162,8 @@ class Docs(unittest.TestCase):
             self.assertEqual(check_docs.main(["--releases", self.releases, "--docs", os.path.join(self.root, "no")]), 2)
 
     def build_with_fake_java(self, mode, *packages, java_on_path=True, extra=()):
+        if sys.platform == "win32":
+            self.skipTest("the stand-in for java is a shell script")
         path = self.bin + os.pathsep + os.environ["PATH"] if java_on_path else os.environ["PATH"]
         env = {"PATH": path, "FAKE_JAVA": mode, "FAKE_JAVA_LOG": self.java_log}
         saved = {k: os.environ.get(k) for k in env}
@@ -219,6 +220,12 @@ class Docs(unittest.TestCase):
             self.assertEqual(f.read(), "NEW\n")
         self.assertEqual(check_docs.check(self.releases, self.docs), [])
         self.assertEqual(self.leftovers(), [])
+
+    def test_words_in_another_character_set_stop_no_build(self):
+        with open(os.path.join(self.bin, "java"), "a", encoding="utf-8", newline="\n") as f:
+            f.write("printf 'caf\\351\\n' >&2\n")
+        code, out = self.build_with_fake_java("ok", "lending/1.1.0")
+        self.assertEqual(code, 0, out)
 
     def test_java_given_by_path_runs_widoco_when_java_is_not_on_path(self):
         self.write_old_pages()

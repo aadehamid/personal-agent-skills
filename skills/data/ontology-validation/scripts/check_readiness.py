@@ -395,7 +395,7 @@ def main(argv):
     unknown_uses = [u for u in auth["uses"] if u not in use_ids] if auth else []
     ready = STATUSES[STATUSES.index("ready-for-authorization"):]
     code = 0 if all(u["status"] in ready for u in assessed) else 1
-    candidates = [{"path": f, "format": context[0], "base_iri": context[1], "sha256": d}
+    candidates = [{"path": f.replace(os.sep, "/"), "format": context[0], "base_iri": context[1], "sha256": d}
                   for f, d, context in zip(args.files, digests, contexts)]
     if args.report is not None:
         report = {"report": REPORT_VERSION, "exit": code, "profile": args.profile, "profile_sha256": profile_sha256,
