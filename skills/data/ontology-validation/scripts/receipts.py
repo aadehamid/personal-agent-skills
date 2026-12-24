@@ -23,8 +23,10 @@ answer is one of:
   nothing billed    no live invoice line is left on it.
   unknown           with every reason why. Data that is missing is unknown. An answer needs two counts that agree, for
                     what was billed and for what was received: the total that the order gives, and the sum of the
-                    records. Without any receipt it needs a date up to which the receipts are complete, and no receipt
-                    here that names no order line.
+                    records. Where a second count can be missing, a written date has to say that the receipts are
+                    complete: for an order line without any receipt, and for goods that came without an order, because
+                    the order's total does not say how much of them came. An order line without any receipt and without
+                    a total is unknown while any receipt record here names no order line.
 All records are put together before any order line is judged, so a contradiction counts for every order line it touches.
 These give unknown: a total on the order that the receipts or the invoice lines do not add up to, two units without a
 conversion on record, a kind of receipt this tool does not know, an id used twice, a receipt that is about a record on
@@ -32,8 +34,8 @@ another order line or about one that is missing, more goods back than came, more
 goods without an order whose records give the item's own units only in part,
 a line that still counts on a cancelled invoice or on one that is no ordinary one, and a line that is not billed by quantity.
 A hold stands where its record puts it: on the whole invoice, or on one invoice line, order line or receipt of it. One
-that fits nowhere here is listed under holds_not_placed, and goods that came in without any order line under
-receipts_not_placed. Two hold records with one id make the hold unclear.
+that fits nowhere here is listed under holds_not_placed, and goods that came in without any order line, and any
+other receipt record that should name one and does not, under receipts_not_placed. Two hold records with one id make the hold unclear.
 
 What the report never does: it applies no tolerance, exception or price rule of the policy. It quotes the passage beside
 the difference, and the reviewer applies it. A difference is no hold: a hold is stated only when a hold record says so.
@@ -275,18 +277,21 @@ def join(records):
         if len(known[i]) > 1:
             line["billing"].append(f"order line {i} is there {len(known[i])} times")
     for group in families(records["receipts"]):
-        if not any(r["order"] for r in group):
-            tops = [r for r in group if r["parent"] not in receipts] or group[:1]   # a circle has no top
-            adrift += [{"id": r["id"], "kind": r["kind"], "source": r["at"]} for r in tops]
+        if any(r["order"] for r in group):
+            apart = [r for r in group if not r["order"] and r["effect"] in (1, -1)]
+        else:
+            apart = [r for r in group if r["parent"] not in receipts] or group[:1]   # a circle has no top
+        adrift += [{"id": r["id"], "kind": r["kind"], "source": r["at"]} for r in apart]
         for i in {r["order"] for r in group} & lines.keys():
             line = lines[i]
             total, rows, units, doubts = tally(group, line["unit"])
             line["total"], line["rows"], line["units"] = line["total"] + total, line["rows"] + rows, line["units"] | units
             line["receiving"] += doubts
             line["receipts"] += group
+    nameless = [r for r in records["receipts"] if not r["order"]]
     for line in lines.values():
-        if adrift and not line["rows"] and line["received"] is None:
-            line["receiving"].append(f"{adrift[0]['source']}: receipt record {adrift[0]['id']} names no order line, so it may belong to this one")
+        if nameless and not line["rows"] and line["received"] is None:
+            line["receiving"].append(f"{nameless[0]['at']}: receipt record {nameless[0]['id']} names no order line, so it may belong to this one")
     for c in records["complete"]:
         if c["order"] in lines:
             line = lines[c["order"]]
@@ -343,6 +348,9 @@ def compare(line):
     for doubts, units in ((billing, {b["unit"] for b in live}), (receiving, line["units"])):
         if units - {line["unit"]}:
             doubts.append("the units differ and no conversion is on record: " + ", ".join(sorted(u or "none" for u in units | {line["unit"]})))
+    if any(r["about"] for r in line["receipts"]) and (to is None or any(r["date"] and r["date"] > to for r in line["receipts"])):
+        receiving.append("goods that came without an order are matched to this order line, and no date says that the records about them are complete, "
+                         "so nothing confirms how much came")
     if {b["unit"] for b in live} | {line["unit"]} | line["units"] == {""}:
         receiving.append("no record gives a unit")
     answer, received, short = settle(len(live), billed or 0, came, len(billing), len(receiving), line["rows"], to is not None, stated, said)
@@ -574,11 +582,11 @@ def check(path):
         raise Invalid(f"no file for the table {absent[0]}")
     policy, text, passages = read_policy(setup, folder)
     mentions = read_mentions(setup, folder, policy, text)
-    if not tables[layout.BILLS]:
-        raise Invalid(f"{layout.BILLS} has no rows, so there is nothing to check")
     with localcontext(EXACT):
         orders, loose, unplaced, adrift = join(layout.read(tables, number, day))
         results = [compare(o) for o in orders]
+    if not results and not loose:
+        raise Invalid("no order line here is billed, so there is nothing to check")
     ids = {r["order_line"] for r in results}
     for p in passages:
         unknown = sorted(set(p["orders"] or ()) - ids)
