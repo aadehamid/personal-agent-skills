@@ -6,6 +6,7 @@ The model in formal/ needs tla2tools.jar 1.7.4 in TLA2TOOLS. Without it, it is s
 REQUIRE_TLC=1 a missing TLA2TOOLS fails instead.
 """
 import contextlib
+import hashlib
 import io
 import itertools
 import json
@@ -411,6 +412,12 @@ class FalseAlarms(Library):
         self.run_("scan")
         self.write("policy.md", "A loan lasts at most  21 days.\n")
         self.run_("scan")
+
+    def test_the_ledger_is_the_same_on_every_system(self):
+        """The digest was taken on macOS. The same bytes can be read wherever they were written."""
+        self.assertEqual(self.dismiss()[0], 0)
+        written = (self.dir / "watch.toml.cases.jsonl").read_bytes()
+        self.assertEqual(hashlib.sha256(written).hexdigest(), "75cb0b14b0cb8360f1ce940ae27cd793d103fd620318d2fac7d173f4383a0424", written.decode())
 
     def test_a_dismissed_difference_stays_quiet_and_the_next_one_does_not(self):
         code, out = self.dismiss()
