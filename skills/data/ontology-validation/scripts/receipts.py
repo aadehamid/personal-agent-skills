@@ -26,7 +26,7 @@ All records are put together before any order line is judged, so a contradiction
 These give unknown: a total on the order that the receipts or the invoice lines do not add up to, two units without a
 conversion on record, a kind of receipt this tool does not know, an id used twice, a receipt that is about a record on
 another order line or about one that is missing, more goods back than came, more matched to orders than came without one,
-an invoice that is cancelled or no ordinary one, and a line that is not billed by quantity.
+a line that still counts on a cancelled invoice or on one that is no ordinary one, and a line that is not billed by quantity.
 A hold stands where its record puts it: on the whole invoice, or on one invoice line, order line or receipt of it. One
 that fits nowhere here is listed under holds_not_placed. Two hold records with one id make the hold unclear.
 
@@ -48,6 +48,7 @@ import os
 import re
 import sys
 import tomllib
+from bisect import bisect_right
 from datetime import date
 from decimal import Context, Decimal, Inexact, InvalidOperation, localcontext
 from pathlib import Path
@@ -174,11 +175,8 @@ def tally(group, unit):
             doubts.append(f"{r['at']}: what the records are about leads round in a circle")
         if base is None or not (unordered or base["effect"] in (1, -1)):
             continue
-        if unordered:
-            doubts += r["amount_doubts"]
-            quantity = r["amounts"][0][0]
-        else:
-            quantity, its = measure(r, unit, doubts)
+        quantity, its = measure(r, unit, doubts)
+        if not unordered:
             units.add(its)
         if quantity is not None:
             if quantity < 0 and r is base:
@@ -193,7 +191,7 @@ def tally(group, unit):
             rows += r["effect"] == 1
         if matched := [m for m in group if m["about"] and known.get(m["parent"]) is r]:
             doubts += over(r, matched, group, known)
-        elif r["first"] and not r["effect"] and r["order"]:
+        elif r["first"] and not r["effect"]:
             doubts.append(f"{r['at']}: the goods came without an order, and no record matches them to this order line")
     if total < 0:
         doubts.append(f"{group[0]['at']}: more went back than came ({plain(total)})")
@@ -201,14 +199,16 @@ def tally(group, unit):
 
 
 def over(source, matched, group, known):
-    """The doubt when more was given to order lines than the unordered receipt brought, each in the unit it was counted in."""
-    def count(bases):
-        rows = [r["amounts"][0] for r in group if any(corrected(r, known) is b for b in bases)]
-        return sum((q for q, _ in rows if q is not None), Decimal(0)), {u for _, u in rows}
-    (brought, unit), (given, other) = count([source]), count(matched)
-    if len(unit | other) > 1:
-        return [f"{source['at']}: what came without an order and what was matched are in different units: {', '.join(sorted(u or 'none' for u in unit | other))}"]
-    return [f"{source['at']}: {plain(given)} was matched to orders, and only {plain(brought)} came"] if given > brought else []
+    """The doubts when more was given to order lines than the unordered receipt brought, in any unit that all of these
+    records give."""
+    def rows(bases):
+        return [{u: q for q, u in r["amounts"] if q is not None and u} for r in group if any(corrected(r, known) is b for b in bases)]
+    brought, given = rows([source]), rows(matched)
+    shared = set.intersection(*map(set, brought + given))
+    if not shared:
+        return [f"{source['at']}: what came without an order and what was matched have no unit in common"]
+    sums = [(sum((r[u] for r in given), Decimal(0)), sum((r[u] for r in brought), Decimal(0)), u) for u in sorted(shared)]
+    return [f"{source['at']}: {plain(a)} {u} was matched to orders, and only {plain(b)} {u} came" for a, b, u in sums if a > b]
 
 
 def join(records):
@@ -280,10 +280,12 @@ def place(holds, spots, receipts, lines):
         scope = [(f"{what} {h[k]}") for k, what in (("order", "order line"), ("line", "invoice line"), ("receipt", "receipt record")) if h[k]]
 
         def fits(b):
-            if h["receipt"] and h["receipt"] != b["receipt"] and (
-                    b["receipt"] or not any(r["order"] and r["order"] == b["order"] for r in receipts.get(h["receipt"], []))):
+            if b["invoice"] != h["invoice"] or h["order"] not in ("", b["order"]) or h["line"] not in ("", b["line"]):
                 return False
-            return b["invoice"] == h["invoice"] and h["order"] in ("", b["order"]) and h["line"] in ("", b["line"])
+            if h["line"] or h["receipt"] in ("", b["receipt"]):
+                return True
+            on = {r["order"] for r in receipts.get(h["receipt"], []) if r["order"]}   # empty when that receipt is not here
+            return not b["receipt"] and (b["order"] in on if on else bool(h["order"]))
         found = h | {"on": ", ".join(scope) or "the whole invoice", "repeated": seen.count(h["id"]) > 1}
         at = {id(x): x for x, b in spots if h["invoice"] and fits(b)}
         for x in at.values():
@@ -312,10 +314,10 @@ def compare(line):
     came, stated, to = line["total"], line["received"], line["complete_to"]
     if billed is not None and line["billed"] is not None and line["billed"] != billed:
         billing.append(f"the order says {plain(line['billed'])} billed, and the invoice lines here add up to {plain(billed)}")
-    units = {b["unit"] for b in live} | {line["unit"]} | line["units"]
-    if len(units) > 1:
-        receiving.append("the units differ and no conversion is on record: " + ", ".join(sorted(u or "none" for u in units)))
-    elif units == {""}:
+    for doubts, units in ((billing, {b["unit"] for b in live}), (receiving, line["units"])):
+        if units - {line["unit"]}:
+            doubts.append("the units differ and no conversion is on record: " + ", ".join(sorted(u or "none" for u in units | {line["unit"]})))
+    if {b["unit"] for b in live} | {line["unit"]} | line["units"] == {""}:
         receiving.append("no record gives a unit")
     answer, received, short = settle(len(live), billed or 0, came, len(billing), len(receiving), line["rows"], to is not None, stated)
     why = billing + (receiving if live else [])
@@ -456,7 +458,9 @@ def day(row, column, doubts, needed=False):
 # --- the policy
 
 def lines(text, a, b):
-    return [text.count("\n", 0, a) + 1, text.count("\n", 0, max(a, b - 1)) + 1]
+    """The first and the last line of text[a:b]. A line ends at LF, CRLF or a lone CR, as terms.py counts them."""
+    ends = [m.end() for m in re.finditer(r"\r\n|\r|\n", text)]
+    return [bisect_right(ends, a) + 1, bisect_right(ends, max(a, b - 1)) + 1]
 
 
 def read_policy(setup, folder):

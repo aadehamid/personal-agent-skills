@@ -29,7 +29,7 @@ The shop manager decides about a hold.
 ORDER = {"LINE_LOCATION_ID": "1", "QUANTITY": "10", "QUANTITY_RECEIVED": "", "QUANTITY_BILLED": "", "UOM_CODE": "EA",
          "MATCHING_BASIS": "QUANTITY", "CONSIGNED_FLAG": ""}
 BILL = {"INVOICE_ID": "I1", "LINE_NUMBER": "1", "LINE_TYPE_LOOKUP_CODE": "ITEM", "QUANTITY_INVOICED": "10",
-        "UNIT_MEAS_LOOKUP_CODE": "EA", "PO_LINE_LOCATION_ID": "1", "RCV_TRANSACTION_ID": "", "DISCARDED_FLAG": "N",
+        "UNIT_MEAS_LOOKUP_CODE": "Each", "PO_LINE_LOCATION_ID": "1", "RCV_TRANSACTION_ID": "", "DISCARDED_FLAG": "N",
         "CANCELLED_FLAG": "N", "CORRECTED_INV_ID": "", "PREPAY_INVOICE_ID": ""}
 HOLD = {"HOLD_ID": "H1", "INVOICE_ID": "I1", "LINE_LOCATION_ID": "1", "LINE_NUMBER": "", "RCV_TRANSACTION_ID": "",
         "HOLD_LOOKUP_CODE": "QTY REC", "HOLD_DATE": "2026-11-21", "RELEASE_LOOKUP_CODE": ""}
@@ -39,6 +39,9 @@ def came(i, kind, quantity, parent="", unit="EA", **more):
     return {"TRANSACTION_ID": str(i), "PARENT_TRANSACTION_ID": str(parent), "TRANSACTION_TYPE": kind,
             "TRANSACTION_DATE": "2026-11-03", "QUANTITY": str(quantity), "UOM_CODE": unit, "SOURCE_DOC_QUANTITY": "",
             "SOURCE_DOC_UOM_CODE": "", "PRIMARY_QUANTITY": "", "PRIMARY_UOM_CODE": "", "PO_LINE_LOCATION_ID": "1", "CONSIGNED_FLAG": ""} | more
+
+
+UNITS = [{"UOM_CODE": "EA", "UNIT_OF_MEASURE": "Each"}, {"UOM_CODE": "BX", "UNIT_OF_MEASURE": "Box"}, {"UOM_CODE": "BOX", "UNIT_OF_MEASURE": "Carton"}]
 
 
 def head(i="I1", kind="STANDARD", cancelled=""):
@@ -71,7 +74,7 @@ class Base(unittest.TestCase):
         text = "".join(f"{k} = '{v}'\n" for k, v in values.items() if v is not None)
         bills = self.tables.get(fusion.BILLS, [])
         heads = [] if bills is None or isinstance(bills, bytes) else [head(i) for i in dict.fromkeys(b["INVOICE_ID"] for b in bills)]
-        for name, rows in ({fusion.INVOICES: heads} | self.tables).items():
+        for name, rows in ({fusion.INVOICES: heads, fusion.UNITS: UNITS} | self.tables).items():
             if rows is None:
                 continue
             text += f"[[file]]\ntable = '{name}'\n" + self.file(f"{name}.csv", rows if isinstance(rows, bytes) else self.csv(name, rows))
@@ -123,16 +126,23 @@ class Answers(Base):
     def test_no_more_is_matched_than_came_without_an_order(self):
         blank = {"PO_LINE_LOCATION_ID": ""}
         for rows, why in (([came(1, "MATCH", 10)], "a MATCH has to name the record"), ([came(1, "RECEIVE", 10), came(2, "MATCH", 10, 1)], "has to be about an UNORDERED record"),
-                          ([came(1, "UNORDERED", 4, **blank), came(2, "MATCH", 10, 1)], "10 was matched to orders, and only 4 came"),
-                          ([came(1, "UNORDERED", 10, **blank), came(2, "CORRECT", -6, 1, **blank), came(3, "MATCH", 10, 1)], "10 was matched to orders, and only 4 came"),
-                          ([came(1, "UNORDERED", 10, **blank), came(2, "MATCH", 6, 1), came(3, "MATCH", 6, 1)], "12 was matched"),
-                          ([came(1, "UNORDERED", 1, unit="BOX", **blank), came(2, "MATCH", 10, 1)], "different units: BOX, EA"),
+                          ([came(1, "UNORDERED", 4, **blank), came(2, "MATCH", 10, 1)], "10 EA was matched to orders, and only 4 EA came"),
+                          ([came(1, "UNORDERED", 10, **blank), came(2, "CORRECT", -6, 1, **blank), came(3, "MATCH", 10, 1)], "10 EA was matched to orders, and only 4 EA came"),
+                          ([came(1, "UNORDERED", 10, **blank), came(2, "MATCH", 6, 1), came(3, "MATCH", 6, 1)], "12 EA was matched"),
+                          ([came(1, "UNORDERED", 1, unit="BOX", PRIMARY_QUANTITY="8", PRIMARY_UOM_CODE="EA", **blank),
+                            came(2, "MATCH", 1, 1, unit="BOX", PRIMARY_QUANTITY="10", PRIMARY_UOM_CODE="EA")], "10 EA was matched to orders, and only 8 EA came"),
+                          ([came(1, "UNORDERED", 10, PRIMARY_QUANTITY="8", PRIMARY_UOM_CODE="EA", **blank), came(2, "MATCH", 10, 1)], "contradict each other"),
+                          ([came(1, "UNORDERED", 1, unit="BOX", **blank), came(2, "MATCH", 10, 1)], "have no unit in common"),
                           ([came(1, "UNORDERED", 1, **blank), came(2, "CORRECT", -2, 1, **blank), came(3, "MATCH", 10, 1)], "less than nothing is left of this UNORDERED"),
                           ([came(1, "UNORDERED", "", **blank), came(2, "MATCH", 10, 1)], "QUANTITY is empty"),
                           ([came(1, "RECEIVE", 8), came(2, "UNORDERED", 2)], "no record matches them to this order line")):
             with self.subTest(why):
                 self.receipts(*rows)
                 self.expect("unknown", None, None, why)
+        self.receipts(came(1, "UNORDERED", 1, unit="BOX", PRIMARY_QUANTITY="10", PRIMARY_UOM_CODE="EA", **blank), came(2, "MATCH", 10, 1))
+        self.expect("enough", "10", "0")
+        self.receipts(came(1, "UNORDERED", 1, unit="BOX", **blank), came(2, "MATCH", 1, 1, unit="BOX", SOURCE_DOC_QUANTITY="10", SOURCE_DOC_UOM_CODE="EA"))
+        self.expect("enough", "10", "0")
         self.receipts(came(1, "UNORDERED", 10, **blank), came(2, "MATCH", 12, 1), came(3, "CORRECT", -2, 2))
         self.expect("enough", "10", "0")
 
@@ -231,8 +241,6 @@ class Answers(Base):
         self.receipts(came(1, "RECEIVE", 10))
         self.tables[fusion.BILLS] = [BILL | {"UNIT_MEAS_LOOKUP_CODE": ""}]
         self.expect("unknown", None, None, "the units differ")
-        self.tables[fusion.BILLS] = [BILL | {"UNIT_MEAS_LOOKUP_CODE": "Each"}]
-        self.expect("unknown", None, None, "EA, Each")
         self.receipts(came(1, "RECEIVE", 10), came(2, "DELIVER", 1, 1, unit="BOX"))
         self.tables[fusion.BILLS] = [BILL]
         self.expect("enough", "10", "0")
@@ -300,24 +308,20 @@ class Answers(Base):
                 self.tables[fusion.INVOICES] = heads
                 self.assertIsNone(self.expect("unknown", None, None, why)["billed"])
 
-    def test_a_unit_that_the_invoice_gives_by_name(self):
+    def test_the_name_of_the_unit_on_the_invoice(self):
         self.receipts(came(1, "RECEIVE", 10))
-        self.tables[fusion.BILLS] = [BILL | {"UNIT_MEAS_LOOKUP_CODE": "Each"}]
-        self.expect("unknown", None, None, "the units differ")
-        units = [{"UOM_CODE": "EA", "UNIT_OF_MEASURE": "Each"}, {"UOM_CODE": "BX", "UNIT_OF_MEASURE": "Box"}]
-        self.tables[fusion.UNITS] = units
-        self.expect("enough", "10", "0")
-        self.tables[fusion.BILLS] = [BILL]
-        self.expect("enough", "10", "0")
-        self.tables[fusion.BILLS] = [BILL | {"UNIT_MEAS_LOOKUP_CODE": "Box"}]
-        self.expect("unknown", None, None, "the units differ")
-        self.tables[fusion.BILLS] = [BILL | {"UNIT_MEAS_LOOKUP_CODE": "Pair"}]
-        self.expect("unknown", None, None, "gives 0 codes for the unit Pair")
+        for name, why in (("Box", "the units differ and no conversion is on record: BX, EA"), ("Carton", "BOX, EA"), ("Pair", "gives 0 codes for a unit with the name Pair"),
+                          ("EA", "gives 0 codes for a unit with the name EA"), ("", "EA, none")):
+            with self.subTest(name):
+                self.tables[fusion.BILLS] = [BILL | {"UNIT_MEAS_LOOKUP_CODE": name}]
+                self.assertIsNone(self.expect("unknown", None, None, why)["billed"])
+        self.tables[fusion.BILLS] = [BILL, BILL | {"LINE_NUMBER": "2", "UNIT_MEAS_LOOKUP_CODE": "Box"}]
+        self.assertIsNone(self.expect("unknown", None, None, "BX, EA")["billed"])   # no sum of lamps and boxes
         self.tables[fusion.BILLS] = [BILL, BILL | {"LINE_NUMBER": "2", "UNIT_MEAS_LOOKUP_CODE": "Pair", "DISCARDED_FLAG": "Y"}]
         self.expect("enough", "10", "0")   # a line that no longer counts
-        self.tables[fusion.BILLS] = [BILL | {"UNIT_MEAS_LOOKUP_CODE": "Each"}]
-        self.tables[fusion.UNITS] = units + [{"UOM_CODE": "PC", "UNIT_OF_MEASURE": "Each"}]
-        self.expect("unknown", None, None, "gives 2 codes for the unit Each")
+        self.tables[fusion.BILLS] = [BILL]
+        self.tables[fusion.UNITS] = UNITS + [{"UOM_CODE": "PC", "UNIT_OF_MEASURE": "Each"}]
+        self.expect("unknown", None, None, "gives 2 codes for a unit with the name Each")
 
     def test_an_invoice_line_that_stands_on_two_order_lines(self):
         first, second = self.two_orders(came(1, "RECEIVE", 10), came(2, "RECEIVE", 10, PO_LINE_LOCATION_ID="2"), LINE_NUMBER="2")
@@ -463,6 +467,10 @@ class HoldsAndPolicy(Base):
         self.tables[fusion.HOLDS] = [HOLD | {"LINE_LOCATION_ID": "", "RCV_TRANSACTION_ID": "2"}]
         self.assertEqual(self.one()["hold"], "none on record")   # the hold is on the other receipt of the same order line
         self.assertIn("receipt record 2", self.run_()[1]["holds_not_placed"][0]["why"])
+        self.tables[fusion.BILLS] = [BILL]
+        for on, said in (({"LINE_NUMBER": "1"}, "on record"), ({"LINE_LOCATION_ID": "1"}, "on record"), ({}, "none on record")):   # receipt 12 is not in the extract
+            self.tables[fusion.HOLDS] = [HOLD | {"LINE_LOCATION_ID": "", "RCV_TRANSACTION_ID": "12"} | on]
+            self.assertEqual(self.one()["hold"], said, on)
 
     def test_a_hold_of_another_invoice_is_not_borrowed_and_none_is_lost(self):
         for change, why in (({"INVOICE_ID": "I2"}, "no invoice line here is of invoice I2, order line 1"), ({"INVOICE_ID": ""}, "it names no invoice"),
@@ -490,6 +498,15 @@ class HoldsAndPolicy(Base):
         after = self.expect("not enough", "8", "2")
         self.assertEqual([(p["kind"], p["lines"]) for p in after["passages"]], [("exception", [6, 6]), ("threshold", [4, 4])])
         self.assertEqual({k: v for k, v in after.items() if k != "passages"}, {k: v for k, v in before.items() if k != "passages"})
+
+    def test_the_lines_of_a_passage_with_any_line_ending(self):
+        quote = "A difference of one lamp is accepted."
+        for end in ("\n", "\r\n", "\r"):
+            self.policy = POLICY.replace("\n", end)
+            for tail, last in (("", 4), (end, 4), (end + end + "Lamps", 6)):
+                with self.subTest(repr(end + tail)):
+                    self.extra = f"[[policy.passage]]\nkind = 'threshold'\nquote = {json.dumps(quote + tail)}\nby = 'x'\n"
+                    self.assertEqual(self.one(1)["passages"][0]["lines"], [4, last])
 
     def test_a_passage_stands_only_with_the_order_lines_it_is_about(self):
         self.tables[fusion.ORDERS] = [ORDER, ORDER | {"LINE_LOCATION_ID": "2"}]
@@ -573,7 +590,8 @@ class Inputs(Base):
                 self.setup = change
                 self.assertIn(words, self.run_(2)[2])
 
-    def test_every_table_but_completeness_and_units_is_needed(self):
+    def test_every_table_but_completeness_is_needed(self):
+        self.assertEqual(set(fusion.TABLES) - set(fusion.REQUIRED), {fusion.COMPLETE})
         for name in fusion.REQUIRED:
             with self.subTest(name):
                 self.setUp()
@@ -674,7 +692,7 @@ def by_hand(rows):
     change, from the last to the first, and only then sort by kind. None when it is unclear. rows: (kind, place of the
     record it is about, quantity, order line)."""
     parent = {n: p for n, (_, p, _, _) in enumerate(rows)}
-    if len({line for *_, line in rows}) > 1 or any(k == "SHIP" for k, *_ in rows):
+    if len({line for *_, line in rows} - {""}) > 1 or any(k == "SHIP" for k, *_ in rows):
         return None
     if any(k == "MATCH" and rows[p][0] != "UNORDERED" for k, p, *_ in rows):
         return None
@@ -683,6 +701,11 @@ def by_hand(rows):
         ends |= more
     if len(ends) < len(rows):
         return None
+    for n in (n for n, (*_, line) in enumerate(rows) if not line):   # only what came without an order names none
+        while rows[n][0] == "CORRECT":
+            n = parent[n]
+        if rows[n][0] != "UNORDERED":
+            return None
     left, open_ = [q for _, _, q, _ in rows], {n for n, (k, *_) in enumerate(rows) if k == "CORRECT"}
     while open_:   # fold the corrections that no other correction still waits on
         for n in [n for n in open_ if not any(parent[m] == n for m in open_)]:
@@ -708,16 +731,17 @@ class Rules(unittest.TestCase):
                 self.assertTrue(eval(line, {}, known), (line, known))
 
     def test_every_short_history_of_receipts(self):
-        """A first receipt and up to three records, each about any record (also a later one or itself), on either of two order lines,
-        with corrections of both signs: receipts.join gives what by_hand gives, and no total where by_hand finds none."""
+        """A first receipt and up to three records, each about any record (also a later one or itself), on either of two order lines
+        or on none, with corrections of both signs: receipts.join gives what by_hand gives, and no total where by_hand finds none."""
         kinds, seen, clear = (("RECEIVE", 1), ("UNORDERED", 1), ("MATCH", 1), ("RETURN TO VENDOR", 1), ("DELIVER", 1), ("CORRECT", 1), ("CORRECT", -1), ("SHIP", 1)), 0, 0
         for size in range(4):
-            for story in itertools.product(itertools.product(kinds, range(size + 1), ("1", "2") if size < 3 else ("1",)), repeat=size):
-                rows = [("RECEIVE", None, 4, "1")] + [(k, None if k in fusion.FIRST else p, sign * 2 ** n, line) for n, ((k, sign), p, line) in enumerate(story)]
+            steps = [(k, p, line) for k in kinds for p in range(size + 1) for line in ("1", "2", "") if size < 3 or line == "1" or not line and k[0] in ("UNORDERED", "CORRECT")]
+            for first, *story in itertools.product((("RECEIVE", None, 4, "1"), ("UNORDERED", None, 4, "")), *[steps] * size):
+                rows = [first] + [(k, None if k in fusion.FIRST else p, sign * 2 ** n, line) for n, ((k, sign), p, line) in enumerate(story)]
                 want, got = by_hand_family(rows), self.joined(rows)
                 seen, clear = seen + 1, clear + (want is not None)
                 self.assertEqual(got, want, rows)
-        self.assertGreater(seen, 35000)
+        self.assertGreater(seen, 170000)
         self.assertGreater(clear, 1000)
 
     def joined(self, rows):

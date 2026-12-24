@@ -28,10 +28,8 @@ sha256 = 'replace with the 64 hex digits of the file'
 table = 'AP_HOLDS_ALL'                # the holds: a header row alone when there are none
 path = 'records/AP_HOLDS_ALL.csv'
 sha256 = 'replace with the 64 hex digits of the file'
-# Optional: the units. An order gives a unit by code (EA) and an invoice by name (Each). Without this table, an invoice
-# line whose unit is not written as the order's gives unknown.
 [[file]]
-table = 'INV_UNITS_OF_MEASURE_ALL_VL' # columns UOM_CODE and UNIT_OF_MEASURE
+table = 'INV_UNITS_OF_MEASURE_ALL_VL' # the units: an order gives the code (EA) and an invoice the name (Each)
 path = 'records/INV_UNITS_OF_MEASURE_ALL_VL.csv'
 sha256 = 'replace with the 64 hex digits of the file'
 # Optional, and not from the system: up to which date the extract has every receipt of an order line. Whoever made the

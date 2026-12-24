@@ -11,7 +11,7 @@ counts, so it is counted once. The other five (CANCEL, RECEIPT ADVICE, SHIP, RET
 ORGANIZATION), like a type that is not listed, give unknown.
 
 An order names its unit by code (EA) and an invoice line by name (Each). INV_UNITS_OF_MEASURE_ALL_VL says which belong
-together. Without that table, the two texts must be the same.
+together, and is needed: the same text can be the name of one unit and the code of another.
 
 Assumption: the QUANTITY of a CORRECT row carries its own sign. Oracle does not say so in the pages read. When the order
 line has QUANTITY_RECEIVED, a wrong sign shows as a disagreement, and the answer is unknown.
@@ -31,7 +31,7 @@ TABLES = {
     UNITS: ("UOM_CODE", "UNIT_OF_MEASURE"),
     COMPLETE: ("PO_LINE_LOCATION_ID", "RECEIPTS_COMPLETE_TO"),   # not Oracle's: who made the extract says it
 }
-REQUIRED = (ORDERS, RECEIPTS, INVOICES, BILLS, HOLDS)   # without the holds, "no hold on record" would say nothing
+REQUIRED = (ORDERS, RECEIPTS, INVOICES, BILLS, HOLDS, UNITS)   # without the holds, "no hold on record" would say nothing
 EFFECT = {"RECEIVE": 1, "MATCH": 1, "RETURN TO VENDOR": -1, "CORRECT": "correct", "UNORDERED": 0,
           "ACCEPT": 0, "REJECT": 0, "DELIVER": 0, "TRANSFER": 0, "RETURN TO RECEIVING": 0, "RETURN TO CUSTOMER": None,
           "RETURN TO ORGANIZATION": None, "CANCEL": None, "RECEIPT ADVICE": None, "SHIP": None}
@@ -81,11 +81,11 @@ def invoice(row):
 def unit_code(row, units, doubts):
     """The code of the unit that an invoice line names."""
     named = row["UNIT_MEAS_LOOKUP_CODE"]
-    if units is None or not named:
-        return named
-    codes = {u["UOM_CODE"] for u in units if named in (u["UOM_CODE"], u["UNIT_OF_MEASURE"])}
+    if not named:
+        return ""
+    codes = {u["UOM_CODE"] for u in units if u["UNIT_OF_MEASURE"] == named}
     if len(codes) != 1:
-        doubts.append(f"{row.at}: {UNITS} gives {len(codes)} codes for the unit {named}")
+        doubts.append(f"{row.at}: {UNITS} gives {len(codes)} codes for a unit with the name {named}")
         return named
     return codes.pop()
 
@@ -117,5 +117,5 @@ def complete(row, day):
 def read(tables, number, day):
     """What each row says, table by table. number and day read one column and add to the row's doubts."""
     return {"orders": [order(r, number) for r in tables[ORDERS]], "receipts": [receipt(r, number, day) for r in tables[RECEIPTS]],
-            "invoices": [invoice(r) for r in tables[INVOICES]], "bills": [bill(r, number, tables.get(UNITS)) for r in tables[BILLS]], "holds": [hold(r) for r in tables[HOLDS]],
+            "invoices": [invoice(r) for r in tables[INVOICES]], "bills": [bill(r, number, tables[UNITS]) for r in tables[BILLS]], "holds": [hold(r) for r in tables[HOLDS]],
             "complete": [complete(r, day) for r in tables.get(COMPLETE, ())]}
