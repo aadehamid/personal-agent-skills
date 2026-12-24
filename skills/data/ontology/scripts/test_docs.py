@@ -284,7 +284,8 @@ class Docs(unittest.TestCase):
         old = [n for n in self.leftovers() if n.endswith(".old")]
         self.assertEqual(len(old), 1, self.leftovers())
         old_path = os.path.join(self.docs, "lending", old[0])
-        self.assertIn(f"they are at {old_path}: move that folder back to", out)
+        kept, place = (p.replace(os.sep, "/") for p in (old_path, os.path.join(self.docs, "lending", "1.1.0")))
+        self.assertIn(f"they are at {kept}: move that folder back to {place}\n", out)
         with open(os.path.join(old_path, "index-en.html"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "OLD")
 
