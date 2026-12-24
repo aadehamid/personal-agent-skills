@@ -402,6 +402,7 @@ class Rehearsal:
             f.write("x")
         self.expect(f"{say}: failed upgrade, a damaged version is refused before it is linked", self.check(route, "new", "core", folder=damaged), 1,
                     "skills/ontology/SKILL.md")
+        shutil.rmtree(damaged)
         self.same(f"{say}: failed upgrade, the old version is still installed", self.version(route, skills), "old")
         self.link(after, skills)
         self.same(f"{say}: upgrade, the new version is installed", self.version(route, skills), "new")
@@ -417,11 +418,12 @@ class Rehearsal:
         """As INSTALL.md says: the links, the folder and the environment of each version."""
         for place in [p for p in route.skills.iterdir() if p.is_symlink()]:
             place.unlink()
-        folders = [route.core.parent, self.work / f"from-{route.name}", route.environment, self.work / "environments" / f"old-{route.name}"]
-        for folder in folders:
+        for folder in (route.core.parent, self.work / f"from-{route.name}", route.environment, self.work / "environments" / f"old-{route.name}"):
             shutil.rmtree(folder)
-        self.same(f"{route.name}: removal, no link, folder or environment of a version is left",
-                  [str(p) for p in (*folders, *route.skills.iterdir()) if p.exists() or p.is_symlink()], [])
+        # Looked for on the disk: the list above would not show what it forgot.
+        left = [p for p in self.work.rglob("*") if p.name in ("SKILL.md", "pyvenv.cfg") and self.home not in p.parents
+                and any(part.endswith(route.name) for part in p.relative_to(self.work).parts)]
+        self.same(f"{route.name}: removal, no link, folder or environment of a version is left", [str(p) for p in (*route.skills.iterdir(), *left)], [])
         self.same(f"{route.name}: removal, the project's files are unchanged", tree(self.files), records)
 
     def beside(self, route, name):
