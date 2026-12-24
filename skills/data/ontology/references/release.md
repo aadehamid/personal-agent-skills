@@ -38,7 +38,7 @@ Serves Step 10, and every module release from Step 4 on. Read it before you clas
 
 14. **Until the owner approves, build a release candidate (`1.0.0-rc.1`):** the candidate label in `owl:versionInfo`, the version IRI, the catalog and the manifest, and no `dcterms:issued`. *Why:* a candidate cannot be mistaken for a release.
 15. **Cut in one commit after the approval:** drop the stage, set `dcterms:issued` and `dcterms:modified` from the cut date (never copied from an earlier release), update the test that pins the version, rebuild, and remove the candidate package. *Why:* only the release is left to consume.
-16. **With a remote, tag the merge commit after the merge.** Records written before the merge say the tag comes at merge, never that it exists. *Why:* the tag records the immutable commit the release was built from.
+16. **With a remote, tag after the merge, on the commit that brought the package onto the default branch.** That is the commit `build_package.py tag` selects ("Git with a remote", below); only a merge that made a merge commit makes it that one. Records written before the merge say the tag comes at merge, never that it exists. *Why:* the tag records the immutable commit the release was built from.
 
 ## The release gate
 
