@@ -36,8 +36,11 @@ jobs:
           export HOME=/c/plain/home USERPROFILE='C:\plain\home' TMP='C:\plain\tmp' TEMP='C:\plain\tmp' TMPDIR='C:\plain\tmp'
           export APPDATA='C:\plain\home' LOCALAPPDATA='C:\plain\home' UV_CACHE_DIR='C:\plain\home\uv' UV_PYTHON=3.11
           export UV_PYTHON_INSTALL_DIR='C:\plain\home\python' PATH="/c/plain/bin:$PATH"
-          if whoami //groups | grep -q S-1-5-32-544; then echo "this account is an administrator"; exit 1; fi
-          whoami
+          # Windows' own whoami: the one that comes with Git Bash knows no groups. 545 is Users, 544 is Administrators.
+          groups=$(/c/Windows/System32/whoami.exe //groups)
+          case "$groups" in *S-1-5-32-545*) ;; *) echo "the groups of this account are unknown"; exit 1;; esac
+          case "$groups" in *S-1-5-32-544*) echo "this account is an administrator"; exit 1;; esac
+          echo "$(/c/Windows/System32/whoami.exe) is not an administrator"
           git config --global --add safe.directory '*'
           cd /c/plain/repo && exec ./scripts/check_windows.sh
           '@ -replace "`r", "" | Set-Content -NoNewline C:\plain\run.sh
