@@ -105,8 +105,8 @@ holds the record format, the report format and the exit codes.
    each approval the digest it approved and its intended use. Write the next action and what it needs.
    Done when `resume.py` exits 0 on the record and its next action is the one you would give a newcomer.
 2. **Resume from the record, not from recall.** On any host, run
-   `uv run --no-project --python=">=3.11" python scripts/resume.py PATH/project.toml --report resume.json`. It needs only a POSIX
-   host (Linux or macOS) with Python 3.11 or later and its standard library: no network, no memory store, no
+   `uv run --no-project --python=">=3.11" python scripts/resume.py PATH/project.toml --report resume.json`. It needs only
+   Linux, macOS or Windows with Python 3.11 or later and its standard library: no network, no memory store, no
    packages.
    Done when you can name the baseline digest, the next action and whether it is ready, each open decision and
    who must answer it, each unresolved approval, and each stale result with its reason.

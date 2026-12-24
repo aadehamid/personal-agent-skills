@@ -354,7 +354,7 @@ class Evidence(Case):
         [entry] = result["candidates"]
         self.assertEqual(entry["sha256_before"], sha256(data))
         self.assertEqual(entry["sha256_after"], sha256(data))
-        self.assertIn(f"candidate {data} sha256 {sha256(data)} unchanged", out)
+        self.assertIn(f"candidate {data.as_posix()} sha256 {sha256(data)} unchanged", out)
         self.assertEqual(result["query_sha256"], sha256(self.dir / "queries/amount.rq"))
         self.assertEqual(result["contract_sha256"], sha256(self.dir / "contract.toml"))
         for key in ("contract", "question", "variable", "comparison", "multiplicity", "graph_scope", "inference",

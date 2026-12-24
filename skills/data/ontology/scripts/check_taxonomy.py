@@ -86,6 +86,7 @@ issues", has the table and the deliberate differences):
 Exit 0 when every check passes, 1 when any fails (one line per failure), 2 when a file
 cannot be read or parsed, or when the arguments are wrong.
 """
+import os
 import re
 import sys
 import unicodedata
@@ -496,6 +497,7 @@ def main(argv):
     g = Graph()
     for path in paths:
         try:
+            os.stat(path)     # rdflib takes a name without a file for an address, and fetches it
             g.parse(path, format="turtle")
         except Exception as exc:  # rdflib raises several parser types; any of them stops the check
             print(f"ERROR cannot read {path}: {exc}", file=sys.stderr)

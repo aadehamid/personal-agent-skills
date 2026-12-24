@@ -8,7 +8,6 @@ from http.client import IncompleteRead
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -87,8 +86,7 @@ class FakeRun:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.tmp)
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())   # it removes git's read-only files on Windows too
         self.jar = self.write("robot.jar", "jar")
         patch = mock.patch.object(rp, "ROBOT_SHA256", hashlib.sha256(b"jar").hexdigest())
         patch.start()
