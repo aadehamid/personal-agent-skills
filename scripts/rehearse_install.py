@@ -518,9 +518,9 @@ def clones(values, work):
         folder = Path(os.path.abspath(place))
         if name not in known or name in found:
             raise CannotStart(f"--upstream takes each of these names once: {', '.join(sorted(known))}")
-        # The path as it was given is resolved: a "..", too, can lead somewhere else after a link.
-        if not place or folder != Path(os.path.realpath(place)) or not (folder / ".git").is_dir():
-            raise CannotStart(f"--upstream {name} has to be the folder of a clone, not a link and not a folder within one")
+        # Where ".." leads depends on the links before it, so a path that has one is refused.
+        if not place or ".." in Path(place).parts or folder != Path(os.path.realpath(place)) or not (folder / ".git").is_dir():
+            raise CannotStart(f"--upstream {name} has to be the folder of a clone, not a link, not a folder within one and not a path with .. in it")
         if any(a in (b, *b.parents) for a, b in ((folder, ROOT), (ROOT, folder), (folder, work), (work, folder), (folder, Path.home()))):
             raise CannotStart(f"--upstream {name} must not hold the checkout, WORK or your home folder, or lie in one of the first two")
         found[name] = folder

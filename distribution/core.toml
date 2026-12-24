@@ -361,7 +361,7 @@ what = 'nothing: it holds the words that find a fetch'
 [[capability]]
 name = "the nine ontology skills and clear-writing"
 tested = ["a new macOS machine on Apple silicon, Python 3.12", "a new Linux x86-64 machine, Python 3.12"]
-limits = "scripts/rehearse_install.py ran the scripts and their tests from the installed candidate, without a network and with the checkout deleted; one test needs the optional mcp-neo4j-data-modeling and one markdown-it-py; no session with an agent has been tested"
+limits = "scripts/rehearse_install.py ran the scripts and their tests from the installed candidate, without a network and with the checkout deleted; one test did not run without the optional mcp-neo4j-data-modeling, and none of the tests of ontology-visualization's guide.py without markdown-it-py; no session with an agent has been tested"
 
 [[capability]]
 name = "Windows"

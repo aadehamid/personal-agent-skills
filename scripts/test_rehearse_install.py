@@ -42,7 +42,8 @@ class Clones(unittest.TestCase):
         (self.dir / "far/away").mkdir(parents=True)
         (self.dir / "far/clone/.git").mkdir(parents=True)
         (self.dir / "mount").symlink_to(self.dir / "far/away")     # mount/../clone is far/clone, not clone
-        for place in ("link", "shared", "clone/part", "nothing", "mount/../clone"):
+        (self.dir / "nowhere").symlink_to(self.dir / "gone")
+        for place in ("link", "shared", "clone/part", "nothing", "mount/../clone", "nowhere/../clone", "shared/../clone"):
             with self.subTest(place=place):
                 self.refused(f"cursor-plugins={self.dir}/{place}", words="has to be the folder of a clone")
         self.refused("cursor-plugins=", words="has to be the folder of a clone")
