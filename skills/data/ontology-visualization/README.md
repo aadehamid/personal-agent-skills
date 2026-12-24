@@ -164,6 +164,12 @@ from the list of hidden ones. The message names the phrase by its number only.
 - The chart is Mermaid, which the reader's program draws. The table says the same
   without it.
 
+## On Windows
+
+On each change, CI runs the tests of these scripts on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+
+- `claim_view.py` refuses to start Plannotator through a batch file (`.cmd`, `.bat`), because Windows gives the arguments of such a file to its command interpreter. Name the program itself. The tests use a stand-in: neither Plannotator nor a browser has been tried there.
+
 ## Status
 
 The teaching guide was added on 2026-12-23 and decided in
