@@ -14,7 +14,8 @@ and 11) is one of:
   drafted             written but not yet locked or run; no query
 The marker sits in the query file itself: a query whose first non-blank line is a comment containing
 "(must be none)" must return no rows (rule 5); every other query must return at least one row. An ASK
-query counts as one row when it answers true and none when it answers false.
+query counts as one row when it answers true and none when it answers false. A row counts even when none of its
+variables has a value.
 The runner merges RDF graph inputs and evaluates them without a reasoner. It rejects files
 with named-graph triples and queries using GRAPH, FROM or SERVICE, so no query asks
 another server. Every .rq file in the query directory must appear in the inventory. See regression.md,
@@ -106,7 +107,7 @@ def check(graph, rows, queries_dir):
                     continue
                 query = translateQuery(parsed, initNs=dict(graph.namespaces()))
                 result = graph.query(query)
-                n = (1 if result.askAnswer else 0) if result.type == "ASK" else len(list(result))
+                n = (1 if result.askAnswer else 0) if result.type == "ASK" else len(result)
             except Exception as exc:  # a missing file or a SPARQL syntax error fails the question
                 failures.append(f"Q{q} {name}: cannot run: {exc}")
                 continue
