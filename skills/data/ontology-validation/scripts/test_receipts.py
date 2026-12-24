@@ -487,6 +487,27 @@ class Answers(Base):
         self.receipts(came(1, "RECEIVE", 10), came(2, "RECEIVE", 3, PO_LINE_LOCATION_ID=""))   # two counts agree without it
         self.expect("enough", "10", "0")
 
+    def test_no_shortage_is_stated_while_goods_here_name_no_order_line(self):
+        nowhere, may = {"PO_LINE_LOCATION_ID": ""}, "names no order line, so it may belong to this one"
+        self.receipts(came(1, "RECEIVE", 10, **nowhere), QUANTITY_RECEIVED="0")   # both counts say zero, and ten came
+        self.expect("unknown", None, None, "receipt record 1 " + may)
+        self.receipts(came(1, "RECEIVE", 6), came(2, "UNORDERED", 4, **nowhere), QUANTITY_RECEIVED="6")
+        self.expect("unknown", None, None, "receipt record 2 " + may)
+        for lost in ([came(2, "DELIVER", 4, 9, **nowhere)], [came(2, "DELIVER", 4, **nowhere)], [came(2, "DELIVER", 4, 3, **nowhere), came(3, "TRANSFER", 4, 2, **nowhere)]):
+            with self.subTest(lost):   # somebody delivered them, and the record that they came is not here
+                self.receipts(came(1, "RECEIVE", 6), *lost, QUANTITY_RECEIVED="6")
+                self.expect("unknown", None, None, "receipt record 2 " + may)
+
+    def test_goods_that_went_to_another_order_line_leave_a_shortage_as_it_is(self):
+        self.tables[fusion.ORDERS] = [ORDER | {"QUANTITY_RECEIVED": "6"}, ORDER | {"LINE_LOCATION_ID": "2", "QUANTITY_RECEIVED": "4", "QUANTITY_BILLED": "0"}]
+        rows = [came(1, "RECEIVE", 6), came(2, "UNORDERED", 4, PO_LINE_LOCATION_ID=""), came(3, "DELIVER", 4, 2, PO_LINE_LOCATION_ID="")]
+        for matched, others, answer in (("4", [], "not enough"), ("3", [], "unknown"), ("3", [came(5, "MATCH", 1, 2, PO_LINE_LOCATION_ID="")], "unknown"),
+                                        ("4", [came(5, "CORRECT", 1, 2, PO_LINE_LOCATION_ID="")], "unknown"), ("4", [rows[1]], "unknown"),
+                                        ("4", [came(5, "MATCH", "", 2, PO_LINE_LOCATION_ID="2")], "unknown"), ("3", [came(5, "CORRECT", -1, 2, PO_LINE_LOCATION_ID="")], "not enough")):
+            with self.subTest((matched, others)):
+                self.tables[fusion.RECEIPTS] = [*rows, came(4, "MATCH", matched, 2, PO_LINE_LOCATION_ID="2"), *others]
+                self.expect(answer, *(("6", "4") if answer == "not enough" else (None, None)))
+
     def test_receipts_in_two_units_are_not_added_up(self):
         blank = {"PO_LINE_LOCATION_ID": ""}
         self.receipts(came(1, "UNORDERED", 8, **blank), came(2, "MATCH", 8, 1), came(3, "UNORDERED", 1, unit="BOX", **blank),

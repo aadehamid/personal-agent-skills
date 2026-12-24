@@ -25,8 +25,8 @@ answer is one of:
                     what was billed and for what was received: the total that the order gives, and the sum of the
                     records. Where a second count can be missing, a written date has to say that the receipts are
                     complete: for an order line without any receipt, and for goods that came without an order, because
-                    the order's total does not say how much of them came. An order line without any receipt and without
-                    a total is unknown while any receipt record here names no order line.
+                    the order's total does not say how much of them came. A shortage is unknown while a receipt record
+                    here names no order line, unless its goods were all matched to order lines.
 All records are put together before any order line is judged, so a contradiction counts for every order line it touches.
 These give unknown: a total on the order that the receipts or the invoice lines do not add up to, two units without a
 conversion on record, a kind of receipt this tool does not know, an id used twice, a receipt that is about a record on
@@ -208,12 +208,31 @@ def tally(group, unit):
     return total, rows, units, doubts
 
 
+def amounts(bases, group, known):
+    """For each of these records and its corrections, what it counts in each unit."""
+    return [{u: q for q, u in r["amounts"] if q is not None and u} for r in group if any(corrected(r, known) is b for b in bases)]
+
+
+def left_over(group):
+    """The first record of a family that can stand for goods which no order line has yet, or None. Goods that came
+    without an order are used up when, in one unit, the order lines that they were matched to took all of them."""
+    known = {r["id"]: r for r in group}
+    nameless = [r for r in group if not r["order"]]
+    for r in nameless:
+        base, about = corrected(r, known), r["first"] or r["parent"] in known and not circle(r, known)
+        if base is None or base["effect"] != 0 or not about:   # it brought something itself, or the record of what came is not here
+            return r
+    sources = [r for r in nameless if r["first"]]
+    brought, given = amounts(sources, group, known), amounts([m for m in group if m["about"]], group, known)
+    whole = set.intersection(*map(set, brought + given)) if given else set()
+    used = any(sum((r[u] for r in given), Decimal(0)) >= sum((r[u] for r in brought), Decimal(0)) for u in whole)
+    return sources[0] if sources and not used else None
+
+
 def over(source, matched, group, known):
     """The doubts when more was given to order lines than the unordered receipt brought, in any unit that says all of
     what it brought and some of what was given."""
-    def rows(bases):
-        return [{u: q for q, u in r["amounts"] if q is not None and u} for r in group if any(corrected(r, known) is b for b in bases)]
-    brought, given = rows([source]), rows(matched)
+    brought, given = amounts([source], group, known), amounts(matched, group, known)
     whole = set.intersection(*map(set, brought)) if brought else set()
     if not whole.intersection(*map(set, given)):
         return [f"{source['at']}: what came without an order and what was matched have no unit in common"]
@@ -240,7 +259,7 @@ def join(records):
 
     def line_of(o):
         return lines.setdefault(o["id"], {**o, "billing": list(o["billing_doubts"]), "receiving": list(o["doubts"]), "bills": [], "receipts": [],
-                                          "total": Decimal(0), "rows": 0, "units": set(), "complete_to": None, "holds": [], "notes": []})
+                                          "total": Decimal(0), "rows": 0, "units": set(), "complete_to": None, "holds": [], "notes": [], "spare": None})
     for b in records["bills"]:
         twice = len(bills[b["invoice"], b["line"]]) > 1
         doubts = b["doubts"] + [f"{b['at']}: this invoice line is there {len(bills[b['invoice'], b['line']])} times"] * twice
@@ -276,7 +295,8 @@ def join(records):
     for i, line in lines.items():
         if len(known[i]) > 1:
             line["billing"].append(f"order line {i} is there {len(known[i])} times")
-    for group in families(records["receipts"]):
+    groups = families(records["receipts"])
+    for group in groups:
         if any(r["order"] for r in group):
             apart = [r for r in group if not r["order"] and r["effect"] in (1, -1)]
         else:
@@ -288,10 +308,9 @@ def join(records):
             line["total"], line["rows"], line["units"] = line["total"] + total, line["rows"] + rows, line["units"] | units
             line["receiving"] += doubts
             line["receipts"] += group
-    nameless = [r for r in records["receipts"] if not r["order"]]
+    spare = next((r for r in map(left_over, groups) if r), None)
     for line in lines.values():
-        if nameless and not line["rows"] and line["received"] is None:
-            line["receiving"].append(f"{nameless[0]['at']}: receipt record {nameless[0]['id']} names no order line, so it may belong to this one")
+        line["spare"] = spare
     for c in records["complete"]:
         if c["order"] in lines:
             line = lines[c["order"]]
@@ -351,6 +370,8 @@ def compare(line):
     if any(r["about"] for r in line["receipts"]) and (to is None or any(r["date"] and r["date"] > to for r in line["receipts"])):
         receiving.append("goods that came without an order are matched to this order line, and no date says that the records about them are complete, "
                          "so nothing confirms how much came")
+    if line["spare"] and (billed is None or came < billed):   # the order's total does not have these goods yet either
+        receiving.append(f"{line['spare']['at']}: receipt record {line['spare']['id']} names no order line, so it may belong to this one")
     if {b["unit"] for b in live} | {line["unit"]} | line["units"] == {""}:
         receiving.append("no record gives a unit")
     answer, received, short = settle(len(live), billed or 0, came, len(billing), len(receiving), line["rows"], to is not None, stated, said)
