@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 import yaml
 
@@ -408,10 +409,8 @@ class Git(Workspace):
         def fake(*args, cwd):
             if args[:2] == ("ls-remote", "--symref"):
                 return subprocess.CompletedProcess(args, 0, "ref: refs/heads/main\tHEAD\n", "")
-            if args[0] == "ls-remote":
-                return subprocess.CompletedProcess(args, 0, "refs/heads/main\n", "")   # no SHA
             if args[0] == "fetch":
-                return subprocess.CompletedProcess(args, 0, "", "")
+                return subprocess.CompletedProcess(args, 0, "", "")     # no commit comes with it
             return real(*args, cwd=cwd)
         build_package.git = fake
         try:
@@ -419,7 +418,7 @@ class Git(Workspace):
         finally:
             build_package.git = real
         self.assertEqual(code, 1)
-        self.assertIn("is not on origin's default branch yet", out)
+        self.assertIn("cannot read origin's default branch", out)
 
     def commit_all(self):
         git("add", "-A", cwd=self.root)
@@ -652,6 +651,43 @@ class Git(Workspace):
         shutil.rmtree(self.second_remote())
         self.refused(path, "cannot read zmirror, so nobody can say which commit lending-v1.0.0 is on there")
 
+    def test_no_git_setting_lets_a_refusal_change_a_tag(self):
+        path, merge = self.merged()
+        later = self.later_commit()
+        git("push", "-q", "origin", "main", f"{later}:refs/tags/lending-v1.0.0", cwd=self.root)
+        git("tag", "old", merge, cwd=self.root)
+        git("config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*", cwd=self.root)
+        git("config", "remote.origin.tagOpt", "--tags", cwd=self.root)
+        for setting in ("fetch.prune", "fetch.pruneTags"):
+            git("config", setting, "true", cwd=self.root)
+        self.refused(path, "git push origin --delete refs/tags/lending-v1.0.0")
+
+    def test_a_tag_that_moves_on_the_remote_meanwhile_is_not_taken(self):
+        path, merge = self.merged()
+        later = self.later_commit()
+        git("push", "-q", "origin", "main", f"{merge}:refs/tags/lending-v1.0.0", cwd=self.root)
+        git("config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*", cwd=self.root)
+        origin = git("remote", "get-url", "origin", cwd=self.root).stdout.strip()
+        real = build_package.tag_on_remotes
+        def moved(*args):
+            seen = real(*args)
+            git("update-ref", "refs/tags/lending-v1.0.0", later, cwd=origin)    # there only: a push would change it here
+            return seen
+        with unittest.mock.patch.object(build_package, "tag_on_remotes", moved):
+            self.refused(path, "lending-v1.0.0 changed on origin just now")
+
+    def test_a_clone_of_the_release_branch_alone_finds_the_merge(self):
+        path, merge = self.merged()
+        git("push", "-q", "origin", "release", cwd=self.root)
+        origin = git("remote", "get-url", "origin", cwd=self.root).stdout.strip()
+        with tempfile.TemporaryDirectory() as d:
+            git("clone", "-q", "--single-branch", "-b", "release", origin, "clone", cwd=d)
+            releases = os.path.join(d, "clone", os.path.relpath(self.releases, self.root))
+            code, out = run(["tag", path, "--releases", releases])
+            self.assertEqual(code, 0, out)
+            tagged = git("rev-list", "-n", "1", "lending-v1.0.0", cwd=os.path.join(d, "clone")).stdout.strip()
+        self.assertEqual(tagged, merge)
+
     def test_a_shallow_clone_stops_the_tag(self):
         path, merge = self.merged()
         self.later_commit()
@@ -662,7 +698,7 @@ class Git(Workspace):
             releases = os.path.join(d, "clone", os.path.relpath(self.releases, self.root))
             code, out = run(["tag", path, "--releases", releases])
             self.assertEqual(code, 1, out)
-            self.assertIn("run git fetch --unshallow, then tag again", out)
+            self.assertIn("run git fetch --unshallow origin, then tag again", out)
             git("fetch", "-q", "--unshallow", cwd=os.path.join(d, "clone"))
             self.assertEqual(run(["tag", path, "--releases", releases])[0], 0)
             tagged = git("rev-list", "-n", "1", "lending-v1.0.0", cwd=os.path.join(d, "clone")).stdout.strip()
@@ -672,11 +708,13 @@ class Git(Workspace):
         self.remote_with_release_branch()       # main has no package yet
         path = self.write_answers()
         folder = os.path.join(self.releases, "lending", "1.0.0")
-        os.makedirs(folder)
-        with open(os.path.join(folder, ".gitkeep"), "w", encoding="utf-8"):
-            pass
-        self.commit_all()
-        shutil.rmtree(folder)
+        for name, text in ((".gitkeep", ""), ("manifest.json", "{}"), ("manifest.json", '{"files": {}}'),
+                           ("manifest.json", "[]"), ("manifest.json", "to do")):
+            os.makedirs(folder)
+            with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                f.write(text)
+            self.commit_all()
+            shutil.rmtree(folder)
         self.assertEqual(run(["build", path, "--releases", self.releases])[0], 0)
         self.commit_all()
         git("push", "-q", "origin", "main", cwd=self.root)
@@ -739,7 +777,7 @@ class Git(Workspace):
         git("fetch", "-q", "origin", cwd=self.root)
         code, out = run(["tag", path, "--releases", self.releases])
         self.assertEqual(code, 0, out)
-        self.assertIn("lending-v1.0.0 is not on origin; push it when you are ready: git push origin lending-v1.0.0", out)
+        self.assertIn("lending-v1.0.0 is not on origin; push it when you are ready: git push origin refs/tags/lending-v1.0.0", out)
         self.assertEqual(subprocess.run(["git", "ls-remote", "--tags", bare], env=CLEAN_ENV, capture_output=True,
                                         text=True).stdout.strip(), "")
         git("push", "-q", "origin", "lending-v1.0.0", cwd=self.root)
