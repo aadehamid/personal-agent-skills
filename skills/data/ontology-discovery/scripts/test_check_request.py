@@ -67,7 +67,7 @@ class NewWork(unittest.TestCase):
         return result.returncode, json.loads(result.stdout) if result.returncode != 2 else result.stderr
 
     def snapshot(self):
-        return {str(p.relative_to(self.dir)): p.read_bytes() for p in sorted(self.dir.rglob("*")) if p.is_file()}
+        return {p.relative_to(self.dir).as_posix(): p.read_bytes() for p in sorted(self.dir.rglob("*")) if p.is_file()}
 
     def test_new_work_routes_to_discovery_and_traces_a_claim_without_changing_its_evidence(self):
         self.write_request()

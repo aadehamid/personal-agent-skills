@@ -39,19 +39,19 @@ SELECT ?claim ?name ?text ?exception ?exceptionName ?exceptionText ?passage ?sou
 STAND_IN = """#!{python}
 import json, os, pathlib, subprocess, sys
 here = pathlib.Path(__file__).parent
-plan = json.loads((here / "plan.json").read_text())
+plan = json.loads((here / "plan.json").read_text(encoding="utf-8"))
 if sys.argv[1:] == ["--version"]:
     print("plannotator", plan.get("version", "0.29.19"))
     sys.exit()
 page = pathlib.Path(sys.argv[2])
-(here / "seen.json").write_text(json.dumps({{"page": page.read_text(), "path": str(page), "args": sys.argv[1:],
+(here / "seen.json").write_text(json.dumps({{"page": page.read_text(encoding="utf-8"), "path": str(page), "args": sys.argv[1:],
     "env": {{k: v for k, v in os.environ.items() if k.startswith("PLANNOTATOR") or k == "NO_ANON_PING"}}}}))
 if plan.get("touch"):
-    page.write_text("another page")
+    page.write_text("another page", encoding="utf-8")
 if plan.get("meanwhile"):
     subprocess.run(plan["meanwhile"], check=True)
 if "answer" in plan:
-    pathlib.Path(sys.argv[sys.argv.index("--result-file") + 1]).write_text(plan["answer"])
+    pathlib.Path(sys.argv[sys.argv.index("--result-file") + 1]).write_text(plan["answer"], encoding="utf-8")
 sys.exit(plan.get("exit", 0))
 """
 
@@ -126,6 +126,11 @@ class Case(unittest.TestCase):
         self.program = self.dir / "plannotator"
         self.program.write_text(STAND_IN.format(python=sys.executable), encoding="utf-8", newline="\n")
         self.program.chmod(0o700)
+        if sys.platform == "win32":   # which starts no script by its first line
+            class Popen(claim_view.subprocess.Popen):
+                def __init__(popen, args, *rest, **kwargs):
+                    super().__init__([sys.executable, *args] if args[0] == str(self.program) else args, *rest, **kwargs)
+            self.enterContext(mock.patch.object(claim_view.subprocess, "Popen", Popen))
 
     def write(self, name, content):
         (self.dir / name).write_text(content, encoding="utf-8", newline="\n")
@@ -458,6 +463,22 @@ class Comments(Case):
             "NO_ANON_PING": "1", "PLANNOTATOR_ANNOTATE_HISTORY": "0", "PLANNOTATOR_FEEDBACK_HISTORY": "0",
             "PLANNOTATOR_JINA": "0", "PLANNOTATOR_PORT": "19999"})
         self.assertTrue(seen["env"]["PLANNOTATOR_DATA_DIR"].startswith(str(Path(seen["path"]).parent)))
+
+    @unittest.skipIf(os.name == "nt", "see the next test")
+    def test_the_name_of_a_program_does_not_matter_elsewhere(self):
+        named = self.dir / "plannotator.cmd"
+        named.symlink_to(self.program)
+        self.program = named
+        self.assertEqual(self.challenge({"decision": "approved"})[0], 0)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows has batch files")
+    def test_a_batch_file_is_not_started(self):
+        """Windows gives a batch file's arguments to its command interpreter, and a title comes from the ontology."""
+        for name in ("plannotator.cmd", "Plannotator.BAT"):
+            code, _, err = self.run_tool("challenge", self.dir / "preview.toml", "--state", self.state, "--secret", self.dir / "reader",
+                                        "--claim", NUT, "--plannotator", name)
+            self.assertEqual(code, 2)
+            self.assertIn("must be the program itself", err)
 
     def test_answers_that_are_not_clear_are_not_used(self):
         for answer, plan in (("not JSON", {}), ("[]", {}), ({"decision": "maybe"}, {}), ({"decision": "annotated"}, {}),

@@ -9,11 +9,13 @@ No test needs Neo4j or Java.
 """
 import contextlib
 import datetime
+import http.server
 import io
 import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -26,7 +28,10 @@ import build
 import check_projection_rules as cpr
 import in_graph_shapes as igs
 import load_verify as lv
+import module_tags as mt
 from package_selection import check_candidate_inputs
+import run_projection as rp
+import triplestore as ts
 import validate_data as vd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -77,6 +82,36 @@ class OneBreak:
 
     def assertOnly(self, fails, name, message):
         self.assertEqual(fails, [(name, message)])
+
+
+class NoFile(unittest.TestCase):
+    """rdflib takes a file name without a file for an address: it fetches http://..., and on Windows it tries C:\\..."""
+
+    def test_an_address_in_place_of_a_file_is_never_fetched(self):
+        asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        address = f"http://127.0.0.1:{server.server_address[1]}/x.ttl"
+        for read in (lambda: build.parse([address]), lambda: cpr.parse([address]), lambda: mt.read_package(address),
+                     lambda: rp.version_iri(address), lambda: rp.file_version_iri(address)):
+            with self.assertRaises(OSError):
+                read()
+        for main, argv in ((igs.main, ["--output", "out.ttl", address]),
+                           (ts.main, ["--gsp", "http://h/ds", "--query", "http://h/q", "--inferred", address, "--report", "r.json", address])):
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main(argv), 2)
+        self.assertEqual(asked, [])
 
 
 class Templates(unittest.TestCase):

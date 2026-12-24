@@ -11,12 +11,14 @@ import contextlib
 import copy
 import io
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 from rdflib import BNode, Graph, Literal, URIRef
@@ -26,8 +28,17 @@ import check_requirements
 import check_taxonomy
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Windows starts its own bash.exe for that name, which needs a Linux beside Windows; git brings the one to use.
-BASH = "bash" if sys.platform != "win32" else os.path.join(os.path.dirname(shutil.which("git")), "..", "bin", "bash.exe")
+
+
+def the_bash():
+    """bash, and on Windows the one that comes with git: Windows' own bash.exe needs a Linux beside Windows."""
+    if sys.platform != "win32":
+        return "bash"
+    git = subprocess.run(["git", "--exec-path"], capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
+    return str(Path(git).parents[2] / "bin" / "bash.exe")
+
+
+BASH = the_bash()
 TEMPLATES = os.path.join(HERE, "..", "templates")
 SKELETON = os.path.join(TEMPLATES, "ontology-skeleton.ttl")
 SHAPES = os.path.join(TEMPLATES, "shapes-skeleton.ttl")
@@ -336,6 +347,12 @@ class TaxonomyChecks(OneBreak, unittest.TestCase):
             code, out = run_main(check_taxonomy.main, [path])
         self.assertEqual(code, 1)
         self.assertIn("FAIL definition: lib:renewal has no skos:definition", out)
+
+    def test_an_address_in_place_of_a_file_is_never_fetched(self):
+        with mock.patch.object(check_taxonomy.Graph, "parse", side_effect=AssertionError("it reads the address")):
+            code, out = run_main(check_taxonomy.main, ["http://127.0.0.1:9/x.ttl"])
+        self.assertEqual(code, 2)
+        self.assertNotIn("it reads the address", out)
 
     def test_cli_only_limits_the_result(self):
         g = skeleton()
