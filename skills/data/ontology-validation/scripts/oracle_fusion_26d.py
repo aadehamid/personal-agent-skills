@@ -4,31 +4,39 @@ The column names and the 15 receiving types are from Oracle's public 26D documen
 extracts with those columns; other columns are passed over. Nothing here connects to Oracle. This file only says what
 each row means. receipts.py puts the rows together and decides.
 
-What counts as received: RECEIVE and MATCH, less RETURN TO VENDOR, each with its corrections. ACCEPT, REJECT, DELIVER,
-TRANSFER and RETURN TO RECEIVING move goods that are already counted. A return to the supplier writes two
-rows; only RETURN TO VENDOR counts, so it is counted once. The other six (CANCEL, RECEIPT ADVICE, SHIP, UNORDERED,
-RETURN TO CUSTOMER and RETURN TO ORGANIZATION), like a type that is not listed, give unknown.
+What counts as received: RECEIVE and MATCH, less RETURN TO VENDOR, each with its corrections. A MATCH gives goods of an
+UNORDERED receipt to an order line, so it counts up to what that receipt brought. ACCEPT, REJECT, DELIVER, TRANSFER and
+RETURN TO RECEIVING move goods that are already counted. A return to the supplier writes two rows; only RETURN TO VENDOR
+counts, so it is counted once. The other five (CANCEL, RECEIPT ADVICE, SHIP, RETURN TO CUSTOMER and RETURN TO
+ORGANIZATION), like a type that is not listed, give unknown.
+
+An order names its unit by code (EA) and an invoice line by name (Each). INV_UNITS_OF_MEASURE_ALL_VL says which belong
+together. Without that table, the two texts must be the same.
 
 Assumption: the QUANTITY of a CORRECT row carries its own sign. Oracle does not say so in the pages read. When the order
 line has QUANTITY_RECEIVED, a wrong sign shows as a disagreement, and the answer is unknown.
 """
 PRODUCT, RELEASE = "Oracle Fusion Cloud", "26D"
-ORDERS, RECEIPTS, BILLS, HOLDS, COMPLETE = ("PO_LINE_LOCATIONS_ALL", "RCV_TRANSACTIONS", "AP_INVOICE_LINES_ALL",
-                                            "AP_HOLDS_ALL", "COMPLETENESS")
+ORDERS, RECEIPTS, INVOICES, BILLS, HOLDS, UNITS, COMPLETE = (
+    "PO_LINE_LOCATIONS_ALL", "RCV_TRANSACTIONS", "AP_INVOICES_ALL", "AP_INVOICE_LINES_ALL", "AP_HOLDS_ALL", "INV_UNITS_OF_MEASURE_ALL_VL", "COMPLETENESS")
 # The columns that tell which lines this check must not compare are needed too: without them such a line looks ordinary.
 TABLES = {
     ORDERS: ("LINE_LOCATION_ID", "QUANTITY", "QUANTITY_RECEIVED", "QUANTITY_BILLED", "UOM_CODE", "MATCHING_BASIS", "CONSIGNED_FLAG"),
     RECEIPTS: ("TRANSACTION_ID", "PARENT_TRANSACTION_ID", "TRANSACTION_TYPE", "TRANSACTION_DATE", "QUANTITY", "UOM_CODE",
-               "SOURCE_DOC_QUANTITY", "SOURCE_DOC_UOM_CODE", "PO_LINE_LOCATION_ID", "CONSIGNED_FLAG"),
+               "SOURCE_DOC_QUANTITY", "SOURCE_DOC_UOM_CODE", "PRIMARY_QUANTITY", "PRIMARY_UOM_CODE", "PO_LINE_LOCATION_ID", "CONSIGNED_FLAG"),
+    INVOICES: ("INVOICE_ID", "INVOICE_TYPE_LOOKUP_CODE", "CANCELLED_DATE"),
     BILLS: ("INVOICE_ID", "LINE_NUMBER", "LINE_TYPE_LOOKUP_CODE", "QUANTITY_INVOICED", "UNIT_MEAS_LOOKUP_CODE",
             "PO_LINE_LOCATION_ID", "RCV_TRANSACTION_ID", "DISCARDED_FLAG", "CANCELLED_FLAG", "CORRECTED_INV_ID", "PREPAY_INVOICE_ID"),
-    HOLDS: ("HOLD_ID", "INVOICE_ID", "LINE_LOCATION_ID", "HOLD_LOOKUP_CODE", "HOLD_DATE", "RELEASE_LOOKUP_CODE"),
+    HOLDS: ("HOLD_ID", "INVOICE_ID", "LINE_LOCATION_ID", "LINE_NUMBER", "RCV_TRANSACTION_ID", "HOLD_LOOKUP_CODE", "HOLD_DATE", "RELEASE_LOOKUP_CODE"),
+    UNITS: ("UOM_CODE", "UNIT_OF_MEASURE"),
     COMPLETE: ("PO_LINE_LOCATION_ID", "RECEIPTS_COMPLETE_TO"),   # not Oracle's: who made the extract says it
 }
-REQUIRED = (ORDERS, RECEIPTS, BILLS, HOLDS)   # without the holds, "no hold on record" would say nothing
-EFFECT = {"RECEIVE": 1, "MATCH": 1, "RETURN TO VENDOR": -1, "CORRECT": "correct",
+REQUIRED = (ORDERS, RECEIPTS, INVOICES, BILLS, HOLDS)   # without the holds, "no hold on record" would say nothing
+EFFECT = {"RECEIVE": 1, "MATCH": 1, "RETURN TO VENDOR": -1, "CORRECT": "correct", "UNORDERED": 0,
           "ACCEPT": 0, "REJECT": 0, "DELIVER": 0, "TRANSFER": 0, "RETURN TO RECEIVING": 0, "RETURN TO CUSTOMER": None,
-          "RETURN TO ORGANIZATION": None, "CANCEL": None, "RECEIPT ADVICE": None, "SHIP": None, "UNORDERED": None}
+          "RETURN TO ORGANIZATION": None, "CANCEL": None, "RECEIPT ADVICE": None, "SHIP": None}
+FIRST = ("RECEIVE", "UNORDERED")   # the kinds that are about no other record
+ABOUT = {"MATCH": "UNORDERED"}     # the kinds that are about one other kind only
 
 
 def flag(row, column, doubts):
@@ -52,14 +60,37 @@ def receipt(row, number, day):
     doubts, amounts = [], []
     if flag(row, "CONSIGNED_FLAG", doubts):
         doubts.append(f"{row.at}: the goods are consigned, which this check does not compare")
-    return {"id": row["TRANSACTION_ID"], "parent": row["PARENT_TRANSACTION_ID"], "kind": row["TRANSACTION_TYPE"],
-            "effect": EFFECT.get(row["TRANSACTION_TYPE"]), "order": row["PO_LINE_LOCATION_ID"], "date": day(row, "TRANSACTION_DATE", doubts, needed=True),
-            "amount": (number(row, "QUANTITY", amounts, needed=True), row["UOM_CODE"]),
-            "in_order_unit": (number(row, "SOURCE_DOC_QUANTITY", amounts), row["SOURCE_DOC_UOM_CODE"]),
+    return {"id": row["TRANSACTION_ID"], "parent": "" if row["PARENT_TRANSACTION_ID"] in ("0", "-1") else row["PARENT_TRANSACTION_ID"],
+            "kind": row["TRANSACTION_TYPE"], "effect": EFFECT.get(row["TRANSACTION_TYPE"]), "first": row["TRANSACTION_TYPE"] in FIRST,
+            "about": ABOUT.get(row["TRANSACTION_TYPE"]), "order": row["PO_LINE_LOCATION_ID"], "date": day(row, "TRANSACTION_DATE", doubts, needed=True),
+            "amounts": [(number(row, "QUANTITY", amounts, needed=True), row["UOM_CODE"]),   # as counted, in the order's unit, in the item's own
+                        (number(row, "SOURCE_DOC_QUANTITY", amounts), row["SOURCE_DOC_UOM_CODE"]),
+                        (number(row, "PRIMARY_QUANTITY", amounts), row["PRIMARY_UOM_CODE"])],
             "at": row.at, "doubts": doubts, "amount_doubts": amounts}
 
 
-def bill(row, number):
+def invoice(row):
+    doubts, kind = [], row["INVOICE_TYPE_LOOKUP_CODE"]
+    if kind != "STANDARD":
+        doubts.append(f"{row.at}: the invoice is of type {kind or 'unknown'}, which this check does not compare")
+    if row["CANCELLED_DATE"]:
+        doubts.append(f"{row.at}: the invoice is cancelled, and a line of it is not")
+    return {"id": row["INVOICE_ID"], "doubts": doubts}
+
+
+def unit_code(row, units, doubts):
+    """The code of the unit that an invoice line names."""
+    named = row["UNIT_MEAS_LOOKUP_CODE"]
+    if units is None or not named:
+        return named
+    codes = {u["UOM_CODE"] for u in units if named in (u["UOM_CODE"], u["UNIT_OF_MEASURE"])}
+    if len(codes) != 1:
+        doubts.append(f"{row.at}: {UNITS} gives {len(codes)} codes for the unit {named}")
+        return named
+    return codes.pop()
+
+
+def bill(row, number, units):
     doubts, kind = [], row["LINE_TYPE_LOOKUP_CODE"]
     live = not any([flag(row, c, doubts) for c in ("DISCARDED_FLAG", "CANCELLED_FLAG")])
     if live:
@@ -67,13 +98,14 @@ def bill(row, number):
             if row[column]:
                 doubts.append(f"{row.at}: {what}, which this check does not compare")
     return {"invoice": row["INVOICE_ID"], "line": row["LINE_NUMBER"], "order": row["PO_LINE_LOCATION_ID"], "receipt": row["RCV_TRANSACTION_ID"],
-            "quantity": number(row, "QUANTITY_INVOICED", doubts if live else [], needed=True), "unit": row["UNIT_MEAS_LOOKUP_CODE"], "live": live,
+            "quantity": number(row, "QUANTITY_INVOICED", doubts if live else [], needed=True), "unit": unit_code(row, units, doubts if live else []), "live": live,
             "other": None if kind == "ITEM" else f"it is a line of type {kind or 'unknown'}, which this check does not compare",
             "at": row.at, "doubts": doubts}
 
 
 def hold(row):
-    return {"id": row["HOLD_ID"], "invoice": row["INVOICE_ID"], "order": row["LINE_LOCATION_ID"], "code": row["HOLD_LOOKUP_CODE"],
+    return {"id": row["HOLD_ID"], "invoice": row["INVOICE_ID"], "order": row["LINE_LOCATION_ID"], "line": row["LINE_NUMBER"],
+            "receipt": row["RCV_TRANSACTION_ID"], "code": row["HOLD_LOOKUP_CODE"],
             "date": row["HOLD_DATE"], "reason": row.get("HOLD_REASON", ""), "released": bool(row["RELEASE_LOOKUP_CODE"]), "source": row.at}
 
 
@@ -85,5 +117,5 @@ def complete(row, day):
 def read(tables, number, day):
     """What each row says, table by table. number and day read one column and add to the row's doubts."""
     return {"orders": [order(r, number) for r in tables[ORDERS]], "receipts": [receipt(r, number, day) for r in tables[RECEIPTS]],
-            "bills": [bill(r, number) for r in tables[BILLS]], "holds": [hold(r) for r in tables[HOLDS]],
+            "invoices": [invoice(r) for r in tables[INVOICES]], "bills": [bill(r, number, tables.get(UNITS)) for r in tables[BILLS]], "holds": [hold(r) for r in tables[HOLDS]],
             "complete": [complete(r, day) for r in tables.get(COMPLETE, ())]}

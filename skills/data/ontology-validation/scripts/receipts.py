@@ -25,9 +25,10 @@ one of two invoice lines, because no record says whose it is. The answer is one 
 All records are put together before any order line is judged, so a contradiction counts for every order line it touches.
 These give unknown: a total on the order that the receipts or the invoice lines do not add up to, two units without a
 conversion on record, a kind of receipt this tool does not know, an id used twice, a receipt that is about a record on
-another order line or about one that is missing, more goods back than came, and a line that is not billed by quantity.
-A hold stands where its record puts it: on the order line for that invoice, or on the whole invoice. One that fits
-nowhere here is listed under holds_not_placed.
+another order line or about one that is missing, more goods back than came, more matched to orders than came without one,
+an invoice that is cancelled or no ordinary one, and a line that is not billed by quantity.
+A hold stands where its record puts it: on the whole invoice, or on one invoice line, order line or receipt of it. One
+that fits nowhere here is listed under holds_not_placed. Two hold records with one id make the hold unclear.
 
 What the report never does: it applies no tolerance, exception or price rule of the policy. It quotes the passage beside
 the difference, and the reviewer applies it. A difference is no hold: a hold is stated only when a hold record says so.
@@ -117,28 +118,35 @@ def corrected(r, known):
     return r
 
 
+def circle(r, known):
+    """Whether following what each record is about never ends."""
+    seen = set()
+    while r is not None and id(r) not in seen:
+        seen.add(id(r))
+        r = known.get(r["parent"])
+    return r is not None
+
+
 def measure(r, unit, doubts):
     """(quantity, unit) of a receipt record, in the order's unit when the record gives it."""
-    (quantity, its), (converted, other) = r["amount"], r["in_order_unit"]
     doubts += r["amount_doubts"]
-    if quantity is None or converted is None and not other:
-        return quantity, its
-    sign = (quantity > 0) - (quantity < 0)
-    if converted is None or not other:
-        doubts.append(f"{r['at']}: the quantity in the order's unit has no number or no unit")
-    elif sign != (converted > 0) - (converted < 0) or its == other and quantity != converted:
-        doubts.append(f"{r['at']}: its two quantities contradict each other: {plain(quantity)} {its} and {plain(converted)} {other}")
-    elif other != unit:
-        doubts.append(f"{r['at']}: it gives {other} as the order's unit, and the order says {unit or 'none'}")
-    elif its != unit:
-        return converted, other
-    return quantity, its
+    first, ordered, _ = r["amounts"]
+    given = [first] + [x for x in r["amounts"][1:] if x != (None, "")]
+    if first[0] is None:
+        return first
+    if any(q is None or not u for q, u in given[1:]):
+        doubts.append(f"{r['at']}: one of its quantities has no number or no unit")
+    elif len({(q > 0) - (q < 0) for q, _ in given}) > 1 or len(set(given)) != len({u for _, u in given}):
+        doubts.append(f"{r['at']}: its quantities contradict each other: " + " and ".join(f"{plain(q)} {u}" for q, u in given))
+    elif ordered[1] not in ("", unit):
+        doubts.append(f"{r['at']}: it gives {ordered[1]} as the order's unit, and the order says {unit or 'none'}")
+    return next(((q, u) for q, u in given if u == unit), first)
 
 
 def tally(group, unit):
     """What one family of receipt records says: (came in less went back, how many records say that goods came in, the
     units of what was counted, the doubts). A doubt is about every order line that the family names."""
-    known, doubts, amounts, units = {}, [], {}, set()
+    known, doubts, left, units = {}, [], {}, set()   # left: what each record brought or took, after its corrections
     for r in group:
         doubts += r["doubts"]
         if not r["id"]:
@@ -150,46 +158,68 @@ def tally(group, unit):
     if len(names) > 1:
         doubts.append(f"{group[0]['at']}: records that belong together name different order lines: {', '.join(names)}")
     for r in group:
-        # an unordered receipt has no order line until a MATCH gives it one, so it is looked at only when it names one
-        if r["effect"] is None and r["order"]:
+        base, about = corrected(r, known), known.get(r["parent"])
+        unordered = base is not None and base["first"] and not base["effect"]
+        if r["effect"] is None:
             doubts.append(f"{r['at']}: {r['kind']!r} is not a kind of receipt record that this tool knows")
-        if r["effect"] is not None and not r["order"]:
+        if not r["order"] and not unordered:
             doubts.append(f"{r['at']}: the record names no order line, and others of its family do")
-        if r["parent"] and r["parent"] not in known:
+        if r["parent"] and about is None:
             doubts.append(f"{r['at']}: it is about receipt record {r['parent']}, which is not among these")
-        if not r["parent"] and r["effect"] in (0, -1, "correct"):
+        if not r["parent"] and not r["first"] and r["effect"] is not None:
             doubts.append(f"{r['at']}: a {r['kind']} has to name the record that it is about")
-        base = corrected(r, known)
-        if base is None and r["parent"] in known:
-            doubts.append(f"{r['at']}: the corrections lead round in a circle")
-        if base is None or base["effect"] not in (1, -1):
+        if r["about"] and about is not None and about["kind"] != r["about"]:
+            doubts.append(f"{r['at']}: a {r['kind']} has to be about an {r['about']} record, and {r['parent']} is a {about['kind']}")
+        if circle(r, known):
+            doubts.append(f"{r['at']}: what the records are about leads round in a circle")
+        if base is None or not (unordered or base["effect"] in (1, -1)):
             continue
-        quantity, its = measure(r, unit, doubts)
-        units.add(its)
+        if unordered:
+            doubts += r["amount_doubts"]
+            quantity = r["amounts"][0][0]
+        else:
+            quantity, its = measure(r, unit, doubts)
+            units.add(its)
         if quantity is not None:
             if quantity < 0 and r is base:
                 doubts.append(f"{r['at']}: a {r['kind']} below zero is not understood")
-            amounts[id(base)] = amounts.get(id(base), 0) + quantity
+            left[id(base)] = left.get(id(base), 0) + quantity
     total, rows = Decimal(0), 0
     for r in group:
+        if left.get(id(r), 0) < 0:
+            doubts.append(f"{r['at']}: after its corrections, less than nothing is left of this {r['kind']}")
         if r["effect"] in (1, -1):
-            left = amounts.get(id(r), 0)
-            if left < 0:
-                doubts.append(f"{r['at']}: after its corrections, less than nothing is left of this {r['kind']}")
-            total += r["effect"] * left
+            total += r["effect"] * left.get(id(r), 0)
             rows += r["effect"] == 1
+        if matched := [m for m in group if m["about"] and known.get(m["parent"]) is r]:
+            doubts += over(r, matched, group, known)
+        elif r["first"] and not r["effect"] and r["order"]:
+            doubts.append(f"{r['at']}: the goods came without an order, and no record matches them to this order line")
     if total < 0:
         doubts.append(f"{group[0]['at']}: more went back than came ({plain(total)})")
     return total, rows, units, doubts
 
 
+def over(source, matched, group, known):
+    """The doubt when more was given to order lines than the unordered receipt brought, each in the unit it was counted in."""
+    def count(bases):
+        rows = [r["amounts"][0] for r in group if any(corrected(r, known) is b for b in bases)]
+        return sum((q for q, _ in rows if q is not None), Decimal(0)), {u for _, u in rows}
+    (brought, unit), (given, other) = count([source]), count(matched)
+    if len(unit | other) > 1:
+        return [f"{source['at']}: what came without an order and what was matched are in different units: {', '.join(sorted(u or 'none' for u in unit | other))}"]
+    return [f"{source['at']}: {plain(given)} was matched to orders, and only {plain(brought)} came"] if given > brought else []
+
+
 def join(records):
     """(the order lines that an invoice line names, the invoice lines that are not compared, the holds without a place)."""
-    known, lines, loose, bills, receipts = {}, {}, [], {}, {}
+    known, lines, loose, spots, bills, receipts, heads = {}, {}, [], [], {}, {}, {}
     for o in records["orders"]:
         known.setdefault(o["id"], []).append(o)
     for r in records["receipts"]:
         receipts.setdefault(r["id"], []).append(r)
+    for h in records["invoices"]:
+        heads.setdefault(h["id"], []).append(h)
     for b in records["bills"]:
         bills.setdefault((b["invoice"], b["line"]), []).append(b)
     for b in records["bills"]:
@@ -197,15 +227,20 @@ def join(records):
         doubts = b["doubts"] + [f"{b['at']}: this invoice line is there {len(bills[b['invoice'], b['line']])} times"] * twice
         if not b["invoice"] or not b["line"]:
             doubts.append(f"{b['at']}: the invoice line has no invoice or no number")
+        elif b["live"]:
+            head = heads.get(b["invoice"], [])
+            doubts += head[0]["doubts"] if len(head) == 1 else [f"{b['at']}: its invoice {b['invoice']} is there {len(head)} times"]
         why = b["other"] or (None if b["order"] in known and b["order"] else
                              f"order line {b['order']} is not among the records" if b["order"] else "it names no order line")
         if why:
             loose.append({"invoice": b["invoice"], "line": b["line"], "why": "; ".join([why, *doubts]), "source": b["at"], "holds": []})
+            spots.append((loose[-1], b))
             continue
         o = known[b["order"]][0]
         line = lines.setdefault(b["order"], {**o, "billing": list(o["billing_doubts"]), "receiving": list(o["doubts"]), "bills": [], "receipts": [],
                                              "total": Decimal(0), "rows": 0, "units": set(), "complete_to": None, "holds": [], "notes": []})
         line["bills"].append(b)
+        spots.append((line, b))
         line["billing"] += doubts
         if b["live"]:
             if b["quantity"] is not None and b["quantity"] <= 0:
@@ -215,6 +250,9 @@ def join(records):
                 line["receiving"].append(f"{b['at']}: it names receipt record {b['receipt']}, which is not among these, so receipts are missing")
             elif named and any(r["order"] != b["order"] for r in named):
                 line["receiving"].append(f"{b['at']}: it names receipt record {b['receipt']}, which is on another order line")
+    for _, b in spots:
+        for i in {r["order"] for r in receipts.get(b["receipt"], []) if b["receipt"] and b["live"] and not b["other"]} & lines.keys() - {b["order"]}:
+            lines[i]["billing"].append(f"{b['at']}: it names receipt record {b['receipt']} of this order line, and is billed to {'order line ' + b['order'] if b['order'] else 'none'}")
     for i, line in lines.items():
         if len(known[i]) > 1:
             line["billing"].append(f"order line {i} is there {len(known[i])} times")
@@ -232,29 +270,35 @@ def join(records):
             if line["complete_to"] and c["to"] and c["to"] != line["complete_to"]:
                 line["receiving"].append(f"{c['at']}: a second date for the same order line")
             line["complete_to"] = line["complete_to"] or c["to"]
-    return list(lines.values()), loose, place(records["holds"], lines, loose)
+    return list(lines.values()), loose, place(records["holds"], spots, receipts, lines)
 
 
-def place(holds, lines, loose):
-    """Put each hold where its record says that it stands, and return those that stand nowhere here."""
-    left = []
+def place(holds, spots, receipts, lines):
+    """Put each hold on the invoice lines that its record is about, and return those that fit no invoice line here."""
+    left, seen = [], [h["id"] for h in holds if h["id"]]
     for h in holds:
-        named = h["order"]
-        at = [x for i, x in lines.items() if named in ("", i) and any(b["invoice"] == h["invoice"] for b in x["bills"])] if h["invoice"] else []
-        if not named and h["invoice"]:
-            at += [x for x in loose if x["invoice"] == h["invoice"]]
-        for x in at:
-            x["holds"].append({k: v for k, v in h.items() if k != "order"} | {"on": "this order line" if named else "the whole invoice"})
+        scope = [(f"{what} {h[k]}") for k, what in (("order", "order line"), ("line", "invoice line"), ("receipt", "receipt record")) if h[k]]
+
+        def fits(b):
+            if h["receipt"] and h["receipt"] != b["receipt"] and (
+                    b["receipt"] or not any(r["order"] and r["order"] == b["order"] for r in receipts.get(h["receipt"], []))):
+                return False
+            return b["invoice"] == h["invoice"] and h["order"] in ("", b["order"]) and h["line"] in ("", b["line"])
+        found = h | {"on": ", ".join(scope) or "the whole invoice", "repeated": seen.count(h["id"]) > 1}
+        at = {id(x): x for x, b in spots if h["invoice"] and fits(b)}
+        for x in at.values():
+            x["holds"].append(found)
         if not at:
-            why = ("it names no invoice" if not h["invoice"] else f"no line of invoice {h['invoice']} is billed to order line {named} here" if named
-                   else f"no line of invoice {h['invoice']} is among the records")
-            left.append(h | {"why": why})
-            if named in lines:
-                lines[named]["notes"].append(f"hold {h['id'] or 'without an id'} names this order line, but {why}: see holds_not_placed")
+            why = f"no invoice line here is of invoice {h['invoice']}" + "".join(f", {x}" for x in scope) if h["invoice"] else "it names no invoice"
+            left.append(found | {"why": why})
+            if h["order"] in lines:
+                lines[h["order"]]["notes"].append(f"hold {h['id'] or 'without an id'} names this order line, but {why}: see holds_not_placed")
     return left
 
 
 def state(holds):
+    if any(h["repeated"] for h in holds):
+        return "unclear"   # two records with one id, of which one can be released and the other not
     return "on record" if any(not h["released"] for h in holds) else "released" if holds else "none on record"
 
 
@@ -278,7 +322,7 @@ def compare(line):
     if live and line["rows"] == 0 and to is None:
         why.append("receipt records are missing: there are none for this order line, and nothing says that they are "
                    "complete. This does not show that nothing was delivered")
-    elif live and stated is not None and stated != came:
+    if live and stated is not None and stated != came:
         why.append(f"the order and the receipts disagree: the order says {plain(stated)} received, and the receipts add up to {plain(came)}")
     if answer in (ENOUGH, SHORT):
         later = [r for r in line["receipts"] if to is not None and r["date"] > to]
@@ -288,11 +332,11 @@ def compare(line):
         elif stated is None:
             notes.append("nothing says that the receipts are complete, so more may have come or gone back than these records show")
     return {"order_line": line["id"], "answer": answer, "ordered": plain(line["ordered"]), "received": plain(received),
-            "billed": plain(billed), "short": plain(short), "unit": line["unit"] or None, "why": list(dict.fromkeys(why)) if answer == UNKNOWN else [],
+            "billed": None if billing else plain(billed), "short": plain(short), "unit": line["unit"] or None, "why": list(dict.fromkeys(why)) if answer == UNKNOWN else [],
             "notes": notes, "hold": state(line["holds"]), "holds": line["holds"],
             "invoice_lines": [{"invoice": b["invoice"], "line": b["line"], "quantity": plain(b["quantity"]),
                                "counted": b["live"], "source": b["at"]} for b in line["bills"]],
-            "receipts": [{"id": r["id"], "kind": r["kind"], "quantity": plain(r["amount"][0]), "unit": r["amount"][1], "date": r["date"], "source": r["at"]}
+            "receipts": [{"id": r["id"], "kind": r["kind"], "quantity": plain(r["amounts"][0][0]), "unit": r["amounts"][0][1], "date": r["date"], "source": r["at"]}
                          for r in line["receipts"]],
             "source": line["at"]}
 
@@ -446,6 +490,7 @@ def read_mentions(setup, folder, policy, text):
     raw = text.encode("utf-8")
     try:
         report = json.loads(text_of(pinned(folder, entry, "mentions"), "the report of terms.py"))
+        json.dumps(report, ensure_ascii=False, allow_nan=False).encode()   # what this report could not repeat is refused here
         if report["terms"] != "ontology-terms-report/1" or report["source"]["sha256"] != policy["sha256"]:
             raise Invalid("mentions: this is not a report of terms.py on this policy")
         if report["matching"] != "done":
@@ -453,6 +498,9 @@ def read_mentions(setup, folder, policy, text):
         used = {k: report["matcher"][k] for k in ("version", "sha256", "vocabularies")}
         if not all(isinstance(x, list) for x in (report["items"], report["skipped"], used["vocabularies"], *(i["candidates"] for i in report["items"]))):
             raise TypeError
+        if not re.fullmatch("[0-9a-f]{64}", used["sha256"]) or not isinstance(used["version"], str) or not all(isinstance(v, dict) for v in used["vocabularies"]) \
+                or not all(isinstance(x, str) for x in report["skipped"]):
+            raise ValueError
         found = {k: [] for k in KINDS if k in kinds.values()}
         for item in report["items"]:
             a, b = item["bytes"]

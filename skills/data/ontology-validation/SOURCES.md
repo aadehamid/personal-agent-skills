@@ -35,12 +35,14 @@ Read on 2026-12-23, all public, under https://docs.oracle.com/en/cloud/saas/. Th
 | Page | What was taken |
 |---|---|
 | `procurement/26d/oedmp/polinelocationsall-23987.html` | PO_LINE_LOCATIONS_ALL: the quantities ordered, received and billed, and the unit |
-| `supply-chain-and-manufacturing/26d/oedsc/rcvtransactions-29985.html` | RCV_TRANSACTIONS: type, parent, quantity and unit, and the quantity in the order's unit |
+| `supply-chain-and-manufacturing/26d/oedsc/rcvtransactions-29985.html` | RCV_TRANSACTIONS: type, parent, quantity and unit, and the same quantity in the order's unit and in the item's own |
+| `financials/26d/oedmf/apinvoicesall-11088.html` | AP_INVOICES_ALL: the type of the invoice and the date it was cancelled |
 | `financials/26d/oedmf/apinvoicelinesall-11086.html` | AP_INVOICE_LINES_ALL: quantity, unit, order line, receipt, and the flags for discarded and cancelled lines |
-| `financials/26d/oedmf/apholdsall-11070.html` | AP_HOLDS_ALL: the hold, its order line, code, date and release |
+| `financials/26d/oedmf/apholdsall-11070.html` | AP_HOLDS_ALL: the hold, what it is on (invoice, invoice line, order line or receipt), code, date and release |
+| `supply-chain-and-manufacturing/26d/oedsc/invunitsofmeasureallvl-8960.html` | INV_UNITS_OF_MEASURE_ALL_VL: the code and the name of a unit |
 | The 26D business object reference, list of receiving transaction types | The 15 types, which Oracle marks as not extensible |
 
-Which types count as received is this skill's own reading of Oracle's guide "Using Receiving", 26D. How to check for updates: open the same pages under the next release (`27a`), compare the columns that `TABLES` names and the list of types, and add a layout of its own for a release that differs.
+Which types count as received is this skill's own reading of Oracle's guide "Using Receiving", 26D. Its page "Unordered Receipts" says that such goods are matched to an order before they can be put away. How to check for updates: open the same pages under the next release (`27a`), compare the columns that `TABLES` names and the list of types, and add a layout of its own for a release that differs.
 
 ## 4. Tools
 

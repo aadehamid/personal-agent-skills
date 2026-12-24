@@ -322,6 +322,7 @@ source_rule = [
 settle_rule = [
     '(live: int, billed: int, received: int, billing: int, receiving: int, rows: int, complete: bool, stated: Optional[int]) -> Tuple[str, Optional[int], Optional[int]]',
     'pre: live >= 0 and billing >= 0 and receiving >= 0 and rows >= 0',
+    'post: len(__return__) == 3',
     'post: (__return__[0] == "nothing billed") == (billing == 0 and live == 0)',
     'post: (__return__[0] == "enough") == (billing == 0 and live > 0 and receiving == 0 and (rows > 0 or complete) and stated in (None, received) and received >= billed)',
     'post: (__return__[0] == "not enough") == (billing == 0 and live > 0 and receiving == 0 and (rows > 0 or complete) and stated in (None, received) and received < billed)',

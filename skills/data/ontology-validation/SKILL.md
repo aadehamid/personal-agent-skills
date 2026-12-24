@@ -73,7 +73,7 @@ set `UV_PYTHON` to a compatible version for this session.
    and `... scripts/demo.py scan <pack> --model <file> <path> ...` exits 0 on whatever leaves the project: the
    release, its ZIP and a text export of the project's memory. Name each export with the label to the person.
 8. **Check invoice lines against receipts, when asked.** Needs permitted CSV extracts and a policy in text; for now
-   only Oracle Fusion Cloud 26D has a layout. Ask whoever made the extracts to confirm the product, the release and
+   only Oracle Fusion Cloud 26D has a layout. Ask whoever made the extracts for the table of units too, and to confirm the product, the release and
    up to which date the receipts are complete, then copy `templates/receipt-evidence.toml`. To find the policy's
    passages, run ontology-discovery's `terms.py` with the project's approved vocabulary and name its report under
    `[mentions]`; the person accountable for the policy says which passage applies to which order line. Run
