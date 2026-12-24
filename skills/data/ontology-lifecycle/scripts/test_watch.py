@@ -486,15 +486,39 @@ class FalseAlarms(Library):
 
     def test_who_may_dismiss_is_read_after_the_wait_for_the_lock(self):
         review = self.status()["open_cases"][0]["review"]
-        lock = watch.fcntl.flock
+        lock = watch.portable.lock
 
         def waited(*args):
             self.items["policy"] |= {"owner": "head", "deputy": ""}
             self.file()
             return lock(*args)
 
-        with mock.patch.object(watch.fcntl, "flock", waited):
+        with mock.patch.object(watch.portable, "lock", waited):
             self.stays("only head may dismiss it", review=review)
+
+    @unittest.skipUnless(os.name == "nt", "macOS and Linux let a file be renamed while it is open")
+    def test_the_lock_file_keeps_its_name_while_a_command_holds_it(self):
+        lock, tried = watch.portable.lock, []
+
+        def taken(*args):
+            lock(*args)
+            for change in (lambda: os.rename(*names), lambda: os.unlink(names[0])):
+                with self.assertRaises(PermissionError):
+                    change()
+                tried.append(1)
+
+        names = str(self.dir / "watch.toml.cases.jsonl.lock"), str(self.dir / "elsewhere")
+        with mock.patch.object(watch.portable, "lock", taken):
+            self.assertEqual(self.dismiss()[0], 0)
+        self.assertEqual(len(tried), 2)
+
+    @unittest.skipIf(os.name == "nt", "many Windows accounts cannot make a link")
+    def test_a_link_in_place_of_the_lock_file_is_refused(self):
+        lock = self.dir / "watch.toml.cases.jsonl.lock"
+        lock.unlink()
+        lock.symlink_to(self.dir / "elsewhere")
+        self.assertEqual(self.dismiss()[0], 2)
+        self.assertFalse((self.dir / "elsewhere").exists())
 
     def test_a_case_that_reaches_more_uses_has_to_be_reviewed_again(self):
         review = self.status()["open_cases"][0]["review"]

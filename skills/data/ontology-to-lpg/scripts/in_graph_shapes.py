@@ -31,6 +31,7 @@ This script gates nothing. What n10s compiled is read back from the engine by lo
 
 Exit 0 on success, 2 when a file cannot be read or the arguments are wrong.
 """
+import os
 import sys
 
 from rdflib import BNode, Graph, Literal, URIRef
@@ -166,6 +167,7 @@ def main(argv):
     shapes = Graph()
     try:
         for path in paths:
+            os.stat(path)     # as in build.py: rdflib fetches a name without a file
             shapes.parse(path, format="turtle")
     except Exception as exc:  # rdflib raises several parser types; any of them stops the run
         print(f"ERROR cannot read the shapes: {q(exc)}", file=sys.stderr)

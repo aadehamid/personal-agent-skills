@@ -116,7 +116,9 @@ class Project:
 
     def run(self, *args, env=None, file_limit=None):
         if file_limit:
-            import resource   # not on Windows
+            if sys.platform == "win32":
+                self.case.skipTest("needs a limit on file size")
+            import resource
         limit = (lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))) if file_limit else None
         r = subprocess.run([sys.executable, "-c", WRAPPER, str(HERE / "extract.py"), *map(str, args)],
                            capture_output=True, text=True, cwd=self.dir, preexec_fn=limit,

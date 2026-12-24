@@ -504,6 +504,7 @@ def check(data, shapes, cfg, releases=None, candidate=False):
 def parse(paths):
     g = Graph()
     for path in paths:
+        os.stat(path)     # as in build.py: rdflib fetches a name without a file
         g.parse(path, format="nt" if path.endswith(".nt") else "turtle")
     return g
 

@@ -41,3 +41,11 @@ How to check for updates: read the pstack decision record for a later version, a
 | SPARQL 1.1 Protocol, https://www.w3.org/TR/sparql11-protocol/ | W3C Recommendation, 21 March 2013 | `scripts/reader.py`, `Handler.request_fields` | The three ways to send a query, and the parameters that name graphs. |
 
 How to check for updates: run `test_reader` with the newest rdflib and owlrl; the repository's check does so. `test_a_query_reaches_nothing_outside` fails when a new version names these parts of a query differently.
+
+## 5. Files on Windows
+
+| Source | Version | Where used | What was taken |
+|---|---|---|---|
+| Windows API documentation, https://learn.microsoft.com/en-us/windows/win32/api/ | read on 2026-12-23; the pages carry no version | `scripts/portable.py`, and its copy in ontology-lifecycle | The arguments and results of `CreateFileW`, `CloseHandle`, `GetFileInformationByHandleEx`, `LockFileEx`, `UnlockFileEx`, `GetFinalPathNameByHandleW`, `GetNamedSecurityInfoW`, `CreateDirectoryW`, `GetCurrentProcess`, `OpenProcessToken`, `GetTokenInformation`, `ConvertSidToStringSidW`, the two functions that turn a security descriptor into text and back, and `LocalFree`. |
+
+How to check for updates: these functions are stable. Run `scripts/test_portable.py` on Windows after a change of Python or Windows.
