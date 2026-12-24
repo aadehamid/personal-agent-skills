@@ -72,6 +72,12 @@ cd scripts
 uv run --no-project --python=">=3.11" --with rdflib --with pyshacl --with pyoxigraph python -m unittest test_impact test_assurance test_rollout
 ```
 
+## On Windows
+
+On each change, CI runs the tests of these scripts on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+
+- Skipped there: a test of a file's execute bit, which Windows does not have. The TLA+ models and the CrossHair conditions are checked on Linux. The rehearsal on two Fuseki datasets has not run there.
+
 ## Status
 
 - Assessing a change was added on 2026-12-22 and decided in `docs/decisions/2026-12-22-change-impact.md`. It was tried on the made-up bakery and, for the outdated check, on this repository's own access model. It has not been used on a project's real register yet.

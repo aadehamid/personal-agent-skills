@@ -62,6 +62,12 @@ A property ends in one of four ways. It is *in sync*. It was *updated*: the mode
 
 The model assumes that a receipt is true. The models are kept in step with the script by hand.
 
+## On Windows
+
+On each change, CI runs the tests of these scripts on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+
+- Skipped there: a folder that its mode closes, and a link in place of the lock file, since many Windows accounts cannot make a link. The TLA+ models and the CrossHair conditions are checked on Linux.
+
 ## What it does not do
 
 - It stops no program. Each consumer has to ask `watch.py status watch.toml --use <id>` before it reads, and go on only on exit 0.
