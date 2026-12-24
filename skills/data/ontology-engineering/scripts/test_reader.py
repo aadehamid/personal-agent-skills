@@ -96,9 +96,9 @@ class Case(unittest.TestCase):
         self.state = self.dir / "state"
         (self.dir / "intake").mkdir()
         for name, body in FILES.items():
-            (self.dir / name).write_text(PREFIXES + body, encoding="utf-8")
-        (self.dir / "notes.txt").write_text(NOTES, encoding="utf-8")
-        (self.dir / "letter.txt").write_text(LETTER, encoding="utf-8")
+            (self.dir / name).write_text(PREFIXES + body, encoding="utf-8", newline="\n")
+        (self.dir / "notes.txt").write_text(NOTES, encoding="utf-8", newline="\n")
+        (self.dir / "letter.txt").write_text(LETTER, encoding="utf-8", newline="\n")
         self.sources()
         self.graphs = [(MENU, "menu.ttl", []), (CONTRACTS, "contracts.ttl", [])]
         self.roles = {
@@ -123,7 +123,7 @@ class Case(unittest.TestCase):
             f"sha256 = '{sha((self.dir / (sid + '.txt')).read_bytes())}'\n"
             f"version = 'v1'\ntitle = '{title}'\nkind = 'original'\naccess = 'permitted'\n{more}\n"
             for sid, title, more in (("notes", "Baking notes", notes), ("letter", "Letter to the mill", letter)))
-        (self.dir / "sources.toml").write_text(record, encoding="utf-8")
+        (self.dir / "sources.toml").write_text(record, encoding="utf-8", newline="\n")
 
     def access(self):
         def names(values):
@@ -143,7 +143,7 @@ class Case(unittest.TestCase):
 
     def apply(self):
         self.revision += 1
-        (self.dir / "access.toml").write_text(self.access(), encoding="utf-8")
+        (self.dir / "access.toml").write_text(self.access(), encoding="utf-8", newline="\n")
         return reader.apply(self.dir / "access.toml", self.state)
 
     def revoke(self, name="agent"):
@@ -247,7 +247,7 @@ class Revocation(Case):
     def test_a_missing_file_does_not_hold_up_a_revocation(self):
         self.callers["agent"] = []
         text = self.access().replace("revision = 1", "revision = 2")
-        (self.dir / "access.toml").write_text(text, encoding="utf-8")
+        (self.dir / "access.toml").write_text(text, encoding="utf-8", newline="\n")
         (self.dir / "contracts.ttl").unlink()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -301,7 +301,7 @@ class Order(Case):
 
     def test_a_revocation_while_an_error_is_found(self):
         """An error tells of the view too: here, that one of its files is another one."""
-        (self.dir / "contracts.ttl").write_text("# another file", encoding="utf-8")
+        (self.dir / "contracts.ttl").write_text("# another file", encoding="utf-8", newline="\n")
         for query, status in ((SELECT, 503), ("SELECT", 400)):
             with self.subTest(status=status):
                 self.assertEqual(self.ask("client", "query", query=query)[0], status)
@@ -319,7 +319,7 @@ class Order(Case):
         text = self.access()
         for (_, file, _), sha256 in zip(self.graphs, found):
             text = text.replace(sha((self.dir / file).read_bytes()), sha256)
-        (self.dir / "access.toml").write_text(text, encoding="utf-8")
+        (self.dir / "access.toml").write_text(text, encoding="utf-8", newline="\n")
         reader.apply(self.dir / "access.toml", self.state)
 
     def test_without_the_last_look_that_answer_leaves(self):
@@ -386,7 +386,7 @@ class Order(Case):
                 changed.append(True)
                 self.revision += 1
                 text = self.access().replace('intake = "intake"', 'intake = "new"')
-                (self.dir / "access.toml").write_text(text, encoding="utf-8")
+                (self.dir / "access.toml").write_text(text, encoding="utf-8", newline="\n")
                 reader.apply(self.dir / "access.toml", self.state)
             return real(state)
         with mock.patch.object(reader, "handing_over", change_first):
@@ -414,7 +414,7 @@ class Order(Case):
 
     def test_a_caller_who_does_not_read_cannot_hold_up_a_revocation(self):
         rows = "".join(f'b:s{i} b:note "{"x" * 200}" .\n' for i in range(40000))
-        (self.dir / "contracts.ttl").write_text(PREFIXES + rows, encoding="utf-8")
+        (self.dir / "contracts.ttl").write_text(PREFIXES + rows, encoding="utf-8", newline="\n")
         self.apply()
         with mock.patch.object(reader, "SEND_SECONDS", 1), socket.socket() as slow:
             slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
@@ -503,12 +503,12 @@ class Refusals(Case):
         self.assertEqual(self.send("agent", "/buy/query?query=ASK%7B%7D", "POST", "x" * 70000)[0], 400)
 
     def test_a_changed_file_gives_no_answer(self):
-        with (self.dir / "contracts.ttl").open("a", encoding="utf-8") as f:
+        with (self.dir / "contracts.ttl").open("a", encoding="utf-8", newline="\n") as f:
             f.write('b:mill7 b:note "written over" .\n')
         status, _, body = self.ask("agent", "query", query=SELECT)
         self.assertEqual((status, body), (503, '{"error": "not available"}\n'))
         self.assertEqual(self.ask("waiter", "query", query=SELECT)[0], 200)
-        (self.dir / "letter.txt").write_text("other", encoding="utf-8")
+        (self.dir / "letter.txt").write_text("other", encoding="utf-8", newline="\n")
         self.assertEqual(self.ask("agent", "excerpt", source="letter", first="1", last="1")[0], 503)
         self.assertEqual(self.ask("agent", "excerpt", source="notes", first="1", last="1")[0], 200)
         self.sources()
@@ -517,7 +517,7 @@ class Refusals(Case):
 
     def test_a_loaded_graph_goes_on_answering_from_the_approved_file(self):
         self.ask("agent", "query", query=SELECT)
-        (self.dir / "contracts.ttl").write_text("# another file", encoding="utf-8")
+        (self.dir / "contracts.ttl").write_text("# another file", encoding="utf-8", newline="\n")
         self.assertIn("mill7", self.ask("agent", "query", query=f"SELECT ?s {{ ?s <{B}endsOn> ?day }}")[2])
         self.reader.loaded.clear()
         self.assertEqual(self.ask("agent", "export")[0], 503)
@@ -527,10 +527,10 @@ class Refusals(Case):
         (self.dir / "letter.txt").unlink()
         closed = self.ask("waiter", "excerpt", **notes)
         self.assertEqual(closed[0], 503)
-        (self.dir / "letter.txt").write_text(LETTER, encoding="utf-8")
+        (self.dir / "letter.txt").write_text(LETTER, encoding="utf-8", newline="\n")
         self.assertEqual(self.ask("waiter", "excerpt", **notes)[0], 200)
         self.reader.kept.clear()
-        (self.dir / "notes.txt").write_text("another file", encoding="utf-8")
+        (self.dir / "notes.txt").write_text("another file", encoding="utf-8", newline="\n")
         self.assertEqual(self.ask("waiter", "excerpt", **notes), closed)
 
     def test_the_sources_record_is_read_once(self):
@@ -561,7 +561,7 @@ class Refusals(Case):
     def test_an_unreadable_access_file_refuses_everybody(self):
         self.ask("agent", "query", query=SELECT)
         for damage in ("", "{}", '{"state": "ontology-access-state/1", "folder": "/", "content": "x"}', "[" * 99999):
-            (self.state / "active.json").write_text(damage, encoding="utf-8")
+            (self.state / "active.json").write_text(damage, encoding="utf-8", newline="\n")
             with self.subTest(damage=damage[:20]):
                 self.assertEqual(self.ask("agent", "query", query=SELECT)[0], 403)
         (self.state / "active.json").unlink()
@@ -623,14 +623,14 @@ class Answers(Case):
         self.assertTrue(inside(CONTRACTS, **{"named-graph-uri": CONTRACTS}))
         # The type is in one graph and the subclass in another: only both together give the conclusion.
         parts = FILES["contracts.ttl"].splitlines(keepends=True)
-        (self.dir / "contracts.ttl").write_text(PREFIXES + parts[0], encoding="utf-8")
-        (self.dir / "menu.ttl").write_text(PREFIXES + parts[1], encoding="utf-8")
+        (self.dir / "contracts.ttl").write_text(PREFIXES + parts[0], encoding="utf-8", newline="\n")
+        (self.dir / "menu.ttl").write_text(PREFIXES + parts[1], encoding="utf-8", newline="\n")
         self.apply()
         self.assertEqual([inside(CONTRACTS), inside(MENU)], [False, False])
         self.assertIn("mill7", self.ask("agent", "infer", query=KIND)[2])
 
     def test_a_graph_with_a_new_name_is_read_again(self):
-        (self.dir / "menu.ttl").write_text('<item> <urn:p> "Open loaf" .', encoding="utf-8")
+        (self.dir / "menu.ttl").write_text('<item> <urn:p> "Open loaf" .', encoding="utf-8", newline="\n")
         self.apply()
         query = "SELECT ?s { ?s <urn:p> ?o }"
         self.assertIn(B + "menu/item", self.ask("waiter", "query", query=query)[2])
@@ -646,7 +646,7 @@ class Answers(Case):
             self.assertNotIn(B + "menu/item", body)
 
     def test_an_empty_graph_is_still_a_graph(self):
-        (self.dir / "menu.ttl").write_text("# nothing yet\n", encoding="utf-8")
+        (self.dir / "menu.ttl").write_text("# nothing yet\n", encoding="utf-8", newline="\n")
         self.apply()
         for interface in ("query", "infer"):
             found, fewer = (json.loads(self.ask(who, interface, query="SELECT ?g { GRAPH ?g {} }")[2])
@@ -691,7 +691,7 @@ class Answers(Case):
 
     def test_a_search_says_when_there_is_more(self):
         rows = "".join(f'b:s{i} rdfs:label "Bun {i}" .\n' for i in range(60))
-        (self.dir / "menu.ttl").write_text(PREFIXES + rows, encoding="utf-8")
+        (self.dir / "menu.ttl").write_text(PREFIXES + rows, encoding="utf-8", newline="\n")
         self.apply()
         found = json.loads(self.ask("waiter", "search", text="bun")[2])
         self.assertEqual((len(found["found"]), found["more"]), (50, True))
@@ -703,14 +703,14 @@ class Answers(Case):
         self.assertEqual((got["title"], got["version"]), ("Baking notes", "v1"))
         for first, last in (("3", "3"), ("1", "4")):
             self.assertEqual(self.ask("agent", "excerpt", source="notes", first=first, last=last)[0], 403)
-        (self.dir / "sources.toml").write_text((self.dir / "sources.toml").read_text().replace(
+        (self.dir / "sources.toml").write_text((self.dir / "sources.toml").read_text(encoding="utf-8").replace(
             "title = 'Letter to the mill'\nkind = 'original'\naccess = 'permitted'",
-            "title = 'Letter to the mill'\nkind = 'original'\naccess = 'restricted'"))
+            "title = 'Letter to the mill'\nkind = 'original'\naccess = 'restricted'"), encoding="utf-8", newline="\n")
         self.apply()
         self.assertEqual(self.ask("agent", "excerpt", source="letter", first="1", last="1"), self.refusal())
 
     def test_a_passage_that_names_a_closed_source_is_refused(self):
-        (self.dir / "notes.txt").write_text("Dark crust, see the Letter to the Mill.\n", encoding="utf-8")
+        (self.dir / "notes.txt").write_text("Dark crust, see the Letter to the Mill.\n", encoding="utf-8", newline="\n")
         self.sources(notes="")
         self.apply()
         ask = {"source": "notes", "first": "1", "last": "1"}
@@ -719,12 +719,12 @@ class Answers(Case):
 
     def test_a_closed_workbook_does_not_show_that_it_is_one(self):
         (self.dir / "letter.txt").rename(self.dir / "letter.xlsx")
-        (self.dir / "letter.txt").write_text(LETTER, encoding="utf-8")
+        (self.dir / "letter.txt").write_text(LETTER, encoding="utf-8", newline="\n")
         self.sources()
         record = self.dir / "sources.toml"
-        first, second = record.read_text().split("[[source]]\nid = 'letter'")
+        first, second = record.read_text(encoding="utf-8").split("[[source]]\nid = 'letter'")
         second = second.replace("letter.txt", "letter.xlsx").replace("'original'", "'workbook'")
-        record.write_text(first + "[[source]]\nid = 'letter'" + second)
+        record.write_text(first + "[[source]]\nid = 'letter'" + second, encoding="utf-8", newline="\n")
         self.apply()
         ask = {"source": "letter", "first": "1", "last": "1"}
         self.assertEqual(self.ask("agent", "excerpt", **ask)[0], 400)
@@ -736,10 +736,10 @@ class Answers(Case):
         self.roles["server"][3].append("copy")
         for words, status in (("Rye bread, baked on  Mondays. Flour arrives on Fridays.", 200),
                               ("Rye bread, baked on Tuesdays. Flour arrives on Fridays.", 503)):
-            (self.dir / "notes.txt").write_text("Rye bread, baked on Mondays.\nFlour arrives on Fridays.\n")
-            (self.dir / "copy.txt").write_text(words, encoding="utf-8")
+            (self.dir / "notes.txt").write_text("Rye bread, baked on Mondays.\nFlour arrives on Fridays.\n", encoding="utf-8", newline="\n")
+            (self.dir / "copy.txt").write_text(words, encoding="utf-8", newline="\n")
             self.sources(notes="")
-            with (self.dir / "sources.toml").open("a", encoding="utf-8") as f:
+            with (self.dir / "sources.toml").open("a", encoding="utf-8", newline="\n") as f:
                 f.write(f"[[source]]\nid = 'copy'\npath = 'copy.txt'\nsha256 = '{sha(words)}'\nversion = 'v1'\n"
                         "title = 'Notes on one line'\nkind = 'compiled'\ncompiled_from = 'notes'\nmethod = 'joined'\n"
                         "access = 'permitted'\n")
@@ -755,15 +755,15 @@ class Answers(Case):
         self.assertEqual(self.ask("waiter", "excerpt", **copy), self.refusal())
 
     def test_a_closed_line_without_words_is_closed_too(self):
-        (self.dir / "notes.txt").write_text(NOTES.replace("The oven code is 4471.", "* * *"), encoding="utf-8")
-        (self.dir / "letter.txt").write_text("- - -\n", encoding="utf-8")
+        (self.dir / "notes.txt").write_text(NOTES.replace("The oven code is 4471.", "* * *"), encoding="utf-8", newline="\n")
+        (self.dir / "letter.txt").write_text("- - -\n", encoding="utf-8", newline="\n")
         self.sources()
         self.apply()
         self.assertEqual(self.ask("agent", "excerpt", source="notes", first="3", last="3"), self.refusal())
         self.assertEqual(self.ask("waiter", "excerpt", source="letter", first="1", last="1"), self.refusal())
 
     def test_a_passage_that_repeats_a_closed_source_is_refused(self):
-        (self.dir / "notes.txt").write_text("Dark crust.\nNote: Harbour Mill stays suspended until its scales pass.\n")
+        (self.dir / "notes.txt").write_text("Dark crust.\nNote: Harbour Mill stays suspended until its scales pass.\n", encoding="utf-8", newline="\n")
         self.sources(notes="")
         self.apply()
         ask = {"source": "notes", "first": "1", "last": "2"}
@@ -778,7 +778,7 @@ class Answers(Case):
         status, _, body = self.suggest("waiter", change="Delete b:rye", about=CONTRACTS)
         self.assertEqual(status, 200)
         (note,) = (self.dir / "intake").iterdir()
-        kept = json.loads(note.read_text())
+        kept = json.loads(note.read_text(encoding="utf-8"))
         self.assertEqual((note.stem, note.stat().st_mode & 0o777), (json.loads(body)["received"], 0o600))
         self.assertEqual((kept["from"], kept["purpose"], kept["change"]), ("waiter", "buy", "Delete b:rye"))
         self.assertEqual(files(), before)
@@ -817,7 +817,7 @@ class Files(Case):
         ):
             with self.subTest(new=new):
                 self.assertIn(old, good)
-                (self.dir / "access.toml").write_text(good.replace(old, new, 1), encoding="utf-8")
+                (self.dir / "access.toml").write_text(good.replace(old, new, 1), encoding="utf-8", newline="\n")
                 self.refused(text)
         self.assertEqual(self.ask("agent", "query", query=SELECT)[0], 200)
         self.refused("cannot be read", self.dir / "never.toml")
@@ -830,7 +830,7 @@ class Files(Case):
         reader.apply(self.dir / "access.toml", self.state)   # the same file again changes nothing
         old = self.access()
         self.revoke()
-        (self.dir / "access.toml").write_text(old, encoding="utf-8")
+        (self.dir / "access.toml").write_text(old, encoding="utf-8", newline="\n")
         self.refused("revision 1 is not above revision 2")
         self.assertEqual(self.ask("agent", "query", query=SELECT)[0], 403)
 
@@ -841,24 +841,24 @@ class Files(Case):
 
     def test_the_commands_in_processes_of_their_own(self):
         def run(*args):
-            return subprocess.run([sys.executable, reader.__file__, *map(str, args)], capture_output=True, text=True)
+            return subprocess.run([sys.executable, reader.__file__, *map(str, args)], capture_output=True, text=True, encoding="utf-8")
         made = run("token", "--out", self.dir / "agent.secret")
-        SECRETS["agent"], old = (self.dir / "agent.secret").read_text(), SECRETS["agent"]
+        SECRETS["agent"], old = (self.dir / "agent.secret").read_text(encoding="utf-8"), SECRETS["agent"]
         self.addCleanup(SECRETS.update, agent=old)
         self.assertEqual(made.stdout, f'token_sha256 = "{sha(SECRETS["agent"])}"\n')
         self.assertEqual((self.dir / "agent.secret").stat().st_mode & 0o777, 0o600)
         self.assertEqual(run("token", "--out", self.dir / "agent.secret").returncode, 2)
         self.assertEqual(run("serve", "--state", self.dir / "never").returncode, 2)
         self.revision = 2
-        (self.dir / "access.toml").write_text(self.access(), encoding="utf-8")
+        (self.dir / "access.toml").write_text(self.access(), encoding="utf-8", newline="\n")
         self.assertEqual(run("apply", self.dir / "access.toml", "--state", self.state).stdout, "IN FORCE revision 2\n")
         command = [sys.executable, reader.__file__, "serve", "--state", str(self.state), "--port", "0"]
-        service = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        service = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
         try:
             self.port = int(service.stdout.readline().rsplit(":", 1)[1])
             self.assertIn("2027-01-31", self.ask("agent", "query", query=SELECT)[2])
             self.callers["agent"], self.revision = [], 3
-            (self.dir / "access.toml").write_text(self.access(), encoding="utf-8")
+            (self.dir / "access.toml").write_text(self.access(), encoding="utf-8", newline="\n")
             self.assertEqual(run("apply", self.dir / "access.toml", "--state", self.state).returncode, 0)
             self.assertEqual(self.ask("agent", "query", query=SELECT), self.refusal())
             self.assertIn("2027-01-31", self.ask("client", "query", query=SELECT)[2])
@@ -892,7 +892,7 @@ class Model(unittest.TestCase):
                 shutil.copy(FORMAL / name, work)
             java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]
             r = subprocess.run([*java, "tlc2.TLC", "-config", config, "-workers", "1", "-deadlock", "Access.tla"],
-                               capture_output=True, text=True, cwd=work, timeout=600)
+                               capture_output=True, text=True, cwd=work, timeout=600, encoding="utf-8")
         steps = [line.split("<")[1].split(" ")[0] for line in r.stdout.splitlines() if line.startswith("State ")]
         return r.returncode, r.stdout, steps[1:]
 

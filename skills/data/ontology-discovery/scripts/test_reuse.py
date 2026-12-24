@@ -161,7 +161,7 @@ class Project(tt.Project):
         args = ["--sources", self.write_sources(), "--question", self.write_question(), "--report", self.dir / name]
         if authority:
             args += ["--authority", self.write_roster()]
-        r = subprocess.run([sys.executable, str(HERE / "reuse.py"), *map(str, args)], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(HERE / "reuse.py"), *map(str, args)], capture_output=True, text=True, encoding="utf-8")
         path = self.dir / name
         if r.returncode == 2:
             self.case.assertFalse(path.exists(), r.stderr)
@@ -248,7 +248,7 @@ class Unread(Base):
         self.state(p.rule("gap"), "blocked", "alternative 2")
 
     def test_a_changed_or_missing_file_leaves_the_alternative_unverified(self):
-        for change in (lambda f: f.write_text("something else\n"), lambda f: f.unlink()):
+        for change in (lambda f: f.write_text("something else\n", encoding="utf-8", newline="\n"), lambda f: f.unlink()):
             p = Project(self)
             change(p.dir / "risk.txt")
             report = self.state(p.rule("map"), "blocked", "alternative 1")
@@ -508,7 +508,7 @@ class Ruling(Base):
             p.rewrite("I1", (p.dir / "ruling.txt").read_bytes() + b"\xff\n")
 
         def changed(p, s):
-            p.file("ruling.txt", (p.dir / "ruling.txt").read_text() + "More.\n")
+            p.file("ruling.txt", (p.dir / "ruling.txt").read_text(encoding="utf-8") + "More.\n")
 
         def gone(p, s):
             (p.dir / "ruling.txt").unlink()
@@ -593,7 +593,7 @@ class Ruling(Base):
         glossary = p.dir / "glossary.md"
         glossary.unlink()
         p.rule("gap")
-        glossary.write_text(GLOSSARY)
+        glossary.write_text(GLOSSARY, encoding="utf-8", newline="\n")
         self.state(p, "blocked", "first line")
         p = Project(self).alternatives(Project.climate()).conflict()
         climate = next(s for s in p.sources if s["id"] == "V2")
@@ -877,7 +877,7 @@ class Input(unittest.TestCase):
         p.file("report.json", "keep me")
         r = subprocess.run([sys.executable, str(HERE / "reuse.py"), "--sources", str(p.write_sources()), "--question",
                             str(p.write_question()), "--report", str(p.dir / "report.json")], capture_output=True)
-        self.assertEqual((r.returncode, (p.dir / "report.json").read_text()), (2, "keep me"))
+        self.assertEqual((r.returncode, (p.dir / "report.json").read_text(encoding="utf-8")), (2, "keep me"))
 
     def test_a_question_with_no_alternative_can_be_a_gap(self):
         p = Project(self).alternatives()

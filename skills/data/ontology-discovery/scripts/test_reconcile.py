@@ -119,7 +119,7 @@ class Project(tw.Project):
         r = subprocess.run([sys.executable, "-c", tw.WRAPPER, str(HERE / "reconcile.py"), *map(str, args)],
                            capture_output=True, text=True, cwd=self.dir,
                            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1",
-                                **(env or {})})
+                                **(env or {})}, encoding="utf-8")
         self.case.assertNotIn("NETWORK ATTEMPT", r.stderr)
         self.case.assertNotIn("Traceback", r.stderr)
         path = self.dir / report
@@ -471,7 +471,7 @@ class Reconcile(unittest.TestCase):
                          ('"sha256": "', '"sha256": "0')):
             p = Project(self).link()
             path = p.candidates()
-            path.write_text(path.read_text().replace(old, new))
+            path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8", newline="\n")
             code, out, _ = p.reconcile()
             self.assertEqual(code, 2, (new, out))
             self.assertNotIn("four thousand", out)
@@ -479,7 +479,7 @@ class Reconcile(unittest.TestCase):
     def test_the_place_of_a_clause_is_worked_out_again(self):
         p = Project(self).link(states=5000, unit="USD")
         path = p.candidates()
-        path.write_text(path.read_text().replace('"lines": [3, 3]', '"lines": [88, 99]'))
+        path.write_text(path.read_text(encoding="utf-8").replace('"lines": [3, 3]', '"lines": [88, 99]'), encoding="utf-8", newline="\n")
         _, out, report = p.reconcile()
         self.assertEqual(report["pairs"][0]["document"]["lines"], [3, 3], out)
 
@@ -504,7 +504,7 @@ class Reconcile(unittest.TestCase):
         self.assertEqual((code, pair["outcome"], pair["since_previous"]), (1, "conflicts", "changed"), out)
         self.assertEqual(report["previous"], {"sha256": tw.sha(first.encode())})
         self.assertTrue(any("link 1 changed" in line for line in report["to_review"]))
-        self.assertEqual((p.dir / "one.json").read_text(), first)
+        self.assertEqual((p.dir / "one.json").read_text(encoding="utf-8"), first)
 
     def test_a_pair_is_known_by_its_links_name_whatever_changed(self):
         p = Project(self, protected=("D", "E"))
@@ -589,7 +589,7 @@ class Reconcile(unittest.TestCase):
         p = Project(self).link()
         p.file("reconciled.json", "mine")
         code, out, _ = p.reconcile()
-        self.assertEqual((code, (p.dir / "reconciled.json").read_text()), (2, "mine"), out)
+        self.assertEqual((code, (p.dir / "reconciled.json").read_text(encoding="utf-8")), (2, "mine"), out)
 
     def test_an_identifier_list_that_is_not_clear_is_refused(self):
         for link in ({"unit": "USD"}, {"type": "number"}, {"states": "5000", "type": "duration"},
@@ -612,19 +612,19 @@ class Reconcile(unittest.TestCase):
         self.assertIn("protected_columns = []", text)
         text = text.replace("protected_columns = []", 'protected_columns = ["E"]')
         for pin in ("extraction", "workbook", "profile"):
-            line = next(x for x in p.identifiers().read_text().splitlines() if x.startswith(pin))
+            line = next(x for x in p.identifiers().read_text(encoding="utf-8").splitlines() if x.startswith(pin))
             text = re.sub(rf"{pin}_sha256 = '0+'", line, text)
         filled = p.file("filled.toml", text)
         code, out = reconcile.run(p.write_sources(), p.dir / "candidates.json", p.dir / "profile.toml", filled,
                                   p.dir / "out.json")
-        self.assertEqual(json.loads((p.dir / "out.json").read_text())["pairs"][0]["outcome"], "agrees", out)
+        self.assertEqual(json.loads((p.dir / "out.json").read_text(encoding="utf-8"))["pairs"][0]["outcome"], "agrees", out)
 
     def test_a_clause_with_two_labels_is_one_account(self):
         p = Project(self).link()
         path = p.candidates(FIRST, FIRST)
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         data["items"][1]["label"] = "term"
-        path.write_text(json.dumps(data))
+        path.write_text(json.dumps(data), encoding="utf-8", newline="\n")
         _, out, report = p.reconcile()
         self.assertEqual((len(report["pairs"]), report["pairs"][0]["document"]["labels"]), (1, ["claim", "term"]), out)
 

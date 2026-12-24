@@ -74,6 +74,7 @@ import stat
 import sys
 import tomllib
 import unicodedata
+from pathlib import Path
 
 LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
 
@@ -266,7 +267,7 @@ def table_list(value, where, nonempty=True):
 
 def inside(base, relative, where):
     """The real path of a relative path that stays inside base, after following links."""
-    if not isinstance(relative, str) or not relative or os.path.isabs(relative) or ONE_LINE_BREAKERS.search(relative):
+    if not isinstance(relative, str) or not relative or Path(relative).anchor or ONE_LINE_BREAKERS.search(relative):
         raise Invalid(f"{where} must be a relative path")
     real = os.path.realpath(os.path.join(base, relative))
     if os.path.commonpath([real, base]) != base:

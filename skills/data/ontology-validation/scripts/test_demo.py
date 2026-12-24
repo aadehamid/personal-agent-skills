@@ -55,6 +55,9 @@ RULE = "A demonstration order is held when eight units arrive"
 INTEGER = "http://www.w3.org/2001/XMLSchema#integer"
 
 
+DRIVE = ("C:records.ttl", "C:/records.ttl") if os.name == "nt" else ()   # a drive leaves the folder without "/" or ".."
+
+
 def sha(text):
     return hashlib.sha256(text.encode() if isinstance(text, str) else text).hexdigest()
 
@@ -65,7 +68,7 @@ class Case(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         for name, text in (("model.ttl", MODEL), ("differences.rq", DIFFERENCES), ("terms.rq", TERMS), ("count.rq", COUNT),
                            ("missing.rq", MISSING)):
-            (self.dir / name).write_text(text)
+            (self.dir / name).write_text(text, encoding="utf-8", newline="\n")
         self.pack()
         self.session()
 
@@ -73,21 +76,21 @@ class Case(unittest.TestCase):
         text = f"session = 'ontology-session/1'\nmodel = [{model}]\n"
         for q, reads in (questions or (("differences", "data"), ("missing", "data"), ("count", "data"), ("terms", "model"))):
             text += f"[[question]]\nid = '{q}'\nquery = '{q}.rq'\nreads = '{reads}'\n"
-        (self.dir / name).write_text(text + binding)
+        (self.dir / name).write_text(text + binding, encoding="utf-8", newline="\n")
         return name
 
     def pack(self, records=RECORDS, answer=2, model=None, folder="pack", space=SPACE):
         where = self.dir / folder
         where.mkdir(exist_ok=True)
-        (where / "records.ttl").write_text(records)
+        (where / "records.ttl").write_text(records, encoding="utf-8", newline="\n")
         head = "multiplicity = 'multiset'\norder = 'any'\ncomparison = 'rdf-term'\ngraph_scope = 'default'\ninference = 'none'\n"
         (where / "missing.toml").write_text(
             f"contract = 'answer-set/1'\nquestion = 'missing'\nquery = 'missing.rq'\nvariables = ['order']\n{head}"
-            f"expected = [['<{SPACE}order-2>']]\nbasis = 'The second order has no receipt.'\n")
+            f"expected = [['<{SPACE}order-2>']]\nbasis = 'The second order has no receipt.'\n", encoding="utf-8", newline="\n")
         (where / "count.toml").write_text(
             f"contract = 'exact-answer/1'\nquestion = 'count'\nquery = 'count.rq'\nvariable = 'orders'\nexpected = "
             f"'\"{answer + 1}\"^^<{INTEGER}>'\nmultiplicity = 'exactly-one'\ncomparison = 'rdf-term'\ngraph_scope = 'default'\n"
-            "inference = 'none'\nbasis = 'Three orders were made up.'\n")
+            "inference = 'none'\nbasis = 'Three orders were made up.'\n", encoding="utf-8", newline="\n")
         for q in ("missing.rq", "count.rq"):
             shutil.copy(self.dir / q, where / q)
         text = (f"demo = 'ontology-demo/1'\nid = 'short-delivery'\nversion = '1'\nscenario = 'Ten ordered, eight received'\n"
@@ -97,7 +100,7 @@ class Case(unittest.TestCase):
             text += f"[[query]]\npath = '{q}'\nsha256 = '{sha((where / q).read_bytes())}'\n"
         for c in ("missing.toml", "count.toml"):
             text += f"[[expect]]\npath = '{c}'\nsha256 = '{sha((where / c).read_bytes())}'\n"
-        (where / "demo.toml").write_text(text)
+        (where / "demo.toml").write_text(text, encoding="utf-8", newline="\n")
 
     def run_(self, *args, code=0):
         out, err = io.StringIO(), io.StringIO()
@@ -159,7 +162,7 @@ class Switch(Case):
 
     def test_a_model_that_changes_ends_the_demonstration(self):
         self.run_("on", "session.toml")
-        (self.dir / "model.ttl").write_text(MODEL + ":Invoice a owl:Class .\n")
+        (self.dir / "model.ttl").write_text(MODEL + ":Invoice a owl:Class .\n", encoding="utf-8", newline="\n")
         self.assertIn("run on again", self.ask("count", "--demo", code=1))
         self.assertIn("run on again", self.run_("status", "session.toml", code=1))
         self.run_("off", "session.toml")
@@ -168,17 +171,17 @@ class Switch(Case):
     def test_a_model_question_needs_no_pack(self):
         self.run_("on", "session.toml")
         plain = self.ask("terms")
-        (self.dir / "pack/records.ttl").write_text("broken <")
+        (self.dir / "pack/records.ttl").write_text("broken <", encoding="utf-8", newline="\n")
         self.assertEqual(self.ask("terms", "--demo"), plain)
 
     def test_the_order_that_a_query_asks_for_is_kept(self):
         self.run_("on", "session.toml")
-        (self.dir / "differences.rq").write_text(DIFFERENCES + "ORDER BY DESC(?order)")
+        (self.dir / "differences.rq").write_text(DIFFERENCES + "ORDER BY DESC(?order)", encoding="utf-8", newline="\n")
         self.assertEqual([row[0][-2] for row in self.ask("differences", "--demo")["rows"]], ["3", "2", "1"])
 
     def test_a_pack_that_changes_is_refused(self):
         self.run_("on", "session.toml")
-        (self.dir / "pack/records.ttl").write_text(RECORDS.replace("8", "9"))
+        (self.dir / "pack/records.ttl").write_text(RECORDS.replace("8", "9"), encoding="utf-8", newline="\n")
         self.assertIn("not the file that demo.toml names", self.ask("count", "--demo", code=1))
         self.pack(RECORDS.replace("8", "9"))
         self.assertIn("run on again", self.ask("count", "--demo", code=1))
@@ -188,7 +191,7 @@ class Switch(Case):
 
     def test_a_query_that_changes_ends_the_demonstration(self):
         self.run_("on", "session.toml")
-        (self.dir / "count.rq").write_text(COUNT.replace("?o a :Order", "?o :received ?r"))
+        (self.dir / "count.rq").write_text(COUNT.replace("?o a :Order", "?o :received ?r"), encoding="utf-8", newline="\n")
         self.assertIn("another query of count", self.ask("count", "--demo", code=1))
         self.assertIn("another query of count", self.ask("differences", "--demo", code=1))
 
@@ -197,12 +200,12 @@ class Switch(Case):
         self.run_("on", "session.toml")
         changed, real = COUNT.replace("?o a :Order", "?o :received ?r"), demo.ca.read_query
         for first, second in ((changed, COUNT), (COUNT, changed)):
-            (self.dir / "count.rq").write_text(first)
+            (self.dir / "count.rq").write_text(first, encoding="utf-8", newline="\n")
 
             def read_query(path, variables):
                 out = real(path, variables)
                 if Path(path).parent == self.dir:
-                    (self.dir / "count.rq").write_text(second)
+                    (self.dir / "count.rq").write_text(second, encoding="utf-8", newline="\n")
                 return out
             with mock.patch.object(demo.ca, "read_query", read_query):
                 if first == COUNT:
@@ -212,19 +215,19 @@ class Switch(Case):
 
     def test_a_question_without_an_expected_answer_is_asked_as_it_is_now(self):
         self.run_("on", "session.toml")
-        (self.dir / "differences.rq").write_text(COUNT)
+        (self.dir / "differences.rq").write_text(COUNT, encoding="utf-8", newline="\n")
         self.assertEqual(self.ask("differences", "--demo")["rows"], [[f'"3"^^<{INTEGER}>']])
 
     def test_a_file_that_appears_while_the_pack_is_checked_is_kept(self):
         switch, real = self.dir / "session.toml.demo-on", demo.check
         for text, words in (("my notes", "not a switch"), (None, "somebody else")):
             def check(*args):
-                switch.write_text(text or "x")
+                switch.write_text(text or "x", encoding="utf-8", newline="\n")
                 return real(*args)
             state = demo.Session.state if text else lambda session: None
             with self.subTest(text), mock.patch.object(demo, "check", check), mock.patch.object(demo.Session, "state", state):
                 self.assertIn(words, self.run_("on", "session.toml", code=2))
-            self.assertEqual(switch.read_text(), text or "x")
+            self.assertEqual(switch.read_text(encoding="utf-8"), text or "x")
             switch.unlink()
 
     def test_a_switch_that_was_interrupted(self):
@@ -245,8 +248,8 @@ class Switch(Case):
         self.assertFalse((self.dir / "session.toml.demo-on").exists())
 
     def test_blank_nodes_have_the_same_names_in_every_export(self):
-        (self.dir / "model.ttl").write_text(MODEL + ":Order rdfs:subClassOf [ a owl:Restriction ], [ a owl:Class ] .\n")
-        (self.dir / "differences.rq").write_text("SELECT ?s ?o WHERE { ?s ?p ?o }")
+        (self.dir / "model.ttl").write_text(MODEL + ":Order rdfs:subClassOf [ a owl:Restriction ], [ a owl:Class ] .\n", encoding="utf-8", newline="\n")
+        (self.dir / "differences.rq").write_text("SELECT ?s ?o WHERE { ?s ?p ?o }", encoding="utf-8", newline="\n")
         self.pack()
         self.run_("on", "session.toml")
         first = self.ask("differences", "--demo")
@@ -256,10 +259,10 @@ class Switch(Case):
 
     def test_blank_nodes_of_two_files(self):
         for name in ("a.ttl", "b.ttl"):
-            (self.dir / name).write_text(MODEL + "".join(f"[] rdfs:label '{name}{i}' .\n" for i in range(3)))
+            (self.dir / name).write_text(MODEL + "".join(f"[] rdfs:label '{name}{i}' .\n" for i in range(3)), encoding="utf-8", newline="\n")
         self.session(model="'a.ttl', 'b.ttl'", questions=(("differences", "model"),))
         (self.dir / "differences.rq").write_text("SELECT ?s ?o WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?o "
-                                                 "FILTER isBlank(?s) }")
+                                                 "FILTER isBlank(?s) }", encoding="utf-8", newline="\n")
         self.assertEqual({json.dumps(self.ask("differences")["rows"]) for _ in range(12)},
                          {json.dumps([[f"_:b{k * 3 + i + 1}", f'"{name}{i}"'] for k, name in enumerate(("a.ttl", "b.ttl"))
                                       for i in range(3)])})
@@ -267,11 +270,11 @@ class Switch(Case):
     def test_rows_that_the_query_leaves_open_are_the_same_every_time(self):
         """Ties after ORDER BY, and which rows LIMIT keeps, each in a process of its own."""
         more = "".join(f":C{i} a owl:Class ; rdfs:subClassOf [ rdfs:label 'x{i}' ] .\n" for i in range(30))
-        (self.dir / "model.ttl").write_text(MODEL + more)
+        (self.dir / "model.ttl").write_text(MODEL + more, encoding="utf-8", newline="\n")
         for query in ("SELECT ?s ?k WHERE { ?s a ?k } ORDER BY ?k", "SELECT * WHERE { ?s ?p ?o } ORDER BY ?p",
                       "SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 9", "SELECT ?s ?o WHERE { ?s rdfs:label ?o } LIMIT 9"):
             query = "PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> " + query
-            (self.dir / "differences.rq").write_text(query)
+            (self.dir / "differences.rq").write_text(query, encoding="utf-8", newline="\n")
             self.pack()
             self.run_("on", "session.toml")
             said = {subprocess.run([sys.executable, "-W", "ignore", demo.__file__, "ask", str(self.dir / "session.toml"),
@@ -313,15 +316,15 @@ class Switch(Case):
     def test_a_model_of_two_files_wherever_they_lie(self):
         (self.dir / "more").mkdir()
         more = self.dir / "more/extra.ttl"
-        more.write_text(MODEL.replace("Purchase order", "Order form"))
+        more.write_text(MODEL.replace("Purchase order", "Order form"), encoding="utf-8", newline="\n")
         self.session(model="'model.ttl', 'more/extra.ttl'")
         self.pack(model=demo.Model([more, self.dir / "model.ttl"]).sha256)
         self.run_("on", "session.toml")
         self.ask("count", "--demo")
-        more.write_text("<extra> a <https://purchasing.example/terms#Order> .")
+        more.write_text("<extra> a <https://purchasing.example/terms#Order> .", encoding="utf-8", newline="\n")
         self.pack(model=demo.Model([more, self.dir / "model.ttl"]).sha256)
         self.assertIn("not written in full", self.run_("on", "session.toml", code=2))
-        (self.dir / "model.jsonld").write_text('{"@id": "https://purchasing.example/x", "https://purchasing.example/y": 1}')
+        (self.dir / "model.jsonld").write_text('{"@id": "https://purchasing.example/x", "https://purchasing.example/y": 1}', encoding="utf-8", newline="\n")
         self.session(model="'model.jsonld'")
         self.assertIn("must not be JSON-LD", self.ask("terms", code=2))
         self.session(model="'model.ttl', './model.ttl'")
@@ -333,7 +336,7 @@ class Switch(Case):
         switch.rename(self.dir / "a-switch")
         for text in ("my notes", "{", "[]", '{"state": "x"}', self.dir / "a-switch", self.dir / "nowhere"):
             switch.unlink(missing_ok=True)
-            switch.write_text(text) if isinstance(text, str) else switch.symlink_to(text)
+            switch.write_text(text, encoding="utf-8", newline="\n") if isinstance(text, str) else switch.symlink_to(text)
             before = self.tree()
             for command in ("on", "off", "status"):
                 with self.subTest(text=text, command=command):
@@ -351,24 +354,24 @@ class Switch(Case):
         self.pack(answer=6)
         before = self.tree()
         self.run_("on", "session.toml", code=1)
-        (self.dir / "pack/count.toml").write_text("not TOML")
-        text = (self.dir / "pack/demo.toml").read_text().splitlines()
+        (self.dir / "pack/count.toml").write_text("not TOML", encoding="utf-8", newline="\n")
+        text = (self.dir / "pack/demo.toml").read_text(encoding="utf-8").splitlines()
         text[-1] = f"sha256 = '{sha('not TOML')}'"
-        (self.dir / "pack/demo.toml").write_text("\n".join(text))
+        (self.dir / "pack/demo.toml").write_text("\n".join(text), encoding="utf-8", newline="\n")
         before.update({n: (self.dir / n).read_bytes() for n in ("pack/count.toml", "pack/demo.toml")})
         self.assertIn("cannot read contract", self.run_("on", "session.toml", code=2))
         self.assertEqual(self.tree(), before)
         self.ask("count", "--demo", code=1)
 
     def test_a_pack_for_another_query(self):
-        (self.dir / "count.rq").write_text(COUNT + "# a new version\n")
+        (self.dir / "count.rq").write_text(COUNT + "# a new version\n", encoding="utf-8", newline="\n")
         self.assertIn("another query of count", self.run_("on", "session.toml", code=1))
 
     def test_an_expected_answer_whose_query_the_pack_does_not_name(self):
         toml = self.dir / "pack/demo.toml"
         entry = f"[[query]]\npath = 'count.rq'\nsha256 = '{sha(COUNT)}'\n"
-        self.assertIn(entry, toml.read_text())
-        toml.write_text(toml.read_text().replace(entry, ""))
+        self.assertIn(entry, toml.read_text(encoding="utf-8"))
+        toml.write_text(toml.read_text(encoding="utf-8").replace(entry, ""), encoding="utf-8", newline="\n")
         self.assertIn("uses a query that the pack does not name", self.run_("on", "session.toml", code=2))
         self.assertIn("switched off", self.ask("count", "--demo", code=1))
 
@@ -378,10 +381,10 @@ class Switch(Case):
             self.assertIn('missing, which is no "data" question', self.run_("on", "session.toml", code=2))
 
     def test_a_model_that_holds_something_of_the_pack(self):
-        (self.dir / "model.ttl").write_text(MODEL + f"<{SPACE}order-9> a :Order .\n")
+        (self.dir / "model.ttl").write_text(MODEL + f"<{SPACE}order-9> a :Order .\n", encoding="utf-8", newline="\n")
         self.pack()
         self.assertIn("model itself holds", self.run_("on", "session.toml", code=1))
-        (self.dir / "model.n3").write_text(MODEL + "@prefix x: <https://demo.example/> . x:short-delivery\\/order-1 a :Order .\n")
+        (self.dir / "model.n3").write_text(MODEL + "@prefix x: <https://demo.example/> . x:short-delivery\\/order-1 a :Order .\n", encoding="utf-8", newline="\n")
         self.session(model="'model.n3'")
         self.pack(model=demo.Model([self.dir / "model.n3"]).sha256)
         self.assertIn("model itself holds", self.run_("on", "session.toml", code=1))
@@ -389,9 +392,9 @@ class Switch(Case):
     def test_an_export_is_new_and_labelled(self):
         self.run_("on", "session.toml")
         self.ask("count", "--demo", "--export", self.dir / "count.json")
-        self.assertEqual(json.loads((self.dir / "count.json").read_text())["label"], "Synthetic demonstration: short-delivery")
+        self.assertEqual(json.loads((self.dir / "count.json").read_text(encoding="utf-8"))["label"], "Synthetic demonstration: short-delivery")
         self.ask("terms", "--export", self.dir / "count.json", code=2)
-        self.assertIn("Synthetic demonstration: short-delivery", (self.dir / "count.json").read_text())
+        self.assertIn("Synthetic demonstration: short-delivery", (self.dir / "count.json").read_text(encoding="utf-8"))
         self.run_("off", "session.toml")
         self.ask("count", "--demo", "--export", self.dir / "off.json", code=1)
         self.assertFalse((self.dir / "off.json").exists())
@@ -416,53 +419,53 @@ class Packs(Case):
         self.assertIn("no record", self.run_("on", "session.toml", code=2))
 
     def test_data_in_a_named_graph(self):
-        text = (self.dir / "pack/demo.toml").read_text()
+        text = (self.dir / "pack/demo.toml").read_text(encoding="utf-8")
         data = RECORDS.replace("d:order-3 a", "GRAPH d:g { d:order-9 a :Order }\nd:order-3 a")
-        (self.dir / "pack/records.trig").write_text(data)
-        (self.dir / "pack/demo.toml").write_text(text.replace("records.ttl", "records.trig").replace(sha(RECORDS), sha(data)))
+        (self.dir / "pack/records.trig").write_text(data, encoding="utf-8", newline="\n")
+        (self.dir / "pack/demo.toml").write_text(text.replace("records.ttl", "records.trig").replace(sha(RECORDS), sha(data)), encoding="utf-8", newline="\n")
         self.assertIn("must not name a graph", self.run_("on", "session.toml", code=2))
 
     def test_a_file_that_is_not_the_one_named(self):
-        (self.dir / "pack/records.ttl").write_text(RECORDS + "\n")
+        (self.dir / "pack/records.ttl").write_text(RECORDS + "\n", encoding="utf-8", newline="\n")
         self.assertIn("file 1 is not the file", self.run_("on", "session.toml", code=2))
 
     def test_paths_stay_inside_the_pack(self):
-        good = (self.dir / "pack/demo.toml").read_text()
-        for path in ("../model.ttl", "/etc/hosts", "./records.ttl", "a\\\\b.ttl", "demo.toml"):
+        good = (self.dir / "pack/demo.toml").read_text(encoding="utf-8")
+        for path in ("../model.ttl", "/etc/hosts", "./records.ttl", "a\\\\b.ttl", "demo.toml", *DRIVE):
             with self.subTest(path):
-                (self.dir / "pack/demo.toml").write_text(good.replace("path = 'records.ttl'", f'path = "{path}"'))
+                (self.dir / "pack/demo.toml").write_text(good.replace("path = 'records.ttl'", f'path = "{path}"'), encoding="utf-8", newline="\n")
                 self.assertIn("a file inside the pack", self.run_("on", "session.toml", code=2))
-        (self.dir / "pack/demo.toml").write_text(good)
+        (self.dir / "pack/demo.toml").write_text(good, encoding="utf-8", newline="\n")
         (self.dir / "pack/records.ttl").rename(self.dir / "elsewhere.ttl")
         (self.dir / "pack/records.ttl").symlink_to(self.dir / "elsewhere.ttl")
         self.assertIn("is a link", self.run_("on", "session.toml", code=2))
         (self.dir / "shared").mkdir()
         (self.dir / "elsewhere.ttl").rename(self.dir / "shared/records.ttl")
         (self.dir / "pack/data").symlink_to(self.dir / "shared")
-        (self.dir / "pack/demo.toml").write_text(good.replace("'records.ttl'", "'data/records.ttl'"))
+        (self.dir / "pack/demo.toml").write_text(good.replace("'records.ttl'", "'data/records.ttl'"), encoding="utf-8", newline="\n")
         self.assertIn("lies behind one", self.run_("on", "session.toml", code=2))
         (self.dir / "pack/data").unlink()
         (self.dir / "shared").rename(self.dir / "pack/data")
         self.run_("on", "session.toml")
 
     def test_files_that_are_not_valid(self):
-        good, session = (self.dir / "pack/demo.toml").read_text(), (self.dir / "session.toml").read_text()
+        good, session = (self.dir / "pack/demo.toml").read_text(encoding="utf-8"), (self.dir / "session.toml").read_text(encoding="utf-8")
         for a, b in (("ontology-demo/1", "x"), ("version = '1'", "version = ''"), (SPACE, "https://demo.example"), ("scenario", "scene"),
                      ("rules = [", "rules = [''"), ("[[file]]", "[[files]]")):
             with self.subTest(b):
-                (self.dir / "pack/demo.toml").write_text(good.replace(a, b, 1))
+                (self.dir / "pack/demo.toml").write_text(good.replace(a, b, 1), encoding="utf-8", newline="\n")
                 self.run_("on", "session.toml", code=2)
-        (self.dir / "pack/demo.toml").write_text(good)
+        (self.dir / "pack/demo.toml").write_text(good, encoding="utf-8", newline="\n")
         for a, b in (("ontology-session/1", "x"), ("'data'", "'both'"), ("id = 'missing'", "id = 'differences'"), ("[demo]", "[live]\nquery_url = 'https://a.example/q'\n[demo]"), ("model = [", "model = ['absent.ttl', ")):
             with self.subTest(b):
-                (self.dir / "session.toml").write_text(session.replace(a, b, 1))
+                (self.dir / "session.toml").write_text(session.replace(a, b, 1), encoding="utf-8", newline="\n")
                 self.run_("on", "session.toml", code=2)
-        (self.dir / "session.toml").write_text(session.replace("id = 'terms'", "id = 'count'"))
+        (self.dir / "session.toml").write_text(session.replace("id = 'terms'", "id = 'count'"), encoding="utf-8", newline="\n")
         self.assertIn("used once", self.run_("on", "session.toml", code=2))
 
     def test_a_query_that_reaches_elsewhere(self):
         for body in ("SERVICE <http://127.0.0.1:9/q> { ?s ?p ?o }", "GRAPH ?g { ?s ?p ?o }"):
-            (self.dir / "count.rq").write_text("SELECT * WHERE { " + body + " }")
+            (self.dir / "count.rq").write_text("SELECT * WHERE { " + body + " }", encoding="utf-8", newline="\n")
             self.assertIn("another service", self.ask("count", code=2))
 
 
@@ -507,7 +510,7 @@ class Live(Case):
         self.assertEqual(self.ask("differences", session="live.toml")["rows"], [['"a"', None], ['"z"', None]])
         for query in ("SELECT (MAX(?o) AS ?orders) WHERE { ?k ?p ?o }",
                       "SELECT * WHERE { { SELECT (COUNT(?o) AS ?orders) WHERE { ?o ?p ?k } } }"):
-            (self.dir / "count.rq").write_text(query)
+            (self.dir / "count.rq").write_text(query, encoding="utf-8", newline="\n")
             self.serve(body=self.reply(["orders"]))
             self.assertIn("unavailable", self.ask("count", session="live.toml", code=1))
         for query, rows in (("SELECT ?k (COUNT(?o) AS ?orders) WHERE { ?o a ?k } GROUP BY ?k", ()),
@@ -515,7 +518,7 @@ class Live(Case):
                             ("SELECT (MAX(?o) AS ?orders) WHERE { ?k ?p ?o }", ({},)),
                             ("SELECT ?orders WHERE { { SELECT (COUNT(?o) AS ?n) (MAX(?o) AS ?orders) WHERE { ?o ?p ?k } } }", ({},))):
             with self.subTest(query):
-                (self.dir / "count.rq").write_text(query)
+                (self.dir / "count.rq").write_text(query, encoding="utf-8", newline="\n")
                 self.serve(body=self.reply(["orders", "k"] if "?k (" in query else ["orders"], *rows))
                 self.assertEqual(len(self.ask("count", session="live.toml")["rows"]), len(rows))
 
@@ -644,14 +647,14 @@ class Scan(Case):
         (out / "b.zip").write_bytes(b"PK\x03\x04broken")
         (out / "empty.zip").write_bytes(b"")
         (out / "part.xlsx").write_bytes(b"PK")
-        (out / "c.ttl").write_text("not turtle <")
+        (out / "c.ttl").write_text("not turtle <", encoding="utf-8", newline="\n")
         (out / "d").symlink_to(self.dir / "pack")
         (out / "e.txt").symlink_to(self.dir / "nowhere")
         (out / "f.pdf").write_bytes(b"%PDF-1.7")
         (out / "h.txt").write_bytes("caf\u00e9".encode("cp1252"))
-        (out / "i.jsonld").write_text('{"@context": "http://127.0.0.1:9/context", "@id": "x:y"}')
-        (out / "j.json").write_text('{"@graph": [{"@context": [{"@import": "http://127.0.0.1:9/context"}], "@id": "x:y"}]}')
-        (out / "l.json").write_text('{"@context": ["http://127.0.0.1:9/context"], "@id": "x:y"}')
+        (out / "i.jsonld").write_text('{"@context": "http://127.0.0.1:9/context", "@id": "x:y"}', encoding="utf-8", newline="\n")
+        (out / "j.json").write_text('{"@graph": [{"@context": [{"@import": "http://127.0.0.1:9/context"}], "@id": "x:y"}]}', encoding="utf-8", newline="\n")
+        (out / "l.json").write_text('{"@context": ["http://127.0.0.1:9/context"], "@id": "x:y"}', encoding="utf-8", newline="\n")
         (out / "k").mkdir()
         (out / "k").chmod(0)
         self.addCleanup((out / "k").chmod, 0o700)
@@ -670,12 +673,12 @@ class Scan(Case):
     def test_the_names_of_folders(self):
         top = self.dir / "Synthetic demonstration: short-delivery"
         (top / "synthetic demonstration: short-delivery 2").mkdir(parents=True)
-        (top / "notes.txt").write_text("nothing")
+        (top / "notes.txt").write_text("nothing", encoding="utf-8", newline="\n")
         said = self.scan(top, code=1)
         self.assertIn("TRACE Synthetic demonstration: short-delivery: the label", said)
         self.assertIn("TRACE synthetic demonstration: short-delivery 2: the label", said)
         (self.dir / "clean").mkdir()
-        (self.dir / "clean/notes.txt").write_text("nothing")
+        (self.dir / "clean/notes.txt").write_text("nothing", encoding="utf-8", newline="\n")
         (self.dir / "linked").mkdir()
         (self.dir / "linked/synthetic demonstration: short-delivery").symlink_to(self.dir / "clean")
         self.assertIn(": the label", self.scan(self.dir / "linked/synthetic demonstration: short-delivery", code=1))
@@ -685,7 +688,7 @@ class Scan(Case):
 
     def test_only_with_the_model_that_the_pack_was_made_for(self):
         """A model that took over a text of the pack would hide that text."""
-        (self.dir / "copy.ttl").write_text(MODEL + ':Order rdfs:comment "Pallet of blue heron feeders" .\n')
+        (self.dir / "copy.ttl").write_text(MODEL + ':Order rdfs:comment "Pallet of blue heron feeders" .\n', encoding="utf-8", newline="\n")
         self.assertIn("copy.ttl: a text of the pack", self.scan(self.dir / "copy.ttl", code=1))
         shutil.copy(self.dir / "copy.ttl", self.dir / "model.ttl")
         self.assertIn("not the model that the pack was made for", self.scan(self.dir / "copy.ttl", code=2))
@@ -693,20 +696,20 @@ class Scan(Case):
     def test_a_time_is_no_text(self):
         time = '"2026-12-23T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>'
         self.pack(RECORDS + f"d:order-4 :at {time} .\n")
-        (self.dir / "release.ttl").write_text(MODEL + f"<https://purchasing.example/terms> :issued {time} .\n")
+        (self.dir / "release.ttl").write_text(MODEL + f"<https://purchasing.example/terms> :issued {time} .\n", encoding="utf-8", newline="\n")
         self.scan(self.dir / "release.ttl", code=0)
 
     def test_a_model_that_writes_a_shared_text_in_another_way(self):
-        (self.dir / "model.ttl").write_text(MODEL.replace("Purchase order", 'Purchase \\"order\\"'))
+        (self.dir / "model.ttl").write_text(MODEL.replace("Purchase order", 'Purchase \\"order\\"'), encoding="utf-8", newline="\n")
         self.pack(RECORDS.replace("Purchase order", 'Purchase \\u0022order\\"'))
         self.scan(self.dir / "model.ttl", code=0)
 
     def test_a_wide_text_file_is_read(self):
-        (self.dir / "wide.txt").write_text("nothing to see", encoding="utf-16")
+        (self.dir / "wide.txt").write_text("nothing to see", encoding="utf-16", newline="\n")
         self.scan(self.dir / "wide.txt", code=0)
 
     def test_a_text_that_the_model_has_too_is_no_trace(self):
-        (self.dir / "report.txt").write_text("Purchase order. Label a synthetic demonstration as such.")
+        (self.dir / "report.txt").write_text("Purchase order. Label a synthetic demonstration as such.", encoding="utf-8", newline="\n")
         self.scan(self.dir / "report.txt", code=0)
 
     def test_after_the_demonstration_only_its_export_shows_it(self):

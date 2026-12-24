@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import io
 from pathlib import Path
+import os
 import re
 import sys
 import tempfile
@@ -130,7 +131,7 @@ class Case(unittest.TestCase):
         text = "\n".join({**self.parts, **changed}.values())
         for name, content in self.files.items():
             text = text.replace("{" + name + "}", sha(content))
-        (self.dir / "guide.toml").write_text(text)
+        (self.dir / "guide.toml").write_text(text, encoding="utf-8", newline="\n")
 
     def run_(self, *args, code=0):
         out, err = io.StringIO(), io.StringIO()
@@ -148,7 +149,7 @@ class Case(unittest.TestCase):
         out.unlink(missing_ok=True)
         said = self.run_("build", self.dir / "guide.toml", "--out", out, code=code)
         self.assertEqual(out.exists(), code == 0)
-        return out.read_text() if code == 0 else said
+        return out.read_text(encoding="utf-8") if code == 0 else said
 
     def part(self, name, old, new):
         self.assertIn(old, self.parts[name])
@@ -184,7 +185,7 @@ class Steps(Case):
 
     def test_a_source_that_moved(self):
         self.write()
-        (self.dir / "decision.md").write_text(DECISION + "\n")
+        (self.dir / "decision.md").write_text(DECISION + "\n", encoding="utf-8", newline="\n")
         self.assertIn("decision.md changed", self.again(1))
         self.files["decision.md"] = DECISION.replace("up to", "up to and over")
         self.assertIn("the quote is not there", self.build(1))
@@ -200,10 +201,10 @@ class Steps(Case):
 
     def test_a_built_guide_that_is_no_longer_right(self):
         self.build()
-        (self.dir / "guide.md").write_text((self.dir / "guide.md").read_text().replace("Not done", "Done"))
+        (self.dir / "guide.md").write_text((self.dir / "guide.md").read_text(encoding="utf-8").replace("Not done", "Done"), encoding="utf-8", newline="\n")
         self.assertIn("not what its sources give", self.run_("check", self.dir / "guide.toml", self.dir / "guide.md", code=1))
         self.build()
-        (self.dir / "run.txt").write_text("failed\n")
+        (self.dir / "run.txt").write_text("failed\n", encoding="utf-8", newline="\n")
         self.assertIn("run.txt changed", self.run_("check", self.dir / "guide.toml", self.dir / "guide.md", code=1))
         self.write()
         self.assertIn("cannot read", self.run_("check", self.dir / "guide.toml", self.dir / "none.md", code=2))
@@ -216,7 +217,7 @@ class Steps(Case):
                 path = self.parts["path"].replace("'Decision'", f"'{under}'").replace(
                     "A clerk pays an invoice line only up to the quantity that was received.", quote)
                 self.build(code, path=path)
-        self.assertIn("> Nobody pays before a receipt.\n", (self.dir / "guide.md").read_text())
+        self.assertIn("> Nobody pays before a receipt.\n", (self.dir / "guide.md").read_text(encoding="utf-8"))
 
     def test_how_to_read_it_explains_only_what_is_there(self):
         text = self.build(**self.part("head", "made =", "terms = { digest = 'a *fingerprint*' }\nmade ="))
@@ -430,9 +431,9 @@ class Steps(Case):
         with unittest.mock.patch.object(guide, "open", opened, create=True):
             self.assertIn("cannot write", self.run_("build", self.dir / "guide.toml", "--out", out, code=2))
         self.assertFalse(out.exists())
-        out.write_text("mine")
+        out.write_text("mine", encoding="utf-8", newline="\n")
         self.run_("build", self.dir / "guide.toml", "--out", out, code=2)
-        self.assertEqual(out.read_text(), "mine")
+        self.assertEqual(out.read_text(encoding="utf-8"), "mine")
 
     def test_every_path_needs_evidence_approval_and_recovery(self):
         for stage in ("evidence", "approval", "recovery"):
@@ -570,16 +571,16 @@ class Models(Case):
         for name, words in (("Budget.tla", "The model changed"), ("Budget.cfg", "The config changed"),
                             ("budget.py", "The code changed")):
             self.write()
-            (self.dir / name).write_text("other")
+            (self.dir / name).write_text("other", encoding="utf-8", newline="\n")
             text = self.again()
             self.assertIn(f"**Out of date.** {words}", text)
             for gone in ("The rule breaks", "| 0 |", "mermaid"):
                 self.assertNotIn(gone, text)
-        (self.dir / "Budget.tla").write_text("other")
+        (self.dir / "Budget.tla").write_text("other", encoding="utf-8", newline="\n")
         self.assertIn("The model and the code changed", self.again())
         for name in ("tlc.out", "chart.mmd"):
             self.write()
-            (self.dir / name).write_text("other")
+            (self.dir / name).write_text("other", encoding="utf-8", newline="\n")
             self.assertIn(f"{name} changed", self.again(1))
 
     def test_output_that_does_not_belong_to_the_model(self):
@@ -620,7 +621,7 @@ class Models(Case):
         self.assertIn("a comment inside a comment", self.build(2))
         self.files["Budget.cfg"] = CONFIG
         self.write()
-        (self.dir / "Budget.cfg").write_text(CONFIG + "(* one (* two *) three *)\n")
+        (self.dir / "Budget.cfg").write_text(CONFIG + "(* one (* two *) three *)\n", encoding="utf-8", newline="\n")
         self.assertIn("**Out of date.** The config changed", self.again())
         self.files["Budget.cfg"] = CONFIG + "CONSTANT WithinLimit <- TypeOK\n"
         self.assertIn("something else in the place of WithinLimit", self.build(2))
@@ -686,7 +687,7 @@ class Models(Case):
         self.files["Worker.tla"] = "---- MODULE Worker ----\n====\n"
         named = self.part("model", "code =", "modules = [{ path = 'Worker.tla', sha256 = '{Worker.tla}' }]\ncode =")
         self.assertIn("module sha256 " + sha(self.files["Worker.tla"])[:12], self.build(**named))
-        (self.dir / "Worker.tla").write_text("other")
+        (self.dir / "Worker.tla").write_text("other", encoding="utf-8", newline="\n")
         self.assertIn("**Out of date.** A module changed", self.again())
         self.files["tlc.out"] = CLEAN
         self.assertIn("exactly the other files that TLC read: none", self.build(2, **named))
@@ -730,7 +731,7 @@ class Template(Case):
             "rehearsal.txt": "the same answers\n", "Lending.tla": "---- MODULE Lending ----\n====\n",
             "Lending.cfg": "SPECIFICATION Spec\nINVARIANT OneLoan\n",
             "tlc.txt": CLEAN.replace("module Budget", "module Lending").replace("Budget.tla", "Lending.tla")}
-        text = (Path(__file__).parent.parent / "assets/teaching-guide.toml").read_text()
+        text = (Path(__file__).parent.parent / "assets/teaching-guide.toml").read_text(encoding="utf-8")
         for name in self.files:
             text, n = re.subn(f'(path = "{re.escape(name)}",? ?\\n?sha256 = )"0{{64}}"', rf'\1"{{{name}}}"', text)
             self.assertEqual(n, 1, name)
@@ -748,6 +749,7 @@ class Wrong(Case):
                                ("source", "['colleague', 'owner']", "[]"), ("path", "[[path]]", "[[paths]]"),
                                ("model", "assumptions = ['The ledger is one file.']", "assumptions = []"),
                                ("model", "gaps = ['Power cuts.']\n", ""), ("run", "'the agent'", "''"), ("run", "'run.txt'", "'/etc/hosts'"),
+                               *([("run", "'run.txt'", "'C:run.txt'")] if os.name == "nt" else []),
                                ("head", "made =", "terms = { digest = 1 }\nmade ="), ("head", "made =", "terms = 1\nmade ="),
                                ("source", "id = 'D1'", "id = 'D1'\nid = 'D1'")):
             with self.subTest(new):

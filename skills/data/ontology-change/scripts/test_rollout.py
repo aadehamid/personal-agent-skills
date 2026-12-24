@@ -116,7 +116,7 @@ record = "current.json"
 
         @contextlib.contextmanager
         def block():
-            before = (self.home / name).read_text()
+            before = (self.home / name).read_text(encoding="utf-8")
             self.edit(name, (old, new))
             yield
             self.write(name, before)
@@ -124,7 +124,7 @@ record = "current.json"
         return block()
 
     def current_slot(self):
-        return json.loads((self.home / "current.json").read_text())["current"]["slot"]
+        return json.loads((self.home / "current.json").read_text(encoding="utf-8"))["current"]["slot"]
 
     def refresh(self, version, *only):
         for name, source in (
@@ -132,7 +132,7 @@ record = "current.json"
             ("viewer/index.html", f"viewer-{version}.html"),
         ):
             if not only or name.split("/")[0] in only:
-                self.write(name, (self.home / source).read_text())
+                self.write(name, (self.home / source).read_text(encoding="utf-8"))
 
     def quiet(self, main, args):
         out = io.StringIO()
@@ -148,7 +148,7 @@ record = "current.json"
         self.assertEqual(code, 0, out)
         today = deliver.now().date()
         fields = {"digest": out.split()[-1], "role": "till owner", "on": today, "until": today, **changes}
-        text = (TEMPLATES / "rollout/approval.toml").read_text()
+        text = (TEMPLATES / "rollout/approval.toml").read_text(encoding="utf-8")
         lines = text.splitlines()
         for key, value in fields.items():
             [at] = [n for n, line in enumerate(lines) if line.startswith(key + " ")]
@@ -175,7 +175,7 @@ complete = {{ {SAID}, on = {deliver.now().date()} }}
 
     def held_invoice(self, repair=""):
         self.nothing_done()
-        with open(self.home / "consequences.toml", "a") as f:
+        with open(self.home / "consequences.toml", "a", encoding="utf-8", newline="\n") as f:
             f.write(
                 '[[consequence]]\nid = "flour-invoice"\nwhat = "Held."\nowner = "purchasing lead"\n'
                 f'ledger = "corrections.toml"\nquestion = "flour-invoice-needs-approval"\n{repair}\n'
@@ -185,7 +185,7 @@ complete = {{ {SAID}, on = {deliver.now().date()} }}
         path = self.home / f"status-{next(self.numbers)}.json"
         code, out = self.tool("status", "--report", path)
         self.assertTrue(path.exists(), out)
-        return code, json.loads(path.read_text())
+        return code, json.loads(path.read_text(encoding="utf-8"))
 
     def assertStatus(self, code, at, may, verdict):
         found, report = self.status()
@@ -246,7 +246,7 @@ class ThereAndBack(Till):
         self.nothing_done()
         self.tool("back")
         self.refresh("1.0.0")
-        good = (self.home / "tablet/bread.ttl").read_text()
+        good = (self.home / "tablet/bread.ttl").read_text(encoding="utf-8")
         self.write("tablet/bread.ttl", good.replace('"A field."', '"Another field."'))  # it still says 1.0.0
         self.assertIn(
             "neither the old nor the new file", str(self.assertStatus(1, "unknown", "stop", "under way")["why"])
@@ -272,7 +272,7 @@ class ThereAndBack(Till):
         self.tool("back")
         self.refresh("1.0.0")
         self.assertStatus(0, "before", "use", "restored")
-        record = json.loads((self.home / "current.json").read_text())
+        record = json.loads((self.home / "current.json").read_text(encoding="utf-8"))
         record["current"]["answers"] = []
         self.write("current.json", json.dumps(record))
         self.assertStatus(0, "before", "use", "restored")
@@ -280,14 +280,14 @@ class ThereAndBack(Till):
         self.assertIn("answer CQ1 as approved", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
 
     def test_a_record_that_names_another_store_counts_for_nothing(self):
-        text = (self.home / "current.json").read_text()
+        text = (self.home / "current.json").read_text(encoding="utf-8")
         for old, new in (("/a/data", "/b/data"), ('"slot": "a"', '"slot": "b"')):
             self.assertIn(old, text)
             self.write("current.json", text.replace(old, new))
             self.assertIn("other addresses than", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
 
     def test_the_approved_days_count_and_not_those_in_the_record(self):
-        record = json.loads((self.home / "current.json").read_text())
+        record = json.loads((self.home / "current.json").read_text(encoding="utf-8"))
         record["current"]["loaded_at"] = (deliver.now() - timedelta(days=45)).isoformat()
         record["current"]["fresh_days"] = 60
         self.write("current.json", json.dumps(record))
@@ -387,7 +387,7 @@ class ThereAndBack(Till):
             'holder = "counter staff"\nfiles = [{ at = "tablet/2.html", before = "viewer-1.0.0.html", '
             'after = "viewer-2.0.0.html", shows_before = "2 fields", shows_after = "3 fields" }, ')))
         self.assertEqual(could("tablet"), ["before"])   # one of its files cannot be read, and the other one is old
-        self.write("tablet/2.html", (self.home / "viewer-2.0.0.html").read_text())
+        self.write("tablet/2.html", (self.home / "viewer-2.0.0.html").read_text(encoding="utf-8"))
         self.assertEqual(could("tablet"), [])
         self.server.broken = lambda *_: "before"
         self.assertEqual(could("store"), ["before"])
@@ -408,8 +408,8 @@ class ThereAndBack(Till):
 
     def test_a_file_that_does_not_show_its_side_proves_nothing(self):
         """The viewer already shows the new release, and so does the file that says how the old one looks."""
-        self.write("viewer-1.0.0.html", (self.home / "viewer-2.0.0.html").read_text())
-        self.write("viewer/index.html", (self.home / "viewer-2.0.0.html").read_text())
+        self.write("viewer-1.0.0.html", (self.home / "viewer-2.0.0.html").read_text(encoding="utf-8"))
+        self.write("viewer/index.html", (self.home / "viewer-2.0.0.html").read_text(encoding="utf-8"))
         report = self.assertStatus(1, "partial", "stop", "under way")
         self.assertIn("viewer-1.0.0.html does not show '2 fields'", str(report["why"]))
         self.assertEqual(report["units"][2]["could_be_on"], ["before", "after"])
@@ -441,7 +441,7 @@ class ThereAndBack(Till):
         self.assertEqual((unit["on"], unit["could_be_on"]), (0, 0))   # it was on each of them, and stayed on none
 
     def test_an_answer_that_was_not_approved_rules_the_side_out(self):
-        record = json.loads((self.home / "current.json").read_text())
+        record = json.loads((self.home / "current.json").read_text(encoding="utf-8"))
         record["current"]["answers"] = []
         self.write("current.json", json.dumps(record))
         self.server.answer = lambda data: data.replace(b"price", b"wrong")
@@ -460,7 +460,7 @@ class ThereAndBack(Till):
                 'shows_after = "3 fields" }, ',
             ),
         )
-        self.write("tablet/2.html", (self.home / "viewer-2.0.0.html").read_text())
+        self.write("tablet/2.html", (self.home / "viewer-2.0.0.html").read_text(encoding="utf-8"))
         self.assertIn(
             "its files are on different sides", str(self.assertStatus(1, "unknown", "stop", "under way")["why"])
         )
@@ -481,7 +481,7 @@ class Approved(Till):
             ("assessment-report.json", '"applied": false', '"applied":  false'),
         ):
             with self.subTest(name):
-                before = (self.home / name).read_text()
+                before = (self.home / name).read_text(encoding="utf-8")
                 self.edit(name, (old, new))
                 code, out = self.move()
                 self.assertEqual((code, "REFUSED" in out), (1, True), out)
@@ -546,7 +546,7 @@ class Approved(Till):
     def test_a_slot_that_nobody_approved_is_not_used(self):
         self.approve()
         for version in ("1.0.0", "2.0.0"):
-            with open(self.home / f"delivery-{version}.toml", "a") as f:
+            with open(self.home / f"delivery-{version}.toml", "a", encoding="utf-8", newline="\n") as f:
                 f.write(
                     "[slots.c]\n" + "".join(f'{k} = "http://127.0.0.1:1/c/{k}"\n' for k in ("data", "query", "update"))
                 )
@@ -559,7 +559,7 @@ class Approved(Till):
         self.tool("back")
         self.refresh("1.0.0")
         self.assertStatus(3, "before", "use", "repair open")
-        self.write("none.toml", (self.home / "consequences.toml").read_text().split("[[consequence]]")[0])
+        self.write("none.toml", (self.home / "consequences.toml").read_text(encoding="utf-8").split("[[consequence]]")[0])
         with self.changed("rollout.toml", 'consequences = "consequences.toml"', 'consequences = "none.toml"'):
             self.assertIn("before side changed", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
             self.assertRefused("(rollout changed)", self.tool("back"), touched=True)
@@ -603,15 +603,15 @@ class Approved(Till):
         self.edit("viewer-1.0.0.html", ("2 old fields", "2 fields"))
         new = self.home / "releases/bread/2.0.0/bread.ttl"
         self.nothing_done()
-        good = new.read_text()
-        new.write_text("@prefix invalid remainder")
+        good = new.read_text(encoding="utf-8")
+        new.write_text("@prefix invalid remainder", encoding="utf-8", newline="\n")
         self.assertIn("cannot be read", str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
         self.write("consequences.toml", "not toml")
         self.assertEqual(self.tool("back")[0], 0)
         self.assertEqual(self.current_slot(), "a")
         new.unlink()
         self.assertEqual(self.tool("back")[0], 0)
-        new.write_text(good)
+        new.write_text(good, encoding="utf-8", newline="\n")
         self.edit("delivery-2.0.0.toml", ('"current.json"', '"\\u0000"'))
         self.assertEqual(self.tool("back")[0], 0)
 
@@ -710,7 +710,7 @@ class Plans(Till):
             "rollout.toml", ('environment = "rehearsal"', 'environment = "live"\nrehearsal = "rehearsal-status.json"')
         )
         self.assertNotReady("which this consumer uses")
-        good = json.loads((self.home / "rehearsal-status.json").read_text())
+        good = json.loads((self.home / "rehearsal-status.json").read_text(encoding="utf-8"))
         apart, used = "/elsewhere/current.json", good["uses"]
         self.assertEqual(len(used), 9)
         for one in used:
@@ -747,7 +747,7 @@ class Plans(Till):
                 self.assertEqual(self.tool("plan")[0], 2)
 
     def test_a_consumer_without_other_copies_says_who_knows_that(self):
-        text = (self.home / "rollout.toml").read_text()
+        text = (self.home / "rollout.toml").read_text(encoding="utf-8")
         head, tail = text[: text.index("# Every other copy")], f"no_copies = {{ {SAID}, on = 2026-12-20 }}\n"
         self.write("rollout.toml", head)
         self.assertEqual(self.tool("plan")[0], 2)
@@ -763,7 +763,7 @@ class Interrupted(Till):
     def test_a_load_that_stops_at_any_request_leaves_a_consumer_that_is_whole(self):
         self.approve()
         self.nothing_done()
-        record, halves = (self.home / "current.json").read_text(), 0
+        record, halves = (self.home / "current.json").read_text(encoding="utf-8"), 0
         for stop in range(1, 60):
 
             def broken(slot, service, asked):
@@ -1002,14 +1002,14 @@ class Consequences(Till):
 
     def test_two_consequences_with_one_id_are_refused(self):
         self.held_invoice()
-        text = (self.home / "consequences.toml").read_text()
+        text = (self.home / "consequences.toml").read_text(encoding="utf-8")
         self.write("consequences.toml", text + text[text.index("[[consequence]]") :])
         self.assertIn("two consequences have the id",
                       str(self.assertStatus(1, "unknown", "stop", "under way")["why"]))
 
     def test_a_repair_comes_after_the_entry_that_changed_the_answer(self):
         # entries of 1 June and 1 August have nothing to do with the answer, which changes on 1 July
-        ledger = (self.home / "corrections.toml").read_text()
+        ledger = (self.home / "corrections.toml").read_text(encoding="utf-8")
         other = '[[thing]]\nid = "oven-invoice"\nkind = "invoice"\n\n' + ledger[
             ledger.index("[[statement]]") : ledger.index("[[rule]]")
         ].replace('"S1"', '"S2"').replace('"flour-invoice"', '"oven-invoice"').replace("2026-05-15", "2026-06-01")
@@ -1030,7 +1030,7 @@ class Consequences(Till):
         self.nothing_done()
         path = self.write("status.json", "kept")
         self.assertEqual(self.tool("status", "--report", path)[0], 2)
-        self.assertEqual(path.read_text(), "kept")
+        self.assertEqual(path.read_text(encoding="utf-8"), "kept")
 
 
 @unittest.skipUnless(
@@ -1051,7 +1051,7 @@ class Model(unittest.TestCase):
             if change:
                 self.assertEqual(config.count(change[0]), 1)
                 config = config.replace(*change)
-            (Path(work) / "Rollout.cfg").write_text(config, encoding="utf-8")
+            (Path(work) / "Rollout.cfg").write_text(config, encoding="utf-8", newline="\n")
             # TLC unpacks its modules into the temporary folder, so two runs at once need one each
             java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]
             r = subprocess.run(
@@ -1059,7 +1059,7 @@ class Model(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 cwd=work,
-                timeout=600,
+                timeout=600, encoding="utf-8"
             )
         return r.returncode, r.stdout + r.stderr, re.findall(r"^State \d+: <?(\w+)", r.stdout, re.M)
 
@@ -1101,7 +1101,7 @@ class Model(unittest.TestCase):
 class Templates(unittest.TestCase):
     def test_the_example_of_the_consequences_is_sound(self):
         folder = TEMPLATES / "rollout"
-        self.assertIn('ledger = "corrections.toml"', (folder / "consequences.toml").read_text())
+        self.assertIn('ledger = "corrections.toml"', (folder / "consequences.toml").read_text(encoding="utf-8"))
         answer, learned, since = rollout.dated_answer(
             rollout.Inputs(folder), folder / "corrections.toml", "flour-invoice-needs-approval", "here"
         )

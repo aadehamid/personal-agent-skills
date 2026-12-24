@@ -84,7 +84,7 @@ def is_text(value):
 def inside(name):
     """Whether a path stays below the root it is relative to."""
     parts = name.split("/")
-    return not (os.path.isabs(name) or "\\" in name or "\0" in name or any(p in ("", ".", "..") for p in parts))
+    return not (Path(name).anchor or "\\" in name or "\0" in name or any(p in ("", ".", "..") for p in parts))
 
 
 def read_map(data, where):
@@ -321,7 +321,7 @@ def compare(prop, checkout, folder):
     if prop["outcome"] not in CONFIRMED:
         stale.append(f"its check gave {prop['outcome']}, which confirms nothing")
     for name, pin in prop["evidence"].items():
-        found = checkout.now(os.path.relpath((Path(folder) / name).resolve(), checkout.root.resolve()))
+        found = checkout.now(Path(os.path.relpath((Path(folder) / name).resolve(), checkout.root.resolve())).as_posix())
         if found is None:
             unknown.append(f"the saved output {name} cannot be read")
         elif hashlib.sha256(found).hexdigest() != pin:
@@ -442,4 +442,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

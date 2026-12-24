@@ -92,7 +92,7 @@ class Project(te.Project):
                                      'if os.environ.get("BLOCK_SPACY"):')
         r = subprocess.run([sys.executable, "-c", wrapper, str(HERE / "terms.py"), *map(str, args)],
                            capture_output=True, text=True, cwd=self.dir,
-                           env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1", **(env or {})})
+                           env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}, encoding="utf-8")
         self.case.assertNotIn("NETWORK ATTEMPT", r.stderr)
         self.case.assertNotIn("Traceback", r.stderr)
         return r.returncode, r.stdout + r.stderr
@@ -616,7 +616,7 @@ class Match(unittest.TestCase):
             p.source("P1", "private.md", "nothing alike\n", access="restricted", title=title)
             p.build()
             code, out, report = p.match(env={"SPY": str(p.dir / "spy.txt")})
-            self.assertNotIn("!!! ???", (p.dir / "spy.txt").read_text())
+            self.assertNotIn("!!! ???", (p.dir / "spy.txt").read_text(encoding="utf-8"))
             self.assertEqual([i["text"] for i in report["items"]], ["exposure"])
             self.assertTrue(any(line.startswith("lines 1-3 were withheld before") for line in report["to_review"]), out)
 
@@ -697,7 +697,7 @@ class Match(unittest.TestCase):
             code = ("import sys, terms; print(terms.TOOL_SHA256, *sorted(m.__file__ for m in list(sys.modules.values()) "
                     "if str(getattr(m, '__file__', None)).startswith(sys.argv[1])), sep='\\n')")
             out = subprocess.run([sys.executable, "-c", code, str(folder)], cwd=folder, capture_output=True, text=True,
-                                 check=True).stdout.splitlines()
+                                 check=True, encoding="utf-8").stdout.splitlines()
             return out[0], [Path(f).name for f in out[1:]]
         with tempfile.TemporaryDirectory() as d:
             copy = Path(d).resolve() / "a folder"
@@ -706,9 +706,9 @@ class Match(unittest.TestCase):
             self.assertLessEqual({"terms.py", "extract.py", "request.py", "reuse.py", "trace_claim.py"}, set(loaded))
             for name in loaded:
                 text = (copy / name).read_text(encoding="utf-8")
-                (copy / name).write_text(text + "# changed\n", encoding="utf-8")
+                (copy / name).write_text(text + "# changed\n", encoding="utf-8", newline="\n")
                 self.assertNotEqual(version(copy)[0], first, name)
-                (copy / name).write_text(text, encoding="utf-8")
+                (copy / name).write_text(text, encoding="utf-8", newline="\n")
             self.assertEqual(version(copy)[0], first)
 
     def test_an_update_while_the_tool_runs_keeps_the_version_it_loaded(self):
@@ -718,7 +718,7 @@ class Match(unittest.TestCase):
             code = ("import sys, terms; before = terms.TOOL_SHA256; open('extract.py', 'a').write('# changed\\n'); "
                     "print(before == terms.TOOL_SHA256, before == terms.tool_sha256())")
             out = subprocess.run([sys.executable, "-c", code], cwd=copy, capture_output=True, text=True,
-                                 check=True).stdout
+                                 check=True, encoding="utf-8").stdout
         self.assertEqual(out.split(), ["True", "False"])
 
     def test_a_script_that_is_replaced_during_the_start_stops_the_tool(self):
@@ -770,7 +770,7 @@ class Match(unittest.TestCase):
                         copy = Path(d).resolve() / "scripts"
                         shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns("__pycache__"))
                         done = subprocess.run([sys.executable, "-c", code, name, added, *map(str, args)], cwd=copy,
-                                              capture_output=True, text=True)
+                                              capture_output=True, text=True, encoding="utf-8")
                         self.assertEqual("was updated while it started" in done.stderr, stopped, done.stderr)
                         if stopped:
                             self.assertEqual(done.returncode, 2, done.stderr)
@@ -868,7 +868,7 @@ class Match(unittest.TestCase):
         p.sources[0]["restricted_lines"] = [[2, 2]]
         p.build()
         code, out, report = p.match(env={"SPY": str(p.dir / "spy.txt")})
-        self.assertNotIn("rose in May", (p.dir / "spy.txt").read_text())
+        self.assertNotIn("rose in May", (p.dir / "spy.txt").read_text(encoding="utf-8"))
         self.assertNotIn("expozure", {i["text"] for i in report["items"]})
         self.assertFalse(any(a <= 2 <= b for a, b in report["unmatched_lines"]))
         self.assertTrue(any("withheld" in line for line in report["skipped"]), out)
@@ -882,11 +882,11 @@ class Match(unittest.TestCase):
             p.abbreviations.append({"text": long, "concept": L + "default"})
             p.source("P1", "private.md", restricted.pop("text"), access="restricted", **restricted)
             p.build()
-            (p.dir / "spy.txt").write_text("")
+            (p.dir / "spy.txt").write_text("", encoding="utf-8", newline="\n")
             code, out, report = p.match(env={"SPY": str(p.dir / "spy.txt")})
             self.assertEqual((code, report), (2, None))
             self.assertNotIn("amount owed", out)
-            self.assertEqual((p.dir / "spy.txt").read_text(), "")       # refused before spaCy reads a label
+            self.assertEqual((p.dir / "spy.txt").read_text(encoding="utf-8"), "")       # refused before spaCy reads a label
 
     def test_no_report_or_matcher_is_replaced(self):
         p = Project(self)
@@ -898,7 +898,7 @@ class Match(unittest.TestCase):
         code, out = p.call("match", "--profile", p.dir / "terms.toml", "--matcher", p.dir / "matcher.json",
                            "--sources", p.write_sources(), "--source", "S1", "--report", p.dir / "report.json")
         self.assertEqual(code, 2, out)
-        self.assertEqual((p.dir / "report.json").read_text(), "keep me")
+        self.assertEqual((p.dir / "report.json").read_text(encoding="utf-8"), "keep me")
 
 
 def admitted_rule(deprecated: bool, accepted: bool, needs_acceptance: bool, excluded: bool) -> str:

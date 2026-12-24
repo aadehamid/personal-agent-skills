@@ -143,7 +143,7 @@ class ProjectCase(unittest.TestCase):
         if report.exists():
             report.unlink()
         code, out = run([str(directory / "project.toml"), "--report", str(report), *extra])
-        return code, out, json.loads(report.read_text()) if report.exists() else None
+        return code, out, json.loads(report.read_text(encoding="utf-8")) if report.exists() else None
 
     def item(self, report, section, ident):
         return next(i for i in report[section] if i["id"] == ident)
@@ -191,11 +191,11 @@ class Resume(ProjectCase):
         self.assertIsNone(shutil.which("relate", path=env["PATH"]))
         report = self.root / "there.json"
         run_ = subprocess.run(["python3", "-E", "-s", str(HERE / "resume.py"), str(there / "project.toml"),
-                               "--report", str(report)], cwd=cwd, env=env, capture_output=True, text=True)
+                               "--report", str(report)], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(run_.returncode, 0, run_.stdout + run_.stderr)
-        self.assertEqual(json.loads(report.read_text()), here)   # the same baseline, next action and decisions
+        self.assertEqual(json.loads(report.read_text(encoding="utf-8")), here)   # the same baseline, next action and decisions
         for folder in (self.dir, there, self.root):
-            self.assertNotIn(str(folder), report.read_text())
+            self.assertNotIn(str(folder), report.read_text(encoding="utf-8"))
 
     def test_a_source_change_invalidates_every_result_that_depends_on_it(self):
         self.write("sources/policy.md", b"Loans over 20 need a second signature.\n")
@@ -301,7 +301,7 @@ class Resume(ProjectCase):
 
     def test_the_console_report_is_the_same_whichever_way_the_record_is_named(self):
         outputs = [subprocess.run([sys.executable, str(HERE / "resume.py"), name], cwd=self.dir,
-                                  capture_output=True, text=True).stdout
+                                  capture_output=True, text=True, encoding="utf-8").stdout
                    for name in ("project.toml", str(self.dir / "project.toml"))]
         self.assertEqual(outputs[0], outputs[1])
         self.assertNotIn(str(self.root), outputs[1])
@@ -389,12 +389,12 @@ class Memory(ProjectCase):
 
     def test_a_record_edited_only_in_a_comment_shows_its_old_and_new_digest(self):
         old = self.summary()
-        self.write("project.toml", (self.dir / "project.toml").read_text() + "\n# a comment\n")
+        self.write("project.toml", (self.dir / "project.toml").read_text(encoding="utf-8") + "\n# a comment\n")
         code, out, report = self.resume("--memory", str(old))
         self.assertEqual(code, 0, out)
         (difference,) = report["memory"]["differences"]
         self.assertEqual(difference["field"], "record_sha256")
-        self.assertEqual(difference["memory"], json.loads(old.read_text())["record_sha256"])
+        self.assertEqual(difference["memory"], json.loads(old.read_text(encoding="utf-8"))["record_sha256"])
         self.assertNotIn("MEMORY agrees", out)
 
     def test_the_summary_keeps_changed_files_apart_from_stale_results(self):
@@ -403,7 +403,7 @@ class Memory(ProjectCase):
                                    "sha256": sha(b"old\n")})
         self.write("sources/extra.md", b"new\n")
         self.save(record)
-        fields = json.loads(self.summary().read_text())
+        fields = json.loads(self.summary().read_text(encoding="utf-8"))
         self.assertEqual((fields["changed_files"], fields["stale_results"]), (["extra"], []))
 
     def test_a_current_memory_summary_agrees(self):
@@ -413,7 +413,7 @@ class Memory(ProjectCase):
         self.assertIn("MEMORY agrees with the records", out)
 
     def test_a_malformed_memory_summary_is_an_input_error(self):
-        good = json.loads(self.summary().read_text())
+        good = json.loads(self.summary().read_text(encoding="utf-8"))
         for name, body in (
                 ("not JSON", "{"),
                 ("a list", "[]"),
@@ -502,8 +502,8 @@ class Roles(ProjectCase):
             self.refused(self.resume(), "cannot stand as evidence")
         with self.subTest("a summary re-serialized with its contract last"):
             small = self.dir / "small.json"
-            data = json.loads(memory.read_text())
-            small.write_text(json.dumps(dict(sorted(data.items(), key=lambda kv: kv[0] == "summary"))))
+            data = json.loads(memory.read_text(encoding="utf-8"))
+            small.write_text(json.dumps(dict(sorted(data.items(), key=lambda kv: kv[0] == "summary"))), encoding="utf-8", newline="\n")
             record = self.base_record()
             record["artifact"].append({"id": "copied", "role": "evidence", "path": "small.json",
                                        "sha256": sha(small.read_bytes())})
@@ -511,7 +511,7 @@ class Roles(ProjectCase):
             self.refused(self.resume(), "cannot stand as evidence")
         with self.subTest("a summary re-serialized behind a byte order mark"):
             marked = self.dir / "marked.json"
-            data = json.loads(memory.read_text())
+            data = json.loads(memory.read_text(encoding="utf-8"))
             marked.write_bytes(b"\xef\xbb\xbf" + json.dumps(data, sort_keys=True).encode())
             record = self.base_record()
             record["artifact"].append({"id": "marked", "role": "evidence", "path": "marked.json",
@@ -658,7 +658,7 @@ class InvalidRecords(ProjectCase):
         for argv in ([str(fifo)], [str(self.dir / "project.toml"), "--memory", str(fifo)]):
             with self.subTest(argv[-1]):
                 run_ = subprocess.run([sys.executable, str(HERE / "resume.py"), *argv], capture_output=True,
-                                      text=True, timeout=20)
+                                      text=True, timeout=20, encoding="utf-8")
                 self.assertEqual(run_.returncode, 2, run_.stderr)
                 self.assertIn("not a regular file", run_.stderr)
 
@@ -740,7 +740,7 @@ class InvalidRecords(ProjectCase):
         for first, second in pairs:
             with self.subTest(first):
                 probe = self.root / f"probe-{first}"
-                probe.write_text("x")
+                probe.write_text("x", encoding="utf-8", newline="\n")
                 one_file = (self.root / f"probe-{second}").exists()
                 probe.unlink()
                 a, b = self.root / f"{first}.json", self.root / f"{second}.json"
@@ -750,17 +750,17 @@ class InvalidRecords(ProjectCase):
                     self.assertFalse(a.exists())
                 else:
                     self.assertEqual(code, 0, out)
-                    self.assertEqual(json.loads(a.read_text())["report"], "ontology-project-resume/1")
-                    self.assertEqual(json.loads(b.read_text())["summary"], "ontology-project-summary/1")
+                    self.assertEqual(json.loads(a.read_text(encoding="utf-8"))["report"], "ontology-project-resume/1")
+                    self.assertEqual(json.loads(b.read_text(encoding="utf-8"))["summary"], "ontology-project-summary/1")
                     a.unlink()
                     b.unlink()
 
     def test_an_output_path_keeps_its_meaning_as_the_operating_system_reads_it(self):
         existing = self.root / "existing.json"
-        existing.write_text("keep\n")
+        existing.write_text("keep\n", encoding="utf-8", newline="\n")
         code, out = run([str(self.dir / "project.toml"), "--report", str(existing) + "/"])
         self.assertEqual(code, 2, out)
-        self.assertEqual(existing.read_text(), "keep\n")
+        self.assertEqual(existing.read_text(encoding="utf-8"), "keep\n")
         (self.root / "b" / "child").mkdir(parents=True)
         (self.root / "a").mkdir()
         (self.root / "a" / "link").symlink_to("../b/child")
@@ -787,11 +787,11 @@ class InvalidRecords(ProjectCase):
             code, out = run([str(self.dir / "project.toml"), "--report", str(alias / "policy.md")])
         self.assertEqual(code, 0, out)
         self.assertEqual((self.dir / "sources" / "policy.md").read_bytes(), before)
-        self.assertEqual(json.loads((safe / "policy.md").read_text())["report"], "ontology-project-resume/1")
+        self.assertEqual(json.loads((safe / "policy.md").read_text(encoding="utf-8"))["report"], "ontology-project-resume/1")
 
     def test_a_write_that_fails_part_way_leaves_every_output_as_it_was(self):
         report, summary_path = self.root / "report.json", self.root / "summary.json"
-        summary_path.write_text("old summary\n")
+        summary_path.write_text("old summary\n", encoding="utf-8", newline="\n")
         real_link, installs = os.link, []
 
         def failing_second_install(source, target, **kwargs):
@@ -807,13 +807,13 @@ class InvalidRecords(ProjectCase):
         self.assertEqual(code, 2, out)
         self.assertIn("no output was written", out)
         self.assertFalse(report.exists())
-        self.assertEqual(summary_path.read_text(), "old summary\n")
+        self.assertEqual(summary_path.read_text(encoding="utf-8"), "old summary\n")
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["project", "summary.json"])
 
     def test_a_rollback_that_fails_keeps_the_earlier_content_and_says_where(self):
         report, summary_path = self.root / "report.json", self.root / "summary.json"
-        report.write_text("old report\n")
-        summary_path.write_text("old summary\n")
+        report.write_text("old report\n", encoding="utf-8", newline="\n")
+        summary_path.write_text("old summary\n", encoding="utf-8", newline="\n")
         real_link, calls = os.link, []
 
         def only_the_first_link(source, target, **kwargs):
@@ -827,7 +827,7 @@ class InvalidRecords(ProjectCase):
                              str(summary_path)])
         self.assertEqual(code, 2, out)
         self.assertIn("could not undo every output", out)
-        kept = {Path(part.split()[0].rstrip(";,")).read_text()
+        kept = {Path(part.split()[0].rstrip(";,")).read_text(encoding="utf-8")
                 for part in out.split("is kept in ")[1:]}
         self.assertEqual(kept, {"old report\n", "old summary\n"})   # nothing lost: each named where it is
 
@@ -835,8 +835,8 @@ class InvalidRecords(ProjectCase):
         """Write a report and a summary over earlier ones, fail the second install, and run during_undo's
         patch while the write is undone. Returns the exit code and the console."""
         report, summary_path = self.root / "report.json", self.root / "summary.json"
-        report.write_text("old report\n")
-        summary_path.write_text("old summary\n")
+        report.write_text("old report\n", encoding="utf-8", newline="\n")
+        summary_path.write_text("old summary\n", encoding="utf-8", newline="\n")
         real_link, failed = os.link, []
 
         def failing_second_install(source, target, **kwargs):
@@ -866,8 +866,8 @@ class InvalidRecords(ProjectCase):
         self.assertIn("the new", out)
         self.assertIn("report.json is still in place", out)
         kept = [part.split()[0].rstrip(";,") for part in out.split("is kept in ")[1:]]
-        self.assertEqual([Path(k).read_text() for k in kept], ["old report\n"])
-        self.assertEqual((self.root / "summary.json").read_text(), "old summary\n")
+        self.assertEqual([Path(k).read_text(encoding="utf-8") for k in kept], ["old report\n"])
+        self.assertEqual((self.root / "summary.json").read_text(encoding="utf-8"), "old summary\n")
 
     def test_an_undo_that_cannot_look_at_an_output_keeps_its_earlier_content(self):
         real_kind_at = resume.kind_at
@@ -885,8 +885,8 @@ class InvalidRecords(ProjectCase):
         self.assertEqual(code, 2, out)
         self.assertIn("could not undo every output", out)
         kept = [part.split()[0].rstrip(";,") for part in out.split("is kept in ")[1:]]
-        self.assertEqual([Path(k).read_text() for k in kept], ["old report\n"])
-        self.assertEqual((self.root / "summary.json").read_text(), "old summary\n")
+        self.assertEqual([Path(k).read_text(encoding="utf-8") for k in kept], ["old report\n"])
+        self.assertEqual((self.root / "summary.json").read_text(encoding="utf-8"), "old summary\n")
 
     def test_an_input_moved_onto_an_output_name_is_never_overwritten(self):
         policy = self.dir / "sources" / "policy.md"
@@ -908,7 +908,7 @@ class InvalidRecords(ProjectCase):
         policy = self.dir / "sources" / "policy.md"
         content = policy.read_bytes()
         dest = self.root / "report.json"
-        dest.write_text("old report\n")
+        dest.write_text("old report\n", encoding="utf-8", newline="\n")
         real_rename = os.rename
 
         def move_input_first(source, target, **kwargs):

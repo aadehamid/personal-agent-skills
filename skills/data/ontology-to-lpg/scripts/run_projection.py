@@ -259,7 +259,8 @@ def git_env():
 def inside_repository(out, base):
     try:
         top = subprocess.run(["git", "-C", base, "rev-parse", "--show-toplevel"], capture_output=True,
-                             text=True, check=True, stdin=subprocess.DEVNULL, env=git_env()).stdout.strip()
+                             text=True, encoding="utf-8", check=True, stdin=subprocess.DEVNULL,
+                             env=git_env()).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return False
     top = os.path.realpath(top)
@@ -374,7 +375,7 @@ def graph_names(files, mapping, base):
         elif path in mapping:
             names[path] = (mapping[path], "graphs")
         else:
-            names[path] = (FILE_GRAPH + urllib.parse.quote(os.path.relpath(path, base), safe="/"), "file name")
+            names[path] = (FILE_GRAPH + urllib.parse.quote(os.path.relpath(path, base).replace(os.sep, "/"), safe="/"), "file name")
     taken = [g for g, _ in names.values()]
     if len(set(taken)) != len(taken):
         raise Failed("two files would have the same graph name; name one in graphs")
@@ -548,7 +549,7 @@ def compare_reports(rebuild, baseline):
 def run_command(cmd, cwd=None, env=None, capture=False):
     """Runs one command with stdin closed; returns (exit code, captured stdout or None)."""
     result = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, text=True,
-                            capture_output=capture)
+                            capture_output=capture, encoding="utf-8")
     return result.returncode, (result.stdout if capture else None)
 
 
@@ -686,7 +687,7 @@ class Driver:
             manifest["candidate"] = True
             manifest["projection_config_sha256"] = sha256_file(self.cfg["projection_config"])
             manifest["projection_files"] = {name: sha256_file(self.out_file(name)) for name in PROJECTION_FILES}
-        with open(self.out_file("run-manifest.json"), "w", encoding="utf-8") as f:
+        with open(self.out_file("run-manifest.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(manifest, f, indent=2)
             f.write("\n")
         for note in notes:

@@ -90,7 +90,7 @@ class ReadinessCase(unittest.TestCase):
     def write(self, name, text):
         path = self.dir / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(textwrap.dedent(text), encoding="utf-8")
+        path.write_text(textwrap.dedent(text), encoding="utf-8", newline="\n")
         return path
 
     def profile(self, name="readiness.toml", uses=None, **top):
@@ -144,7 +144,7 @@ class ReadinessCase(unittest.TestCase):
         argv = ["--profile", self.dir / profile, "--as-of", as_of, "--report", report]
         argv += [a for e in evidence for a in ("--evidence", e)]
         code, out = run(check_readiness, argv + list(extra) + list(candidates or [self.cand]))
-        return code, out, json.loads(report.read_text()) if report.exists() else None
+        return code, out, json.loads(report.read_text(encoding="utf-8")) if report.exists() else None
 
     def use(self, report, use_id=USE):
         return next(u for u in report["uses"] if u["id"] == use_id)
@@ -204,7 +204,7 @@ class Verdicts(ReadinessCase):
         self.assertStatus(self.readiness(evidence=[evidence]), 1, "blocked", ["CQ1 stale-evidence"])
         self.answer()
         query = self.dir / "held-out/queries/ho1.rq"
-        query.write_text(query.read_text() + "# edited after the run\n")
+        query.write_text(query.read_text(encoding="utf-8") + "# edited after the run\n", encoding="utf-8", newline="\n")
         self.assertStatus(self.readiness(evidence=[evidence]), 1, "blocked", ["HO1 stale-evidence"])
 
     def test_evidence_on_another_candidate_digest_is_rejected(self):
@@ -215,7 +215,7 @@ class Verdicts(ReadinessCase):
         self.assertEqual(self.check(report, "CQ7")["outcome"], "changed-digest")
 
     def test_evidence_from_a_run_whose_candidate_changed_or_from_more_files_is_rejected(self):
-        evidence = json.loads(self.answer().read_text())
+        evidence = json.loads(self.answer().read_text(encoding="utf-8"))
         for result in evidence["results"]:
             result["candidates"][0]["sha256_after"] = "0" * 64
         changed = self.write("evidence/changed.json", json.dumps(evidence))
@@ -229,7 +229,7 @@ class Verdicts(ReadinessCase):
 
     def test_reports_that_disagree_on_the_same_digests_conflict(self):
         evidence = self.answer()
-        tampered = json.loads(evidence.read_text())
+        tampered = json.loads(evidence.read_text(encoding="utf-8"))
         tampered["results"][0].update(status="fail", diagnostic="wrong-value", remedy=check_answer.REMEDIES["wrong-value"])
         tampered["exit"] = 1   # another run that failed, written as check_answer.py would write it
         other = self.write("evidence/other.json", json.dumps(tampered))
@@ -380,7 +380,7 @@ class InvalidInputs(ReadinessCase):
     def test_a_report_check_answer_would_not_write_is_refused(self):
         """Every report must have the shape check_answer.py writes: missing or extra fields, an exit that disagrees
         with the results, or a field of the wrong shape could otherwise authorize a use."""
-        text = Path(self.answer()).read_text()
+        text = Path(self.answer()).read_text(encoding="utf-8")
         mutations = {
             "this script does not write for exact-answer/1": lambda d: d["results"][0].pop("diagnostic"),
             "gives exit '0'": lambda d: d.update(exit="0"),
@@ -400,7 +400,7 @@ class InvalidInputs(ReadinessCase):
     def test_a_pass_its_recorded_observations_do_not_give_is_refused(self):
         """A pass from the current contract and query counts only when check_answer.py's own judgement of the
         observations it records gives pass. An edited report is refused, whichever field was edited."""
-        text = Path(self.answer()).read_text()
+        text = Path(self.answer()).read_text(encoding="utf-8")
 
         def result(d, question):
             return next(r for r in d["results"] if r["question"] == question)
@@ -437,7 +437,7 @@ class InvalidInputs(ReadinessCase):
                              words)
 
     def test_a_report_with_text_that_is_not_valid_unicode_is_refused(self):
-        text = Path(self.answer()).read_text()
+        text = Path(self.answer()).read_text(encoding="utf-8")
         for where in ("a candidate path", "a basis", "a key"):
             with self.subTest(where=where):
                 data = json.loads(text)
@@ -459,11 +459,11 @@ class InvalidInputs(ReadinessCase):
         self.assertEqual(nesting_depth('{"a": [1, {"b": "[[[{{{"}]}'), 3)
         self.assertEqual(nesting_depth('["\\"[[[", [[]]]'), 3)
         self.assertEqual(nesting_depth("[" * 100), 65)   # it stops counting once past the limit
-        self.assertEqual(nesting_depth(Path(self.answer()).read_text()) <= 8, True)
+        self.assertEqual(nesting_depth(Path(self.answer()).read_text(encoding="utf-8")) <= 8, True)
 
     def test_a_report_whose_results_name_different_candidates_is_refused(self):
         """One run of check_answer.py reads one list of candidates and writes it on every result."""
-        data = json.loads(Path(self.answer()).read_text())
+        data = json.loads(Path(self.answer()).read_text(encoding="utf-8"))
         extra = json.loads(json.dumps(data["results"][0]))
         for c in extra["candidates"]:
             c.update(sha256_before="0" * 64, sha256_after="0" * 64)
@@ -490,11 +490,11 @@ class InvalidInputs(ReadinessCase):
 
     def test_a_failed_run_edited_to_pass_is_refused_and_a_stale_edit_is_ignored(self):
         self.write("candidate.ttl", CANDIDATE.replace('"40"', '"41"'))
-        failed = json.loads(Path(self.answer()).read_text())
+        failed = json.loads(Path(self.answer()).read_text(encoding="utf-8"))
         self.write("candidate.ttl", CANDIDATE)
         cq1 = next(r for r in failed["results"] if r["question"] == "CQ1")
         self.assertEqual((cq1["status"], cq1["diagnostic"]), ("fail", "wrong-value"))
-        candidates = json.loads(Path(self.answer()).read_text())["results"][0]["candidates"]
+        candidates = json.loads(Path(self.answer()).read_text(encoding="utf-8"))["results"][0]["candidates"]
         cq1.update(status="pass", diagnostic=None, remedy=None)
         for r in failed["results"]:
             r["candidates"] = candidates   # the report now names the candidate as it reads now
@@ -556,7 +556,7 @@ class InvalidInputs(ReadinessCase):
                 self.assertNotIn("Traceback", out)
         # Python 3.12 stops deep nesting at its recursion limit, while 3.14 parses it and fails later when it
         # prints the value; the nesting limit refuses it first on every version, wherever the value sits.
-        text = Path(self.answer()).read_text()
+        text = Path(self.answer()).read_text(encoding="utf-8")
         deep_value = "[" * 100000 + "null" + "]" * 100000
         for where in ("top", "exit", "contract", "basis", "a stale basis"):
             with self.subTest(where=where):
@@ -575,7 +575,7 @@ class InvalidInputs(ReadinessCase):
 
     def test_evidence_with_a_key_given_twice_or_a_non_number_is_refused(self):
         """json.loads keeps the last of two values for one key, so a failed run could read as a pass."""
-        text = Path(self.answer()).read_text()
+        text = Path(self.answer()).read_text(encoding="utf-8")
         for words, old, new in (("'status' appears twice", '"status": "pass"', '"status": "fail", "status": "pass"'),
                                 ("'sha256_after' appears twice", '"sha256_after": ', '"sha256_after": "x", "sha256_after": '),
                                 ("NaN is not a JSON number", '"status": "pass"', '"status": "pass", "x": NaN')):
@@ -650,9 +650,9 @@ class ReviewFindings(ReadinessCase):
 
     def test_a_nul_byte_in_a_contract_path_is_refused(self):
         path = self.profile()
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         self.assertIn("'contracts/cq7.toml'", text)
-        path.write_text(text.replace("'contracts/cq7.toml'", '"contracts/cq7\\u0000.toml"'))   # a TOML escape
+        path.write_text(text.replace("'contracts/cq7.toml'", '"contracts/cq7\\u0000.toml"'), encoding="utf-8", newline="\n")   # a TOML escape
         code, out, report = self.readiness()
         self.assertEqual((code, report), (2, None), out)
         self.assertIn("cannot read contract", out)
@@ -669,7 +669,7 @@ class ReviewFindings(ReadinessCase):
         self.assertIn("--as-of must be a date", out)
 
     def test_a_malformed_report_result_or_exception_entry_is_refused(self):
-        good = json.loads(self.answer().read_text())
+        good = json.loads(self.answer().read_text(encoding="utf-8"))
         breakages = {
             "pairs its status with the wrong diagnostic": lambda r: r.update(diagnostic="wrong-value"),
             "has no status pass, fail or blocked": lambda r: r.update(status=["pass"]),
@@ -711,20 +711,20 @@ class Templates(ReadinessCase):
     def test_each_template_is_read_once_its_placeholders_are_filled(self):
         templates = Path(__file__).parent.parent / "templates"
         sha = digest(self.cand)
-        authorization = (templates / "readiness-authorization.toml").read_text().replace("replace-with-the-use", USE)
+        authorization = (templates / "readiness-authorization.toml").read_text(encoding="utf-8").replace("replace-with-the-use", USE)
         authorization = authorization.replace("baseline_sha256 = 'replace-with-64-hex-digits'",
                                               f"baseline_sha256 = '{self.baseline()}'")
         authorization = authorization.replace("replace-with-64-hex-digits", sha)
         report, _ = self.assertStatus(self.readiness(extra=["--authorization", self.write("auth.toml", authorization)]),
                                       0, "authorized", [])
         self.write("candidate.ttl", CANDIDATE.replace('"25"', '"26"'))
-        exceptions = (templates / "readiness-exceptions.toml").read_text().replace("replace-with-the-use", USE)
+        exceptions = (templates / "readiness-exceptions.toml").read_text(encoding="utf-8").replace("replace-with-the-use", USE)
         exceptions = exceptions.replace("replace-with-64-hex-digits", digest(self.cand))
         report, _ = self.assertStatus(self.readiness(extra=["--exceptions", self.write("exc.toml", exceptions)]),
                                       0, "ready-for-authorization", [])
         self.assertEqual(self.use(report)["exceptions"][0]["state"], "valid")
         self.write("candidate.ttl", CANDIDATE)
-        profile = (templates / "readiness-profile.toml").read_text().replace("replace-with-the-use", USE)
+        profile = (templates / "readiness-profile.toml").read_text(encoding="utf-8").replace("replace-with-the-use", USE)
         self.write("readiness.toml", profile.replace("noncritical = []", "noncritical = ['contracts/cq7.toml']"))
         code, out, report = self.readiness()
         self.assertEqual((code, self.use(report)["status"]), (0, "ready-for-authorization"), out)
@@ -938,17 +938,17 @@ class GuardVerifier(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, fake as command:
             folder = Path(tmp)
             manifest = folder / "readiness-contracts.toml"
-            text = (here / manifest.name).read_text()
+            text = (here / manifest.name).read_text(encoding="utf-8")
             source = folder / "test_readiness.py"
             (folder / "other").mkdir()
             shutil.copy(here / source.name, folder / "other")
             other = text.replace("'test_readiness.py'", "'other/test_readiness.py'")
             for changes in (None, "[", text, text + other, other, text.replace("pre: ", "pre: False and ")):
                 if changes is not None:
-                    manifest.write_text(changes)
+                    manifest.write_text(changes, encoding="utf-8", newline="\n")
                 shutil.copy(here / source.name, source)
                 if changes == text:
-                    source.write_text("def broken(")
+                    source.write_text("def broken(", encoding="utf-8", newline="\n")
                 with self.subTest(inventory=str(changes)[:30]):
                     self.assertEqual(verify_guards.run(proof, folder)[0], "unclear")
                     command.assert_not_called()
@@ -1039,7 +1039,7 @@ class GuardVerifier(unittest.TestCase):
     def test_a_proof_that_runs_past_the_time_limit_is_unclear(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "hang.py").write_text("import time, unittest\n\nclass T(unittest.TestCase):\n"
-                                               "    def test(self):\n        time.sleep(30)\n")
+                                               "    def test(self):\n        time.sleep(30)\n", encoding="utf-8", newline="\n")
             limit, verify_guards.TIME_LIMIT = verify_guards.TIME_LIMIT, 1
             try:
                 verdict, detail = verify_guards.run(("unittest", "hang"), folder)

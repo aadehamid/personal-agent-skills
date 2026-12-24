@@ -314,7 +314,7 @@ class Pack:
     def add(self, entry, where, seen):
         name = words(entry["path"], f"{where}: path")
         path = PurePosixPath(name)
-        if path.is_absolute() or ".." in path.parts or "\\" in name or str(path) != name or name in seen:
+        if Path(name).anchor or ".." in path.parts or "\\" in name or str(path) != name or name in seen:
             raise Invalid(f"{where}: path must be a file inside the pack, named once")
         if (self.dir / name).resolve() != self.dir.resolve() / name:
             raise Invalid(f"{where} is a link, or lies behind one")
@@ -620,7 +620,7 @@ def run(args):
         text = json.dumps(out, indent=2, ensure_ascii=False) + "\n"
         if args.export is not None:
             try:
-                with open(args.export, "x", encoding="utf-8") as f:
+                with open(args.export, "x", encoding="utf-8", newline="\n") as f:
                     f.write(text)
             except OSError as exc:
                 raise Invalid(f"cannot write the export: {type(exc).__name__}; it must be a new file") from None
@@ -657,4 +657,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main())

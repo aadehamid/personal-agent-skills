@@ -1008,7 +1008,7 @@ def run(driver, cfg, data_paths, shape_paths, import_dir, merged, loadable, infe
         else:
             target_file = os.path.join(import_dir, "loadable.nt")
             try:
-                Path(target_file).write_text(shuffled(loadable_text), encoding="utf-8")
+                Path(target_file).write_text(shuffled(loadable_text), encoding="utf-8", newline="\n")
                 load(session, statements)
             finally:
                 shutil.copyfile(loadable, target_file)
@@ -1191,4 +1191,6 @@ def main(argv, *, cleanup=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

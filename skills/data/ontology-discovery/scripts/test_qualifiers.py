@@ -61,13 +61,13 @@ class Desk(Project):
                 source = sources[report["source"]["id"]]
                 doc = ex.Text(source)
                 report["source"]["read_sha256"] = ex.read_sha256(doc, ex.screened(doc, source, sources)[0])
-                path.write_text(json.dumps(report), encoding="utf-8")
+                path.write_text(json.dumps(report), encoding="utf-8", newline="\n")
 
     def run_tool(self, *args, env=None):
         tool, args = ("extract.py", args[1:]) if args[0] == "extract.py" else ("qualifiers.py", args)
         r = subprocess.run([sys.executable, "-c", WRAPPER, str(HERE / tool), *map(str, args)],
                            capture_output=True, text=True, cwd=self.dir,
-                           env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1", **(env or {})})
+                           env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}, encoding="utf-8")
         self.case.assertNotIn("NETWORK ATTEMPT", r.stderr)
         return r.returncode, r.stdout + r.stderr
 
@@ -223,7 +223,7 @@ class Variants(Base):
     def test_reports_with_different_cues_say_so(self):
         self.assertNotIn("different cues", self.differs(1)[1])
         cues = self.desk.dir / "cues.toml"
-        cues.write_text(cues.read_text(encoding="utf-8").replace("'unless', ", ""), encoding="utf-8")
+        cues.write_text(cues.read_text(encoding="utf-8").replace("'unless', ", ""), encoding="utf-8", newline="\n")
         self.desk.read(report="fewer.json")
         code, out = self.desk.compare("q.json", 1, "fewer.json", 1)
         self.assertEqual(code, 1)
@@ -335,7 +335,7 @@ class Places(Base):
     def test_a_cue_with_a_combining_mark_matches_either_form(self):
         desk = Desk(self, "> Sauf si la dette est paye\u0301e, il doit payer.")
         cues = TEMPLATE.read_text(encoding="utf-8").replace("'unless',", "'payée',")
-        (desk.dir / "cues.toml").write_text(cues, encoding="utf-8")
+        (desk.dir / "cues.toml").write_text(cues, encoding="utf-8", newline="\n")
         self.assertEqual(self.kinds(desk.read()[2]["claims"][0])[0], ("exception", None, "paye\u0301e"))
 
     def test_the_whole_sentence_around_a_shortened_quotation_is_read(self):
@@ -606,7 +606,7 @@ class Reach(Base):
     def test_a_cue_in_two_lists_is_listed_twice(self):
         desk = Desk(self, "> A loan must stop, unless it is small.")
         cues = TEMPLATE.read_text(encoding="utf-8").replace("condition = ['if',", "condition = ['if', 'unless',")
-        (desk.dir / "cues.toml").write_text(cues, encoding="utf-8")
+        (desk.dir / "cues.toml").write_text(cues, encoding="utf-8", newline="\n")
         self.assertEqual({k for k, _, text in self.kinds(desk.read()[2]["claims"][0]) if text == "unless"},
                          {"condition", "exception"})
 
@@ -662,11 +662,11 @@ class Protected(Base):
         desk = Desk(self, f"> {RULE}")
         desk.source("S2", "secret.md", self.SECRET + "\n", access="restricted")
         cues = TEMPLATE.read_text(encoding="utf-8").replace("'unless',", f"{json.dumps(self.SECRET[:-1])},")
-        (desk.dir / "cues.toml").write_text(cues, encoding="utf-8")
+        (desk.dir / "cues.toml").write_text(cues, encoding="utf-8", newline="\n")
         code, out, _ = desk.read()
         self.assertEqual((code, "chairman" in out), (2, False), out)
         cues = TEMPLATE.read_text(encoding="utf-8").replace("'the credit policy steward'", json.dumps(self.SECRET))
-        (desk.dir / "cues.toml").write_text(cues, encoding="utf-8")
+        (desk.dir / "cues.toml").write_text(cues, encoding="utf-8", newline="\n")
         code, out, _ = desk.read()
         self.assertEqual((code, "chairman" in out), (2, False), out)
 
@@ -724,7 +724,7 @@ class Input(Base):
             with self.subTest(new):
                 self.assertIn(old, good)
                 desk = Desk(self, f"> {RULE}")
-                (desk.dir / "cues.toml").write_text(good.replace(old, new, 1), encoding="utf-8")
+                (desk.dir / "cues.toml").write_text(good.replace(old, new, 1), encoding="utf-8", newline="\n")
                 code, out, _ = desk.read()
                 self.assertEqual((code, out.count("\n")), (2, 1), out)
 
@@ -748,7 +748,7 @@ class Input(Base):
     def test_a_candidate_that_does_not_replay_is_refused(self):
         desk = Desk(self, f"> {RULE}")
         text = (desk.dir / "S1.json").read_text(encoding="utf-8").replace("needs two", "needs ten")
-        (desk.dir / "S1.json").write_text(text, encoding="utf-8")
+        (desk.dir / "S1.json").write_text(text, encoding="utf-8", newline="\n")
         self.assertEqual(desk.read()[0], 2)
 
     def test_candidates_from_before_a_restriction_was_lifted_are_refused(self):
@@ -786,11 +786,11 @@ class Input(Base):
     def test_a_candidates_report_that_skipped_extraction_reads_no_claim(self):
         desk = Desk(self, RULE)
         text = (desk.dir / "S1.json").read_text(encoding="utf-8").replace("\"done\"", "\"skipped\"")
-        (desk.dir / "S1.json").write_text(text, encoding="utf-8")
+        (desk.dir / "S1.json").write_text(text, encoding="utf-8", newline="\n")
         code, out, _ = desk.read()
         self.assertEqual(code, 1)
         self.assertIn("extraction was skipped in the candidates report", out)
-        (desk.dir / "policy.md").write_text("Another text.\n", encoding="utf-8")
+        (desk.dir / "policy.md").write_text("Another text.\n", encoding="utf-8", newline="\n")
         desk.sources[0]["sha256"] = sha(b"Another text.\n")
         self.assertEqual(desk.read()[0], 2)
 

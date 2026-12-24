@@ -40,6 +40,7 @@ import re
 import stat
 import sys
 import tomllib
+from pathlib import Path
 
 LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
 
@@ -189,7 +190,7 @@ def actions(value, where):
 def plain_path(value, where):
     text(value, where)
     parts = value.split("/")
-    if value.startswith("/") or any(p in ("", ".", "..") for p in parts) or "\\" in value:
+    if Path(value).anchor or any(p in ("", ".", "..") for p in parts) or "\\" in value:
         raise Invalid(f"{where} must be a plain relative path, without '.', '..', '\\' or an empty part")
     return value
 

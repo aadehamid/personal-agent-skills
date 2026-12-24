@@ -835,7 +835,7 @@ def main(argv=None):
         approvals = read_approvals(inputs, args.approvals) if args.approvals else {}
         found = list(missing(Facts(plan, as_of, inputs, home, packages), approvals, args.stage))
         changed = [n for n, now in inputs.again().items() if now != inputs.found[n]]
-        changed += [os.path.relpath(p, home) for p in sorted({*there} ^ {*listing(plan, home)})]
+        changed += [Path(os.path.relpath(p, home)).as_posix() for p in sorted({*there} ^ {*listing(plan, home)})]
         if changed:
             raise BadInput(f"{', '.join(changed)} changed while it was being read; run again")
     except (BadInput, OSError) as exc:
@@ -848,4 +848,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main())

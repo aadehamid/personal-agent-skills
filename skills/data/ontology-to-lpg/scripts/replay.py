@@ -436,7 +436,7 @@ class Uses(Files):
             try:
                 fields, expected, sha = ca.read_contract(path)
                 names = fields.get("variables") or [fields["variable"]]
-                query_file = os.path.relpath(path.parent / fields["query"], self.here)
+                query_file = Path(os.path.relpath(path.parent / fields["query"], self.here)).as_posix()
                 self.read(query_file)
                 query, _, _ = ca.read_query(self.here / query_file, names)
             except ca.Invalid:   # its message can quote the contract
@@ -701,4 +701,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

@@ -57,15 +57,15 @@ class CompareCase(unittest.TestCase):
     def write(self, routes, attempts, task_=None, unit="USD cents"):
         r = self.dir / "routes.toml"
         m = self.dir / "metering.toml"
-        r.write_text(to_toml({"routes": compare_routes.ROUTES_VERSION, "task": task_ or task(), "route": routes}))
-        m.write_text(to_toml({"metering": compare_routes.METERING_VERSION, "unit": unit, "attempt": attempts}))
+        r.write_text(to_toml({"routes": compare_routes.ROUTES_VERSION, "task": task_ or task(), "route": routes}), encoding="utf-8", newline="\n")
+        m.write_text(to_toml({"metering": compare_routes.METERING_VERSION, "unit": unit, "attempt": attempts}), encoding="utf-8", newline="\n")
         return r, m
 
     def run_(self, routes, attempts, task_=None, *extra):
         r, m = self.write(routes, attempts, task_)
         p = subprocess.run([sys.executable, str(SCRIPT), str(r), "--metering", str(m), *extra],
                            capture_output=True, text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-                           timeout=60)
+                           timeout=60, encoding="utf-8")
         return p.returncode, p.stdout + p.stderr
 
 
@@ -170,7 +170,7 @@ class Templates(unittest.TestCase):
     def test_the_templates_select_the_deterministic_route_and_exclude_the_rest(self):
         p = subprocess.run([sys.executable, str(SCRIPT), str(TEMPLATES / "routes.toml"), "--metering",
                             str(TEMPLATES / "metering.toml")], capture_output=True, text=True,
-                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, timeout=60)
+                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, timeout=60, encoding="utf-8")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("SELECTED sparql-check (deterministic)", p.stdout)
         self.assertIn("EXCLUDED hosted-model", p.stdout)
@@ -206,9 +206,9 @@ class InvalidInput(CompareCase):
                 code, out = self.run_([route("sparql")], passing("sparql"), t)
                 self.assertEqual(code, 2, out)
         r, m = self.write([route("sparql")], passing("sparql"))
-        r.write_text(r.read_text().replace(compare_routes.ROUTES_VERSION, "ontology-routes/9"))
+        r.write_text(r.read_text(encoding="utf-8").replace(compare_routes.ROUTES_VERSION, "ontology-routes/9"), encoding="utf-8", newline="\n")
         p = subprocess.run([sys.executable, str(SCRIPT), str(r), "--metering", str(m)], capture_output=True,
-                           text=True, timeout=60)
+                           text=True, timeout=60, encoding="utf-8")
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
 
 
