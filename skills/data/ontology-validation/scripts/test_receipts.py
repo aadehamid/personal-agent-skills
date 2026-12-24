@@ -138,6 +138,15 @@ class Answers(Base):
         self.assertEqual([r["source"], r["receipts"][0]["source"], r["invoice_lines"][0]["source"]],
                          ["PO_LINE_LOCATIONS_ALL row 2", "RCV_TRANSACTIONS row 2", "AP_INVOICE_LINES_ALL row 2"])
 
+    def test_the_report_names_every_file_that_was_read(self):
+        report = self.run_(1)[1]
+        found = {f["table"]: (f["path"], f["sha256"], f["rows"]) for f in report["files"]}
+        self.assertEqual({t: v[2] for t, v in found.items()},
+                         {fusion.ORDERS: 1, fusion.RECEIPTS: 1, fusion.BILLS: 1, fusion.HOLDS: 0, fusion.INVOICES: 1,
+                          fusion.UNITS: len(UNITS), fusion.COMPLETE: 2})
+        for path, digest, _ in found.values():
+            self.assertEqual(digest, sha((self.dir / path).read_bytes()), path)
+
     def test_a_receipt_that_was_matched_to_its_order_later_counts(self):
         self.receipts(came(1, "RECEIVE", 8), came(2, "UNORDERED", 3, PO_LINE_LOCATION_ID=""), came(3, "MATCH", 2, 2))
         self.expect("enough", "10", "0")
@@ -653,7 +662,7 @@ class HoldsAndPolicy(Base):
 
     def test_a_passage_that_is_not_the_policys(self):
         for changes, words in ((("quote", "A difference of two lamps is accepted."), "0 times"), (("quote", "paid"), "2 times"),
-                               (("kind", "wish"), "kind must be one of"), (("orders", ["9"]), "names order line 9"), (("orders", []), "list of ids")):
+                               (("kind", "wish"), "kind must be one of"), (("order", ["1"]), "order"), (("orders", ["9"]), "names order line 9"), (("orders", []), "list of ids")):
             p = {"kind": "threshold", "quote": "A difference of one lamp is accepted.", "by": "x"} | dict([changes])
             self.extra = "[[policy.passage]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in p.items())
             self.assertIn(words, self.run_(2)[2])
