@@ -58,3 +58,6 @@ The agent's account of what followed: two entries for one file are now found by 
 
 - CI fetches spaCy 3.8.21 for the extraction tests. The other tests run without it, and the tests that need it fail rather than skip when `REQUIRE_SPACY=1`.
 - Trained spaCy components, other local models, and a measured comparison of extraction routes are separate decisions.
+
+Note, 2026-12-24: [Quoting a Word, PowerPoint, email or PDF file itself](2026-12-24-document-evidence.md) lets `extract.py` and its `--replay` read these files and WebVTT too, when the sources record names
+the format. Any other file must still be text throughout.

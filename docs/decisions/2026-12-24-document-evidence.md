@@ -37,7 +37,7 @@ The design below is the agent's, made under a standing delegation from the owner
 
 ## Consequences
 
-- This amends two earlier decisions: [tracing a claim](2026-12-21-ontology-claim-trace.md) reads more than text files, and [checking for an existing term](2026-12-22-ontology-reuse-question.md) can verify a definition in a PDF.
+- This amends four earlier decisions. [Tracing a claim](2026-12-21-ontology-claim-trace.md) and [finding candidates locally](2026-12-21-ontology-local-extraction.md) read more than text files. [Checking for an existing term](2026-12-22-ontology-reuse-question.md) can verify a definition in a PDF. [Finding qualifiers](2026-12-22-ontology-claim-qualifiers.md) needs pypdf when the source is a PDF.
 - Records written before stay valid, and text files and workbooks give the same results as before.
 - An earlier version of the tools refuses a record with the new fields. It never misreads such a file.
 - When a new version of pypdf changes the lines, every PDF source has to be recorded again and its line numbers checked.

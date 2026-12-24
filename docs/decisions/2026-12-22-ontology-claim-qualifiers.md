@@ -40,3 +40,6 @@ The design below is the agent's, made under a standing delegation from the owner
 - **A trained spaCy pipeline that parses each sentence.** It needs a model download, which the owner has not approved, and its errors look like answers. The report lists the points it could help with, so it can be added later and compared.
 - **Let a language model name the qualifiers.** It works on more wordings. It also needs a model call for each document, and the same input can give another answer.
 - **More patterns in `extract.py`.** That tool finds whole sentences and needs spaCy. The places inside a sentence, the roles of dates and the comparison would have changed most of it.
+
+Note, 2026-12-24: [Quoting a Word, PowerPoint, email or PDF file itself](2026-12-24-document-evidence.md) lets `qualifiers.py` read these files. For a PDF it needs pypdf 7.4.2 besides Python's standard
+library.
