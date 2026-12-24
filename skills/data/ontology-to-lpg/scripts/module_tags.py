@@ -103,7 +103,7 @@ CONSTRUCT {{
 
 
 def read_package(path, graph=None):
-    g = Graph().parse(path)
+    g = Graph().parse(path, format="nt" if path.endswith(".nt") else "turtle")   # as build.py reads it
     if graph is not None:   # a plain file (run_projection.py's files mode), named by its graph IRI
         return Package(path, graph, graph, (), g)
     heads = [(s, v) for s in g.subjects(RDF.type, OWL.Ontology) for v in g.objects(s, OWL.versionIRI)]

@@ -25,6 +25,8 @@ from pyshacl import validate
 from rdflib import Graph
 from rdflib.namespace import RDF, SH
 
+from read_rdf import load
+
 
 def rule_nodes(shapes):
     """Every node in the shapes graph that holds a SHACL rule, or is one."""
@@ -84,9 +86,9 @@ def main(argv):
     shapes, data = Graph(), Graph()
     try:
         for path in args.shapes:
-            shapes.parse(path)
+            load(shapes, path)
         for path in args.data:
-            data.parse(path)
+            load(data, path)
         found = results(data, shapes)
     except Exception as exc:  # a parser error, or pySHACL rejecting a malformed shape
         print(f"ERROR cannot read or apply the input: {exc}", file=sys.stderr)

@@ -608,6 +608,8 @@ class Scan(Case):
                 ("old.txt", "Entrepôt Nord-Est".encode("cp1252"), "a text of the pack"),
                 ("compact.jsonld", json.dumps({"@context": {"d": SPACE[:21]}, "@id": "d:short-delivery/order-1", "d:x": 1}), "the namespace"),
                 ("compact.json", json.dumps({"@context": {"d": SPACE[:21]}, "@id": "d:short-delivery/order-1", "d:x": 1}), "the namespace"),
+                ("value.jsonld", json.dumps({"@id": "urn:s", "urn:p": {"@type": "@json", "@value": {"@context": "http://127.0.0.1:9/"}}}), None),
+                ("settings.json", '{"%40context": "ordinary JSON", "@reverse": true}', None),
                 ("long.txt", note.replace(" ", "\\U00000020"), "a text of the pack"))):
             with self.subTest(name):
                 shutil.rmtree(out, ignore_errors=True)
@@ -651,7 +653,9 @@ class Scan(Case):
         (out / "h.txt").write_bytes("caf\u00e9".encode("cp1252"))
         (out / "i.jsonld").write_text('{"@context": "http://127.0.0.1:9/context", "@id": "x:y"}')
         (out / "j.json").write_text('{"@graph": [{"@context": [{"@import": "http://127.0.0.1:9/context"}], "@id": "x:y"}]}')
-        (out / "l.json").write_text('{"@context": ["http://127.0.0.1:9/context"], "@id": "x:y"}')
+        (out / "l.json").write_text('{"@context": [["http://127.0.0.1:9/context"]], "@id": "x:y"}')
+        (out / "m.json-ld").write_text('{"@context": [["http://127.0.0.1:9/context"]], "@id": "x:y"}')
+        (out / "n.json").write_text('{"\\u0040context": "http://127.0.0.1:9/context", "@id": "x:y"}')
         (out / "k").mkdir()
         (out / "k").chmod(0)
         self.addCleanup((out / "k").chmod, 0o700)
@@ -660,7 +664,7 @@ class Scan(Case):
         for name in ("empty.zip", "part.xlsx", "a.gz", "a.bz2", "b.zip", "c.ttl", "d", "e.txt", "f.pdf", "g.png", "h.txt", "i.jsonld", "j.json", "k"):
             self.assertIn(f"TRACE {name}: UNREAD", said)
         self.assertIn("a.gz: UNREAD, compressed", said)
-        for name in ("i.jsonld", "j.json", "l.json"):
+        for name in ("i.jsonld", "j.json", "l.json", "m.json-ld", "n.json"):
             self.assertIn(f"{name}: UNREAD, JSON-LD with a context that lies elsewhere", said)
         self.assertIn("NOT CLEAN", said)
         self.run_("scan", self.dir / "pack", "--model", self.dir / "model.ttl", self.dir / "absent", code=2)
