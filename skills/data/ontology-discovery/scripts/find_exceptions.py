@@ -33,7 +33,6 @@ import http.client
 import io
 import ipaddress
 import json
-import math
 import os
 import re
 import sys
@@ -102,7 +101,7 @@ def is_heading(text):
 
 # --- the two tools: each gives, for each sentence, (marked, number or None), or None without a usable answer
 
-def gliner(folder, found):
+def gliner(folder, found, hit):
     folder = Path(folder)
     if not (folder / "config.json").is_file() or not (folder / "model.safetensors").is_file():
         raise Invalid("--gliner must be a folder with config.json and model.safetensors")
@@ -121,12 +120,17 @@ def gliner(folder, found):
     answers = []
     for s in found:
         try:
-            kind = model.classify_text(s["words"], {"kind": {"labels": LABELS}}).get("kind")
-            kind = kind.get("label") if isinstance(kind, dict) else kind
-            answers.append((kind == "exception", None) if kind in LABELS else None)
+            kind = model.classify_text(s["words"], {"kind": {"labels": LABELS}}, include_confidence=True)["kind"]
+            # A model whose sums fail names a class all the same, with a confidence that is no number.
+            answers.append((kind["label"] == "exception", None) if kind["label"] in LABELS and usable(kind["confidence"]) else None)
         except Exception:         # one sentence that the model cannot take must not hide the others
             answers.append(None)
     return {"tool": "gliner2", "version": version("gliner2"), "sha256": digest(folder / "model.safetensors")}, answers
+
+
+def usable(value):
+    """Whether this is a number from 0 to 1."""
+    return type(value) in (int, float) and 0 <= value <= 1
 
 
 def digest(path):
@@ -147,6 +151,13 @@ def on_this_computer(address):
     return host, port, parts.path or "/"
 
 
+def once(pairs):
+    """A JSON object, refused when it gives two values for one name."""
+    if len(dict(pairs)) < len(pairs):
+        raise ValueError("a name stands twice")
+    return dict(pairs)
+
+
 def ask(where, body):
     """The answer of the server as JSON, or None. It uses no proxy and follows no redirect."""
     host, port, path = where
@@ -155,7 +166,9 @@ def ask(where, body):
         line.request("POST", path, json.dumps(body).encode("utf-8"), {"Content-Type": "application/json"})
         answer = line.getresponse()
         data = answer.read(ANSWER_LIMIT + 1)
-        return json.loads(data) if answer.status == 200 and len(data) <= ANSWER_LIMIT else None
+        if answer.status != 200 or len(data) > ANSWER_LIMIT or answer.length:     # length: what never came
+            return None
+        return json.loads(data, object_pairs_hook=once)
     except ConnectionRefusedError:
         raise Absent("nothing answers at the address of --decider") from None
     except (OSError, http.client.HTTPException, ValueError, RecursionError):
@@ -170,12 +183,10 @@ def number(answer):
         value = answer["answers"]["exception"]["noul"]
     except (TypeError, KeyError, IndexError):
         return None
-    if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
-        return None
-    return float(value)
+    return float(value) if usable(value) else None
 
 
-def decider(address, found):
+def decider(address, found, hit):
     where, answers, models = on_this_computer(address), [], set()
     for s in found:
         state = {k: v for k, v in (("heading", s["heading"]), ("sentence before", s["before"])) if v}
@@ -183,7 +194,8 @@ def decider(address, found):
         value = number(answer)
         answers.append(None if value is None else (value >= LIMIT, value))
         if value is not None and isinstance(answer.get("model"), str):
-            models.add(re.split(r"[\\/]", answer["model"])[-1])     # llama.cpp gives the path on this computer
+            name = re.split(r"[\\/]", answer["model"])[-1]     # llama.cpp gives the path on this computer
+            models.add(name if name.isprintable() and not hit(name) else "a name that is not shown")
     return {"tool": "decider", "model": sorted(models), "limit": LIMIT}, answers
 
 
@@ -211,12 +223,16 @@ def run(sources_path, chosen, report_path, gliner_folder=None, decider_url=None)
                          "with access must check them")
     for s in clean:               # what goes along as context is held to the same rule
         s |= {k: "" for k in ("heading", "before") if hit(s[k])}
+        # The parts stand apart in the file. Put together, they must not repeat restricted words either.
+        for k in ("heading", "before"):
+            if hit(f"{s['heading']} {s['before']} {s['words']}") or hit(f"{s['heading']} {s['words']}"):
+                s[k] = ""
     if not clean:
         raise Invalid("there is no sentence that may be read")
     tools, answers = [], []
     for use, call in ((gliner_folder, gliner), (decider_url, decider)):
         if use:
-            about, got = call(use, clean)
+            about, got = call(use, clean, hit)
             tools.append(about)
             answers.append(got)
     if len(tools) == 1:

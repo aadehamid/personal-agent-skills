@@ -50,11 +50,12 @@ class Server:
                 value = 0.9 if any(w in sentence for w in words) else 0.01
                 data = {"model": "/srv/models/decision.gguf", "answers": {"exception": {"noul": value}}}
                 data = reply(sentence, data) if reply else data
+                data, missing = data if isinstance(data, tuple) else (data, 0)
                 raw = data if isinstance(data, bytes) else json.dumps(data).encode()
                 self.send_response(status)
                 if status in (301, 307):
                     self.send_header("Location", "/elsewhere")
-                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Content-Length", str(len(raw) + missing))
                 self.end_headers()
                 with contextlib.suppress(OSError):    # a client that has read enough hangs up
                     self.wfile.write(raw)
@@ -100,10 +101,11 @@ class Base(unittest.TestCase):
                     raise load
                 return cls()
 
-            def classify_text(self, text, tasks):
+            def classify_text(self, text, tasks, include_confidence=False):
+                assert include_confidence
                 if answer:
                     return answer(text)
-                return {"kind": "exception" if any(w in text for w in words) else "rule"}
+                return {"kind": {"label": "exception" if any(w in text for w in words) else "rule", "confidence": 0.9}}
 
         module = types.ModuleType("gliner2")
         module.GLiNER2 = GLiNER2
@@ -166,6 +168,9 @@ class Search(Base):
             return lambda s, d: {"answers": {"exception": {"noul": value}}} if "Teachers" in s else d
         answers = [odd(v) for v in (None, "0.1", True, -0.1, 1.1)] + [
             lambda s, d: b'{"answers": {"exception": {"noul": NaN}}}' if "Teachers" in s else d,
+            lambda s, d: b'{"answers": {"exception": {"noul": 0.9, "noul": 0.1}}}' if "Teachers" in s else d,
+            lambda s, d: (json.dumps(d).encode(), 20) if "Teachers" in s else d,      # 20 bytes never come
+            odd(10 ** 400),
             lambda s, d: b"no JSON" if "Teachers" in s else d, lambda s, d: [] if "Teachers" in s else d,
             lambda s, d: {"answers": []} if "Teachers" in s else d, lambda s, d: b"[" * 100000 if "Teachers" in s else d,
             lambda s, d: b" " * (fe.ANSWER_LIMIT + 1) + json.dumps(d).encode() if "Teachers" in s else d]
@@ -186,11 +191,20 @@ class Search(Base):
 
     def test_a_sentence_that_one_tool_marks_and_the_other_cannot_judge(self):
         p = self.project()
-        folder = self.gliner(p, answer=lambda text: {"kind": {"label": "exception"}} if "Teachers" in text else {"kind": "odd"} if "desk" in text else 1 / 0)
+        def answer(text):
+            sure = {"Teachers": 0.6, "Lending": float("nan"), "reader": 1.5, "desk": "0.9"}
+            return {"kind": {"label": "exception", "confidence": next(v for k, v in sure.items() if k in text)}}
+        folder = self.gliner(p, answer=answer)
         _, report, out, _ = self.search(p, "--gliner", folder, "--decider", Server(self, "Teachers", "reader").url)
         self.assertEqual([(s["marked_by"], s["not_judged_by"]) for s in report["sentences"]],
                          [([], ["gliner2"]), (["decider"], ["gliner2"]), ([], ["gliner2"]), (["gliner2", "decider"], []), ([], ["gliner2"])])
         self.assertIn("2 marked, 3 not judged, 0 not marked", out)
+
+    def test_a_class_that_the_model_does_not_know(self):
+        for answer in ({"kind": {"label": "odd", "confidence": 0.9}}, {"kind": {"label": "exception"}}, {"kind": "exception"}, {}):
+            p = self.project("Doors close.\n")
+            report = self.search(p, "--gliner", self.gliner(p, answer=lambda text, a=answer: a))[1]
+            self.assertEqual([(s["marked_by"], s["not_judged_by"]) for s in report["sentences"]], [([], ["gliner2"])])
 
     def test_a_tool_that_is_not_there(self):
         p = self.project()
@@ -221,7 +235,7 @@ class Search(Base):
         p.source("S2", "secret.md", secret + "\n", access="restricted")
         server = Server(self, "Doors")
         folder_seen = []
-        folder = self.gliner(p, answer=lambda text: folder_seen.append(text) or {"kind": "rule"})
+        folder = self.gliner(p, answer=lambda text: folder_seen.append(text) or {"kind": {"label": "rule", "confidence": 1}})
         code, report, out, _ = self.search(p, "--gliner", folder, "--decider", server.url)
         self.assertEqual(code, 1)
         everything = json.dumps([report, server.seen, folder_seen]) + out
@@ -240,6 +254,25 @@ class Search(Base):
         self.assertNotIn("spare key", json.dumps([report, server.seen]) + out + err)
         self.assertEqual([s["text"] for s in report["sentences"]], ["Doors close at nine.", "Windows stay shut."])
         self.assertIn("2 lines were withheld", " ".join(report["to_review"]))
+
+    def test_context_that_would_repeat_restricted_words_together(self):
+        """The parts stand apart in the file, and only the question to the decider would bring them together."""
+        secret = "Access limited to senior staff only."
+        for text, last in (("# Access limited to\n\nCheck IDs.\n\nSenior staff only.\n", {"sentence": "Senior staff only."}),
+                           ("# Access limited\n\nCheck IDs.\n\nTo senior? Staff only.\n", {"sentence before": "To senior?", "sentence": "Staff only."})):
+            p = self.project(text)
+            p.source("S2", "secret.md", secret + "\n", access="restricted")
+            server = Server(self)
+            self.search(p, "--decider", server.url)
+            self.assertEqual(server.seen[-1][1]["state"], last)
+
+    def test_the_name_that_the_server_gives_its_model(self):
+        for name, shown in (("C:\\models\\a.gguf", "a.gguf"), ("Project-Bluebird-Q4.gguf", "a name that is not shown"),
+                            ("x\ud800", "a name that is not shown"), ("x\x1b[2J", "a name that is not shown")):
+            p = self.project()
+            p.source("S2", "plan.md", "Nothing else.\n", access="restricted", title="Project Bluebird")
+            _, report, _, err = self.search(p, "--decider", Server(self, reply=lambda s, d, n=name: d | {"model": n}).url)
+            self.assertEqual((report["tools"][0]["model"], err), ([shown], ""))
 
     def test_a_word_file_gives_places(self):
         raw = word(para("Loans") + para("A reader may borrow books. Teachers may keep them.") + para("Kept.", '<w:r><w:rPr><w:vanish/></w:rPr><w:t>gone</w:t></w:r>'))
