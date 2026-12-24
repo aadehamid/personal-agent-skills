@@ -4,6 +4,7 @@ approves a model, merges two items or picks a parent.
 
     uv run --no-project --python=">=3.11" python views.py --sources SOURCES.toml --record VIEWS.toml --report REPORT.json
         [--previous EARLIER.json] [--candidates CANDIDATES.json]
+    a PDF source also needs: --with pypdf==7.4.2
 
 SOURCES is the sources record of trace_claim.py. Every piece of evidence is a passage in one of its sources, opened
 and checked as trace_claim.py checks a claim's.

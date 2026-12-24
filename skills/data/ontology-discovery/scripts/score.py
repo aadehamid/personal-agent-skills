@@ -2,6 +2,7 @@
 
     uv run --no-project --python=">=3.11" python score.py CANDIDATES.json --sources SOURCES.toml --key KEY.toml \
         --report SCORE.json [--route ID --cost N --seconds N --reviewer-minutes N]
+    a PDF source also needs: --with pypdf==7.4.2
 
 CANDIDATES is a report of extract.py, or of any other route that writes ontology-candidates/1. It is replayed first,
 as extract.py --replay does: a report whose items are not in the file, or lie in lines that may not be read, gets no
