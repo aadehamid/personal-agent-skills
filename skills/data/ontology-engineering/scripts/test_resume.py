@@ -347,6 +347,18 @@ class Resume(ProjectCase):
                        capture_output=True, check=True)
         self.assertFalse((copy / "__pycache__").exists())
 
+    @unittest.skipIf(os.name == "nt", "Windows has no such limit")
+    def test_a_deep_folder_needs_few_open_files(self):
+        path = "/".join(["d"] * 200) + "/policy.md"
+        self.write(path, b"deep\n")
+        self.record["artifact"][0] |= {"path": path, "sha256": hashlib.sha256(b"deep\n").hexdigest()}
+        self.save()
+        few = "import resource, runpy, sys; resource.setrlimit(resource.RLIMIT_NOFILE, (40, 40)); sys.argv = sys.argv[1:]; " \
+              "sys.path.insert(0, sys.argv.pop()); runpy.run_path(sys.argv[0], run_name='__main__')"
+        r = subprocess.run([sys.executable, "-c", few, str(HERE / "resume.py"), str(self.dir / "project.toml"), str(HERE)],
+                           capture_output=True, text=True, encoding="utf-8")
+        self.assertIn(f"{path} unchanged", r.stdout, r.stderr[-300:])
+
     def test_resume_changes_no_file(self):
         before = {p: p.read_bytes() for p in self.dir.rglob("*") if p.is_file()}
         self.write("sources/policy.md", b"changed\n")

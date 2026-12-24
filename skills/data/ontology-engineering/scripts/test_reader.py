@@ -843,6 +843,20 @@ class Files(Case):
             self.state.chmod(0o755)
         self.refused("open to its owner only")
 
+    def test_what_is_made_in_a_shared_folder_is_private(self):
+        """The first apply makes the state folder, and token makes a secret, in a folder that others can read."""
+        shared = self.dir / "shared"
+        shared.mkdir()
+        if portable.WINDOWS:
+            subprocess.run(["icacls", str(shared), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True)
+        reader.apply(self.dir / "access.toml", shared / "state")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(reader.main(["token", "--out", str(shared / "secret")]), 0)
+        self.assertEqual({portable.private(p) for p in (shared / "secret", shared / "state", *(shared / "state").iterdir())}, {True})
+        (shared / "file").write_text("", encoding="utf-8", newline="\n")
+        with self.assertRaises(FileExistsError):
+            reader.apply(self.dir / "access.toml", shared / "file")
+
     def test_the_commands_in_processes_of_their_own(self):
         def run(*args):
             return subprocess.run([sys.executable, reader.__file__, *map(str, args)], capture_output=True, text=True, encoding="utf-8")

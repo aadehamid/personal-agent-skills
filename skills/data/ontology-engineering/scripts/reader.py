@@ -274,7 +274,7 @@ class View(tuple):
 @contextlib.contextmanager
 def locked(state, name, shared):
     try:
-        fd = portable.open_plain(Path(state) / name, os.O_RDWR | os.O_CREAT)
+        fd = portable.open_plain(Path(state) / name, os.O_RDWR | os.O_CREAT, steady=True)
     except OSError as exc:
         raise Invalid(f"cannot open a lock in the state folder: {exc.strerror}") from None
     try:
@@ -337,7 +337,11 @@ def apply(path, state):
         policy = Policy(path.read_bytes().decode("utf-8"), path.parent)
     except (OSError, UnicodeDecodeError):
         raise Invalid("the access file cannot be read") from None
-    state.mkdir(mode=0o700, exist_ok=True)
+    try:
+        portable.make_private(state)
+    except FileExistsError:
+        if not state.is_dir():
+            raise
     if not portable.private(state):
         raise Invalid("the state folder must be open to its owner only (chmod 700; on Windows, a folder that no other account can read)")
     with changing(state):

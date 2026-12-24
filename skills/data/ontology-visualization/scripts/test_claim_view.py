@@ -464,6 +464,14 @@ class Comments(Case):
             "PLANNOTATOR_JINA": "0", "PLANNOTATOR_PORT": "19999"})
         self.assertTrue(seen["env"]["PLANNOTATOR_DATA_DIR"].startswith(str(Path(seen["path"]).parent)))
 
+    @unittest.skipIf(os.name == "nt", "see the next test")
+    def test_the_name_of_a_program_does_not_matter_elsewhere(self):
+        named = self.dir / "plannotator.cmd"
+        named.symlink_to(self.program)
+        self.program = named
+        self.assertEqual(self.challenge({"decision": "approved"})[0], 0)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows has batch files")
     def test_a_batch_file_is_not_started(self):
         """Windows gives a batch file's arguments to its command interpreter, and a title comes from the ontology."""
         for name in ("plannotator.cmd", "Plannotator.BAT"):

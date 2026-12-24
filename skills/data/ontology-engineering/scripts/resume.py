@@ -54,7 +54,7 @@ import tomllib
 import unicodedata
 
 sys.dont_write_bytecode = True   # importing them must write no __pycache__ beside the scripts
-from portable import Folder, READ_FLAGS  # noqa: E402
+from portable import Folder, READ_FLAGS, WINDOWS  # noqa: E402
 from project_state import (CHECK_RESULTS, NEXT_STATUSES, ROLES, SUMMARY_FIELDS, SUMMARY_VERSION,  # noqa: E402
                            assess, reconcile, summary, topological)
 
@@ -388,8 +388,10 @@ def walk(root, rel, where):
                 if not last:
                     if not stat.S_ISDIR(info.st_mode):
                         return None, None, None   # a file where a folder should be: nothing is there
-                    held.append(Folder(name, inside=here))   # the folders above stay open too: see portable.py
-                    here = held[-1]
+                    here = Folder(name, inside=here)
+                    held.append(here)
+                    if len(held) > 1 and not WINDOWS:   # there the folders above stay open too: see portable.py
+                        held[-2].close()
                     continue
                 if not stat.S_ISREG(info.st_mode):
                     raise Invalid(f"{where}: {rel} is not a file")

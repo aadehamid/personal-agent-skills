@@ -80,6 +80,14 @@ workspaces/       eval run outputs (not tracked)
 
 Category names are short and lowercase: `writing`, `coding`, `data`, `engineering`, `ops`, `research`. Add a new one when no existing category fits.
 
+## Check on Windows
+
+The data skills have to run on Windows. The CI job `windows` runs
+`scripts/check_windows.sh` when a change touches one of them. The script takes
+the test commands of the data skills from `scripts/check.sh`, so add a test
+there and it runs on Windows too. In Git Bash on a Windows computer, run it
+from the repository root. It needs uv.
+
 ## Check CrossHair coverage
 
 From the repository root, run

@@ -366,7 +366,7 @@ class Locked:
 
     def __enter__(self):
         try:
-            self.fd = portable.open_plain(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+            self.fd = portable.open_plain(self.path, os.O_RDWR | os.O_CREAT, 0o644, steady=True)
         except OSError as exc:
             raise Invalid(f"cannot open the lock {self.path}: {exc.strerror}") from None
         if not stat.S_ISREG(os.fstat(self.fd).st_mode):

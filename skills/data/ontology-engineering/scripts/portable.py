@@ -4,6 +4,7 @@ link, replacing a file, a folder that only its owner can read, and a folder that
 Copied unchanged into each skill that needs it. Standard library only. On Windows it calls the Windows API through
 ctypes and needs no administrator rights. Every failure is an OSError, and nothing has changed when one is raised.
 """
+import contextlib
 import errno
 import os
 import stat
@@ -34,6 +35,9 @@ if WINDOWS:
     class _Tag(ctypes.Structure):
         _fields_ = [("attributes", wintypes.DWORD), ("tag", wintypes.DWORD)]
 
+    class _Security(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("descriptor", ctypes.c_void_p), ("inherit", wintypes.BOOL)]
+
     def _declare(library, name, result, *arguments):
         function = getattr(library, name)
         function.restype, function.argtypes = result, arguments
@@ -56,6 +60,15 @@ if WINDOWS:
                          ctypes.POINTER(ctypes.c_void_p))
     _sddl = _declare(_adv, "ConvertSecurityDescriptorToStringSecurityDescriptorW", wintypes.BOOL, ctypes.c_void_p,
                      wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+    _unsddl = _declare(_adv, "ConvertStringSecurityDescriptorToSecurityDescriptorW", wintypes.BOOL, wintypes.LPCWSTR,
+                       wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+    _mkdir = _declare(_k32, "CreateDirectoryW", wintypes.BOOL, wintypes.LPCWSTR, ctypes.c_void_p)
+    _process = _declare(_k32, "GetCurrentProcess", wintypes.HANDLE)
+    _token = _declare(_adv, "OpenProcessToken", wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD,
+                      ctypes.POINTER(wintypes.HANDLE))
+    _of_token = _declare(_adv, "GetTokenInformation", wintypes.BOOL, wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                         wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    _sid = _declare(_adv, "ConvertSidToStringSidW", wintypes.BOOL, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
 
     def _far():
         """The byte that lock() takes, past the end of any file: on Windows nobody else can read a locked byte."""
@@ -64,8 +77,51 @@ if WINDOWS:
     def _failed():
         return ctypes.WinError(ctypes.get_last_error())
 
-    def _handle(path, access, share, creation, extra):
-        found = _create(os.fspath(path), access, share, None, creation, extra, None)
+    def _text(convert, *arguments):
+        """The text that a Windows function makes, freed there."""
+        found = ctypes.c_void_p()
+        if not convert(*arguments, ctypes.byref(found)):
+            raise _failed()
+        try:
+            return ctypes.wstring_at(found.value)
+        finally:
+            _free(found)
+
+    def _access_list(descriptor):
+        """The owner and the access list of a security descriptor, as text."""
+        return _text(lambda found: _sddl(descriptor, 1, 0x1 | 0x4, found, None))
+
+    @contextlib.contextmanager
+    def _descriptor(text):
+        found = ctypes.c_void_p()
+        if not _unsddl(text, 1, ctypes.byref(found), None):
+            raise _failed()
+        try:
+            yield found
+        finally:
+            _free(found)
+
+    def _me():
+        """The account that runs this program, by its number."""
+        token, size, user = wintypes.HANDLE(), wintypes.DWORD(), ctypes.create_string_buffer(256)
+        if not _token(_process(), 0x8, ctypes.byref(token)):
+            raise _failed()
+        try:
+            if not _of_token(token, 1, user, len(user), ctypes.byref(size)):
+                raise _failed()
+            return _text(_sid, ctypes.cast(user, ctypes.POINTER(ctypes.c_void_p))[0])
+        finally:
+            _close(token)
+
+    @contextlib.contextmanager
+    def _only_me(passed_on=""):
+        """What makes a new file or folder readable for this account and the system only, whatever its folder says."""
+        me = _me()
+        with _descriptor(f"O:{me}D:P(A;{passed_on};FA;;;{me})(A;{passed_on};FA;;;SY)") as descriptor:
+            yield ctypes.byref(_Security(ctypes.sizeof(_Security), descriptor.value, False))
+
+    def _handle(path, access, share, creation, extra, security=None):
+        found = _create(os.fspath(path), access, share, security, creation, extra, None)
         if found == _INVALID:
             raise _failed()
         return found
@@ -77,13 +133,26 @@ if WINDOWS:
             raise _failed()
         return tag.tag if tag.attributes & 0x400 else 0
 
+    def _file(path, flags, share, creation, extra, security=None):
+        """A file descriptor for path, and its reparse tag. A link is refused."""
+        access = _READ | _WRITE if flags & os.O_RDWR else _WRITE if flags & os.O_WRONLY else _READ
+        handle = _handle(path, access, share, creation, extra, security)
+        try:
+            tag = _reparse(handle)
+            if _is_link(tag):
+                raise OSError(errno.ELOOP, "it is a link", os.fspath(path))
+            return msvcrt.open_osfhandle(handle, os.O_BINARY | (flags & os.O_APPEND)), tag
+        except BaseException:
+            _close(handle)
+            raise
+
     def _place(handle):
-        """The path of what the handle has open, with no link in it, or None on a drive that cannot say."""
+        r"""The path of what the handle has open, with no link in it, or None on a drive that cannot say. It keeps its
+        \\?\ in front, with which Windows takes a long path, and a name that ends in a dot, as it stands."""
         text = ctypes.create_unicode_buffer(32768)
         if not 0 < _final(handle, text, len(text), 0) < len(text):
             return None
-        path = text.value
-        return "\\\\" + path[8:] if path.startswith("\\\\?\\UNC\\") else path[4:] if path.startswith("\\\\?\\") else path
+        return text.value
 
     def _is_link(tag):
         """A symbolic link or a junction stands for another name. A file that a cloud folder keeps online does not."""
@@ -108,34 +177,31 @@ def unlock(fd):
         raise _failed()
 
 
-def open_plain(path, flags, mode=0o600):
-    """os.open for bytes that never follows a link at path and never waits for a named pipe."""
+def open_plain(path, flags, mode=0o600, *, steady=False):
+    """os.open for bytes that never follows a link at path and never waits for a named pipe. On Windows a new file is
+    readable for this account only when mode gives nobody else a right; else its folder decides. steady is for a lock
+    file: Windows then refuses to rename or delete it while it is open, so that nobody can lock a second one."""
     if not WINDOWS:
         return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, mode)
-    access = _READ | _WRITE if flags & os.O_RDWR else _WRITE if flags & os.O_WRONLY else _READ
     creation = _OPEN_EXISTING if not flags & os.O_CREAT else _CREATE_NEW if flags & os.O_EXCL else _OPEN_ALWAYS
-    share = _SHARE_READ | _SHARE_WRITE | _SHARE_DELETE
-    handle = _handle(path, access, share, creation, _REPARSE_ITSELF)
-    try:
-        tag = _reparse(handle)
-        if _is_link(tag):
-            raise OSError(errno.ELOOP, "it is a link", os.fspath(path))
-        fd = msvcrt.open_osfhandle(handle, os.O_BINARY | (flags & os.O_APPEND))
-    except BaseException:
-        _close(handle)
-        raise
+    share = _SHARE_READ | _SHARE_WRITE | (0 if steady else _SHARE_DELETE)
+    private = flags & os.O_CREAT and not mode & 0o077
+    with _only_me() if private else contextlib.nullcontext() as security:
+        fd, tag = _file(path, flags, share, creation, _REPARSE_ITSELF, security)
     if not tag:
         return fd
-    # a file kept online by a cloud folder: open it again so that its content is fetched, and see that it is the same
+    # A file that a cloud folder keeps online is opened again, so that its content is fetched. Between the two, one more
+    # is open that refuses a rename or a deletion, so the name cannot come to mean another file.
+    held = [fd]
     try:
-        handle = _handle(path, access, share, _OPEN_EXISTING, 0)
-        again = msvcrt.open_osfhandle(handle, os.O_BINARY | (flags & os.O_APPEND))
-        if not os.path.samestat(os.fstat(fd), os.fstat(again)):
-            os.close(again)
+        held.append(_file(path, READ_FLAGS, _SHARE_READ | _SHARE_WRITE, _OPEN_EXISTING, _REPARSE_ITSELF)[0])
+        held.append(_file(path, flags, share, _OPEN_EXISTING, 0)[0])
+        if len({(s.st_dev, s.st_ino) for s in map(os.fstat, held)}) != 1:
             raise OSError(errno.ELOOP, "it changed while it was opened", os.fspath(path))
-        return again
+        return held.pop()
     finally:
-        os.close(fd)
+        for fd in held:
+            os.close(fd)
 
 
 def replace(new, path):
@@ -150,37 +216,46 @@ def replace(new, path):
             time.sleep(0.02)
 
 
-def private(folder):
-    """Whether only the folder's owner can read it. On Windows the system and the computer's administrators can too."""
+def make_private(folder):
+    """Make a folder that only this account can read. On Windows the system can too. FileExistsError if one is there."""
     if not WINDOWS:
-        return not os.stat(folder).st_mode & 0o077
-    found, text = ctypes.c_void_p(), ctypes.c_void_p()
-    code = _security(os.fspath(folder), 1, 0x1 | 0x4, None, None, None, None, ctypes.byref(found))  # owner and access list
+        return os.mkdir(folder, 0o700)
+    with _only_me("OICI") as security:
+        if not _mkdir(os.fspath(folder), security):
+            raise _failed()
+
+
+def private(path):
+    """Whether only the owner can read a file or folder. On Windows the owner must be this account, the system or the
+    computer's administrators, and these are the only ones who can."""
+    if not WINDOWS:
+        return not os.stat(path).st_mode & 0o077
+    found = ctypes.c_void_p()
+    code = _security(os.fspath(path), 1, 0x1 | 0x4, None, None, None, None, ctypes.byref(found))  # owner and access list
     if code:
         raise ctypes.WinError(code)
     try:
-        if not _sddl(found, 1, 0x1 | 0x4, ctypes.byref(text), None):
-            raise _failed()
-        try:
-            return private_list(ctypes.wstring_at(text.value))
-        finally:
-            _free(text)
+        with _descriptor(f"O:{_me()}") as mine:   # Windows has short names for some accounts, so let it spell this one
+            return private_list(_access_list(found), _access_list(mine).removeprefix("O:"))
     finally:
         _free(found)
 
 
-def private_list(sddl):
-    """Whether a Windows access list, as text, lets in nobody but the owner, the system and the administrators.
+def private_list(sddl, me):
+    """Whether a Windows access list, as text, lets in nobody but this account, the system and the administrators. The
+    owner must be one of them too, because an owner can change the list, and because it can be a group.
 
     A list that cannot be read as expected is not private. Pure, so it is tested on every system."""
     owner, mark, rest = sddl.partition("D:")
     if not mark or not owner.startswith("O:"):
         return False
-    owner = owner[2:].partition("G:")[0]
+    trusted = {me, "SY", "BA", "S-1-5-18", "S-1-5-32-544"}
+    if not me or owner[2:].partition("G:")[0] not in trusted:
+        return False
     head, mark, entries = rest.partition("(")
     if not mark or not entries.endswith(")") or "NO_ACCESS_CONTROL" in head:
         return False   # no list at all lets everybody in; an empty one is not something this tool makes
-    allowed = {owner, "SY", "BA", "OW", "CO", "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4"}
+    allowed = trusted | {"OW", "CO", "S-1-3-0", "S-1-3-4"}   # the owner, and whoever makes a file in the folder
     for entry in entries[:-1].split(")("):
         parts = entry.split(";")
         if len(parts) != 6 or parts[0] not in ("A", "D") or parts[0] == "A" and parts[5] not in allowed:

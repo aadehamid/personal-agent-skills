@@ -582,7 +582,7 @@ def words_in(result):
 
 def annotate(program, folder, open_page):
     """Run Plannotator on one page. open_page(start) calls start(title, content) when the page may leave."""
-    if program.lower().endswith((".bat", ".cmd")):
+    if os.name == "nt" and program.lower().endswith((".bat", ".cmd")):
         raise Invalid("Plannotator must be the program itself: Windows would read a rule's name as part of a batch file's command")
     env, shown, result = surroundings(folder), folder / "claim.html", folder / "answer.json"
     said = subprocess.run([program, "--version"], capture_output=True, encoding="utf-8", errors="replace", env=env, timeout=30).stdout

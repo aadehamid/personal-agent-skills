@@ -890,6 +890,12 @@ class Tools(Fixture):
         after = sorted(p for p in self.home.rglob("*") if ".git" not in p.parts and p.parent != self.home / "bin")
         self.assertEqual([p for p in after if p != self.home / "bin" and self.home / "env" not in (p, *p.parents)], before)
 
+    def test_a_program_without_a_version_is_found(self):
+        self.declared('name = "icacls"\nrequired = false')
+        env = self.bin(git="git version 2.50.1", icacls="Usage: icacls name /save file")
+        code, said = self.run_tool("tools", self.home / "out", env=env)
+        self.assertEqual((code, "OK: icacls: found; it has no version of its own" in said), (0, True), said)
+
     def test_an_optional_tool_that_answers_nonsense_blocks_nothing(self):
         self.declared('name = "node"\nrequired = false')
         env = self.bin(git="git version 2.50.1")

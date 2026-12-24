@@ -18,7 +18,7 @@ TAKE = """
 import os, sys, time
 sys.path.insert(0, sys.argv[1])
 import portable
-fd = portable.open_plain(sys.argv[2], os.O_RDWR | os.O_CREAT)
+fd = portable.open_plain(sys.argv[2], os.O_RDWR | os.O_CREAT, steady=True)
 portable.lock(fd, sys.argv[3] == "shared")
 print("held", flush=True)
 sys.stdin.readline()
@@ -32,7 +32,7 @@ import os, sys
 sys.path.insert(0, sys.argv[1])
 import portable
 for _ in range(40):
-    fd = portable.open_plain(sys.argv[2] + ".lock", os.O_RDWR | os.O_CREAT)
+    fd = portable.open_plain(sys.argv[2] + ".lock", os.O_RDWR | os.O_CREAT, steady=True)
     portable.lock(fd)
     n = int(open(sys.argv[2]).read())
     with open(sys.argv[2] + "." + str(os.getpid()), "w") as f:
@@ -164,34 +164,94 @@ class Files(Case):
         self.assertEqual((self.dir / "old").read_text(encoding="utf-8"), "new")
 
 
+@unittest.skipUnless(portable.WINDOWS, "these are promises of Windows calls")
+class OnWindows(Case):
+    def test_a_lock_file_in_use_keeps_its_name(self):
+        fd = portable.open_plain(self.dir / "l", os.O_RDWR | os.O_CREAT, steady=True)
+        for change in (lambda: os.rename(self.dir / "l", self.dir / "m"), lambda: os.unlink(self.dir / "l")):
+            with self.assertRaises(PermissionError):
+                change()
+        os.close(fd)
+        os.unlink(self.dir / "l")
+
+    def test_a_file_kept_online_is_opened_again_under_a_name_that_nobody_can_change(self):
+        (self.dir / "f").write_bytes(b"content")
+        real, opened, refused = portable._handle, [], []
+
+        def handle(*args):
+            opened.append(args)
+            if len(opened) == 3:
+                try:
+                    os.rename(self.dir / "f", self.dir / "g")
+                except PermissionError:
+                    refused.append(True)
+            return real(*args)
+        with mock.patch.object(portable, "_reparse", return_value=0x9000001A), mock.patch.object(portable, "_handle", handle):
+            fd = portable.open_plain(self.dir / "f", os.O_RDONLY)
+        self.assertEqual((os.read(fd, 10), len(opened), refused), (b"content", 3, [True]))
+        os.close(fd)
+        os.unlink(self.dir / "f")   # nothing holds it any more
+
+    def test_a_folder_with_a_long_path_or_a_name_that_ends_in_a_dot(self):
+        top = "\\\\?\\" + os.path.realpath(self.dir)
+        for path in (os.path.join(top, *["a long name for a folder"] * 14), os.path.join(top, "out.")):
+            os.makedirs(path)
+            (self.dir / "out").mkdir(exist_ok=True)
+            with open(os.path.join(path, "f"), "wb") as f:
+                f.write(b"right")
+            here = portable.Folder(path)
+            self.assertEqual(here.names(), ["f"])
+            fd = here.open("f", os.O_RDONLY)
+            self.assertEqual(os.read(fd, 10), b"right")
+            os.close(fd)
+            here.close()
+        shutil.rmtree(top, ignore_errors=True)
+
+
 class Private(Case):
-    def test_a_folder_that_others_can_read_is_not_private(self):
-        mine, open_to_all = self.dir / "mine", self.dir / "open"
-        mine.mkdir(mode=0o700)
-        open_to_all.mkdir()
+    def open_to_all(self):
+        """A folder that everybody can read, with whatever is made in it."""
+        folder = self.dir / "open"
+        folder.mkdir()
+        folder.chmod(0o755)
         if portable.WINDOWS:
-            user = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
-            subprocess.run(["icacls", str(mine), "/inheritance:r", "/grant:r", f"{user}:(OI)(CI)F"], check=True,
-                           capture_output=True)
-            subprocess.run(["icacls", str(open_to_all), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True)
-        else:
-            open_to_all.chmod(0o755)
-        self.assertTrue(portable.private(mine))
-        self.assertFalse(portable.private(open_to_all))
+            subprocess.run(["icacls", str(folder), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True)
+        return folder
+
+    def test_what_is_made_for_this_account_only(self):
+        """In a folder that passes its rights on, as a shared folder of Windows does."""
+        shared = self.open_to_all()
+        self.assertFalse(portable.private(shared))
+        for name, mode, want in (("mine", 0o600, True), ("theirs", 0o644, False)):
+            os.close(portable.open_plain(shared / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode))
+            self.assertIs(portable.private(shared / name), want)
+        portable.make_private(shared / "folder")
+        self.assertTrue(portable.private(shared / "folder"))
+        os.close(portable.open_plain(shared / "folder" / "f", os.O_WRONLY | os.O_CREAT | os.O_EXCL))
+        self.assertTrue(portable.private(shared / "folder" / "f"))
+        self.assertEqual(os.listdir(shared / "folder"), ["f"])
+        with self.assertRaises(FileExistsError):
+            portable.make_private(shared / "folder")
+        with self.assertRaises(FileNotFoundError):
+            portable.make_private(shared / "none" / "folder")
 
     def test_the_access_list_of_windows_is_read_strictly(self):
-        me = "S-1-5-21-1-2-3-1001"
+        me, other = "S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1002"   # the other one can be a group
         for text, want in ((f"O:{me}D:P(A;OICI;FA;;;{me})", True),
                            (f"O:{me}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{me})", True),
+                           (f"O:BAG:{other}D:P(A;;FA;;;{me})(A;OICIIO;FA;;;CO)(A;;FA;;;OW)", True),
                            (f"O:{me}D:(A;OICI;FA;;;WD)", False),
                            (f"O:{me}D:P(A;;FA;;;{me})(A;;FR;;;BU)", False),
-                           (f"O:{me}D:P(A;;FA;;;{me})(A;;FR;;;S-1-5-21-1-2-3-1002)", False),
+                           (f"O:{me}D:P(A;;FA;;;{me})(A;;FR;;;{other})", False),
+                           (f"O:{other}D:P(A;OICI;FA;;;{other})", False), (f"O:{other}D:P(A;;FA;;;{me})", False),
+                           (f"O:{other}D:P(A;;FA;;;OW)", False),
                            (f"O:{me}D:P(D;;FA;;;WD)(A;;FA;;;{me})", True),
                            (f"O:{me}D:NO_ACCESS_CONTROL", False), (f"O:{me}D:P", False), (f"O:{me}", False), ("", False),
                            (f"O:{me}D:P(XA;;FR;;;{me};(x))", False), (f"O:{me}D:P(OA;;FR;;;{me})", False),
                            (f"O:{me}D:P(D)", False), (f"O:{me}D:NO_ACCESS_CONTROL(A;;FA;;;{me})", False)):
             with self.subTest(text):
-                self.assertEqual(portable.private_list(text), want)
+                self.assertEqual(portable.private_list(text, me), want)
+        self.assertFalse(portable.private_list("O:D:P(A;;FA;;;)", ""))   # an account that could not be named
 
 
 class Folders(Case):
