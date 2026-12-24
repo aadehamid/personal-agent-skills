@@ -494,8 +494,7 @@ class Document:
             self.missing = isinstance(exc, documents.Missing)
             self.error = f"the file cannot be read as {source['format']}: {exc}"
             return
-        self.lines, self.places = self.reading.lines, self.reading.places
-        self.loose = [line or "" for line in self.lines]
+        self.lines, self.loose, self.places = self.reading.lines, self.reading.loose, self.reading.places
         self.current = self.reading.digest() == source["reading"]
 
     def stale(self):

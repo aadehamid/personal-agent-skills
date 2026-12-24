@@ -85,32 +85,35 @@ class Missing(Unreadable):
 
 
 class Reading:
-    """The lines of a file, the place of each, and what was left out."""
+    """The lines of a file, the place of each, and what was left out. A line is None when the file does not say how to
+    read all of it; loose then still holds the words that can be read, for spotting restricted ones."""
 
     def __init__(self, include=()):
         self.include, self.lines, self.places = frozenset(include), [], []
+        self.loose = []
         self.left_out = collections.Counter()
         self.unread_pages = 0
 
     def add(self, text, place, apart=True):
-        """One line, unless it holds no text. None stands for text that the file does not say how to read."""
-        if text is not None:
-            text = " ".join(text.split())
-            if not text:
-                return
-            if any(unicodedata.category(ch) in ("Cc", "Co", "Cn", "Cs") or ch == "\ufffd" for ch in text):
-                text = None
+        """One line, unless it holds no text."""
+        text = " ".join(text.split())
+        if not text:
+            return
+        loose = "".join(" " if unicodedata.category(ch) in ("Cc", "Co", "Cn", "Cs") or ch == "\ufffd" else ch
+                        for ch in text)
         if apart and self.lines:
             self.lines.append("")
+            self.loose.append("")
             self.places.append(None)
-        self.lines.append(text)
+        self.lines.append(text if loose == text else None)
+        self.loose.append(loose)
         self.places.append(place)
         if len(self.lines) > LINE_LIMIT:
             raise Unreadable(f"it holds more than {LINE_LIMIT} lines")
 
     def part(self, kind, what, text, place):
         """A line of a part that readers do not see at once: read when the record includes it, counted otherwise."""
-        if text is None or text.strip():
+        if text.strip():
             if kind in self.include:
                 self.add(text, place)
             else:
@@ -317,37 +320,33 @@ class Word:
 
     def paragraph(self, p, place, gone, depth):
         shown, hidden, deleted, boxes = [], [], [], []
-        broken = self.runs(p, p, gone, {"shown": shown, "hidden": hidden, "deleted": deleted}, boxes, 0)
-        self.out.add(None if broken else "".join(shown), place)
+        self.runs(p, p, gone, {"shown": shown, "hidden": hidden, "deleted": deleted}, boxes, 0)
+        self.out.add("".join(shown), place)
         self.out.part("hidden", "passage of hidden words", "".join(hidden), f"hidden words in {place}")
         self.out.part("deleted", "passage deleted by a tracked change", "".join(deleted), f"deleted words in {place}")
         for box, box_gone in boxes:
             self.blocks(box, f"text box at {place}", box_gone, depth + 1)
 
     def runs(self, parent, p, gone, into, boxes, depth):
-        """Sort the words of a paragraph into shown, hidden and deleted. Returns whether a shown character is one that
-        only a symbol font explains."""
+        """Sort the words of a paragraph into shown, hidden and deleted."""
         if depth > DEPTH_LIMIT:
             raise Unreadable("its parts are nested too deeply")
-        broken = False
         for el in parent:
             if el.tag == W + "r":
                 hidden = self.hidden(el, p)
-                broken |= self.run(el, "deleted" if gone else "hidden" if hidden else "shown", into, boxes, p, depth)
+                self.run(el, "deleted" if gone else "hidden" if hidden else "shown", into, boxes, p, depth)
             elif el.tag in self.PASS:
-                broken |= self.runs(el, p, gone, into, boxes, depth + 1)
+                self.runs(el, p, gone, into, boxes, depth + 1)
             elif el.tag in self.GONE:
-                broken |= self.runs(el, p, True, into, boxes, depth + 1)
+                self.runs(el, p, True, into, boxes, depth + 1)
             elif el.tag == MC + "AlternateContent":
-                broken |= self.runs(self.choice(el), p, gone, into, boxes, depth + 1)
+                self.runs(self.choice(el), p, gone, into, boxes, depth + 1)
             elif el.tag in (M + "oMath", M + "oMathPara"):
                 self.out.left_out["formula"] += 1
             elif el.tag != W + "pPr":
                 self.unknown(el)
-        return broken
 
     def run(self, run, state, into, boxes, p, depth):
-        broken = False
         for el in run:
             if el.tag == W + "t":
                 text = el.text or ""
@@ -359,18 +358,17 @@ class Word:
             elif el.tag == W + "noBreakHyphen":
                 into[state].append("-")
             elif el.tag == W + "sym":
-                broken |= state == "shown"
+                into[state].append("\ufffd")       # only its symbol font says what it is
             elif el.tag in (W + "footnoteReference", W + "endnoteReference") and state == "shown":
                 self.notes[el.tag[len(W):].removesuffix("Reference")].append(el.get(W + "id"))
             elif el.tag in (W + "drawing", W + "pict", W + "object"):
                 self.drawing(el, state == "deleted", boxes)
             elif el.tag == MC + "AlternateContent":
-                broken |= self.run(self.choice(el), state, into, boxes, p, depth + 1)
+                self.run(self.choice(el), state, into, boxes, p, depth + 1)
             elif el.tag == W + "ruby":
-                broken |= self.runs(el, p, state == "deleted", into, boxes, depth + 1)
+                self.runs(el, p, state == "deleted", into, boxes, depth + 1)
             elif el.tag not in (W + "rPr", W + "instrText", W + "fldChar"):
                 self.unknown(el)
-        return broken
 
     def drawing(self, el, gone, boxes):
         found = self.boxes_in(el)

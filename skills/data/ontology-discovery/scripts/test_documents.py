@@ -233,9 +233,9 @@ class Word(unittest.TestCase):
         gone = f"<w:tbl><w:tr><w:tc><w:tcPr><w:cellDel/></w:tcPr>{para('old')}</w:tc></w:tr></w:tbl>"
         note = '<w:r>{}<w:footnoteReference w:id="1"/></w:r>'
         body = gone + para("a", note.format("<w:rPr><w:vanish/></w:rPr>"), f"<w:del>{note.format('')}</w:del>",
-                           '<w:r><w:rPr><w:vanish/></w:rPr><w:sym w:char="F0B3"/></w:r>')
+                           '<w:r><w:rPr><w:vanish/></w:rPr><w:t>b</w:t><w:sym w:char="F0B3"/></w:r>')
         self.assertEqual(read(word(body, footnotes=f'<w:footnote w:id="1">{para("Unseen.")}</w:footnote>'), "docx"),
-                         ([("a", "paragraph 1")], {"passage deleted by a tracked change": 1}))
+                         ([("a", "paragraph 1")], {"passage deleted by a tracked change": 1, "passage of hidden words": 1}))
 
     def test_everything_inside_a_deleted_part_is_deleted(self):
         body = f"<w:del>{table([['old']])}<w:sdt><w:sdtContent>{para('older')}</w:sdtContent></w:sdt></w:del>"
@@ -522,6 +522,36 @@ class Traced(unittest.TestCase):
         raw = word(para(RULE), comments=f'<w:comment w:id="0">{para("Never enforced.")}</w:comment>')
         _, packet, _ = self.trace(self.project(raw, access="restricted"), RULE)
         self.assertIn(tc.DOCUMENT_NOTE, packet["to_review"])
+        two = word(para(RULE) + para(EXCEPTION), comments=f'<w:comment w:id="0">{para("Never enforced.")}</w:comment>')
+        _, packet, _ = self.trace(self.project(two, restricted_lines=[[3, 3]]), RULE)
+        self.assertIn(tc.DOCUMENT_NOTE, packet["to_review"])
+        for p in (self.project(raw), self.project(word(para(RULE)), access="restricted")):
+            self.assertNotIn(tc.DOCUMENT_NOTE, self.trace(p, RULE)[1]["to_review"])
+
+    def test_lines_that_cannot_be_read_or_are_not_there(self):
+        odd = para("It is ", '<w:r><w:sym w:char="F0B3"/></w:r>')
+        code, packet, _ = self.trace(self.project(word(para(RULE) + odd)), "needs two", 3)
+        self.assertEqual((code, packet["basis"][0]["status"]), (1, "unresolved"))
+        self.assertIn("does not say how to read", packet["basis"][0]["reason"])
+        self.assertIn("run past the end", self.trace(self.project(word(para(RULE))), RULE, 9)[1]["basis"][0]["reason"])
+        # What can be read of a restricted line still protects it.
+        odd = para('<w:r><w:sym w:char="F0B3"/></w:r>', " Nobody may ever learn about the hidden bridge.")
+        p = self.project(word(para(RULE) + odd), restricted_lines=[[3, 3]])
+        code, _, out = self.trace(p, RULE, statement="Nobody may ever learn about the bridge.")
+        self.assertEqual(code, 2)
+        self.assertNotIn("bridge", out)
+
+    def test_a_quote_over_several_lines_names_each_place(self):
+        p = self.project(word(para("Two signatures") + para("are needed.") + para("More.")))
+        p.claim([{"source": "S1", "lines": [1, 3], "quote": "signatures are needed"}])
+        self.assertEqual(p.run()[2]["basis"][0]["locator"]["places"], ["paragraph 1", "paragraph 2"])
+
+    def test_a_restricted_pdf_without_the_library_is_refused_with_the_reason(self):
+        p = self.project(word(para(RULE)))
+        p.source("S2", "secret.pdf", b"%PDF-1.4", format="pdf", reading="0" * 64, access="restricted")
+        sources = tc.read_sources(p.write_sources())
+        with unittest.mock.patch.dict(sys.modules, {"pypdf": None}), self.assertRaisesRegex(tc.Invalid, "pypdf"):
+            tc.restricted_material(sources, tc.restricted_docs(sources, sources))
 
     def test_another_reading_or_another_file_is_unresolved(self):
         p = self.project(word(para(RULE)), reading="0" * 64)
