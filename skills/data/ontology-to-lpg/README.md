@@ -89,9 +89,9 @@ The `ontology` skill builds the ontology and hands over to this one at its Step 
 
 ## On Windows
 
-On each change, CI runs the tests that need no database on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+On each change, CI runs the tests that need neither a database nor Docker on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
 
-- Not run there: anything against a real Neo4j, and anything that needs Docker.
+- Not run there: anything against a real Neo4j, and the projection with Docker. Its tests use a stand-in for Docker.
 
 ## Status
 

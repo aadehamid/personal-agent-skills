@@ -76,7 +76,7 @@ uv run --no-project --python=">=3.11" --with rdflib --with pyshacl --with pyoxig
 
 On each change, CI runs the tests of these scripts on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
 
-- Skipped there: a test of a file's execute bit, which Windows does not have. The CrossHair conditions are checked on Linux. The rehearsal on two Fuseki datasets has not run there.
+- Skipped there: a test of a file's execute bit, which Windows does not have. The TLA+ models and the CrossHair conditions are checked on Linux. The rehearsal on two Fuseki datasets has not run there.
 
 ## Status
 

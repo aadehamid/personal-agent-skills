@@ -35,7 +35,7 @@ On 2026-10-24 and 25 the 33 graphs of an 11-module enterprise ontology's newest 
 
 On each change, CI runs the tests that need no running store on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
 
-- Not run there: anything against a real Fuseki or Databricks, and the Fuseki image, which needs Docker.
+- Not run there: anything against a real Fuseki or Databricks. The Fuseki image is not built there either. A test only compares its two Dockerfiles.
 
 ## Files
 

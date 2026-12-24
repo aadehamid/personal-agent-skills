@@ -15,8 +15,8 @@ from pathlib import Path
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills/data"
 COMMAND = re.compile(r"uv run [^`\n]*?python (scripts/\w+\.py)\b")
-# Some scripts know no --help and refuse it with exit 2. Their own words show that they started: Python and uv, too, exit
-# with 2 when they find no script or cannot read an option, and neither writes a line like these.
+# Some scripts know no --help and refuse it with exit 2. Python and uv, too, exit with 2, when they find no script or
+# cannot read an option. So the script's own words have to be there as well.
 STARTED = r"(?m)^'?(?:usage: {0}\b|ERROR )"
 # A package here takes gigabytes, so the command that names it is not started.
 HEAVY = ("torch==",)
@@ -25,7 +25,7 @@ HEAVY = ("torch==",)
 def printed():
     """Each different command, as (skill folder, script, command)."""
     found = {}
-    for page in sorted(p for pattern in ("*/SKILL.md", "*/README.md", "*/references/*.md") for p in SKILLS.glob(pattern)):
+    for page in sorted(p for pattern in ("*/SKILL.md", "*/README.md", "*/references/*.md", "*/templates/*.*") for p in SKILLS.glob(pattern)):
         skill = SKILLS / page.relative_to(SKILLS).parts[0]
         for match in COMMAND.finditer(page.read_text(encoding="utf-8").replace("\\\n", " ")):
             command = " ".join(match[0].split())
@@ -53,6 +53,7 @@ class PrintedCommands(unittest.TestCase):
             with self.subTest(f"{skill.name}: {command}"):
                 said = run.stdout + run.stderr
                 self.assertIn(run.returncode, (0, 2), said[-800:])
+                self.assertNotIn("can't open file", said)
                 self.assertRegex(said, STARTED.format(re.escape(Path(script).name)))
 
 

@@ -175,7 +175,7 @@ of 5,000 checks does not reach Python's recursion limit.
 On each change, CI runs the tests of these scripts on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
 
 - `portable.py` has tests of its own for what Windows does differently: locks, links, private folders and paths.
-- Skipped there: the tests that need a named pipe, a second process made by `fork`, a limit on open files or a symbolic link. Windows lacks the first three, and many accounts cannot make a link. The TLA+ models and the CrossHair conditions are checked on Linux.
+- Skipped there: the tests that need a named pipe, a second process made by `fork` or a limit on open files. Windows lacks all three. The TLA+ models and the CrossHair conditions are checked on Linux.
 
 ## Status
 
