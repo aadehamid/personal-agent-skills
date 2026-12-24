@@ -1,0 +1,38 @@
+# Which billed order lines have enough receipt evidence
+
+Status: Decided  
+Date: 2026-12-23  
+Answers: [2026-12-23-receipt-evidence-answers.md](2026-12-23-receipt-evidence-answers.md)
+
+## Context
+
+A clerk has an invoice for ten lamps. The order says ten and the receipts say eight. Someone has to show that difference, with the record behind each number, before anybody decides what to do. Three mistakes are easy to make. Missing receipt records are read as "nothing arrived". A difference is reported as a payment hold that nobody placed. A supplier is paid for goods that went back.
+
+## Decision
+
+The owner chose the version of the system, made-up records and policy, and who reviews. The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
+
+- **Four answers.** Enough, not enough with the shortage, nothing billed, or unknown with every reason.
+- **Missing is unknown.** No receipts count as zero only when whoever made the extract wrote up to which date the receipts are complete.
+- **Contradictions are unknown.** That holds for totals that do not add up, two units without a conversion on record, a record that is there twice, and a kind of receipt record that the tool does not know. The tool does not choose which record is right.
+- **The policy is quoted and never applied.** A person names the passage that applies and the order line it is about. The tool checks that the quote is in the policy, word for word, and prints it beside the result. A tolerance or an exception changes no number and no answer.
+- **A hold comes from a hold record.** Without one, the report says "none on record".
+- **Lines billed to one order line are compared together.** No record says which of two invoice lines a shortage belongs to.
+- **The policy's words are found with the project's approved vocabulary,** through ontology-discovery's `terms.py`. The receipt check looks up each word again at its place. The vocabulary stays with the project that owns it.
+- **One system's tables, in a file of their own.** The comparison knows nothing about Oracle. The first layout is Oracle Fusion Cloud 26D.
+- **It belongs to ontology-validation,** which already checks answers against evidence without changing anything.
+
+## Consequences
+
+- The tool can be stricter than a policy. If a policy says to pass over an unknown kind of record, or to trust the receipts over the order's total, the answer is still unknown, with that passage beside it.
+- An exception that allows payment before delivery still shows as "not enough". The reviewer sees the exception and decides.
+- Tried on made-up records only. Units, matching and corrections differ between companies, so a company's own records need a check of their own first.
+- Oracle's pages do not say whether the quantity of a correction carries its sign. The tool assumes that it does, and compares with the order's total where there is one.
+- Services billed by amount, consignment stock, prepayments and corrections of earlier invoices are not compared.
+
+## Alternatives considered
+
+- **Apply the tolerance and the exceptions.** The answer would be closer to what the clerk needs. It would also be a reading of the policy by a tool, for a decision about money. A wrong reading would look like a fact.
+- **Count missing receipts as zero.** Simple, and wrong whenever an extract is incomplete.
+- **Split the shortage over the invoice lines.** Any rule for this would be invented.
+- **Ask a language model to read the policy.** The words and passages can be found and checked without one, on a computer without a network.

@@ -318,6 +318,18 @@ source_rule = [
     'post: (__return__ in ("off", "nothing")) == (reads_data and not live and not (on and asked))',
 ]
 
+['skills/data/ontology-validation/scripts/test_receipts.py']
+settle_rule = [
+    '(billed: int, received: int, problems: int, rows: int, complete: bool, stated: Optional[int]) -> str',
+    'pre: rows >= 0 and problems >= 0',
+    'post: __return__ != "enough" or (problems == 0 and received >= billed > 0)',
+    'post: __return__ != "not enough" or (problems == 0 and received < billed)',
+    'post: __return__ == "unknown" or problems == 0',
+    'post: __return__ == "unknown" or billed <= 0 or rows > 0 or complete',
+    'post: __return__ == "unknown" or billed <= 0 or stated is None or stated == received',
+    'post: __return__ != "unknown" or problems > 0 or (rows == 0 and not complete) or (stated is not None and stated != received)',
+]
+
 ['skills/data/ontology/scripts/test_identities.py']
 link_rule = [
     '(decided: bool, tested: bool, agree: bool, conflict: bool, unique: bool, affects: bool, waits: bool) -> bool',

@@ -1,0 +1,51 @@
+# Which billed order lines have enough receipt evidence? What receipts.py may read (contract receipt-evidence/1).
+# Copy it beside the files. Paths are relative to this file; sha256: `shasum -a 256 <path>`.
+check = 'receipt-evidence/1'
+layout = 'oracle-fusion-26d'          # which system's tables these files hold
+product = 'Oracle Fusion Cloud'       # confirm both with whoever made the extracts
+release = '26D'
+permitted_by = 'who permitted this use of the records and the policy'
+reviewer = 'who checks the result'
+
+# CSV files with a header row and the column names of the system. Each table once.
+[[file]]
+table = 'PO_LINE_LOCATIONS_ALL'       # the order lines, by place and date of delivery
+path = 'records/PO_LINE_LOCATIONS_ALL.csv'
+sha256 = 'replace with the 64 hex digits of the file'
+[[file]]
+table = 'RCV_TRANSACTIONS'            # the receipts
+path = 'records/RCV_TRANSACTIONS.csv'
+sha256 = 'replace with the 64 hex digits of the file'
+[[file]]
+table = 'AP_INVOICE_LINES_ALL'        # the invoice lines
+path = 'records/AP_INVOICE_LINES_ALL.csv'
+sha256 = 'replace with the 64 hex digits of the file'
+[[file]]
+table = 'AP_HOLDS_ALL'                # the holds: a header row alone when there are none
+path = 'records/AP_HOLDS_ALL.csv'
+sha256 = 'replace with the 64 hex digits of the file'
+# Optional, and not from the system: up to which date the extract has every receipt of an order line. Whoever made the
+# extract fills it. Without it, an order line with no receipts is unknown, not zero.
+[[file]]
+table = 'COMPLETENESS'                # columns PO_LINE_LOCATION_ID and RECEIPTS_COMPLETE_TO
+path = 'records/completeness.csv'
+sha256 = 'replace with the 64 hex digits of the file'
+
+[policy]
+title = 'Policy and its version'
+path = 'policy.md'                    # UTF-8 text
+sha256 = 'replace with the 64 hex digits of the file'
+
+# Optional: a passage that a person says applies, word for word. It is quoted beside the result and changes no number.
+[[policy.passage]]
+kind = 'exception'                    # invoice, order, receipt, threshold, unit, authority, exception or hold
+quote = 'the passage, word for word'
+by = 'who says that it applies'
+orders = ['the LINE_LOCATION_ID it is about']   # without this line: every order line
+
+# Optional: where an approved vocabulary's words stand in the policy, from ontology-discovery's terms.py.
+[mentions]
+path = 'policy-terms.json'
+sha256 = 'replace with the 64 hex digits of the file'
+[mentions.kinds]                      # which kind each concept of the vocabulary is
+'https://example.org/purchasing/tolerance' = 'threshold'
