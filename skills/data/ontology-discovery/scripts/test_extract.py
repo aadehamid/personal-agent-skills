@@ -413,7 +413,8 @@ class Extraction(unittest.TestCase):
         self.assertIn('disposition = "open"', draft)
         trace = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", p.dir / "sources.toml",
                                 "--claim", p.dir / "claim.toml", "--report", p.dir / "packet.json"],
-                               capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, encoding="utf-8")
+                               capture_output=True, text=True,
+                               env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}, encoding="utf-8")
         self.assertEqual(trace.returncode, 0, trace.stdout + trace.stderr)
         packet = json.loads((p.dir / "packet.json").read_text(encoding="utf-8"))
         self.assertEqual(packet["basis"][0]["status"], "verified")

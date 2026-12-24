@@ -25,11 +25,13 @@ The design below is the agent's, made under a standing delegation from the owner
 - **A refusal does not repeat what is private,** also when it is part of a file name or of what Git says. A harmless file name that looks private can be accepted, for that one file.
 - **The core has to pass at every commit.** The repository's own tests lock it, so a new import, a broken path or a key fails the check of the pull request that brings it.
 
+- **The installation is rehearsed by a script, on machines that nobody set up.** GitHub starts a new macOS and a new Linux machine for each run. The script gives the candidate a home folder of its own and denies it the network, and it tests that denial. It deletes the checkout on those machines; on a person's Mac it denies the reading of it. A step that needs a person or a signed-in agent is reported as not run. (Added on 24 December 2026.)
+
 ## Consequences
 
 - This repository has no licence. A candidate can go to the owner's own computers only, and the check refuses any other audience until the owner chooses one.
 - A project's facts in ordinary words look like any other text. The list of private names, which stays outside the repository, and the reviewer's look at new files have to catch those. CI does not have that list.
-- Staging is not certification. Clean computers, a second agent host, upgrade and rollback are still to be tested. The Plannotator program is pinned as an optional tool; its own skills are not in a profile yet.
+- Staging is not certification. A session with a real agent, and a second agent host, are still to be tested. The Plannotator program is pinned as an optional tool; its own skills are not in a profile yet.
 - A trained language pipeline, GLiNER and Lean are listed as not offered, because no install of them has been tested.
 - The search for programs and fetches reads the text. It does not see a program that a sentence names, nor a library that is handed an address at run time. A path to a script counts as held when the same paragraph names a skill that holds it. The script's docstring lists these limits.
 - Only the executable bit of a file is compared, as in Git. Whoever unpacks a ZIP decides the other bits.
