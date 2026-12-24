@@ -19,7 +19,7 @@ at_least = "0.9"
 
 [[capability]]
 name = "blank English pipeline with approved phrases"
-tested = ["macOS on Apple silicon, Python 3.12", "Linux x86-64 container without a network, Python 3.12"]
+tested = ["a new macOS machine on Apple silicon, Python 3.12", "a new Linux x86-64 machine, Python 3.12"]
 limits = "phrases only; the quality of what it finds has not been measured"
 
 [[capability]]

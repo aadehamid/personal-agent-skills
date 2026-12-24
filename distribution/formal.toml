@@ -100,8 +100,8 @@ programs = ["control-notes", "notes"]
 
 [[capability]]
 name = "chart of a TLA+ model that TLC checks"
-tested = ["macOS on Apple silicon, Node 22, Java 24"]
-limits = "one small model, run from the unpacked candidate with TLA2TOOLS and JAVA set and no network"
+tested = ["a new macOS machine on Apple silicon, Node 22, Java 21", "a new Linux x86-64 machine, Node 22, Java 21"]
+limits = "one small model and the same model with a fault, run from the installed candidate with TLA2TOOLS and JAVA set and no network"
 modes = ["formal"]
 
 [[capability]]

@@ -41,8 +41,8 @@ at_least = "2.30"
 
 [[capability]]
 name = "the skill files of the interview and decision-map modes"
-tested = ["macOS on Apple silicon"]
-limits = "the files were staged from Git and from the ZIP and compared; a session with a person has not been tested"
+tested = ["a new macOS machine on Apple silicon", "a new Linux x86-64 machine"]
+limits = "the files were installed from Git and from the ZIP, compared and removed; a session with a person has not been tested"
 
 [[capability]]
 name = "a guided session on a named host"
