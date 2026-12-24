@@ -46,7 +46,9 @@ set `UV_PYTHON` to a compatible version for this session.
    and copy the fields it prints into the entry. Tell the source's owner each `LEFT OUT` line, and add `include` only for
    a part they permit: comments, speaker notes, hidden words or deleted words. Then read the file as
    `uv run --no-project --python=">=3.11" --with pypdf==7.4.2 python scripts/documents.py --sources sources.toml --source <id> --lines <new-file>.txt`
-   writes it, and cite those line numbers. Exit 3 means pypdf is missing: say so, and quote the page by hand as
+   writes it, and cite those line numbers. While `sources.toml` lists a PDF, add `--with pypdf==7.4.2` to every later
+   command here that reads `sources.toml`: uv keeps a package for one command only, and without it a quote from the PDF
+   ends as unresolved. Without a PDF, leave it out of the two commands above as well. Exit 3 means pypdf is missing: say so, and quote the page by hand as
    unresolved. For a scan, cite a machine's reading as a `compiled` copy. It stays unresolved until a person has
    compared it with the page.
    Done when every file you will cite has an entry, and each permitted one names who permitted it in the request
