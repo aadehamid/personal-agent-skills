@@ -1022,10 +1022,11 @@ def model(story):
 
 
 def read(data):
-    with tempfile.NamedTemporaryFile("w", suffix=".toml", encoding="utf-8") as f:
-        f.write("\n".join(f"{k} = {toml(v)}" for k, v in sorted(data.items(), key=lambda kv: isinstance(kv[1], list))))
-        f.flush()
-        return identities.read_ledger(f.name)
+    with tempfile.TemporaryDirectory() as folder:       # Windows cannot open a temporary file a second time
+        path = Path(folder) / "ledger.toml"
+        path.write_text("\n".join(f"{k} = {toml(v)}" for k, v in sorted(data.items(), key=lambda kv: isinstance(kv[1], list))),
+                        encoding="utf-8", newline="\n")
+        return identities.read_ledger(path)
 
 
 # The rule for a link, checked over every combination here and symbolically by CrossHair in the check script.

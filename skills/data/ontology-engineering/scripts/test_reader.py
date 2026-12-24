@@ -837,7 +837,10 @@ class Files(Case):
 
     def test_the_state_folder_is_private(self):
         self.assertEqual({portable.private(p) for p in (self.state, *self.state.iterdir())}, {True})
-        self.state.chmod(0o755)
+        if portable.WINDOWS:
+            subprocess.run(["icacls", str(self.state), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True)
+        else:
+            self.state.chmod(0o755)
         self.refused("open to its owner only")
 
     def test_the_commands_in_processes_of_their_own(self):
