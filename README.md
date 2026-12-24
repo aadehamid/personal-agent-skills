@@ -179,10 +179,11 @@ removal. The `install` workflow runs it on a new macOS and a new Linux machine w
 changes. Start the workflow yourself before a release. On your own computer, leave out `--remove-source`:
 
 ```sh
-python3 -B scripts/rehearse_install.py /tmp/rehearsal --old "$(git rev-parse origin/main)" --quick
+python3 -B scripts/rehearse_install.py /tmp/rehearsal --old "$commit_in_use" --quick
 ```
 
-Its result is a table and `result.json`. `NOT_RUN` names what was not tried and why.
+`$commit_in_use` is the version that people have now; it has to differ from the checked-out one. `--quick` leaves out most
+of the skills' own tests. The result is a table and `result.json`. `NOT_RUN` names what was not tried and why.
 
 ## Install on a machine
 

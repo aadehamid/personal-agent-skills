@@ -47,6 +47,8 @@ Keep each version in a folder of its own, with an environment of its own. The li
 4. To go back, link the old folders again and set `VIRTUAL_ENV` back. Delete the old version only when you no longer
    need this way back.
 
+If you move a version to another folder, make its links again. The old links lead nowhere, and `check` refuses them.
+
 To remove a version, delete its links, its folder and its environment. If you copied the skills instead of linking
 them, delete those copies and no other folder. Your project's files are outside all of this: no step reads or changes
 them.
