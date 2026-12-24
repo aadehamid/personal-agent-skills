@@ -867,6 +867,7 @@ class InvalidRecords(ProjectCase):
         self.assertIn("report.json is still in place", out)
         kept = [part.split()[0].rstrip(";,") for part in out.split("is kept in ")[1:]]
         self.assertEqual([Path(k).read_text(encoding="utf-8") for k in kept], ["old report\n"])
+        self.assertNotIn("\\", kept[0])       # one way to name a file on every system
         self.assertEqual((self.root / "summary.json").read_text(encoding="utf-8"), "old summary\n")
 
     def test_an_undo_that_cannot_look_at_an_output_keeps_its_earlier_content(self):
