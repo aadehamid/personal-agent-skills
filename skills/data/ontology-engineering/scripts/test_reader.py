@@ -890,8 +890,8 @@ class Model(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             for name in ("Access.tla", config):
                 shutil.copy(FORMAL / name, work)
-            r = subprocess.run([os.environ.get("JAVA", "java"), "-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC",
-                                "-config", config, "-workers", "1", "-deadlock", "Access.tla"],
+            java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]
+            r = subprocess.run([*java, "tlc2.TLC", "-config", config, "-workers", "1", "-deadlock", "Access.tla"],
                                capture_output=True, text=True, cwd=work, timeout=600)
         steps = [line.split("<")[1].split(" ")[0] for line in r.stdout.splitlines() if line.startswith("State ")]
         return r.returncode, r.stdout, steps[1:]

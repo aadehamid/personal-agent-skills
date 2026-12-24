@@ -832,8 +832,9 @@ class Model(unittest.TestCase):
             self.assertEqual(config.count(change[0]), 1)
             config = config.replace(*change)
         (work / "ReleaseGate.cfg").write_text(config, encoding="utf-8")
-        r = subprocess.run([os.environ.get("JAVA", "java"), "-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers",
-                            "1", "-deadlock", "ReleaseGate.tla"], capture_output=True, text=True, cwd=work, timeout=600)
+        java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]
+        r = subprocess.run([*java, "tlc2.TLC", "-workers", "1", "-deadlock", "ReleaseGate.tla"],
+                           capture_output=True, text=True, cwd=work, timeout=600)
         return r.returncode, r.stdout + r.stderr, re.findall(r"^State \d+: <(\w+)", r.stdout, re.M)
 
     def test_only_what_was_approved_is_issued(self):

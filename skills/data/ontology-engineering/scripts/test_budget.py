@@ -492,8 +492,8 @@ class Model(unittest.TestCase):
                          f"{jar} is not tla2tools.jar 1.7.4")
         shutil.copy(FORMAL / "Budget.tla", work)
         shutil.copy(FORMAL / config, work)
-        r = subprocess.run([os.environ.get("JAVA", "java"), "-XX:+UseParallelGC", "-cp", jar,
-                            "tlc2.TLC", "-config", config, "-workers", "1", "-deadlock", "Budget.tla"],
+        java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]
+        r = subprocess.run([*java, "tlc2.TLC", "-config", config, "-workers", "1", "-deadlock", "Budget.tla"],
                            capture_output=True, text=True, cwd=work, timeout=600)
         return r.returncode, r.stdout + r.stderr
 
