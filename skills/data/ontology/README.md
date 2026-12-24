@@ -149,6 +149,13 @@ The skill works on its own. If the `way-of-working` skill is installed too, the 
 
 **Check the sources for updates.** Follow "How to check for updates" in each section of `SOURCES.md`.
 
+## On Windows
+
+On each change, CI runs the tests of these scripts on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+
+- `templates/check.sh`, which a project copies, is a bash script and needs Git Bash, which comes with Git for Windows. Its tests pass there, except for two that take git away. Those are skipped, since Git brings bash with it.
+- Also skipped are the tests of a file without its execute bit, a folder closed with `chmod`, a full disk, and the builds of the documentation with a stand-in for Java. Windows has no execute bit, no such folder mode and no limit on file size to imitate a full disk with, and the stand-in is a shell script. The TLA+ models and the CrossHair conditions are checked on Linux.
+
 ## Status
 
 Last updated 2026-12-14.
