@@ -84,6 +84,8 @@ import request
 import trace_claim as tc
 from trace_claim import Invalid
 
+LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
+
 QUESTION_VERSION = "ontology-reuse/1"
 REPORT_VERSION = "ontology-reuse-report/1"
 KINDS = ("concept", "class", "property", "individual")

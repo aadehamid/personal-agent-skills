@@ -721,6 +721,62 @@ class Match(unittest.TestCase):
                                  check=True).stdout
         self.assertEqual(out.split(), ["True", "False"])
 
+    def test_a_script_that_is_replaced_during_the_start_stops_the_tool(self):
+        # The update comes after Python has read a script and before the tool takes its version: for terms.py, when it
+        # imports the next script. A changed comment changes no rule, so it stops nothing.
+        code = """if True:
+            import importlib, os, runpy, sys
+            changed, added, *args = sys.argv[1:]
+            def update():
+                if not added:
+                    return os.remove(changed)
+                with open(changed, "a", encoding="utf-8") as f:
+                    f.write(added.replace("\\\\0", chr(0)))
+            class Update:
+                def find_spec(self, name, *_):
+                    if name == "extract":
+                        sys.meta_path.remove(self)
+                        update()
+            if changed == "terms.py":
+                sys.meta_path.insert(0, Update())
+            elif added == "from a release without LOADED":
+                with open(changed, encoding="utf-8") as f:
+                    new = f.read()
+                with open(changed, "w", encoding="utf-8") as f:
+                    f.writelines(line for line in new.splitlines(True) if not line.startswith("LOADED = "))
+                importlib.import_module(changed.removesuffix(".py"))
+                with open(changed, "w", encoding="utf-8") as f:
+                    f.write(new)
+            else:
+                importlib.import_module(changed.removesuffix(".py"))
+                update()
+            sys.argv = ["terms.py", *args]
+            runpy.run_path("terms.py", run_name="__main__")
+        """
+        p = Project(self)
+        p.build()
+        late = p.dir / "late.json"
+        build = ["build", "--profile", p.dir / "terms.toml", "--authority", p.dir / "authority.toml",
+                 "--matcher", late]
+        match = ["match", "--profile", p.dir / "terms.toml", "--matcher", p.dir / "matcher.json", "--sources",
+                 p.write_sources(), "--source", "S1", "--report", late]
+        for name in ("terms.py", "extract.py", "request.py", "reuse.py", "trace_claim.py"):
+            for added, stopped in (("ADDED = 1\n", True), ("def (\n", True), ("\\0", True), ("", True),
+                                   ("from a release without LOADED", True), ("# a comment\n", False)):
+                if name == "terms.py" and "LOADED" in added:
+                    continue        # it takes the version itself, so the two always come from one release
+                for args in (build, match):
+                    with self.subTest(name, added=added, command=args[0]), tempfile.TemporaryDirectory() as d:
+                        copy = Path(d).resolve() / "scripts"
+                        shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns("__pycache__"))
+                        done = subprocess.run([sys.executable, "-c", code, name, added, *map(str, args)], cwd=copy,
+                                              capture_output=True, text=True)
+                        self.assertEqual("was updated while it started" in done.stderr, stopped, done.stderr)
+                        if stopped:
+                            self.assertEqual(done.returncode, 2, done.stderr)
+                            self.assertFalse(late.exists())
+                        late.unlink(missing_ok=True)
+
     def test_build_and_match_use_the_version_that_was_loaded(self):
         p = Project(self)
         p.build()

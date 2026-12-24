@@ -70,6 +70,7 @@ import trace_claim as tc
 from extract import Skipped
 from trace_claim import Invalid
 
+LOADED = sys._getframe().f_code
 PROFILE_VERSION = "ontology-terms/1"
 MATCHER_VERSION = "ontology-terms-matcher/1"
 REPORT_VERSION = "ontology-terms-report/1"
@@ -96,15 +97,27 @@ NOTE = ("Each item is a candidate for review: a match does not show that the doc
 
 def tool_sha256():
     """The digest of this script and of every script it loads: they decide who may approve a matcher, what enters it
-    and how it is compared."""
+    and how it is compared. None when a file no longer holds the code that was loaded from it."""
     digest = hashlib.sha256()
     for module in (sys.modules[__name__], extract, request, reuse, tc):
-        with open(module.__file__, "rb") as f:
-            digest.update(hashlib.sha256(f.read()).digest())
+        try:
+            with open(module.__file__, "rb") as f:
+                source = f.read()
+            if compile(source, module.__file__, "exec", dont_inherit=True) != getattr(module, "LOADED", None):
+                return None
+        except (OSError, SyntaxError, ValueError):       # an update that is half done
+            return None
+        digest.update(hashlib.sha256(source).digest())
     return digest.hexdigest()
 
 
 TOOL_SHA256 = tool_sha256()     # as loaded: an update while this runs does not change the rules it runs with
+
+
+def loaded_version():
+    if TOOL_SHA256 is None:
+        raise Invalid("this tool was updated while it started, so its version is not known; run it again")
+    return TOOL_SHA256
 
 
 def admitted(deprecated, accepted, needs_acceptance, excluded):
@@ -419,7 +432,7 @@ def compiled(profile):
         raise Invalid("no approved label is left to match; nothing was written")
     unique = {tuple(e[k] for k in ENTRY) for e in entries}
     matcher = {"matcher": MATCHER_VERSION, "version": profile["version"], "language": profile["language"],
-               "approved_by": profile["approved_by"], "rdflib": read[0]["rdflib"], "tool_sha256": TOOL_SHA256,
+               "approved_by": profile["approved_by"], "rdflib": read[0]["rdflib"], "tool_sha256": loaded_version(),
                "profile_sha256": profile["sha256"],
                "vocabularies": vocabularies(profile),
                "left_out": left_out, "entries": [dict(zip(ENTRY, e)) for e in sorted(unique)]}
@@ -478,7 +491,7 @@ def read_matcher(path, profile):
         raise Invalid("the matcher is not one that build wrote, or it has been edited; build the matcher again")
     if not encodable:
         raise Invalid("the matcher holds text that is not valid Unicode; build the matcher again")
-    if m.get("tool_sha256") != TOOL_SHA256:
+    if m.get("tool_sha256") != loaded_version():
         raise Invalid("the matcher was built by another version of this tool; build the matcher again")
     if m.get("profile_sha256") != profile["sha256"]:
         raise Invalid(f"the matcher was built from another version of the profile; {REBUILD}")
