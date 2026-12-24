@@ -122,7 +122,7 @@ config or its code changed, it leaves out the result and says so.
 | The guide says | Because |
 |---|---|
 | "a decision", or "not decided yet" | The source names one plain status that says decided, approved or accepted, or that this is still open, with at most a date. Any other status stops the guide. A source without one is called "no recorded decision". |
-| Checked, Reviewed, or Shown on made-up material | The author names a run of that kind, and its evidence is unchanged. |
+| Checked, Reviewed, or Shown on made-up material | The author names a run of that kind, and its evidence is unchanged. Its result is marked as the author's words. |
 | Begun, not finished | The author says that the run stopped before its end. A review like that does not count as a finished one. |
 | Not done | The author gives the reason. Each path counts these steps, and says when none of them is a finished review. |
 | The rule breaks in this model | TLC's output names that rule, and its steps are in the table. Without a named program, the guide adds that this is no bug in any. |
