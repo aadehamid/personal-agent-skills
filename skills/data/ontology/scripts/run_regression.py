@@ -16,8 +16,8 @@ The marker sits in the query file itself: a query whose first non-blank line is 
 "(must be none)" must return no rows (rule 5); every other query must return at least one row. An ASK
 query counts as one row when it answers true and none when it answers false.
 The runner merges RDF graph inputs and evaluates them without a reasoner. It rejects files
-with named-graph triples and queries using GRAPH, FROM or SERVICE, so a result depends on the input
-files alone. Every .rq file in the query directory must appear in the inventory. See regression.md,
+with named-graph triples and queries using GRAPH, FROM or SERVICE, so no query asks
+another server. Every .rq file in the query directory must appear in the inventory. See regression.md,
 rule 13, for selecting the harness.
 
 Prints one line of coverage, then one FAIL line per failure. Exit 0 when nothing fails, 1 when anything
@@ -102,7 +102,7 @@ def check(graph, rows, queries_dir):
                     continue
                 if uses_service(parsed):
                     failures.append(f"Q{q} {name}: uses SERVICE, which calls another server. Save a copy of that data "
-                                    "in the project and load it as an input file.")
+                                    "in the project and ask it as a named graph in a project regression harness.")
                     continue
                 query = translateQuery(parsed, initNs=dict(graph.namespaces()))
                 result = graph.query(query)

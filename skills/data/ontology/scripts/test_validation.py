@@ -166,7 +166,8 @@ class Regression(Files):
                         self.write("queries/away.rq", f"{marker}{query}\n", False)
                         code, out = self.run_rows("1,answerable,away.rq,")
                         self.assertEqual(code, 1, out)
-                        self.assertIn("Q1 away.rq: uses SERVICE, which calls another server.", out)
+                        self.assertIn("Q1 away.rq: uses SERVICE, which calls another server. Save a copy of that "
+                                      "data in the project and ask it as a named graph in a project regression harness.", out)
         call.assert_not_called()
 
     def test_dataset_keywords_in_comments_and_literals_are_ordinary_text(self):
