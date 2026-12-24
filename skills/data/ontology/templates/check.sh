@@ -98,9 +98,9 @@ before="$(snapshot)"
 
 # 1. Requirements: schema and conflicts (governance rule 2). Copy yaml_inputs.py, check_requirements.py and
 #    check_taxonomy.py to scripts/ontology/, with check_sssom.py for section 2b, build_package.py and
-#    build_catalog.py for section 3, and check_shapes.py, check_cardinality.py, check_code_lists.py,
-#    check_packages.py, check_changelogs.py, check_docs.py and run_regression.py for sections 4, 4b, 4c
-#    and 5 below.
+#    build_catalog.py for section 3, and read_rdf.py, check_shapes.py, check_cardinality.py,
+#    check_code_lists.py, check_packages.py, check_changelogs.py, check_docs.py and run_regression.py for
+#    sections 4, 4b, 4c and 5 below.
 # TODO: uv run --no-project --with pyyaml python scripts/ontology/check_requirements.py requirements.yaml
 
 # 2. Taxonomy, classes and properties: the mechanical checks (identity-taxonomy.md, Step 3, rule 13), on
