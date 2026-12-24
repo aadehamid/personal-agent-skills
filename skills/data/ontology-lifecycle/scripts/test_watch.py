@@ -486,14 +486,14 @@ class FalseAlarms(Library):
 
     def test_who_may_dismiss_is_read_after_the_wait_for_the_lock(self):
         review = self.status()["open_cases"][0]["review"]
-        lock = watch.fcntl.flock
+        lock = watch.portable.lock
 
         def waited(*args):
             self.items["policy"] |= {"owner": "head", "deputy": ""}
             self.file()
             return lock(*args)
 
-        with mock.patch.object(watch.fcntl, "flock", waited):
+        with mock.patch.object(watch.portable, "lock", waited):
             self.stays("only head may dismiss it", review=review)
 
     def test_a_case_that_reaches_more_uses_has_to_be_reviewed_again(self):

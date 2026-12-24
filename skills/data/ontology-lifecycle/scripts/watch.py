@@ -108,7 +108,6 @@ dismiss, accept, close and baseline exit 0 when they wrote what was asked.
 """
 import argparse
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -122,6 +121,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True   # before the first import from another skill: this script leaves no file behind
 SKILLS = Path(__file__).resolve().parents[2]
 sys.path.append(str(SKILLS / "ontology-change" / "scripts"))
+import portable  # noqa: E402
 try:
     import assurance
     from assurance import BadInput, is_text
@@ -697,7 +697,7 @@ class Ledger:
                 f.write(b"\n".join(self.lines) + b"\n")
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(name, self.path)
+            portable.replace(name, self.path)
         except OSError:
             os.unlink(name)
             raise
@@ -721,8 +721,9 @@ def alone(path, command, args):
     ledger_at = ledger_of(path)   # whatever the watch file says before the lock is taken, nobody has read it
     if not Path(path).is_file():
         raise BadInput(f"cannot read {path}: there is no such file")
-    with open(str(ledger_at) + ".lock", "a", encoding="utf-8", newline="\n") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+    with open(str(ledger_at) + ".lock", "ab") as f, contextlib.ExitStack() as held:
+        portable.lock(f.fileno())
+        held.callback(portable.unlock, f.fileno())
         for _ in range(3):
             watch, ledger = Watch(path), Ledger(ledger_at)
             note(ledger, around(watch))

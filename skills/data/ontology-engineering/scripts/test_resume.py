@@ -340,7 +340,7 @@ class Resume(ProjectCase):
     def test_resume_writes_no_bytecode_beside_its_scripts(self):
         copy = self.root / "scripts"
         copy.mkdir()
-        for name in ("resume.py", "project_state.py"):
+        for name in ("resume.py", "project_state.py", "portable.py"):
             shutil.copy(HERE / name, copy / name)
         env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
         subprocess.run([sys.executable, str(copy / "resume.py"), str(self.dir / "project.toml")], env=env,
