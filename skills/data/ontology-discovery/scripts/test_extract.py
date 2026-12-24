@@ -9,7 +9,6 @@ import importlib.util
 import itertools
 import json
 import os
-import resource
 import shutil
 import subprocess
 import sys
@@ -116,11 +115,13 @@ class Project:
         return self.file("patterns.toml", body)
 
     def run(self, *args, env=None, file_limit=None):
+        if file_limit:
+            import resource   # not on Windows
         limit = (lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))) if file_limit else None
         r = subprocess.run([sys.executable, "-c", WRAPPER, str(HERE / "extract.py"), *map(str, args)],
                            capture_output=True, text=True, cwd=self.dir, preexec_fn=limit,
                            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1",
-                                **(env or {})})
+                                **(env or {})}, encoding="utf-8")
         self.case.assertNotIn("NETWORK ATTEMPT", r.stderr)
         return r.returncode, r.stdout + r.stderr
 
@@ -216,8 +217,8 @@ class Extraction(unittest.TestCase):
         self.assertEqual(p.replay()[0], 0)
         subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(p.dir / "sources.toml"),
                         "--claim", str(p.dir / "claim.toml"), "--report", str(p.dir / "packet.json")],
-                       capture_output=True, text=True)
-        self.assertEqual(json.loads((p.dir / "packet.json").read_text())["basis"][0]["status"], "verified")
+                       capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(json.loads((p.dir / "packet.json").read_text(encoding="utf-8"))["basis"][0]["status"], "verified")
 
     def test_a_lone_carriage_return_ends_a_line_as_the_tracer_counts_it(self):
         p = Project(self)
@@ -233,8 +234,8 @@ class Extraction(unittest.TestCase):
         self.assertEqual(code, 0, out)
         traced = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(p.dir / "sources.toml"),
                                  "--claim", str(p.dir / "claim.toml"), "--report", str(p.dir / "packet.json")],
-                                capture_output=True, text=True)
-        self.assertEqual(json.loads((p.dir / "packet.json").read_text())["basis"][0]["status"], "verified",
+                                capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(json.loads((p.dir / "packet.json").read_text(encoding="utf-8"))["basis"][0]["status"], "verified",
                          traced.stdout + traced.stderr)
 
     def test_a_phrase_matches_whatever_its_case(self):
@@ -412,7 +413,7 @@ class Extraction(unittest.TestCase):
         self.assertIn('disposition = "open"', draft)
         trace = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", p.dir / "sources.toml",
                                 "--claim", p.dir / "claim.toml", "--report", p.dir / "packet.json"],
-                               capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+                               capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, encoding="utf-8")
         self.assertEqual(trace.returncode, 0, trace.stdout + trace.stderr)
         packet = json.loads((p.dir / "packet.json").read_text(encoding="utf-8"))
         self.assertEqual(packet["basis"][0]["status"], "verified")
@@ -535,7 +536,7 @@ class Extraction(unittest.TestCase):
         p.file("candidates.json", "keep me")
         code, out, report = p.extract()
         self.assertEqual(code, 2, out)
-        self.assertEqual((p.dir / "candidates.json").read_text(), "keep me")
+        self.assertEqual((p.dir / "candidates.json").read_text(encoding="utf-8"), "keep me")
 
 
 @NEEDS_SPACY

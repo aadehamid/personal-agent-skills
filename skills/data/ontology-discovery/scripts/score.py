@@ -233,9 +233,10 @@ def main(argv=None):
     parser.add_argument("--route")
     for name in ("--cost", "--seconds", "--reviewer-minutes"):
         parser.add_argument(name, type=whole)
+    for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=errors)
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     measured = (args.cost, args.seconds, args.reviewer_minutes)
     try:
         if args.route is not None:

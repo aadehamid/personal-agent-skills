@@ -117,7 +117,7 @@ class Bakery(unittest.TestCase):
     def write(self, name, text):
         path = self.home / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
     def query(self, text):
@@ -129,7 +129,7 @@ class Bakery(unittest.TestCase):
         for old, new in pairs:
             self.assertIn(old, text)
             text = text.replace(old, new)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     def package(self, releases, module, version, body, shapes="", needs=None, header=None, top=None):
         """header: other requirements than the manifest has. top: the whole header as Turtle."""
@@ -184,7 +184,7 @@ class Bakery(unittest.TestCase):
                 )
             else:
                 out.append(line)
-        (self.home / "assessment.toml").write_text("\n".join(out) + "\n", encoding="utf-8")
+        (self.home / "assessment.toml").write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
 
     def assess(self, as_of=DAY):
         return impact.assess(self.home / "assessment.toml", as_of)
@@ -448,7 +448,7 @@ class Consumers(Bakery):
         self.package("releases", "oven", "3.0.0", f"<{B}oven> owl:imports <{B}grain/4.0.0> .\n")
         self.assertUnknown(f"of what it uses, unknown dependency <{B}grain/4.0.0>: oven 3.0.0 imports it")
         folder = self.package("releases", "oven", "3.0.0", "")
-        with open(folder / "oven.ttl", "a", encoding="utf-8") as f:
+        with open(folder / "oven.ttl", "a", encoding="utf-8", newline="\n") as f:
             f.write(field("heat"))
         self.assertUnknown("of what it uses, oven 3.0.0: oven.ttl does not match its manifest hash")
         self.package("releases", "oven", "3.0.0", "", needs={"cake": "1.0.0"})
@@ -708,7 +708,7 @@ class Packages(Bakery):
         self.assertOpen("baseline: bread 1.0.0 is not the package that the request names")
 
     def test_an_altered_package_is_open(self):
-        with open(self.home / "releases/bread/1.0.0/bread.ttl", "a", encoding="utf-8") as f:
+        with open(self.home / "releases/bread/1.0.0/bread.ttl", "a", encoding="utf-8", newline="\n") as f:
             f.write(field("salt"))
         self.assertOpen("baseline: bread 1.0.0: bread.ttl does not match its manifest hash")
 
@@ -804,6 +804,8 @@ class Properties(Bakery):
                 self.assertEqual(impact.still_holds(self.home / "assessment.toml", path, DAY), [])
                 other.write(name, "2\n")
                 self.assertEqual(impact.still_holds(self.home / "assessment.toml", path, DAY), [f"{name} changed"])
+        if sys.platform == "win32":   # its files have no execute bit
+            return
         path = self.home / "mode.json"
         self.run_main("assess", self.home / "assessment.toml", "--as-of", DAY, "--report", path)
         (other.root / "src/table.csv").chmod(0o755)
@@ -951,10 +953,10 @@ class Reports(Bakery):
 
     def test_an_edited_report_does_not_hold(self):
         path = self.report()[2]
-        path.write_text(path.read_text(encoding="utf-8").replace('"verdict": "breaks"', '"verdict": "keeps"'))
+        path.write_text(path.read_text(encoding="utf-8").replace('"verdict": "breaks"', '"verdict": "keeps"'), encoding="utf-8", newline="\n")
         [reason] = impact.still_holds(self.home / "assessment.toml", path, DAY)
         self.assertIn("it was edited", reason)
-        path.write_text("{}")
+        path.write_text("{}", encoding="utf-8", newline="\n")
         with self.assertRaises(impact.BadInput):
             impact.still_holds(self.home / "assessment.toml", path, DAY)
 

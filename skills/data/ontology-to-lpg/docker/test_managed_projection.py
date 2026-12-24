@@ -101,7 +101,7 @@ class Config(Base):
     def test_paths_are_made_absolute_against_the_configurations_folder(self):
         cfg = self.run_config()
         self.assertEqual(cfg["out"], os.path.join(self.tmp, "out"))
-        self.assertEqual(cfg["data"][0], os.path.join(self.tmp, "releases/a/1.0.0/a.ttl"))
+        self.assertEqual(cfg["data"][0], os.path.normpath(os.path.join(self.tmp, "releases/a/1.0.0/a.ttl")))
         self.assertEqual(cfg["target_env"], os.path.join(self.tmp, "target.env"))
         self.assertEqual(cfg["neo4j"], {"compose_project": "lpg-local", "bolt_port": 17711})
 
@@ -131,7 +131,7 @@ class Config(Base):
         answered for the hook's repository. Both now run without the hook's variables."""
         outer = os.path.join(self.tmp, "outer")
         run = lambda *a, cwd=None: subprocess.run(["git", *a], cwd=cwd, env=rp.git_env(), check=True,
-                                                  capture_output=True, text=True)
+                                                  capture_output=True, text=True, encoding="utf-8")
         run("init", "-q", "-b", "main", outer)
         run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x", cwd=outer)
         tree = os.path.join(self.tmp, "tree")
@@ -280,26 +280,32 @@ class Steps(Base):
         fake = FakeRun()
         d = self.driver(self.run_config(), fake)
         path = os.path.join(os.path.dirname(d.data[0]), "catalog.ttl")
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write("# one\n")
         d.run_steps(["project"])
         manifest = os.path.join(d.out, "run-manifest.json")
         with open(manifest, encoding="utf-8") as f:
             ran = json.load(f)
-        self.assertEqual(ran["catalogs"], [{"path": path, "sha256": rp.sha256_file(path)}])
+        self.assertEqual(ran["catalogs"], [{"path": rp.slashed(path), "sha256": rp.sha256_file(path)}])
         d.same_source()
-        with open(path, "w", encoding="utf-8") as f:
+        with open(manifest, "w", encoding="utf-8", newline="\n") as f:   # as an earlier version wrote it on Windows
+            json.dump({**ran, **{k: [{**e, "path": e["path"].replace("/", "\\")} for e in ran[k]] for k in ("data", "shapes", "catalogs")}}, f)
+        with mock.patch.object(rp, "slashed", lambda p: p.replace("\\", "/")):
+            d.same_source()
+        with open(manifest, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(ran, f)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write("# edited\n")
         with self.assertRaisesRegex(rp.Failed, "catalogs differ"):
             d.same_source()
         os.remove(path)   # removed since the run
         with self.assertRaisesRegex(rp.Failed, "catalogs differ"):
             d.same_source()
-        with open(manifest, "w", encoding="utf-8") as f:
+        with open(manifest, "w", encoding="utf-8", newline="\n") as f:
             json.dump({**ran, "catalogs": []}, f)
         d.same_source()
         added = os.path.join(os.path.dirname(d.data[1]), "catalog.ttl")   # added since the run
-        with open(added, "w", encoding="utf-8") as f:
+        with open(added, "w", encoding="utf-8", newline="\n") as f:
             f.write("# new\n")
         with self.assertRaisesRegex(rp.Failed, "catalogs differ"):
             d.same_source()
@@ -342,9 +348,10 @@ class Steps(Base):
         d = self.driver(self.run_config(), fake)
         d.run_steps(["project", "load", "tags", "copy"])
         password = d.password()
-        with open(os.path.join(d.out, "neo4j-run", "run.env")) as f:
+        with open(os.path.join(d.out, "neo4j-run", "run.env"), encoding="utf-8") as f:
             self.assertIn(password, f.read())
-        self.assertEqual(oct(os.stat(os.path.join(d.out, "neo4j-run", "run.env")).st_mode & 0o777), "0o600")
+        if os.name == "posix":
+            self.assertEqual(oct(os.stat(os.path.join(d.out, "neo4j-run", "run.env")).st_mode & 0o777), "0o600")
         for cmd, _, env in fake.calls:
             self.assertNotIn(password, " ".join(cmd))
             for i, part in enumerate(cmd[:-1]):
@@ -473,6 +480,18 @@ class Steps(Base):
             return 0, "a.ttl\n"
         with self.assertRaises(rp.Failed):
             ManagedDriver(cfg, run=relative)
+
+    def test_the_inputs_script_prints_its_paths_in_utf_8(self):
+        path = os.path.join(self.tmp, "caf\u00e9.ttl")
+        cfg = self.run_config()
+        del cfg["data"], cfg["shapes"]
+        cfg["inputs_script"] = self.write("inputs.py", f"print({path!r})\n")
+        python = mock.patch.object(rp, "PY", [sys.executable])
+        with python, mock.patch.dict(os.environ, {"PYTHONIOENCODING": "cp1252"}):   # as on many Windows computers
+            self.assertEqual(ManagedDriver(cfg, log=lambda line: None).data, [path])
+        cfg["inputs_script"] = self.write("inputs.py", "import sys; sys.stdout.buffer.write(b'/caf\\xe9.ttl')\n")
+        with python, self.assertRaisesRegex(rp.Failed, "in UTF-8"):
+            ManagedDriver(cfg, log=lambda line: None)
 
 
 class Rebuild(Base):
@@ -661,7 +680,7 @@ class FilesMode(Base):
                 self.assertIn(f"{books}={rp.FILE_GRAPH}plain/books.ttl", cmd)
             if any(c.endswith("explore.py") for c in cmd):
                 self.assertIn("--files", cmd)
-        with open(os.path.join(d.out, "run-manifest.json")) as f:
+        with open(os.path.join(d.out, "run-manifest.json"), encoding="utf-8") as f:
             manifest = json.load(f)
         self.assertEqual(manifest["mode"], "files")
         self.assertEqual(manifest["data"][0]["sha256"], rp.sha256_file(books))

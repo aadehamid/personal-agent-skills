@@ -137,7 +137,7 @@ def run(proof, folder):
 def main():
     failures = 0
     for rule, name, guard, replacement, proof in GUARDS:
-        source = (HERE / name).read_text()
+        source = (HERE / name).read_text(encoding="utf-8")
         if source.count(guard) != 1:
             print(f"STALE {rule}: the guard in {name} is not found exactly once; update verify_guards.py")
             failures += 1
@@ -146,7 +146,7 @@ def main():
             for folder in COPIED:
                 shutil.copytree(folder, Path(scratch) / folder.name, symlinks=True, ignore=LEFT_OUT)
             copy = Path(scratch) / SKILL.name / HERE.name
-            (copy / name).write_text(source.replace(guard, replacement))
+            (copy / name).write_text(source.replace(guard, replacement), encoding="utf-8", newline="\n")
             verdict, detail = run(proof, copy)
         if verdict == "counterexample":
             print(f"CAUGHT {rule}: {proof[1]} fails without it: {detail}")
@@ -167,4 +167,6 @@ def main():
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main())

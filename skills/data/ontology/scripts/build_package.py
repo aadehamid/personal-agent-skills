@@ -319,7 +319,7 @@ def write(answers, releases, files=None, last_look=None):
     a = answers
     final = os.path.join(releases, a["module"], a["version"])
     if os.path.exists(final):
-        raise Refusal(f"{a['module']} {a['version']} is already released at {final}; a released package never "
+        raise Refusal(f"{a['module']} {a['version']} is already released at {final.replace(os.sep, '/')}; a released package never "
                       "changes, so cut a new version (release.md, rule 10)")
     files = build(a, releases) if files is None else files
     module_dir = os.path.dirname(final)
@@ -348,7 +348,12 @@ def write(answers, releases, files=None, last_look=None):
 
 
 def git(*args, cwd):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
+
+
+def in_git(folder, top):
+    """A folder as git names it: from the top of the repository, with forward slashes on every computer."""
+    return os.path.relpath(os.path.realpath(folder), os.path.realpath(top)).replace(os.sep, "/")
 
 
 def git_setup(path):
@@ -383,7 +388,7 @@ def verify(answers, releases):
     a = answers
     folder = os.path.join(releases, a["module"], a["version"])
     if not os.path.isdir(folder):
-        return [f"{a['module']} {a['version']}: no written package at {folder}"]
+        return [f"{a['module']} {a['version']}: no written package at {folder.replace(os.sep, '/')}"]
     fresh = build(a, releases)
     fails = []
     present = set(os.listdir(folder))
@@ -403,7 +408,7 @@ def verify(answers, releases):
         if git("rev-parse", "-q", "--verify", f"refs/tags/{tag}", cwd=top).returncode != 0:
             print(f"INFO no tag {tag} yet; the manifest's hashes are the check until it is tagged")
         else:
-            rel = os.path.relpath(os.path.realpath(folder), os.path.realpath(top))
+            rel = in_git(folder, top)
             for name in sorted(present):
                 shown = subprocess.run(["git", "show", f"{tag}:{rel}/{name}"], cwd=top, capture_output=True)
                 with open(os.path.join(folder, name), "rb") as f:
@@ -435,7 +440,7 @@ def tag(answers, releases):
     if setup == "none":
         return 2, ["not a git repository: there is nothing to tag, and the manifest's hashes are the whole guarantee"]
     folder = os.path.join(releases, a["module"], a["version"])
-    rel = os.path.relpath(os.path.realpath(folder), os.path.realpath(top))
+    rel = in_git(folder, top)
     if git("ls-files", "--error-unmatch", f"{rel}/manifest.json", cwd=top).returncode != 0:
         return 1, [f"commit the package first: {rel} is not in git"]
     if git("status", "--porcelain", "--", rel, cwd=top).stdout.strip():
@@ -555,8 +560,8 @@ def main(argv):
                 print("FAIL", line)
             if found:
                 return 1
-            print(f"wrote {answers['module']} {answers['version']} to "
-                  f"{os.path.join(args.releases, answers['module'], answers['version'])}; it passes the package and changelog checks")
+            folder = os.path.join(args.releases, answers["module"], answers["version"]).replace(os.sep, "/")
+            print(f"wrote {answers['module']} {answers['version']} to {folder}; it passes the package and changelog checks")
             print(describe_setup(args.releases))
             return 0
         if args.command == "verify":
@@ -577,4 +582,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -92,7 +93,7 @@ class Checkout(unittest.TestCase):
         self.git("init", "-q")
         self.commit = self.save()
         (self.home / "evidence").mkdir()
-        (self.home / "evidence/orders-tlc.txt").write_text("Model checking completed. No error has been found.\n")
+        (self.home / "evidence/orders-tlc.txt").write_text("Model checking completed. No error has been found.\n", encoding="utf-8", newline="\n")
         self.map = self.fill()
 
     def git(self, *args):
@@ -115,13 +116,13 @@ class Checkout(unittest.TestCase):
             env=env,
             check=True,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8"
         ).stdout.strip()
 
     def write(self, name, text):
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     def save(self):
         self.git("add", "-A")
@@ -244,6 +245,7 @@ class States(Checkout):
             self.write("model/Orders.tla", MODEL)
         self.assertStale("nothing confirmed it", data=self.fill(invariant='"NoLostOrder == written"'))
 
+    @unittest.skipIf(sys.platform == "win32", "Windows files have no execute bit")
     def test_a_changed_mode_is_a_change(self):
         for name, scope in (("src/orders.py", '["src"]'), ("model/Orders.cfg", '["src", "model"]')):
             (self.root / name).chmod(0o755)
@@ -307,7 +309,7 @@ class States(Checkout):
         self.assertUnknown("is not in this checkout's history", self.fill(revision=f'"{side}"'))
 
     def test_evidence_that_is_missing_or_changed_is_unknown(self):
-        (self.home / "evidence/orders-tlc.txt").write_text("other\n")
+        (self.home / "evidence/orders-tlc.txt").write_text("other\n", encoding="utf-8", newline="\n")
         self.assertUnknown("is not the one that was recorded")
         (self.home / "evidence/orders-tlc.txt").unlink()
         self.assertUnknown("cannot be read")
@@ -337,6 +339,8 @@ class Input(Checkout):
             {"symbols": '["model/x.py::f"]'},
             {"scope": "[]"},
             {"scope": '["../src"]'},
+            {"scope": '["/src"]'},
+            *([{"scope": '["C:src"]'}] if os.name == "nt" else []),   # a drive leaves the root too
             {"inputs": '["/etc/hosts"]'},
             {"touches": '["self._rows"]'},
             {"revision": '"abc"'},
@@ -413,7 +417,7 @@ class RealModel(Checkout):
                 ],
                 cwd=self.root / "model",
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8"
             )
         return done.returncode == 0 and "No error has been found" in done.stdout
 

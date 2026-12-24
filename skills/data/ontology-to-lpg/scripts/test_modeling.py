@@ -300,12 +300,12 @@ class Cli(unittest.TestCase):
     def test_an_unwritable_report_exits_2_and_keeps_the_old_one(self):
         folder = tempfile.mkdtemp()
         report = os.path.join(folder, "r.json")
-        with open(report, "w") as f:
+        with open(report, "w", encoding="utf-8", newline="\n") as f:
             f.write("OLD")
         with mock.patch.object(mr.json, "dump", side_effect=OSError("disk full")):
             code, out = self.main(FakeSession(), "--report", report)
         self.assertEqual(code, 2, out)
-        with open(report) as f:
+        with open(report, encoding="utf-8") as f:
             self.assertEqual(f.read(), "OLD")
         self.assertEqual(os.listdir(folder), ["r.json"])
 
@@ -318,7 +318,7 @@ class Cli(unittest.TestCase):
         report = os.path.join(tempfile.mkdtemp(), "r.json")
         code, _ = self.main(FakeSession(), "--report", report)
         self.assertEqual(code, 0)
-        with open(report) as f:
+        with open(report, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {"errors": 0, "findings": [], "offenders_capped": False})
 
     def test_the_separator_reaches_every_cypher_analysis_and_a_bad_one_exits_2(self):

@@ -77,7 +77,7 @@ class Case(unittest.TestCase):
     def write(self, name, text):
         path = self.dir / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(textwrap.dedent(text), encoding="utf-8")
+        path.write_text(textwrap.dedent(text), encoding="utf-8", newline="\n")
         return path
 
     def candidate(self, triples, name="candidate.ttl"):
@@ -98,7 +98,7 @@ class Case(unittest.TestCase):
         if not report.exists():
             return code, out, None
         self.assertReadsBack(report.read_bytes(), contract)
-        return code, out, json.loads(report.read_text())["results"][0]
+        return code, out, json.loads(report.read_text(encoding="utf-8"))["results"][0]
 
     def assertReadsBack(self, raw, contract):
         """Every report this script writes is one parse_report accepts, and every result from the contract as it
@@ -360,7 +360,7 @@ class Evidence(Case):
         for key in ("contract", "question", "variable", "comparison", "multiplicity", "graph_scope", "inference",
                     "basis"):
             self.assertEqual(result[key], CONTRACT[key])
-        self.assertEqual(result["query"], str(self.dir / "queries/amount.rq"))
+        self.assertEqual(result["query"], (self.dir / "queries/amount.rq").as_posix())
         self.assertEqual(set(result["tools"]), {"check_answer", "python", "rdflib"})
 
     def test_a_candidate_changed_during_the_check_fails(self):
@@ -369,7 +369,7 @@ class Evidence(Case):
 
         def tamper(graph, query, variable):
             rows = real(graph, query, variable)
-            data.write_text(data.read_text() + "# edited\n")
+            data.write_text(data.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8", newline="\n")
             return rows
 
         with mock.patch.object(check_answer, "select_bindings", tamper):
@@ -385,7 +385,7 @@ class Evidence(Case):
 
         def swap_then_parse(graph, *args, **kwargs):
             if "urn:x-check:" not in str(kwargs.get("data", "")):   # the candidate, not the contract's expected term
-                data.write_text("<urn:example:item> <urn:example:amount> 11 .\n")
+                data.write_text("<urn:example:item> <urn:example:amount> 11 .\n", encoding="utf-8", newline="\n")
             return real_parse(graph, *args, **kwargs)
 
         def select_then_restore(*args):
@@ -418,7 +418,7 @@ class Evidence(Case):
 
         def tamper(paths):
             loaded = real(paths)
-            data.write_text(data.read_text() + "# edited\n")
+            data.write_text(data.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8", newline="\n")
             return loaded
 
         with mock.patch.object(check_answer, "load", tamper):
@@ -439,7 +439,7 @@ class Evidence(Case):
         data = self.candidate("<urn:example:item> <urn:example:amount> 11 .\n")
         script = Path(check_answer.__file__)
         run = subprocess.run([sys.executable, "-B", str(script), "--contract", str(self.contract()), str(data)],
-                             capture_output=True, text=True, cwd=self.dir, stdin=subprocess.DEVNULL)
+                             capture_output=True, text=True, cwd=self.dir, stdin=subprocess.DEVNULL, encoding="utf-8")
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("FAIL CQ1 ?amount wrong-value", run.stdout)
 
@@ -456,16 +456,16 @@ class Template(Case):
         presence = subprocess.run(
             [sys.executable, "-B", "../ontology/scripts/run_regression.py", "--expected", str(self.dir / "expected.csv"),
              "--queries", str(self.dir / "queries"), str(data)],
-            cwd=skill, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            cwd=skill, capture_output=True, text=True, stdin=subprocess.DEVNULL, encoding="utf-8")
         self.assertEqual(presence.returncode, 1, presence.stdout)   # cq1.rq is not in the inventory: a real finding
         self.assertIn("cq1.rq: runnable query missing from the question inventory", presence.stdout)
         exact = subprocess.run(
             [sys.executable, "-B", "scripts/check_answer.py", "--contract", str(self.dir / "contract.toml"),
              "--report", str(report), str(data)],
-            cwd=skill, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            cwd=skill, capture_output=True, text=True, stdin=subprocess.DEVNULL, encoding="utf-8")
         self.assertEqual(exact.returncode, 0, exact.stdout + exact.stderr)
         self.assertIn(f"PASS CQ1 ?value: exactly {TEN}", exact.stdout)
-        self.assertEqual(json.loads(report.read_text())["results"][0]["status"], "pass")
+        self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["results"][0]["status"], "pass")
 
 
 class InvalidInput(Case):
@@ -515,8 +515,8 @@ class InvalidInput(Case):
     def test_a_nul_byte_in_a_path_is_invalid_input(self):
         path = self.contract()
         lines = [l if not l.startswith("query") else 'query = "queries/amount\\u0000.rq"'
-                 for l in path.read_text().splitlines()]
-        path.write_text("\n".join(lines) + "\n")   # a TOML escape, so the contract itself parses
+                 for l in path.read_text(encoding="utf-8").splitlines()]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")   # a TOML escape, so the contract itself parses
         self.assert_invalid(path, "cannot")
         self.assert_invalid(["--contract", str(self.contract()), str(self.dir / "data\x00.ttl")], "cannot")
 
@@ -592,7 +592,7 @@ class InvalidInput(Case):
         data = self.candidate("<urn:example:item> <urn:example:amount> 10 .\n")
         self.assert_invalid(["--contract", str(self.contract()), "--report", "", str(data)], "report path is empty",
                             data=data)
-        if os.geteuid() != 0:   # root can read a folder whatever its mode
+        if hasattr(os, "geteuid") and os.geteuid() != 0:   # root, and Windows, read a folder whatever its mode
             locked = self.dir / "locked"
             locked.mkdir()
             locked.chmod(0)

@@ -1008,7 +1008,7 @@ def run(driver, cfg, data_paths, shape_paths, import_dir, merged, loadable, infe
         else:
             target_file = os.path.join(import_dir, "loadable.nt")
             try:
-                Path(target_file).write_text(shuffled(loadable_text), encoding="utf-8")
+                Path(target_file).write_text(shuffled(loadable_text), encoding="utf-8", newline="\n")
                 load(session, statements)
             finally:
                 shutil.copyfile(loadable, target_file)
@@ -1056,7 +1056,7 @@ def write_atomically(path, report):
     folder = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(prefix=".report-", suffix=".tmp", dir=folder)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             if hasattr(os, "fchmod"):
                 umask = os.umask(0)
                 os.umask(umask)
@@ -1191,4 +1191,6 @@ def main(argv, *, cleanup=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

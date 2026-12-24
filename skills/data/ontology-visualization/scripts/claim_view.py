@@ -583,7 +583,7 @@ def words_in(result):
 def annotate(program, folder, open_page):
     """Run Plannotator on one page. open_page(start) calls start(title, content) when the page may leave."""
     env, shown, result = surroundings(folder), folder / "claim.html", folder / "answer.json"
-    said = subprocess.run([program, "--version"], capture_output=True, text=True, env=env, timeout=30).stdout
+    said = subprocess.run([program, "--version"], capture_output=True, encoding="utf-8", errors="replace", env=env, timeout=30).stdout
     version = said.split()[-1] if said.split() else "none"
     if version not in TESTED:
         raise Invalid(f"this Plannotator says version {version[:40]!r}; tested: {', '.join(TESTED)}")
@@ -819,4 +819,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main())

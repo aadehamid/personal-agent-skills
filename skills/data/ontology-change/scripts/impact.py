@@ -945,7 +945,7 @@ def write_new(path, text, assessment):
     if any(path.resolve().is_relative_to(folder.resolve()) for folder in kept):
         raise BadInput(f"{path}: write the report outside the releases and the register")
     try:
-        with open(path, "x", encoding="utf-8") as f:
+        with open(path, "x", encoding="utf-8", newline="\n") as f:
             f.write(text)
     except FileExistsError:
         raise BadInput(f"{path} is there already; a report is never overwritten") from None
@@ -1037,4 +1037,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

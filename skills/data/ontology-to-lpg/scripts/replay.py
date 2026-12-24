@@ -436,7 +436,7 @@ class Uses(Files):
             try:
                 fields, expected, sha = ca.read_contract(path)
                 names = fields.get("variables") or [fields["variable"]]
-                query_file = os.path.relpath(path.parent / fields["query"], self.here)
+                query_file = Path(os.path.relpath(path.parent / fields["query"], self.here)).as_posix()
                 self.read(query_file)
                 query, _, _ = ca.read_query(self.here / query_file, names)
             except ca.Invalid:   # its message can quote the contract
@@ -617,7 +617,7 @@ def new_place(path):
 
 def write_report(path, report):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
 
 
@@ -701,4 +701,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

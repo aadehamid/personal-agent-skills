@@ -304,7 +304,7 @@ class OtherDiagnostics(SetCase):
                 real = check_answer.sha256
 
                 def edit_then_hash(path):
-                    Path(path).write_text(Path(path).read_text() + "# edited\n")
+                    Path(path).write_text(Path(path).read_text(encoding="utf-8") + "# edited\n", encoding="utf-8", newline="\n")
                     return real(path)
 
                 with mock.patch.object(check_answer, "sha256", edit_then_hash):
@@ -343,7 +343,7 @@ class OtherDiagnostics(SetCase):
         report = self.dir / "both.json"
         code, out = run_main(["--contract", str(self.contract()), "--contract", str(self.set_contract()),
                               "--report", str(report), str(candidate)])
-        results = json.loads(report.read_text())["results"]
+        results = json.loads(report.read_text(encoding="utf-8"))["results"]
         self.assertEqual((code, [r["contract"] for r in results], [r["status"] for r in results]),
                          (0, [CONTRACT["contract"], "answer-set/1"], ["pass", "pass"]), out)
 
@@ -451,10 +451,10 @@ class Template(SetCase):
         run = subprocess.run(
             [sys.executable, "-B", "scripts/check_answer.py", "--contract", str(self.dir / "contract.toml"),
              "--report", str(report), str(data)],
-            cwd=skill, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            cwd=skill, capture_output=True, text=True, stdin=subprocess.DEVNULL, encoding="utf-8")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("PASS CQ2: 2 rows match (any order, multiset)", run.stdout)
-        self.assertEqual(json.loads(report.read_text())["results"][0]["status"], "pass")
+        self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["results"][0]["status"], "pass")
 
 
 def brute_force_size(n_expected, n_observed, edge):

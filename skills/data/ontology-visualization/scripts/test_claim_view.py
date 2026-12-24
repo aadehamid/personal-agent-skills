@@ -124,11 +124,11 @@ class Case(unittest.TestCase):
         self.view("first.toml", now=1, before=False)
         self.view("released.toml", now=1, before=False, status="released", purpose="read")
         self.program = self.dir / "plannotator"
-        self.program.write_text(STAND_IN.format(python=sys.executable))
+        self.program.write_text(STAND_IN.format(python=sys.executable), encoding="utf-8", newline="\n")
         self.program.chmod(0o700)
 
     def write(self, name, content):
-        (self.dir / name).write_text(content, encoding="utf-8")
+        (self.dir / name).write_text(content, encoding="utf-8", newline="\n")
 
     def sha(self, name):
         return sha((self.dir / name).read_bytes())
@@ -254,8 +254,8 @@ class Revocation(Case):
 
     def test_a_revision_of_two_graphs_is_shown_whole_or_not_at_all(self):
         both = self.dir / "both.toml"
-        both.write_text(self.view("both.toml", before=False).read_text().replace(
-            f'graphs = ["{B}rules/2"]', f'graphs = ["{B}rules/2", "{B}more"]'))
+        both.write_text(self.view("both.toml", before=False).read_text(encoding="utf-8").replace(
+            f'graphs = ["{B}rules/2"]', f'graphs = ["{B}rules/2", "{B}more"]'), encoding="utf-8", newline="\n")
         self.write("more.ttl", f'<{B}oven> a <{B}Rule> .')
         self.graphs[B + "more"] = "more.ttl", []
         self.roles["reviewer"][2].append(B + "more")
@@ -448,7 +448,7 @@ class Comments(Case):
         given = {"PLANNOTATOR_SHARE_URL": "https://example.org", "PLANNOTATOR_PORT": "19999"}
         with mock.patch.dict(os.environ, given):
             self.challenge({"decision": "approved"})
-        seen = json.loads((self.dir / "seen.json").read_text())
+        seen = json.loads((self.dir / "seen.json").read_text(encoding="utf-8"))
         for words in (GONE, "At the counter, tell the buyer.", "candidate Revision 2"):
             self.assertIn(words, seen["page"])
         self.assertNotIn("half price", seen["page"])
@@ -489,7 +489,7 @@ class Comments(Case):
                 before = len(self.comments())
                 with mock.patch.object(claim_view.Viewer, "build", sometimes):
                     self.assertEqual(self.challenge({"decision": "approved"})[0], code)
-                self.assertEqual("tell the buyer." in json.loads((self.dir / "seen.json").read_text())["page"],
+                self.assertEqual("tell the buyer." in json.loads((self.dir / "seen.json").read_text(encoding="utf-8"))["page"],
                                  fails != 1)
                 self.assertEqual(len(calls), 2)   # once for the page, once more before the comment leaves
                 self.assertEqual(len(self.comments()) - before, 1 - code)
@@ -497,28 +497,28 @@ class Comments(Case):
     def test_a_file_that_is_not_a_whole_comment_is_not_answered(self):
         self.challenge({"decision": "annotated", "feedback": "Why?"})
         comment = self.comments()[0]
-        raw = json.loads(comment.read_text())
+        raw = json.loads(comment.read_text(encoding="utf-8"))
         about = json.loads(raw["about"])
         for wrong in ({"evidence": 42}, {"evidence": [["notes", "2"]]}, {"evidence": [42]}, {"decision": "nonsense"},
                       {"decision": ["annotated"]}, {"graphs": []}, {"graphs": [[B + "rules/2", "x"]]}, {"graphs": None},
                       {"claim_sha256": "x"}, {"claim": 1}, {"revision": ""}, {"comment": "x"}, {"more": 1},
                       {"graphs": about["graphs"] * 2}):
             with self.subTest(wrong):
-                comment.write_text(json.dumps({**raw, "about": json.dumps({**about, **wrong})}))
+                comment.write_text(json.dumps({**raw, "about": json.dumps({**about, **wrong})}), encoding="utf-8", newline="\n")
                 self.assertEqual(self.respond(comment)[0], 2)
                 self.assertEqual(list(self.dir.glob("answer-*")), [])
         for name in raw:
             for wrong in ({k: v for k, v in raw.items() if k != name}, {**raw, name: " "}, {**raw, name: 1}):
                 with self.subTest(name=name, wrong=wrong.get(name)):
-                    comment.write_text(json.dumps(wrong))
+                    comment.write_text(json.dumps(wrong), encoding="utf-8", newline="\n")
                     self.assertEqual(self.respond(self.dir / "intake" / comment.name, comment=raw["id"])[0], 2)
         for wrong in ({"more": "x"}, {"received_at": "today"}, {"received_at": "2027-01-31"}, {"purpose": "a b"},
                       {"id": "x"}):
             with self.subTest(wrong):
-                comment.write_text(json.dumps({**raw, **wrong}))
+                comment.write_text(json.dumps({**raw, **wrong}), encoding="utf-8", newline="\n")
                 self.assertEqual(self.respond(comment)[0], 2)
         self.assertEqual(list(self.dir.glob("answer-*")), [])
-        comment.write_text(json.dumps(raw))
+        comment.write_text(json.dumps(raw), encoding="utf-8", newline="\n")
         self.assertEqual(self.respond(comment)[0], 0)
 
     def test_a_claim_that_no_comment_can_name_is_not_shown(self):
@@ -594,7 +594,7 @@ class Comments(Case):
         def said():
             return Outline(self.get(server, "claim", id=NUT)[1]).words
         self.assertIn("This is about Revision 2. ", said())
-        notes, listed = (self.dir / "notes.txt").read_text(), (self.dir / "sources.toml").read_text()
+        notes, listed = (self.dir / "notes.txt").read_text(encoding="utf-8"), (self.dir / "sources.toml").read_text(encoding="utf-8")
         old = self.sha("notes.txt")
         self.write("notes.txt", notes.replace("tell the buyer", "ask the buyer"))
         self.write("sources.toml", listed.replace(old, self.sha("notes.txt")))
@@ -611,7 +611,7 @@ class Comments(Case):
         self.roles["reviewer"][2].append(B + "more")
         self.apply()
         path = self.dir / "preview.toml"
-        path.write_text(path.read_text().replace(f'"{B}rules/2"]', f'"{B}rules/2", "{B}more"]'))
+        path.write_text(path.read_text(encoding="utf-8").replace(f'"{B}rules/2"]', f'"{B}rules/2", "{B}more"]'), encoding="utf-8", newline="\n")
         server = self.serve()
         self.assertIn("This is about Revision 2 as it was before. It has changed since, but the words of this rule are "
                       "the same.", said())
@@ -621,7 +621,7 @@ class Comments(Case):
         self.respond(self.comments()[0])
         server = self.serve()
         self.assertIn("Who tells the buyer?", self.get(server, "claim", id=NUT)[1])
-        self.write("rules2.ttl", (self.dir / "rules2.ttl").read_text() + "# other content\n")
+        self.write("rules2.ttl", (self.dir / "rules2.ttl").read_text(encoding="utf-8") + "# other content\n")
         self.apply()
         page = self.get(server, "claim", id=NUT)[1]
         self.assertNotIn("Who tells the buyer?", page)
@@ -640,7 +640,7 @@ class Comments(Case):
 
     def test_an_answer_keeps_everything_that_the_comment_was_tied_to(self):
         self.challenge({"decision": "annotated", "feedback": "Who tells the buyer?"})
-        sent = json.loads(json.loads(self.comments()[0].read_text())["about"])
+        sent = json.loads(json.loads(self.comments()[0].read_text(encoding="utf-8"))["about"])
         self.respond(self.comments()[0])
         graph = claim_view.Graph().parse(next(self.dir.glob("answer-*.ttl")))
         kept = json.loads(str(next(graph.objects(None, claim_view.RV.about))))
@@ -704,7 +704,7 @@ class Standing(Case):
 
     def test_the_same_name_does_not_carry_an_approval_to_other_content(self):
         self.approve("preview.toml", NUT, DAY, RYE)
-        self.write("rules2.ttl", (self.dir / "rules2.ttl").read_text() + "\n# one more line\n")
+        self.write("rules2.ttl", (self.dir / "rules2.ttl").read_text(encoding="utf-8") + "\n# one more line\n")
         self.apply()
         code, found = self.standing()
         self.assertEqual(code, 1)
@@ -712,9 +712,9 @@ class Standing(Case):
 
     def test_other_evidence_ends_an_approval(self):
         self.approve("preview.toml", NUT, DAY, RYE)
-        self.write("notes.txt", (self.dir / "notes.txt").read_text() + "One more line.\n")
-        self.write("sources.toml", (self.dir / "sources.toml").read_text().replace(
-            "sha256 = '" + (self.dir / "sources.toml").read_text().split("sha256 = '")[1][:64], "sha256 = '" +
+        self.write("notes.txt", (self.dir / "notes.txt").read_text(encoding="utf-8") + "One more line.\n")
+        self.write("sources.toml", (self.dir / "sources.toml").read_text(encoding="utf-8").replace(
+            "sha256 = '" + (self.dir / "sources.toml").read_text(encoding="utf-8").split("sha256 = '")[1][:64], "sha256 = '" +
             self.sha("notes.txt")))
         self.apply()
         found = self.standing()[1]["claims"]
@@ -732,7 +732,7 @@ class Standing(Case):
     def test_words_in_a_note_that_says_approved_still_wait(self):
         self.approve("preview.toml", NUT)
         note = self.comments()[0]
-        note.write_text(note.read_text().replace("No objection.", "Put the condition back."))
+        note.write_text(note.read_text(encoding="utf-8").replace("No objection.", "Put the condition back."), encoding="utf-8", newline="\n")
         self.assertEqual(len(self.standing()[1]["claims"][NUT]["waiting"]), 1)
 
     def test_a_comment_waits_until_it_is_answered_and_then_approves_nothing(self):
@@ -754,12 +754,12 @@ class Standing(Case):
         comment = self.dir / "intake" / f"{waiting}.json"
         self.respond(comment)
         self.assertEqual(self.standing()[0], 0)
-        raw = json.loads(comment.read_text())
+        raw = json.loads(comment.read_text(encoding="utf-8"))
         about = json.loads(raw["about"])
         for wrong in ({"change": "Another question"}, {"from": "steward"},
                       {"about": json.dumps({**about, "claim": DAY, "evidence": []})}):
             with self.subTest(wrong):
-                comment.write_text(json.dumps({**raw, **wrong}))
+                comment.write_text(json.dumps({**raw, **wrong}), encoding="utf-8", newline="\n")
                 self.assertEqual(self.standing()[0], 1)
 
     def test_what_the_steward_may_not_read_leaves_no_trace(self):
@@ -779,7 +779,7 @@ class Standing(Case):
         self.approve("preview.toml", NUT)
         note = self.comments()[0]
         self.assertEqual(len(self.standing()[1]["claims"][NUT]["approved_by"]), 1)
-        note.write_text(note.read_text().replace(claim_view.NO_WORDS, claim_view.WORDS))
+        note.write_text(note.read_text(encoding="utf-8").replace(claim_view.NO_WORDS, claim_view.WORDS), encoding="utf-8", newline="\n")
         entry = self.standing()[1]["claims"][NUT]
         self.assertEqual((entry["approved_by"], len(entry["waiting"])), ([], 1))
 
@@ -924,7 +924,7 @@ class Pages(Case):
         self.assertEqual(self.get(self.serve("first.toml"), "changes"), nothing)
 
     def test_view_files_that_are_not_valid(self):
-        good = (self.dir / "preview.toml").read_text()
+        good = (self.dir / "preview.toml").read_text(encoding="utf-8")
         for old, new in (("ontology-claims-view/1", "x"), ('"candidate"', '"draft"'), ('"review"', '"a b"'),
                          ("Revision 1", "Revision 2"), ("rules/1", "rules/2"), ("title =", "titel ="),
                          (f'["{B}rules/2"]', "[]")):
@@ -936,12 +936,12 @@ class Pages(Case):
 
     def test_the_query_of_the_template_hides_no_part_that_is_missing(self):
         template = Path(claim_view.__file__).parent.parent / "assets" / "claims-view.toml"
-        claims = claim_view.tomllib.loads(template.read_text())["claims"]
+        claims = claim_view.tomllib.loads(template.read_text(encoding="utf-8"))["claims"]
         claims = claims.replace(claims.split("PREFIX b: <")[1].split(">")[0], B)
         self.view("template.toml", claims=claims)
         viewer = self.viewer("template.toml")
         self.assertIn(b"tell the buyer.", viewer.whole(viewer.claim(NUT)))
-        whole = (self.dir / "rules2.ttl").read_text()
+        whole = (self.dir / "rules2.ttl").read_text(encoding="utf-8")
         for part in (f' ; b:says "{GONE}"', ' ; b:says "Rye is for Mondays."', ' ; rdfs:label "Rye days"'):
             with self.subTest(part):
                 self.assertIn(part, whole)
@@ -951,10 +951,10 @@ class Pages(Case):
 
     def test_the_lines_of_two_passages_are_never_paired(self):
         template = Path(claim_view.__file__).parent.parent / "assets" / "claims-view.toml"
-        claims = claim_view.tomllib.loads(template.read_text())["claims"]
+        claims = claim_view.tomllib.loads(template.read_text(encoding="utf-8"))["claims"]
         two = ' ; b:evidence [ b:source "notes" ; b:first "1" ; b:last "1" ], [ b:source "notes" ; b:first "3" ; ' \
               'b:last "3" ] .\n'
-        whole = (self.dir / "rules2.ttl").read_text()
+        whole = (self.dir / "rules2.ttl").read_text(encoding="utf-8")
         one = next(line for line in whole.splitlines() if "b:evidence" in line)
         self.write("rules2.ttl", whole.replace(one, one.split(" ; b:evidence")[0] + two))
         self.apply()
@@ -1020,7 +1020,7 @@ class RealProgram(Case):
                 thread.join()
                 self.assertEqual((code, err), (0, ""))
                 self.assertIn(decision, out)
-        self.assertEqual(sorted(json.loads(json.loads(c.read_text())["about"])["decision"] for c in self.comments()),
+        self.assertEqual(sorted(json.loads(json.loads(c.read_text(encoding="utf-8"))["about"])["decision"] for c in self.comments()),
                          ["annotated", "approved"])
 
 

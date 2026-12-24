@@ -28,16 +28,16 @@ class ReadOnlyReview(unittest.TestCase):
         self.candidate = self.dir / "release" / "loans.ttl"
         self.candidate.write_bytes(b"<urn:ex:loan1> <urn:ex:threshold> 10 .\n")
         (self.dir / "queries" / "cq1.rq").write_text(
-            "SELECT ?value WHERE { <urn:ex:loan1> <urn:ex:threshold> ?value }\n")
+            "SELECT ?value WHERE { <urn:ex:loan1> <urn:ex:threshold> ?value }\n", encoding="utf-8", newline="\n")
         (self.dir / "cq1.toml").write_text(
             "contract = 'exact-answer/1'\nquestion = 'CQ1'\nquery = 'queries/cq1.rq'\nvariable = 'value'\n"
             f"expected = '\"10\"^^{XSD_INTEGER}'\nmultiplicity = 'exactly-one'\ncomparison = 'rdf-term'\n"
-            "graph_scope = 'default'\ninference = 'none'\nbasis = 'The loan policy, clause 4, agreed before the run.'\n")
+            "graph_scope = 'default'\ninference = 'none'\nbasis = 'The loan policy, clause 4, agreed before the run.'\n", encoding="utf-8", newline="\n")
         (self.dir / "authority.toml").write_text(
             "authority = 'ontology-authority/1'\n\n[[holder]]\nwho = 'steward'\n"
-            "may_grant = ['read', 'test', 'draft', 'release', 'deploy']\n")
+            "may_grant = ['read', 'test', 'draft', 'release', 'deploy']\n", encoding="utf-8", newline="\n")
         (self.dir / "tools.toml").write_text(
-            "tools = 'ontology-tools/1'\n\n[[skill]]\nname = 'ontology-validation'\nversion = 'this checkout'\n")
+            "tools = 'ontology-tools/1'\n\n[[skill]]\nname = 'ontology-validation'\nversion = 'this checkout'\n", encoding="utf-8", newline="\n")
 
     def write_request(self, kind="review", actions=None, grants=("read", "test")):
         lines = ["request = 'ontology-request/1'", "id = 'REQ-7'", f"kind = '{kind}'", "caller = 'reviewer'",
@@ -48,12 +48,12 @@ class ReadOnlyReview(unittest.TestCase):
         lines += ["", "[[target]]", "path = 'release/loans.ttl'", f"sha256 = '{sha(self.candidate.read_bytes())}'"]
         for g in grants:
             lines += ["", "[[grant]]", f"action = '{g}'", "granted_by = 'steward'"]
-        (self.dir / "request.toml").write_text("\n".join(lines) + "\n")
+        (self.dir / "request.toml").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
     def check_request(self):
         result = subprocess.run([sys.executable, str(HERE / "check_request.py"), "request.toml", "--authority",
                                  "authority.toml", "--tools", "tools.toml", "--json"],
-                                cwd=self.dir, capture_output=True, text=True)
+                                cwd=self.dir, capture_output=True, text=True, encoding="utf-8")
         return result.returncode, json.loads(result.stdout) if result.returncode != 2 else result.stderr
 
     def snapshot(self):
@@ -71,9 +71,9 @@ class ReadOnlyReview(unittest.TestCase):
         report = Path(tempfile.mkdtemp(dir=self.tmp.name, prefix="out-")) / "report.json"
         result = subprocess.run([sys.executable, str(HERE / "check_answer.py"), "--contract", "cq1.toml",
                                  "--report", str(report), "release/loans.ttl"],
-                                cwd=self.dir, capture_output=True, text=True)
+                                cwd=self.dir, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(json.loads(report.read_text())["results"][0]["status"], "pass")
+        self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["results"][0]["status"], "pass")
         after = {k: v for k, v in self.snapshot().items() if not k.startswith("out-")}
         self.assertEqual(after, before)   # no candidate edit, no release, no deployment: only the report is new
 

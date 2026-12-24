@@ -74,7 +74,7 @@ class Case(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", WRAPPER, str(HERE / "score.py"), str(self.p.dir / "candidates.json"),
                                "--sources", str(self.p.dir / "sources.toml"), "--key", str(self.p.dir / "key.toml"),
                                "--report", str(self.p.dir / report), *map(str, more)],
-                              capture_output=True, text=True, cwd=self.p.dir)
+                              capture_output=True, text=True, cwd=self.p.dir, encoding="utf-8")
         said = done.stdout + done.stderr
         self.assertNotIn("NETWORK ATTEMPT", said)
         self.assertNotIn("Traceback", said)
@@ -237,17 +237,17 @@ class OneReading(Case):
 
         def reading(where, limit):
             raw = read(where, limit)
-            if Path(where) == path and path.read_text() != new:
-                path.write_text(new)
+            if Path(where) == path and path.read_text(encoding="utf-8") != new:
+                path.write_text(new, encoding="utf-8", newline="\n")
             return raw
         with unittest.mock.patch.object(tc, "read_regular", reading):
             return score.score(*(self.p.dir / n for n in ("candidates.json", "sources.toml", "key.toml")))
 
     def test_the_candidates_scored_are_the_ones_replayed(self):
         self.key()
-        good = self.candidates([]).read_text()
+        good = self.candidates([]).read_text(encoding="utf-8")
         path = self.candidates()
-        path.write_text(path.read_text().replace('"text": "loan"', '"text": "lean"'))
+        path.write_text(path.read_text(encoding="utf-8").replace('"text": "loan"', '"text": "lean"'), encoding="utf-8", newline="\n")
         with self.assertRaisesRegex(tc.Invalid, "do not replay"):
             self.change_after_reading("candidates.json", good)
         seen = self.candidates().read_bytes()
@@ -256,7 +256,7 @@ class OneReading(Case):
 
     def test_a_key_that_changes_while_it_is_read_is_refused(self):
         self.candidates()
-        other = self.key([], item=[]).read_text()
+        other = self.key([], item=[]).read_text(encoding="utf-8")
         self.key()
         with self.assertRaisesRegex(tc.Invalid, "not the version expected"):
             self.change_after_reading("key.toml", other)
@@ -306,9 +306,9 @@ class Refusals(Case):
     def test_candidates_that_do_not_replay_get_no_score(self):
         self.key()
         path = self.candidates()
-        report = json.loads(path.read_text())
+        report = json.loads(path.read_text(encoding="utf-8"))
         report["items"][0]["text"] = "lean"
-        path.write_text(json.dumps(report))
+        path.write_text(json.dumps(report), encoding="utf-8", newline="\n")
         self.refused("do not replay")
 
     def test_candidates_from_restricted_lines_get_no_score(self):
@@ -321,7 +321,7 @@ class Refusals(Case):
     def test_a_label_the_key_cannot_have(self):
         self.key()
         path = self.candidates()
-        path.write_text(path.read_text().replace('"label": "term"', '"label": "note"', 1))
+        path.write_text(path.read_text(encoding="utf-8").replace('"label": "term"', '"label": "note"', 1), encoding="utf-8", newline="\n")
         self.refused("a label that the key cannot have")
 
     def test_the_writer_of_the_key_is_somebody_else(self):
@@ -373,7 +373,7 @@ class Refusals(Case):
                 self.assertFalse((self.p.dir / "score.json").exists())
         self.p.file("score.json", "mine")
         self.score(code=2)
-        self.assertEqual((self.p.dir / "score.json").read_text(), "mine")
+        self.assertEqual((self.p.dir / "score.json").read_text(encoding="utf-8"), "mine")
 
 
 class Rule(unittest.TestCase):

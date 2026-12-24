@@ -112,7 +112,7 @@ class Case(unittest.TestCase):
         }
 
     def write(self, name, text):
-        (self.dir / name).write_text(text, encoding="utf-8")
+        (self.dir / name).write_text(text, encoding="utf-8", newline="\n")
 
     def deliveries(self, *entries):
         self.write("deliveries.ttl", PREFIXES + "".join(entries))
@@ -860,7 +860,7 @@ class InGraph(Case):
         grain('"7.50"^^xsd:decimal')
         self.assertEqual(self.found((NODE["north"], 7.5, 1.23, self.UNIT)), {})
         grain('"2026-03"^^xsd:gYearMonth')
-        with (self.dir / "deliveries.ttl").open("a") as f:
+        with (self.dir / "deliveries.ttl").open("a", encoding="utf-8", newline="\n") as f:
             f.write(entry("d2-1", "d2", "north", "123", "100").replace('"2026-03-04"^^xsd:date', '"2026-03"'))
         self.raw["approved"][0]["rows"].append([*NORTH, "1.23"])
         self.assertIn("cannot tell two", self.found((NODE["north"], "2026-03", 1.23, self.UNIT)))
@@ -889,7 +889,7 @@ class InGraph(Case):
 
 class Input(Case):
     def test_the_template_is_a_measure_file_that_works(self):
-        template = (Path(measure.__file__).parents[1] / "templates" / "derived-measure.toml").read_text()
+        template = (Path(measure.__file__).parents[1] / "templates" / "derived-measure.toml").read_text(encoding="utf-8")
         for name, text in (
             ("flour-lines.rq", LINES),
             ("flour-counted.rq", COUNTED),
@@ -952,7 +952,8 @@ class Command(Case):
     def test_exit_codes_and_a_record_for_its_owner_only(self):
         first = self.dir / "first.json"
         self.assertEqual(self.main("--record", first)[0], 0)
-        self.assertEqual(first.stat().st_mode & 0o777, 0o600)
+        if os.name == "posix":
+            self.assertEqual(first.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.main("--record", first)[0], 2)
         self.assertEqual(self.main("--previous", first, cutoff=MAY)[0], 0)
         self.deliveries(*DELIVERIES, CREDIT)

@@ -98,9 +98,9 @@ class CheckChangelogs(unittest.TestCase):
             for version, text in (("1.0.0", GOOD), ("notes", "no section here")):
                 package = os.path.join(root, "lending", version)
                 os.makedirs(package)
-                with open(os.path.join(package, "manifest.json"), "w") as f:
+                with open(os.path.join(package, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
                     f.write("{}")
-                with open(os.path.join(package, "CHANGELOG.md"), "w") as f:
+                with open(os.path.join(package, "CHANGELOG.md"), "w", encoding="utf-8", newline="\n") as f:
                     f.write(text)
             code, out = self.run_main(["--releases", root])
             self.assertEqual(code, 0, out)
@@ -112,9 +112,9 @@ class CheckChangelogs(unittest.TestCase):
         try:
             package = os.path.join(root, "lending", "1.0.0")
             os.makedirs(package)
-            with open(os.path.join(package, "manifest.json"), "w") as f:
+            with open(os.path.join(package, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
                 f.write("{}")
-            with open(os.path.join(package, "CHANGELOG.md"), "w") as f:
+            with open(os.path.join(package, "CHANGELOG.md"), "w", encoding="utf-8", newline="\n") as f:
                 f.write("# lending 1.0.0\n")
             code, out = self.run_main(["--releases", root, "--exempt", "lending/1.0.0"])
             self.assertEqual(code, 0, out)
@@ -127,10 +127,10 @@ class CheckChangelogs(unittest.TestCase):
             for version, changelog in (("1.0.0", "# lending 1.0.0\n\n## Changes\n- First release.\n"), ("1.1.0", GOOD)):
                 package = os.path.join(root, "lending", version)
                 os.makedirs(package)
-                Path(package, "manifest.json").write_text("{}")
-                Path(package, "CHANGELOG.md").write_text(changelog)
+                Path(package, "manifest.json").write_text("{}", encoding="utf-8", newline="\n")
+                Path(package, "CHANGELOG.md").write_text(changelog, encoding="utf-8", newline="\n")
             os.makedirs(os.path.join(root, "lending", "1.2.0"))
-            Path(root, "lending", "1.2.0", "manifest.json").write_text("{}")
+            Path(root, "lending", "1.2.0", "manifest.json").write_text("{}", encoding="utf-8", newline="\n")
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                 self.assertEqual(check_changelogs.main(["--releases", root]), 1)

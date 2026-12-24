@@ -69,11 +69,13 @@ import functools
 import hashlib
 import json
 import os
+import posixpath
 import re
 import stat
 import sys
 import tomllib
 import unicodedata
+from pathlib import Path
 
 LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
 
@@ -118,6 +120,11 @@ def folded(text):
     """The text as the leak check compares it: compatibility-normalized (NFKC) and case folded, so equivalent
     spellings of a letter compare equal."""
     return unicodedata.normalize("NFKC", text).casefold()
+
+
+def slashed(text):
+    """The text with one forward slash for each run of slashes of either kind."""
+    return re.sub(r"[\\/]+", "/", text)
 
 
 def words(text):
@@ -266,7 +273,7 @@ def table_list(value, where, nonempty=True):
 
 def inside(base, relative, where):
     """The real path of a relative path that stays inside base, after following links."""
-    if not isinstance(relative, str) or not relative or os.path.isabs(relative) or ONE_LINE_BREAKERS.search(relative):
+    if not isinstance(relative, str) or not relative or Path(relative).anchor or ONE_LINE_BREAKERS.search(relative):
         raise Invalid(f"{where} must be a relative path")
     real = os.path.realpath(os.path.join(base, relative))
     if os.path.commonpath([real, base]) != base:
@@ -578,7 +585,7 @@ def restricted_material(sources, docs):
                           "written")
         if hidden:
             names += [(f"a restricted source's {key}", s[key]) for key in ("id", "title", "path", "version", "sha256")]
-            names.append(("a restricted source's path", os.path.normpath(s["path"])))
+            names.append(("a restricted source's path", posixpath.normpath(slashed(s["path"]))))
             # A workbook's bytes are compressed, so they hold no words to compare; unread_workbooks says so.
             if s["kind"] != "workbook":
                 runs |= windows(doc.loose_text())
@@ -625,9 +632,9 @@ def restricted_docs(sources, record):
 
 def repeated(value, names, runs):
     """What the value repeats of the restricted material, or None."""
-    text = folded(value)
+    texts = {folded(value), slashed(folded(value))}   # a text may name a file with either slash, or with both
     for label, name in names:
-        if bounded(name).search(text):
+        if any(bounded(name).search(text) for text in texts):
             return label
     return "restricted text" if repeats(value, runs) else None
 
@@ -853,9 +860,10 @@ def main(argv=None):
     parser.add_argument("--sources", required=True)
     parser.add_argument("--claim", required=True)
     parser.add_argument("--report", required=True)
+    for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=errors)
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         code, summary = run(args.sources, args.claim, args.report)
     except Invalid as exc:

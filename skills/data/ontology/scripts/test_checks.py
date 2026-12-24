@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -25,6 +26,8 @@ import check_requirements
 import check_taxonomy
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Windows starts its own bash.exe for that name, which needs a Linux beside Windows; git brings the one to use.
+BASH = "bash" if sys.platform != "win32" else os.path.join(os.path.dirname(shutil.which("git")), "..", "bin", "bash.exe")
 TEMPLATES = os.path.join(HERE, "..", "templates")
 SKELETON = os.path.join(TEMPLATES, "ontology-skeleton.ttl")
 SHAPES = os.path.join(TEMPLATES, "shapes-skeleton.ttl")
@@ -904,7 +907,7 @@ class RequirementsChecks(OneBreak, unittest.TestCase):
         req["competency_questions"][0]["needs"].append("fines")
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "requirements.yaml")
-            with open(path, "w", encoding="utf-8") as f:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
                 yaml.safe_dump(req, f)
             code, out = run_main(check_requirements.main, [path])
         self.assertEqual(code, 1)
@@ -1082,7 +1085,7 @@ class CheckScriptSkeleton(unittest.TestCase):
     """templates/check.sh, copied into a fresh repository, behaves as its comments say."""
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith("GIT_") and k not in ("BASH_ENV", "ENV")}
         self.env.update(GIT_PAGER="cat", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
@@ -1091,9 +1094,6 @@ class CheckScriptSkeleton(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.email", "test@example.org")
         self.git("config", "user.name", "test")
-
-    def tearDown(self):
-        shutil.rmtree(self.tmp)
 
     def git(self, *args):
         subprocess.run(["git", *args], cwd=self.tmp, env=self.env, check=True,
@@ -1107,12 +1107,12 @@ class CheckScriptSkeleton(unittest.TestCase):
         path = os.path.join(self.tmp, "scripts", "check.sh")
         with open(path, encoding="utf-8") as f:
             text = f.read()
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(transform(text))
 
     def run_script(self):
-        return subprocess.run(["bash", "scripts/check.sh"], cwd=self.tmp, env=self.env,
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+        return subprocess.run([BASH, "scripts/check.sh"], cwd=self.tmp, env=self.env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300, encoding="utf-8")
 
     @staticmethod
     def drop_todos(text):
@@ -1131,9 +1131,10 @@ class CheckScriptSkeleton(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("all checks passed", result.stdout)
 
+    @unittest.skipIf(sys.platform == "win32", "Windows files have no execute bit")
     def test_write_guard_catches_a_dropped_execute_bit(self):
         tool = os.path.join(self.tmp, "tool.sh")
-        with open(tool, "w") as f:
+        with open(tool, "w", encoding="utf-8", newline="\n") as f:
             f.write("echo hi\n")
         os.chmod(tool, 0o755)
         self.edit_script(lambda t: self.drop_todos(t).replace(
@@ -1178,7 +1179,7 @@ class CheckScriptSkeleton(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks pass", result.stdout)
 
-        with open(os.path.join(modules, "lending.ttl"), "a", encoding="utf-8") as f:
+        with open(os.path.join(modules, "lending.ttl"), "a", encoding="utf-8", newline="\n") as f:
             f.write('\nlib:Copy rdfs:comment "untagged" .\n')
         self.commit()
         result = self.run_script()
@@ -1204,7 +1205,7 @@ class CheckScriptSkeleton(unittest.TestCase):
         self.assertIn("the checks changed the working tree", result.stderr)
 
     def test_write_guard_catches_a_changed_file(self):
-        with open(os.path.join(self.tmp, "note.txt"), "w") as f:
+        with open(os.path.join(self.tmp, "note.txt"), "w", encoding="utf-8", newline="\n") as f:
             f.write("before\n")
         self.inject("echo after > note.txt")
         result = self.run_script()
@@ -1214,7 +1215,7 @@ class CheckScriptSkeleton(unittest.TestCase):
     def test_write_guard_ignores_build_output(self):
         # In a checkout the repository's own ignore file keeps build output out of git's listing; in a plain
         # folder the guard's own list does.
-        with open(os.path.join(self.tmp, ".gitignore"), "w") as f:
+        with open(os.path.join(self.tmp, ".gitignore"), "w", encoding="utf-8", newline="\n") as f:
             f.write("__pycache__/\n.pytest_cache/\n")
         self.inject("mkdir -p __pycache__ .pytest_cache && echo x > __pycache__/a.pyc && echo y > .pytest_cache/b")
         result = self.run_script()
@@ -1226,7 +1227,7 @@ class CheckScriptWithoutGit(CheckScriptSkeleton):
     snapshots every file under the folder instead of git's listing. Every test above runs again here."""
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith("GIT_") and k not in ("BASH_ENV", "ENV")}
         os.makedirs(os.path.join(self.tmp, "scripts"))
@@ -1255,31 +1256,33 @@ class CheckScriptWithoutGit(CheckScriptSkeleton):
                 os.symlink(found, os.path.join(bin_dir, tool))
         return dict(self.env, PATH=bin_dir)
 
+    @unittest.skipIf(sys.platform == "win32", "bash comes with git on Windows")
     def test_the_guard_runs_with_no_git_installed(self):
         self.edit_script(self.drop_todos)
         env = self.without_git()
         self.assertIsNone(shutil.which("git", path=env["PATH"]))
-        result = subprocess.run(["bash", "scripts/check.sh"], cwd=self.tmp, env=env,
-                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+        result = subprocess.run([BASH, "scripts/check.sh"], cwd=self.tmp, env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("all checks passed", result.stdout)
         self.inject("echo made > made.txt")
-        result = subprocess.run(["bash", "scripts/check.sh"], cwd=self.tmp, env=env,
-                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+        result = subprocess.run([BASH, "scripts/check.sh"], cwd=self.tmp, env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300, encoding="utf-8")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("the checks changed the working tree", result.stderr)
 
+    @unittest.skipIf(sys.platform == "win32", "bash comes with git on Windows")
     def test_a_git_that_fails_stops_the_guard(self):
         # git is present but cannot answer (a dubious owner, a broken repository): the guard must not fall
         # back to the plain-folder snapshots, which would leave out the index and status it was asked for.
         self.edit_script(self.drop_todos)
         env = self.without_git()
         fake = os.path.join(env["PATH"], "git")
-        with open(fake, "w") as f:
+        with open(fake, "w", encoding="utf-8", newline="\n") as f:
             f.write("#!/bin/sh\necho 'fatal: detected dubious ownership in repository' >&2\nexit 128\n")
         os.chmod(fake, 0o755)
-        result = subprocess.run(["bash", "scripts/check.sh"], cwd=self.tmp, env=env,
-                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+        result = subprocess.run([BASH, "scripts/check.sh"], cwd=self.tmp, env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300, encoding="utf-8")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("git rev-parse failed, so the guard cannot tell whether this is a checkout: fatal: detected dubious ownership",
                       result.stderr)
@@ -1288,26 +1291,26 @@ class CheckScriptWithoutGit(CheckScriptSkeleton):
     def test_a_broken_git_directory_stops_the_guard(self):
         # git says "not a git repository" here too, but names the path: this is a broken checkout, not a plain folder.
         self.edit_script(self.drop_todos)
-        with open(os.path.join(self.tmp, ".git"), "w") as f:
+        with open(os.path.join(self.tmp, ".git"), "w", encoding="utf-8", newline="\n") as f:
             f.write("gitdir: /no/such/folder\n")
         result = self.run_script()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("git rev-parse failed, so the guard cannot tell whether this is a checkout", result.stderr)
         self.assertNotIn("all checks passed", result.stdout)
 
+    @unittest.skipIf(sys.platform == "win32", "chmod closes no folder on Windows")
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can list any folder")
     def test_a_folder_that_cannot_be_listed_stops_the_guard(self):
-        if os.geteuid() == 0:
-            self.skipTest("root can list any folder")
         self.edit_script(self.drop_todos)
         locked = os.path.join(self.tmp, "locked")
         os.makedirs(locked)
-        with open(os.path.join(locked, "inside.txt"), "w") as f:
+        with open(os.path.join(locked, "inside.txt"), "w", encoding="utf-8", newline="\n") as f:
             f.write("x\n")
         os.chmod(locked, 0o100)
         try:
             result = self.run_script()
         finally:
-            os.chmod(locked, 0o755)  # before tearDown removes the folder
+            os.chmod(locked, 0o755)  # before the folder is removed
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("PermissionError", result.stderr)
         self.assertNotIn("all checks passed", result.stdout)

@@ -42,15 +42,14 @@ def run(argv):
 
 
 def git(*args, cwd):
-    return subprocess.run(["git", *args], cwd=cwd, env=CLEAN_ENV, capture_output=True, text=True, check=True)
+    return subprocess.run(["git", *args], cwd=cwd, env=CLEAN_ENV, capture_output=True, text=True, check=True, encoding="utf-8")
 
 
 class Workspace(unittest.TestCase):
     """A temporary project: the skeleton files, an answers file next to them, and a releases folder."""
 
     def setUp(self):
-        self.root = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.root)
+        self.root = self.enterContext(tempfile.TemporaryDirectory())
         self.saved_env = dict(os.environ)
         for k in [k for k in os.environ if k.startswith("GIT_")]:
             del os.environ[k]
@@ -69,7 +68,7 @@ class Workspace(unittest.TestCase):
             else:
                 answers[key] = value
         path = os.path.join(self.root, "answers.yaml")
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             yaml.safe_dump(answers, f, sort_keys=False)
         return path
 
@@ -81,10 +80,10 @@ class Workspace(unittest.TestCase):
             return json.load(f)
 
     def release_core(self, content=CORE_TTL):
-        with open(os.path.join(self.root, "core.ttl"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "core.ttl"), "w", encoding="utf-8", newline="\n") as f:
             f.write(content)
         path = os.path.join(self.root, "core-answers.yaml")
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             yaml.safe_dump({"module": "core", "version": "1.0.0", "ontology_iri": "https://id.example.org/library/core",
                             "title": "Library core", "description": "The core classes.", "sources": ["core.ttl"],
                             "issued": "2026-10-20", "changes": ["First release, a major."], "known_gaps": "none",
@@ -129,7 +128,7 @@ class Build(Workspace):
         path = self.write_answers()
         self.assertEqual(run(["build", path, "--releases", self.releases])[0], 0)
         self.assertEqual(run(["verify", path, "--releases", self.releases])[0], 0)
-        with open(os.path.join(self.root, "ontology-skeleton.ttl"), "a", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "ontology-skeleton.ttl"), "a", encoding="utf-8", newline="\n") as f:
             f.write('\nlib:lending skos:editorialNote "changed after release"@en .\n')
         code, out = run(["verify", path, "--releases", self.releases])
         self.assertEqual(code, 1)
@@ -138,7 +137,7 @@ class Build(Workspace):
     def test_a_hand_edit_to_the_package_fails_verify(self):
         path = self.write_answers()
         run(["build", path, "--releases", self.releases])
-        with open(os.path.join(self.releases, "lending", "1.0.0", "CHANGELOG.md"), "a", encoding="utf-8") as f:
+        with open(os.path.join(self.releases, "lending", "1.0.0", "CHANGELOG.md"), "a", encoding="utf-8", newline="\n") as f:
             f.write("edited\n")
         code, out = run(["verify", path, "--releases", self.releases])
         self.assertEqual(code, 1)
@@ -161,8 +160,15 @@ class Build(Workspace):
         before = self.manifest()
         code, out = self.build(description="Something else.")
         self.assertEqual(code, 2)
-        self.assertIn("already released", out)
+        place = os.path.join(self.releases, "lending", "1.0.0").replace(os.sep, "/")
+        self.assertIn(f"already released at {place};", out)
         self.assertEqual(self.manifest(), before)
+
+    def test_a_package_that_was_never_written(self):
+        code, out = run(["verify", self.write_answers(), "--releases", self.releases])
+        place = os.path.join(self.releases, "lending", "1.0.0").replace(os.sep, "/")
+        self.assertEqual(code, 1)
+        self.assertIn(f"no written package at {place}\n", out)
 
     def test_known_gaps_must_be_stated(self):
         code, out = self.build(known_gaps=None)
@@ -194,7 +200,7 @@ class Build(Workspace):
             self.assertIn("dcterms:requires <https://id.example.org/library/core/1.0.0>", f.read())
 
     def test_only_candidate_consumers_can_pin_a_candidate_supplier(self):
-        with open(os.path.join(self.root, "core.ttl"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "core.ttl"), "w", encoding="utf-8", newline="\n") as f:
             f.write(CORE_TTL)
         code, out = self.build(
             module="core", version="1.0.0-rc.1", ontology_iri="https://id.example.org/library/core",
@@ -214,7 +220,7 @@ class Build(Workspace):
 
     def test_an_issued_pin_cannot_mask_a_supplier_manifest_pin_to_a_candidate(self):
         self.release_core()
-        with open(os.path.join(self.root, "intermediary.ttl"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "intermediary.ttl"), "w", encoding="utf-8", newline="\n") as f:
             f.write(CORE_TTL.replace("library/core", "library/intermediary"))
         code, out = self.build(
             module="intermediary", ontology_iri="https://id.example.org/library/intermediary",
@@ -225,7 +231,7 @@ class Build(Workspace):
         supplier = self.manifest(module="intermediary")
         supplier["depends_on"] = {"core": "1.0.0-rc.1"}
         path = os.path.join(self.releases, "intermediary", "1.0.0", "manifest.json")
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(supplier, f)
 
         code, out = self.build(requires={"intermediary": "1.0.0", "core": "1.0.0"})
@@ -263,14 +269,14 @@ class Build(Workspace):
         self.assertFalse(os.path.exists(os.path.join(self.releases, "lending")))
 
     def test_another_subject_with_a_version_iri_is_refused(self):
-        with open(os.path.join(self.root, "ontology-skeleton.ttl"), "a", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "ontology-skeleton.ttl"), "a", encoding="utf-8", newline="\n") as f:
             f.write("\nlib:stray owl:versionIRI <https://id.example.org/library/stray/1.0.0> .\n")
         code, out = self.build()
         self.assertEqual(code, 2)
         self.assertIn("https://id.example.org/library/stray", out)
 
     def test_an_import_is_refused(self):
-        with open(os.path.join(self.root, "ontology-skeleton.ttl"), "a", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "ontology-skeleton.ttl"), "a", encoding="utf-8", newline="\n") as f:
             f.write("\nlib:lending owl:imports <https://id.example.org/library/core/1.0.0> .\n")
         code, out = self.build()
         self.assertEqual(code, 2)
@@ -289,7 +295,7 @@ class Build(Workspace):
         self.assertFalse(os.path.exists(os.path.join(self.releases, "lending")))
 
     def test_a_package_that_breaks_its_shapes_is_not_left_behind(self):
-        with open(os.path.join(self.root, "ontology-skeleton.ttl"), "a", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "ontology-skeleton.ttl"), "a", encoding="utf-8", newline="\n") as f:
             f.write("\nlib:loan-1 a lib:Loan .\n")   # a loan with no borrower breaks LoanShape-borrower
         code, out = self.build()
         self.assertEqual(code, 1)
@@ -310,17 +316,17 @@ class BibliographySelection(Workspace):
         path = Path(self.root, "consumer.ttl")
         source = "<https://id.example.org/library/lending> a <http://www.w3.org/2002/07/owl#Ontology> .\n"
         source += f"<https://id.example.org/library/term> <{self.dcterms}source> {self.source} .\n"
-        path.write_text(source + consumer, encoding="utf-8")
+        path.write_text(source + consumer, encoding="utf-8", newline="\n")
         code, output = self.build(sources=[path.name], shapes=[], requires={"core": "1.0.0"} if pin else {})
         self.assertEqual(code, 0, output)
 
     def check_selected(self, *, selection=None, inventory="core 1.0.0\nlending 1.0.0\n"):
         pins = Path(self.root, "packages.txt")
-        pins.write_text(inventory, encoding="utf-8")
+        pins.write_text(inventory, encoding="utf-8", newline="\n")
         selected = pins
         if selection is not None:
             selected = Path(self.root, "selected.txt")
-            selected.write_text(selection, encoding="utf-8")
+            selected.write_text(selection, encoding="utf-8", newline="\n")
         argv = ["--releases", self.releases, "--expect", str(pins)]
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
@@ -351,7 +357,7 @@ class BibliographySelection(Workspace):
     def test_stale_version_cannot_hide_a_duplicate_in_the_assembled_inventory(self):
         self.release_pair()
         source = Path(self.root, "consumer.ttl")
-        with source.open("a", encoding="utf-8") as stream:
+        with source.open("a", encoding="utf-8", newline="\n") as stream:
             stream.write(self.record)
         code, output = self.build(
             sources=[source.name], shapes=[], version="1.1.0", requires={"core": "1.0.0"},
@@ -389,10 +395,10 @@ class BibliographySelection(Workspace):
         content = graph.read_text(encoding="utf-8")
         pin = "    dcterms:requires <https://id.example.org/library/core/1.0.0> ;\n"
         self.assertIn(pin, content)
-        graph.write_text(content.replace(pin, ""), encoding="utf-8")
+        graph.write_text(content.replace(pin, ""), encoding="utf-8", newline="\n")
         manifest = self.manifest()
         manifest["files"][graph.name] = hashlib.sha256(graph.read_bytes()).hexdigest()
-        (package / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (package / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8", newline="\n")
         code, output = self.check_selected()
         self.assertEqual(code, 1, output)
         self.assertIn("directly pin bibliography owner core 1.0.0", output)
@@ -448,7 +454,7 @@ class Git(Workspace):
         self.assertEqual(run(["verify", path, "--releases", self.releases])[0], 0)
         # Rewrite the package and its sources the same way: a fresh build agrees, the tag does not.
         shutil.rmtree(os.path.join(self.releases, "lending", "1.0.0"))
-        with open(os.path.join(self.root, "ontology-skeleton.ttl"), "a", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "ontology-skeleton.ttl"), "a", encoding="utf-8", newline="\n") as f:
             f.write('\nlib:lending skos:editorialNote "rewritten"@en .\n')
         self.assertEqual(run(["build", path, "--releases", self.releases])[0], 0)
         code, out = run(["verify", path, "--releases", self.releases])
@@ -480,7 +486,7 @@ class Git(Workspace):
         self.assertEqual(run(["build", path, "--releases", self.releases])[0], 0)
         self.commit_all()
         package_commit = git("rev-parse", "HEAD", cwd=self.root).stdout.strip()
-        with open(os.path.join(self.root, "notes.txt"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "notes.txt"), "w", encoding="utf-8", newline="\n") as f:
             f.write("an unrelated change\n")
         self.commit_all()
         code, out = run(["tag", path, "--releases", self.releases])
@@ -488,12 +494,11 @@ class Git(Workspace):
         self.assertEqual(git("rev-list", "-n", "1", "lending-v1.0.0", cwd=self.root).stdout.strip(), package_commit)
 
     def test_with_a_remote_the_tag_goes_on_the_merge_commit(self):
-        bare = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, bare)
+        bare = self.enterContext(tempfile.TemporaryDirectory())
         git("init", "-q", "--bare", "-b", "main", cwd=bare)
         git("init", "-q", "-b", "main", cwd=self.root)
         git("remote", "add", "origin", bare, cwd=self.root)
-        with open(os.path.join(self.root, "README"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "README"), "w", encoding="utf-8", newline="\n") as f:
             f.write("project\n")
         self.commit_all()
         git("checkout", "-q", "-b", "release", cwd=self.root)
@@ -510,12 +515,11 @@ class Git(Workspace):
         self.assertEqual(git("rev-list", "-n", "1", "lending-v1.0.0", cwd=self.root).stdout.strip(), merge_commit)
 
     def remote_with_release_branch(self):
-        bare = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, bare)
+        bare = self.enterContext(tempfile.TemporaryDirectory())
         git("init", "-q", "--bare", "-b", "main", cwd=bare)
         git("init", "-q", "-b", "main", cwd=self.root)
         git("remote", "add", "origin", bare, cwd=self.root)
-        with open(os.path.join(self.root, "README"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "README"), "w", encoding="utf-8", newline="\n") as f:
             f.write("project\n")
         self.commit_all()
         git("checkout", "-q", "-b", "release", cwd=self.root)
@@ -540,7 +544,7 @@ class Git(Workspace):
         path = self.remote_with_release_branch()
         git("-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "-m", "merge release", "release", cwd=self.root)
         merge_commit = git("rev-parse", "HEAD", cwd=self.root).stdout.strip()
-        with open(os.path.join(self.releases, "lending", "1.0.0", "CHANGELOG.md"), "a", encoding="utf-8") as f:
+        with open(os.path.join(self.releases, "lending", "1.0.0", "CHANGELOG.md"), "a", encoding="utf-8", newline="\n") as f:
             f.write("edited after the merge\n")
         self.commit_all()
         git("push", "-q", "origin", "main", cwd=self.root)
@@ -561,7 +565,7 @@ class Git(Workspace):
         return git("rev-parse", "HEAD", cwd=self.root).stdout.strip()
 
     def later_commit(self):
-        with open(os.path.join(self.root, "notes.txt"), "a", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "notes.txt"), "a", encoding="utf-8", newline="\n") as f:
             f.write("an unrelated change\n")
         self.commit_all()
         return self.head()
@@ -711,7 +715,7 @@ class Git(Workspace):
         for name, text in ((".gitkeep", ""), ("manifest.json", "{}"), ("manifest.json", '{"files": {}}'),
                            ("manifest.json", "[]"), ("manifest.json", "to do")):
             os.makedirs(folder)
-            with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
             self.commit_all()
             shutil.rmtree(folder)
@@ -742,12 +746,11 @@ class Git(Workspace):
         self.assertEqual(run(["tag", path, "--releases", self.releases])[0], 0)
 
     def test_with_a_remote_a_package_only_on_a_side_branch_is_not_tagged(self):
-        bare = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, bare)
+        bare = self.enterContext(tempfile.TemporaryDirectory())
         git("init", "-q", "--bare", "-b", "main", cwd=bare)
         git("init", "-q", "-b", "main", cwd=self.root)
         git("remote", "add", "origin", bare, cwd=self.root)
-        with open(os.path.join(self.root, "README"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "README"), "w", encoding="utf-8", newline="\n") as f:
             f.write("project\n")
         self.commit_all()
         git("push", "-q", "origin", "main", cwd=self.root)
@@ -761,8 +764,7 @@ class Git(Workspace):
         self.assertIn("is not on origin's default branch yet", out)
 
     def test_with_a_remote_it_says_whether_the_tag_is_pushed_and_never_pushes(self):
-        bare = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, bare)
+        bare = self.enterContext(tempfile.TemporaryDirectory())
         git("init", "-q", "--bare", "-b", "main", cwd=bare)
         git("init", "-q", cwd=self.root)
         git("remote", "add", "origin", bare, cwd=self.root)
@@ -779,13 +781,13 @@ class Git(Workspace):
         self.assertEqual(code, 0, out)
         self.assertIn("lending-v1.0.0 is not on origin; push it when you are ready: git push origin refs/tags/lending-v1.0.0", out)
         self.assertEqual(subprocess.run(["git", "ls-remote", "--tags", bare], env=CLEAN_ENV, capture_output=True,
-                                        text=True).stdout.strip(), "")
+                                        text=True, encoding="utf-8").stdout.strip(), "")
         git("push", "-q", "origin", "lending-v1.0.0", cwd=self.root)
         # main is rewritten on the remote to a commit without the package; the cached origin/main still has it.
         package_commit = git("rev-parse", "HEAD", cwd=self.root).stdout.strip()
         git("checkout", "-q", "--orphan", "other", cwd=self.root)
         git("rm", "-rq", "--cached", ".", cwd=self.root)
-        with open(os.path.join(self.root, "README"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.root, "README"), "w", encoding="utf-8", newline="\n") as f:
             f.write("unrelated\n")
         git("add", "README", cwd=self.root)
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "unrelated", cwd=self.root)

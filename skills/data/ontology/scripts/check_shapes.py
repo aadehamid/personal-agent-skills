@@ -66,7 +66,7 @@ def unlisted_shapes(root, listed):
         for name in files:
             path = os.path.join(folder, name)
             if name.endswith("-shapes.ttl") and os.path.realpath(path) not in listed:
-                found.append(path)
+                found.append(path.replace(os.sep, "/"))
     return sorted(found)
 
 
@@ -105,4 +105,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

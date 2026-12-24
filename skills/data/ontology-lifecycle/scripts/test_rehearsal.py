@@ -66,7 +66,7 @@ class Rehearsal:
     def write(self, name, text):
         path = self.home / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     def sha(self, name):
         return hashlib.sha256((self.home / name).read_bytes()).hexdigest()
@@ -128,7 +128,7 @@ properties = []
     def cases(self):
         (self.home / "status.json").unlink(missing_ok=True)
         self.watch("status", "--report", self.home / "status.json")
-        report = json.loads((self.home / "status.json").read_text())
+        report = json.loads((self.home / "status.json").read_text(encoding="utf-8"))
         return {c["id"]: c for c in report["open_cases"]}, report["uses"][0]["state"]
 
     def act(self, command, case, by, *more):
@@ -264,7 +264,7 @@ class TwoDomains(unittest.TestCase):
         r.finds("C5", code=3)   # nothing shows now that the retirement holds, so nobody may go on
         self.assertEqual(r.cases()[0]["C5"]["item"], "retired")
         # everything that ended is still on record
-        ended = json.loads((r.home / "status.json").read_text())["ended"]
+        ended = json.loads((r.home / "status.json").read_text(encoding="utf-8"))["ended"]
         self.assertEqual({e["id"]: e["ended"]["how"] for e in ended},
                          {"C1": "closed", "C2": "closed", "C3": "dismissed", "C4": "closed"})
 

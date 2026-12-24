@@ -156,7 +156,7 @@ class Case(unittest.TestCase):
         self.pin()
 
     def write(self, name, text):
-        (self.dir / name).write_text(text, encoding="utf-8")
+        (self.dir / name).write_text(text, encoding="utf-8", newline="\n")
 
     def contract(self, name, question, sparql, cypher, variable, terms, **change):
         fields = {"contract": "answer-set/1", "question": question, "query": f"{name}.rq", "variables": [variable],
@@ -444,7 +444,7 @@ class Replay(Case):
                 self.setUp()
 
                 def edit(name=name):
-                    self.write(name, (self.dir / name).read_text() + "\n# edited\n")
+                    self.write(name, (self.dir / name).read_text(encoding="utf-8") + "\n# edited\n")
                     return Rows(["person"], list(self.store.assignments()))
                 self.store.cypher[EVER_CYPHER] = edit
                 self.refused("changed while it was")
@@ -542,7 +542,7 @@ class Values(unittest.TestCase):
 
 class Input(Case):
     def test_the_template_has_the_fields_that_the_script_reads(self):
-        raw = tomllib.loads((Path(__file__).parents[1] / "templates/projection-uses.toml").read_text())
+        raw = tomllib.loads((Path(__file__).parents[1] / "templates/projection-uses.toml").read_text(encoding="utf-8"))
         replay.table(raw, replay.TOP, replay.OPTIONAL, "the template")
         self.assertEqual(raw["replay"], replay.REPLAY)
         for use in raw["uses"]:
@@ -617,11 +617,12 @@ class Command(Case):
         for secret in ("endsOn", "2026-03-31", "ada", "hidden-word", LIB):
             self.assertNotIn(secret, out)
         self.assertIn("FAIL Roster", out)
-        self.assertEqual(self.report.stat().st_mode & 0o777, 0o600)
-        report = json.loads(self.report.read_text())
+        if os.name == "posix":
+            self.assertEqual(self.report.stat().st_mode & 0o777, 0o600)
+        report = json.loads(self.report.read_text(encoding="utf-8"))
         self.assertEqual((report["reviewer"], report["permitted_by"]), ("Desk head", "Data owner"))
         self.assertIn("lost", report["terms"]["lib:endsOn"]["counts"])
-        self.assertNotIn("hidden-word", self.report.read_text())
+        self.assertNotIn("hidden-word", self.report.read_text(encoding="utf-8"))
 
     def test_no_report_without_a_permitted_reviewer(self):
         del self.top["reviewer"], self.top["permitted_by"]
@@ -631,12 +632,12 @@ class Command(Case):
         self.assertEqual(self.store.asked[2:], [])   # refused before the graph is read; setUp's pin asked twice
 
     def test_a_report_replaces_nothing_and_stays_out_of_repositories(self):
-        self.report.write_text("mine")
+        self.report.write_text("mine", encoding="utf-8", newline="\n")
         self.assertEqual(self.main("--report", str(self.report))[0], 2)
-        self.assertEqual(self.report.read_text(), "mine")
+        self.assertEqual(self.report.read_text(encoding="utf-8"), "mine")
         self.assertEqual(self.store.asked[2:], [])
         (self.dir / "repo" / "deep").mkdir(parents=True)
-        (self.dir / "repo" / ".git").write_text("gitdir: elsewhere")
+        (self.dir / "repo" / ".git").write_text("gitdir: elsewhere", encoding="utf-8", newline="\n")
         (self.dir / "link").symlink_to(self.dir / "repo" / "deep")
         for place in ("repo/deep/loss.json", "link/loss.json", "missing/loss.json"):
             self.assertEqual(self.main("--report", str(self.dir / place))[0], 2, place)
@@ -658,7 +659,7 @@ class Command(Case):
             self.load()
         code, out = self.main(load=False)
         self.assertEqual((code, secret in out, "unknown field" in out), (2, False, True))
-        (self.dir / "uses.toml").write_text(f'reviewer = "a"\n{secret}\n')
+        (self.dir / "uses.toml").write_text(f'reviewer = "a"\n{secret}\n', encoding="utf-8", newline="\n")
         code, out = self.main(load=False)
         self.assertEqual((code, secret in out, "line 2" in out), (2, False, True))
 
@@ -682,7 +683,7 @@ class Command(Case):
         code, out = self.main("--report", str(self.report))
         self.assertEqual(code, 1)
         self.assertIn("PASS Roster", out)
-        self.assertIn("SyntaxError", self.report.read_text())
+        self.assertIn("SyntaxError", self.report.read_text(encoding="utf-8"))
 
 
 @unittest.skipUnless(os.environ.get("LPG_REPLAY_LIVE_ENV"),

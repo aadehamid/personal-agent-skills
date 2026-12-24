@@ -86,7 +86,7 @@ class Ledger:
     def report(self, name=None, previous=None):
         name = name or f"report-{len(list(self.dir.iterdir()))}.json"
         (self.dir / "ledger.toml").write_text("\n".join(f"{k} = {toml(v)}" for k, v in self.data.items()),
-                                              encoding="utf-8")
+                                              encoding="utf-8", newline="\n")
         r = subprocess.run([sys.executable, str(TOOL), "--ledger", "ledger.toml", "--report", name,
                             *(["--previous", previous] if previous else [])], cwd=self.dir, capture_output=True,
                            text=True, encoding="utf-8")
@@ -988,16 +988,16 @@ class LaterRuns(Base):
         body = {k: v for k, v in good.items() if k != "digest"}
         rules = dict(reversed(good["tables"]["rule"].items()))   # the digest does not see the order of these
         (self.book.dir / "first.json").write_text(json.dumps({**good, "tables": {**good["tables"], "rule": rules}}),
-                                                  encoding="utf-8")
+                                                  encoding="utf-8", newline="\n")
         self.assertEqual(self.again()[0], 0)
         self.book.data["rule"].reverse()
         self.assertEqual(self.again()[0], 2)
         self.book.data["rule"].reverse()
         twice = json.dumps(good)[:-1] + ', "last": "2026-01-01", "last": ' + json.dumps(good["last"]) + "}"
-        (self.book.dir / "first.json").write_text(twice, encoding="utf-8")
+        (self.book.dir / "first.json").write_text(twice, encoding="utf-8", newline="\n")
         self.assertEqual(self.again()[0], 2)
         order = [*reversed(good["rule_order"])]
-        (self.book.dir / "first.json").write_text(json.dumps({**good, "rule_order": order}), encoding="utf-8")
+        (self.book.dir / "first.json").write_text(json.dumps({**good, "rule_order": order}), encoding="utf-8", newline="\n")
         self.assertEqual(self.again()[0], 2)
 
         def sealed(d):
@@ -1007,7 +1007,7 @@ class LaterRuns(Base):
                     sealed({**body, "ledger": 5}), sealed({**body, "conclusions": "x"}),
                     sealed({**body, "rule_order": good["rule_order"][1:]})):
             with self.subTest(str(bad)[:60]):
-                (self.book.dir / "first.json").write_text(json.dumps(bad), encoding="utf-8")
+                (self.book.dir / "first.json").write_text(json.dumps(bad), encoding="utf-8", newline="\n")
                 code, out, _ = self.again()
                 self.assertEqual((code, "was edited" in out), (2, True), out)
 
@@ -1059,11 +1059,11 @@ class Input(Base):
             if content:
                 (self.book.dir / name).write_bytes(content)
             r = subprocess.run([sys.executable, str(TOOL), "--ledger", name, "--report", "r.json"], cwd=self.book.dir,
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, encoding="utf-8")
             self.assertEqual((r.returncode, r.stdout.count("\n"), r.stderr), (2, 1, ""))
 
     def test_an_existing_report_is_kept(self):
-        (self.book.dir / "r.json").write_text("mine", encoding="utf-8")
+        (self.book.dir / "r.json").write_text("mine", encoding="utf-8", newline="\n")
         self.book.ask()
         with self.assertRaises(AssertionError):   # the helper expects no file after exit 2
             self.book.report("r.json")

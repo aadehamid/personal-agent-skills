@@ -72,7 +72,7 @@ class Project:
         self.candidate()
 
     def core(self, version, text=CORE, change="First."):
-        (self.dir / "core.ttl").write_text(text)
+        (self.dir / "core.ttl").write_text(text, encoding="utf-8", newline="\n")
         answers = {"module": "core", "version": version, "ontology_iri": "https://id.example.org/library/core",
                    "title": "Core", "description": "Core.", "sources": ["core.ttl"], "changes": [change],
                    "known_gaps": "none", "issued": "2026-10-20", "approval": self.approval}
@@ -81,7 +81,7 @@ class Project:
         self.build("core.yaml", answers)
 
     def build_file(self, name, answers):
-        (self.dir / name).write_text(yaml.safe_dump(answers), encoding="utf-8")
+        (self.dir / name).write_text(yaml.safe_dump(answers), encoding="utf-8", newline="\n")
 
     def build(self, name, answers):
         self.build_file(name, answers)
@@ -99,7 +99,7 @@ class Project:
         path = self.dir / name
         text = path.read_text(encoding="utf-8")
         self.case.assertIn(old, text)
-        path.write_text(text.replace(old, new), encoding="utf-8")
+        path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
 
     def questions(self, **use):
         """The readiness report on the candidate as it is now."""
@@ -113,7 +113,7 @@ class Project:
         self.save()
 
     def save(self):
-        (self.dir / "readiness.json").write_text(json.dumps(self.readiness), encoding="utf-8")
+        (self.dir / "readiness.json").write_text(json.dumps(self.readiness), encoding="utf-8", newline="\n")
 
     def write_gate(self):
         def lines(row):
@@ -121,7 +121,7 @@ class Project:
         text = ["gate = 'release-gate/1'", *lines(self.gate)]
         for d in self.decisions:
             text += ["[[decision]]", *lines(d)]
-        (self.dir / "gate.toml").write_text("\n".join(text) + "\n", encoding="utf-8")
+        (self.dir / "gate.toml").write_text("\n".join(text) + "\n", encoding="utf-8", newline="\n")
 
     def check(self, *more):
         """The exit code, the output and the report of a check."""
@@ -140,7 +140,7 @@ class Project:
                                    "recorded_in": "decisions/3.md", "binds": binds, **changes})
 
     def issue(self, report="issued.json", **changes):
-        (self.dir / "release.yaml").write_text(yaml.safe_dump({**self.answers, **changes}), encoding="utf-8")
+        (self.dir / "release.yaml").write_text(yaml.safe_dump({**self.answers, **changes}), encoding="utf-8", newline="\n")
         self.write_gate()
         code, out = call(release_gate, "issue", self.dir / "gate.toml", "--answers", self.dir / "release.yaml",
                          "--releases", self.releases, "--report", self.dir / report)
@@ -188,9 +188,9 @@ class Progress(Base):
     def test_nothing_is_replaced(self):
         p = Project(self)
         p.decide()
-        (p.dir / "issued.json").write_text("mine")
+        (p.dir / "issued.json").write_text("mine", encoding="utf-8", newline="\n")
         self.assertEqual((p.issue()[0], p.issued()), (2, []))
-        self.assertEqual((p.dir / "issued.json").read_text(), "mine")
+        self.assertEqual((p.dir / "issued.json").read_text(encoding="utf-8"), "mine")
         self.assertEqual(p.issue("a.json")[0], 0)
         self.assertEqual(p.issue("b.json")[0], 2)
         self.assertFalse((p.dir / "b.json").exists())
@@ -355,7 +355,7 @@ class Release(Base):
 
     def test_shapes_that_share_a_blank_node_are_built_alike_and_issued(self):
         p = Project(self)
-        with open(p.dir / "shapes-skeleton.ttl", "a", encoding="utf-8") as f:
+        with open(p.dir / "shapes-skeleton.ttl", "a", encoding="utf-8", newline="\n") as f:
             f.write("""
 @prefix s: <http://www.w3.org/ns/shacl#> .
 <https://e.org/A> a s:NodeShape ; s:targetClass <https://e.org/T> ; s:property _:shared .
@@ -401,19 +401,19 @@ class Blocks(Base):
         p = Project(self)
         p.decide()
         path = p.package / "lending.ttl"
-        path.write_text(path.read_text(encoding="utf-8") + "# one more line\n", encoding="utf-8")
+        path.write_text(path.read_text(encoding="utf-8") + "# one more line\n", encoding="utf-8", newline="\n")
         p.questions()
         self.blocked(p, "lending.ttl does not match its manifest hash")
 
     def test_a_file_that_the_builder_did_not_write_blocks(self):
         p = Project(self)
-        (p.package / "notes.txt").write_text("more")
+        (p.package / "notes.txt").write_text("more", encoding="utf-8", newline="\n")
         p.decide()
         self.blocked(p, "differs from a fresh build of its answers: notes.txt")
 
     def test_a_change_during_the_check_stops_it(self):
         weigh = release_gate.question_results
-        for change in (lambda p: p.change(), lambda p: (p.package / "notes.txt").write_text("more")):
+        for change in (lambda p: p.change(), lambda p: (p.package / "notes.txt").write_text("more", encoding="utf-8", newline="\n")):
             p = Project(self)
 
             def later(*args):
@@ -427,10 +427,10 @@ class Blocks(Base):
     def test_a_package_sealed_again_after_an_edit_blocks(self):
         p = Project(self)
         path, manifest = p.package / "lending.ttl", p.package / "manifest.json"
-        path.write_text(path.read_text(encoding="utf-8").replace("Lending", "Loaning"), encoding="utf-8")
+        path.write_text(path.read_text(encoding="utf-8").replace("Lending", "Loaning"), encoding="utf-8", newline="\n")
         data = json.loads(manifest.read_text(encoding="utf-8"))
         data["files"]["lending.ttl"] = sha(path)
-        manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
         p.questions()
         p.decide()
         self.blocked(p, "differs from a fresh build of its answers: lending.ttl")
@@ -438,7 +438,7 @@ class Blocks(Base):
     def test_an_altered_dependency_blocks(self):
         p = Project(self, requires="1.0.0")
         path = p.releases / "core/1.0.0/core.ttl"
-        path.write_text(path.read_text(encoding="utf-8") + "# one more line\n", encoding="utf-8")
+        path.write_text(path.read_text(encoding="utf-8") + "# one more line\n", encoding="utf-8", newline="\n")
         p.questions()
         p.decide()
         self.blocked(p, "core 1.0.0: core.ttl does not match its manifest hash")
@@ -454,7 +454,7 @@ class Blocks(Base):
     def test_a_held_identity_blocks_until_a_person_settles_it(self):
         p = Project(self)
         ledger = (TEMPLATES / "identities.toml").read_text(encoding="utf-8")
-        (p.dir / "ledger.toml").write_text(ledger, encoding="utf-8")
+        (p.dir / "ledger.toml").write_text(ledger, encoding="utf-8", newline="\n")
         del p.gate["no_identities"]
         p.gate["identities"] = "ledger.toml"
         waiting = ["event 3 is held, so a and b stay two things: the birth dates differ"]
@@ -464,7 +464,7 @@ class Blocks(Base):
         self.assertEqual(p.check()[2]["state"], "may be issued" if not release_gate.identities.build(
             release_gate.identities.read_ledger(p.dir / "ledger.toml"))["to_review"] else "blocked")
         p.decide()
-        (p.dir / "ledger.toml").write_text(ledger + "\n# another entry\n", encoding="utf-8")
+        (p.dir / "ledger.toml").write_text(ledger + "\n# another entry\n", encoding="utf-8", newline="\n")
         self.assertEqual(set(p.check()[2]["authorities"].values()), {"stale"})
 
     def test_questions_asked_of_another_file_block(self):
@@ -528,17 +528,17 @@ class Blocks(Base):
         p = Project(self)
         good = (TEMPLATES / "mappings.sssom.tsv").read_text(encoding="utf-8")
         p.gate["mappings"] = ["m.sssom.tsv"]
-        (p.dir / "m.sssom.tsv").write_text(good, encoding="utf-8")
+        (p.dir / "m.sssom.tsv").write_text(good, encoding="utf-8", newline="\n")
         p.decide()
         self.assertEqual(p.check()[0], 0)
-        (p.dir / "m.sssom.tsv").write_text(good + "\n", encoding="utf-8")
+        (p.dir / "m.sssom.tsv").write_text(good + "\n", encoding="utf-8", newline="\n")
         self.assertEqual(set(p.check()[2]["authorities"].values()), {"stale"})
-        (p.dir / "m.sssom.tsv").write_text(good.replace("subject_id", "subject", 1), encoding="utf-8")
+        (p.dir / "m.sssom.tsv").write_text(good.replace("subject_id", "subject", 1), encoding="utf-8", newline="\n")
         self.blocked(p, "m.sssom.tsv: ")
 
     def test_what_a_reviewer_may_accept_is_listed_and_does_not_block(self):
         p = Project(self)
-        with open(p.dir / "ontology-skeleton.ttl", "a", encoding="utf-8") as f:
+        with open(p.dir / "ontology-skeleton.ttl", "a", encoding="utf-8", newline="\n") as f:
             f.write("\n<https://id.example.org/library/Bare> a <http://www.w3.org/2002/07/owl#Class> .\n")
         shutil.rmtree(p.package)
         p.candidate()
@@ -556,7 +556,7 @@ class Blocks(Base):
     def test_a_named_example_holds_records_and_no_terms(self):
         p = Project(self)
         path = p.dir / "example.ttl"
-        path.write_text("<https://e.org/1> a <https://id.example.org/library/Loan> .", encoding="utf-8")
+        path.write_text("<https://e.org/1> a <https://id.example.org/library/Loan> .", encoding="utf-8", newline="\n")
         p.gate["examples"] = ["example.ttl"]
         p.readiness["candidates"].append({"sha256": sha(path), "format": "turtle"})
         p.save()
@@ -585,7 +585,7 @@ class Blocks(Base):
                             None)):
             with self.subTest(text=text):
                 p = Project(self)
-                (p.dir / "example.ttl").write_text(text + " .", encoding="utf-8")
+                (p.dir / "example.ttl").write_text(text + " .", encoding="utf-8", newline="\n")
                 p.gate["examples"] = ["example.ttl"]
                 p.decide()
                 code, out, report = p.check()
@@ -595,7 +595,7 @@ class Blocks(Base):
 
     def test_an_example_that_describes_a_term_of_a_dependency_blocks(self):
         p = Project(self, requires="1.0.0")
-        (p.dir / "example.ttl").write_text("<https://id.example.org/library/Thing> <e:p> 1 .", encoding="utf-8")
+        (p.dir / "example.ttl").write_text("<https://id.example.org/library/Thing> <e:p> 1 .", encoding="utf-8", newline="\n")
         p.gate["examples"] = ["example.ttl"]
         self.blocked(p, "describes the term https://id.example.org/library/Thing")
 
@@ -607,9 +607,9 @@ class Blocks(Base):
     def test_an_example_that_the_questions_did_not_read_still_binds(self):
         p = Project(self)
         p.gate["examples"] = ["example.ttl"]
-        (p.dir / "example.ttl").write_text("<https://e.org/1> a <https://e.org/T> .", encoding="utf-8")
+        (p.dir / "example.ttl").write_text("<https://e.org/1> a <https://e.org/T> .", encoding="utf-8", newline="\n")
         p.decide()
-        (p.dir / "example.ttl").write_text("<https://e.org/2> a <https://e.org/T> .", encoding="utf-8")
+        (p.dir / "example.ttl").write_text("<https://e.org/2> a <https://e.org/T> .", encoding="utf-8", newline="\n")
         self.assertEqual(set(p.check()[2]["authorities"].values()), {"stale"})
 
     def test_a_dependency_that_says_something_else_in_each_folder_is_refused(self):
@@ -618,10 +618,10 @@ class Blocks(Base):
             with self.subTest(line=line):
                 p = Project(self, requires="1.0.0")
                 path, manifest = p.releases / "core/1.0.0/core.ttl", p.releases / "core/1.0.0/manifest.json"
-                path.write_text(path.read_text(encoding="utf-8") + line + "\n", encoding="utf-8")
+                path.write_text(path.read_text(encoding="utf-8") + line + "\n", encoding="utf-8", newline="\n")
                 data = json.loads(manifest.read_text(encoding="utf-8"))
                 data["files"]["core.ttl"] = sha(path)
-                manifest.write_text(json.dumps(data), encoding="utf-8")
+                manifest.write_text(json.dumps(data), encoding="utf-8", newline="\n")
                 p.questions()
                 code, out, _ = p.check()
                 self.assertEqual(code, 2)
@@ -701,7 +701,7 @@ class Legacy(Base):
         for recorded in (True, False):
             if not recorded:
                 del data["approved_by"]
-                old.write_text(json.dumps(data), encoding="utf-8")
+                old.write_text(json.dumps(data), encoding="utf-8", newline="\n")
             before = self.snapshot(p.dir)
             code, out = call(release_gate, "read", "lending/1.0.0", "--releases", p.releases)
             self.assertEqual(code, 0, out)
@@ -714,7 +714,7 @@ class Legacy(Base):
     def test_an_old_package_that_was_altered_is_named(self):
         p = Project(self)
         p.build("old.yaml", p.answers)
-        with open(p.releases / "lending/1.0.0/shapes.ttl", "a", encoding="utf-8") as f:
+        with open(p.releases / "lending/1.0.0/shapes.ttl", "a", encoding="utf-8", newline="\n") as f:
             f.write("# more\n")
         code, out = call(release_gate, "read", "lending/1.0.0", "--releases", p.releases)
         self.assertEqual(code, 1)
@@ -764,7 +764,7 @@ class Input(Base):
             self.assertEqual(code, 2, out)
             self.assertIn("is not a", out)
         p = Project(self)
-        (p.dir / "readiness.json").write_text('{"uses": [], ' + json.dumps(p.readiness)[1:])
+        (p.dir / "readiness.json").write_text('{"uses": [], ' + json.dumps(p.readiness)[1:], encoding="utf-8", newline="\n")
         self.assertEqual(p.check()[0], 2)
 
     def test_a_gate_file_of_another_version_is_refused(self):
@@ -773,14 +773,14 @@ class Input(Base):
         path = p.dir / "gate.toml"
         for text, words in ((path.read_text(encoding="utf-8").replace("gate/1", "gate/2"), "gate must be"),
                             ("gate = ", "is not TOML")):
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text, encoding="utf-8", newline="\n")
             code, out = call(release_gate, "check", path, "--releases", p.releases)
             self.assertEqual(code, 2)
             self.assertIn(words, out)
 
     def test_a_release_is_not_a_candidate(self):
         p = Project(self)
-        (p.dir / "rc.yaml").write_text(yaml.safe_dump(p.answers), encoding="utf-8")
+        (p.dir / "rc.yaml").write_text(yaml.safe_dump(p.answers), encoding="utf-8", newline="\n")
         code, out, _ = p.check()
         self.assertEqual(code, 2)
         self.assertIn("answers names a release", out)
@@ -831,10 +831,10 @@ class Model(unittest.TestCase):
         if change:
             self.assertEqual(config.count(change[0]), 1)
             config = config.replace(*change)
-        (work / "ReleaseGate.cfg").write_text(config, encoding="utf-8")
+        (work / "ReleaseGate.cfg").write_text(config, encoding="utf-8", newline="\n")
         java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]
         r = subprocess.run([*java, "tlc2.TLC", "-workers", "1", "-deadlock", "ReleaseGate.tla"],
-                           capture_output=True, text=True, cwd=work, timeout=600)
+                           capture_output=True, text=True, cwd=work, timeout=600, encoding="utf-8")
         return r.returncode, r.stdout + r.stderr, re.findall(r"^State \d+: <(\w+)", r.stdout, re.M)
 
     def test_only_what_was_approved_is_issued(self):

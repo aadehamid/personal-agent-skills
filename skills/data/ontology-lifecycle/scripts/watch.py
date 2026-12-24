@@ -205,7 +205,7 @@ def file_digest(path):
 
 def write_new(path, value):
     try:
-        with open(path, "x", encoding="utf-8") as f:
+        with open(path, "x", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
     except OSError as exc:
         raise BadInput(f"cannot write {path}: {exc.strerror}") from None
@@ -347,7 +347,7 @@ def run(command, folder, seconds):
         raise Unverified(f"{command[0]} did not finish in {seconds} seconds") from None
     except (OSError, ValueError) as exc:
         raise Unverified(f"{command[0]} cannot run: {getattr(exc, 'strerror', None) or exc}") from None
-    return done.returncode, done.stdout.decode("utf-8", "replace")
+    return done.returncode, done.stdout.decode("utf-8", "replace").replace("\r\n", "\n")   # as a program ends its lines on Windows
 
 
 def look_source(watch, item, uses, today):
@@ -721,7 +721,7 @@ def alone(path, command, args):
     ledger_at = ledger_of(path)   # whatever the watch file says before the lock is taken, nobody has read it
     if not Path(path).is_file():
         raise BadInput(f"cannot read {path}: there is no such file")
-    with open(str(ledger_at) + ".lock", "a") as f:
+    with open(str(ledger_at) + ".lock", "a", encoding="utf-8", newline="\n") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         for _ in range(3):
             watch, ledger = Watch(path), Ledger(ledger_at)
@@ -1223,7 +1223,7 @@ def known_case(ledger, name, must_be_open=False):
 def files(watch, names):
     """Each evidence file with its digest, named as the watch file sees it."""
     try:
-        return {os.path.relpath(Path(name).resolve(), watch.home): file_digest(name) for name in names}
+        return {Path(os.path.relpath(Path(name).resolve(), watch.home)).as_posix(): file_digest(name) for name in names}
     except Unverified as exc:
         raise BadInput(str(exc)) from None
 
@@ -1385,4 +1385,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main())

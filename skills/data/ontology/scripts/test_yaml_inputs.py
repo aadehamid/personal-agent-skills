@@ -28,7 +28,7 @@ def wrong_width_release_date(value: str) -> bool:
 class InvalidScalars(unittest.TestCase):
     def test_template_copy_can_load_the_readers(self):
         here = Path(__file__).resolve().parent
-        template = (here.parent / "templates/check.sh").read_text()
+        template = (here.parent / "templates/check.sh").read_text(encoding="utf-8")
         section = template.split("# 1. Requirements:", 1)[1].split("# TODO:", 1)[0]
         scripts = set(re.findall(r"\b\w+\.py\b", section))
         with tempfile.TemporaryDirectory() as tmp:
@@ -38,7 +38,7 @@ class InvalidScalars(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, "-I", "-c", "import sys; sys.path.insert(0, '.'); "
                  "import check_requirements, check_candidates, check_sssom, build_package"],
-                cwd=tmp, capture_output=True, text=True)
+                cwd=tmp, capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_text_only_spans_and_typed_dates(self):
@@ -55,11 +55,11 @@ class InvalidScalars(unittest.TestCase):
     def test_reader_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "source.txt"
-            source.write_text("source")
+            source.write_text("source", encoding="utf-8", newline="\n")
             data = Path(tmp) / "input.yaml"
             for value in ("2026-02-31", "!!timestamp bad", "!!bool bad", "!!int ''", "!!float ''"):
                 line = f"issued: {value}\n"
-                data.write_text(line)
+                data.write_text(line, encoding="utf-8", newline="\n")
                 for main, args, reason in (
                     (check_candidates.main, ["--source", str(source), "--candidates", str(data)], "cannot read the input"),
                     (check_requirements.main, [str(data)], f"cannot read {data}"),

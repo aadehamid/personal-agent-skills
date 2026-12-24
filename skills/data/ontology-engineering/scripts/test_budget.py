@@ -33,7 +33,7 @@ TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 def run(*args, cwd=None):
     """Run budget.py as a script; return (exit code, stdout + stderr)."""
     r = subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True,
-                       cwd=cwd, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, timeout=120)
+                       cwd=cwd, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, timeout=120, encoding="utf-8")
     return r.returncode, r.stdout + r.stderr
 
 
@@ -59,7 +59,7 @@ class LedgerCase(unittest.TestCase):
                    "--locality", locality, "--amount", amount)
 
     def data(self):
-        return json.loads(self.ledger.read_text())
+        return json.loads(self.ledger.read_text(encoding="utf-8"))
 
     def states(self):
         return {e["key"]: e["state"] for e in self.data()["entries"]}
@@ -123,7 +123,7 @@ class Race(LedgerCase):
                 procs = [subprocess.Popen(
                     [sys.executable, "-c", child, str(go), str(SCRIPT), str(self.ledger), "reserve", f"r{w}",
                      "--step", f"s{w}", "--worker", f"w{w}", "--locality", "local", "--amount", "200"],
-                    stdout=subprocess.PIPE, text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                    stdout=subprocess.PIPE, text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, encoding="utf-8")
                     for w in (1, 2)]
                 time.sleep(0.2)
                 go.touch()
@@ -139,7 +139,7 @@ class Race(LedgerCase):
             worker = subprocess.Popen([sys.executable, str(SCRIPT), str(self.ledger), "reserve", "r2", "--step", "s2",
                                        "--worker", "w2", "--locality", "local", "--amount", "200"],
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                      env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                                      env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, encoding="utf-8")
             time.sleep(1.0)
             self.assertIsNone(worker.poll(), "the worker did not wait for the lock")
             ledger = budget.load(self.ledger)
@@ -313,11 +313,11 @@ class Limits(LedgerCase):
 class InvalidInput(LedgerCase):
     def test_a_ledger_over_4_mib_is_refused_and_one_at_the_limit_is_read(self):
         self.init()
-        text = self.ledger.read_text()
+        text = self.ledger.read_text(encoding="utf-8")
         padded = text.rstrip() + " " * (budget.INPUT_LIMIT - len(text.rstrip().encode()))
-        self.ledger.write_text(padded)
+        self.ledger.write_text(padded, encoding="utf-8", newline="\n")
         self.assertEqual(budget.load(self.ledger)["limit"], 300)
-        self.ledger.write_text(padded + " ")
+        self.ledger.write_text(padded + " ", encoding="utf-8", newline="\n")
         with self.assertRaisesRegex(budget.Invalid, "larger than 4 MiB"):
             budget.load(self.ledger)
 
@@ -379,7 +379,7 @@ class InvalidInput(LedgerCase):
         text = json.dumps(ledger, separators=(",", ":"))
         edge = len(text.encode()) + 1 + budget.SETTLE_ROOM  # the room rule, with the newline encode adds
         with mock.patch.object(budget, "INPUT_LIMIT", edge):
-            self.ledger.write_text(text)
+            self.ledger.write_text(text, encoding="utf-8", newline="\n")
             budget.load(self.ledger)
             meter = "\U0001d11e" * 256
             outcome = budget.transact(str(self.ledger), {"op": "settle", "key": "open", "cost": 1, "meter": meter})
@@ -440,11 +440,11 @@ class InvalidInput(LedgerCase):
         for name, value in cases.items():
             with self.subTest(name):
                 text = value if isinstance(value, str) else json.dumps(value)
-                self.ledger.write_text(text)
+                self.ledger.write_text(text, encoding="utf-8", newline="\n")
                 code, out = self.reserve("k2", 1, worker="w2")
                 self.assertEqual(code, 2, out)
                 self.assertIn("ERROR", out)
-                self.assertEqual(self.ledger.read_text(), text)
+                self.assertEqual(self.ledger.read_text(encoding="utf-8"), text)
 
     def test_a_ledger_reached_through_a_symbolic_link_is_refused(self):
         self.init()
@@ -494,7 +494,7 @@ class Model(unittest.TestCase):
         shutil.copy(FORMAL / config, work)
         java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]
         r = subprocess.run([*java, "tlc2.TLC", "-config", config, "-workers", "1", "-deadlock", "Budget.tla"],
-                           capture_output=True, text=True, cwd=work, timeout=600)
+                           capture_output=True, text=True, cwd=work, timeout=600, encoding="utf-8")
         return r.returncode, r.stdout + r.stderr
 
     def test_the_atomic_model_keeps_every_invariant(self):

@@ -304,7 +304,7 @@ class FailClosedReport(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
         self.path = os.path.join(self.tmp, "my report.json")
         for name in (self.path, self.path + ".failed"):
-            with open(name, "w", encoding="utf-8") as f:
+            with open(name, "w", encoding="utf-8", newline="\n") as f:
                 f.write('{"passed": true, "manual_cases": [{"cypher": "old"}]}')
 
     def main(self, run_result=None, run_error=None, extra=(), connection=None):
@@ -347,7 +347,7 @@ class FailClosedReport(unittest.TestCase):
         env = os.path.join(self.tmp, "target.env")
         for key in ("NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD"):
             with self.subTest(key=key):
-                with open(env, "w", encoding="utf-8") as stream:
+                with open(env, "w", encoding="utf-8", newline="\n") as stream:
                     stream.writelines(f"{name}={value}\n" for name, value in (values | {key: '"   "'}).items())
                 with self.assertRaisesRegex(lv.Refusal, f"the env file lacks {key}"):
                     lv.target_connection({"--env": env})
@@ -365,7 +365,7 @@ class FailClosedReport(unittest.TestCase):
 
     def test_external_cli_pins_the_database_in_its_env_file(self):
         env_path = os.path.join(self.tmp, "external.env")
-        with open(env_path, "w", encoding="utf-8") as f:
+        with open(env_path, "w", encoding="utf-8", newline="\n") as f:
             f.write("NEO4J_URI=bolt://127.0.0.1:1\nNEO4J_USERNAME=operator\nNEO4J_PASSWORD=fixture-secret\n")
         args = ["--config", CONFIG, "--shapes", SHAPES, "--env", env_path, "--merged", MODULE,
                 "--loadable", MODULE, "--inferred", MODULE, "--report", self.path, MODULE]
@@ -377,13 +377,13 @@ class FailClosedReport(unittest.TestCase):
             neo4j.GraphDatabase.driver.assert_not_called()
             run.assert_not_called()
 
-            with open(env_path, "a", encoding="utf-8") as f:
+            with open(env_path, "a", encoding="utf-8", newline="\n") as f:
                 f.write('NEO4J_DATABASE="   "\n')
             code, out = run_main(lv.main, args)
             self.assertEqual(code, 2, out)
             neo4j.GraphDatabase.driver.assert_not_called()
 
-            with open(env_path, "a", encoding="utf-8") as f:
+            with open(env_path, "a", encoding="utf-8", newline="\n") as f:
                 f.write("NEO4J_DATABASE=rehearsal\n")
             run.return_value = self.report(True)
             code, out = run_main(lv.main, args)
@@ -408,7 +408,7 @@ class FailClosedReport(unittest.TestCase):
 
     def test_retry_guidance_matches_the_transport_on_both_failure_paths(self):
         env = os.path.join(self.tmp, "target.env")
-        with open(env, "w", encoding="utf-8") as stream:
+        with open(env, "w", encoding="utf-8", newline="\n") as stream:
             stream.write("NEO4J_URI=bolt://127.0.0.1:1\nNEO4J_USERNAME=operator\n"
                          "NEO4J_PASSWORD=sample-password\nNEO4J_DATABASE=rehearsal\n")
         clear = "The next file-import run clears its target."
@@ -435,7 +435,7 @@ class FailClosedReport(unittest.TestCase):
             raw = json.load(f)
         raw["prefixes"]["my_ns"] = "https://example.org/my-ns/"
         config = os.path.join(self.tmp, "config.json")
-        with open(config, "w", encoding="utf-8") as f:
+        with open(config, "w", encoding="utf-8", newline="\n") as f:
             json.dump(raw, f)
         args = ["--config", config, "--shapes", SHAPES, "--bolt", "bolt://127.0.0.1:1", "--import-dir", self.tmp,
                 "--merged", MODULE, "--loadable", MODULE, "--inferred", MODULE, "--report", self.path, MODULE]
@@ -592,7 +592,7 @@ class TripleStore(unittest.TestCase):
     def test_refuses_a_projection_report_whose_rename_was_not_proven_lossless(self):
         with tempfile.TemporaryDirectory() as tmp:
             nt = os.path.join(tmp, "inferred.nt")
-            open(nt, "w").close()
+            open(nt, "w", encoding="utf-8", newline="\n").close()
             for change in ({"separator": "_", "rename_lossless": False}, {"separator": "_"}):
                 with self.subTest(change=change), mock.patch.object(ts.Store, "put_graph") as put:
                     code, out = run_main(ts.main, ["--gsp", "http://h/ds", "--query", "http://h/q", "--inferred", nt,
@@ -633,7 +633,7 @@ class TripleStore(unittest.TestCase):
     def test_two_files_on_one_graph_stop(self):
         with tempfile.TemporaryDirectory() as tmp:
             nt = os.path.join(tmp, "inferred.nt")
-            open(nt, "w").close()
+            open(nt, "w", encoding="utf-8", newline="\n").close()
             code, out = run_main(ts.main, ["--gsp", "http://h/ds", "--query", "http://h/q", "--inferred", nt,
                                            "--report", os.path.join(tmp, "r.json"), MODULE, MODULE])
         self.assertEqual(code, 2, out)
@@ -642,11 +642,11 @@ class TripleStore(unittest.TestCase):
     def test_password_is_never_printed(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = os.path.join(tmp, "store.env")
-            with open(env, "w") as f:
+            with open(env, "w", encoding="utf-8", newline="\n") as f:
                 f.write("SPARQL_GSP=http://127.0.0.1:1/ds\nSPARQL_QUERY=http://127.0.0.1:1/q\n"
                         "SPARQL_USER=u\nSPARQL_PASSWORD=s3cret\n")
             nt = os.path.join(tmp, "inferred.nt")
-            open(nt, "w").close()
+            open(nt, "w", encoding="utf-8", newline="\n").close()
             code, out = run_main(ts.main, ["--env", env, "--inferred", nt, "--report", os.path.join(tmp, "r.json"), MODULE])
         self.assertEqual(code, 1)
         self.assertNotIn("s3cret", out)
@@ -874,9 +874,9 @@ class RunWiring(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
         loadable, self.inferred = os.path.join(self.tmp, "l.nt"), os.path.join(self.tmp, "i.nt")
-        with open(loadable, "w", encoding="utf-8") as f:
+        with open(loadable, "w", encoding="utf-8", newline="\n") as f:
             f.write(build.sorted_nt(build.parse([MODULE])))
-        open(self.inferred, "w").close()
+        open(self.inferred, "w", encoding="utf-8", newline="\n").close()
         self.loadable = loadable
         safe, _ = igs.subset(Graph().parse(SHAPES))
         cons = [c for c in lv.file_constraints(safe, cfg()) if not c["target"].startswith("(")]
@@ -888,7 +888,7 @@ class RunWiring(unittest.TestCase):
                 rows.append(r)
         self.dropped = rows.pop()                      # one constraint n10s "did not compile"
         self.rows = rows
-        g = Graph().parse(data=Path(loadable).read_text(), format="nt")
+        g = Graph().parse(data=Path(loadable).read_text(encoding="utf-8"), format="nt")
         self.export = [{"subject": str(s), "predicate": str(p), "object": str(o), "isLiteral": isinstance(o, Literal),
                         "literalType": str(o.datatype) if isinstance(o, Literal) and o.datatype else None,
                         "literalLang": o.language if isinstance(o, Literal) else None} for s, p, o in g]
@@ -940,11 +940,11 @@ class RunWiring(unittest.TestCase):
     def test_roundtrip_reads_both_files_when_the_first_has_no_final_newline(self):
         with open(self.loadable, encoding="utf-8") as stream:
             asserted = stream.read()
-        with open(self.loadable, "w", encoding="utf-8") as stream:
+        with open(self.loadable, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(asserted.rstrip("\n"))
         inferred = {"subject": "urn:example:subject", "predicate": "urn:example:predicate",
                     "object": "urn:example:object", "isLiteral": False}
-        with open(self.inferred, "w", encoding="utf-8") as stream:
+        with open(self.inferred, "w", encoding="utf-8", newline="\n") as stream:
             stream.write("<urn:example:subject> <urn:example:predicate> <urn:example:object> .")
         report = self.run_with(FakeEngine(self.rows, [*self.export, inferred]))
         self.assertEqual((report["roundtrip_lost"], report["roundtrip_added"]), (0, 0))
@@ -954,7 +954,7 @@ class RunWiring(unittest.TestCase):
         files = [os.path.join(self.tmp, name) for name in ("first.nt", "second.nt")]
         text = '_:b0 <urn:example:p> "same" .\n'
         for path in files:
-            with open(path, "w", encoding="utf-8") as stream:
+            with open(path, "w", encoding="utf-8", newline="\n") as stream:
                 stream.write(text)
 
         self.assertEqual(len(set(build.parse(files).subjects())), 2)
@@ -1141,7 +1141,7 @@ class RoundEight(unittest.TestCase):
                                               "--output", out_path, MODULE])
         self.assertEqual(code, 0, out)
         self.assertEqual(len(out.splitlines()), 1)                 # only the quoted "wrote" line
-        with open(out_path) as f:
+        with open(out_path, encoding="utf-8") as f:
             lines = f.read().splitlines()
         self.assertEqual(lines[0], "CYPHER 25")
         self.assertEqual(len(lines), 2)
@@ -1154,7 +1154,7 @@ class RoundEight(unittest.TestCase):
         d = self.tmp()
         for argv in (lambda p: ["--report=" + p], lambda p: ["--config", "nope", "--report", p]):
             path = os.path.join(d, "r.json")
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write('{"passed": true}')
             code, _ = run_main(lv.main, argv(path))
             self.assertEqual(code, 2)
@@ -1164,9 +1164,9 @@ class RoundEight(unittest.TestCase):
     # 11: the store report is deleted first and written only on a pass
     def store_main(self, d, put=None, counts=None, projection=None):
         nt = os.path.join(d, "inferred.nt")
-        open(nt, "w").close()
+        open(nt, "w", encoding="utf-8", newline="\n").close()
         path = os.path.join(d, "ts.json")
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write('{"passed": true}')
         args = ["--gsp", "http://127.0.0.1:1/ds", "--query", "http://127.0.0.1:1/q", "--inferred", nt,
                 "--report", path, MODULE]
@@ -1200,7 +1200,7 @@ class RoundEight(unittest.TestCase):
     def test_store_pass_writes_the_report(self):
         code, out, path = self.store_main(self.tmp())
         self.assertEqual(code, 0, out)
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             self.assertTrue(json.load(f)["passed"])
 
     # 3: copy only a verified graph, and never touch the target otherwise

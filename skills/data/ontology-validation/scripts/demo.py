@@ -316,7 +316,7 @@ class Pack:
     def add(self, entry, where, seen):
         name = words(entry["path"], f"{where}: path")
         path = PurePosixPath(name)
-        if path.is_absolute() or ".." in path.parts or "\\" in name or str(path) != name or name in seen:
+        if Path(name).anchor or ".." in path.parts or "\\" in name or str(path) != name or name in seen:
             raise Invalid(f"{where}: path must be a file inside the pack, named once")
         if (self.dir / name).resolve() != self.dir.resolve() / name:
             raise Invalid(f"{where} is a link, or lies behind one")
@@ -577,10 +577,10 @@ def scan(paths, marks):
             found = [Path(d) / n for d, folders, files in tree
                      for n in (*files, *(f for f in folders if (Path(d) / f).is_symlink()))]
             for folder in (Path(d) for d, *_ in tree if Path(d) != top):
-                out += named(str(folder.relative_to(top)), folder.name, marks)
-        out += [f"{path.relative_to(top)}: UNREAD, a folder that may not be opened" for path in closed]
-        for path in sorted(found):
-            name = str(path.relative_to(top)) if path != top else path.name
+                out += named(folder.relative_to(top).as_posix(), folder.name, marks)
+        out += [f"{path.relative_to(top).as_posix()}: UNREAD, a folder that may not be opened" for path in closed]
+        for path in sorted(found, key=lambda p: p.parts):   # Windows compares paths without their case
+            name = path.relative_to(top).as_posix() if path != top else path.name
             count += 1
             out += named(name, path.name, marks) if path != top else []
             if path != top and path.is_symlink():
@@ -631,7 +631,7 @@ def run(args):
         text = json.dumps(out, indent=2, ensure_ascii=False) + "\n"
         if args.export is not None:
             try:
-                with open(args.export, "x", encoding="utf-8") as f:
+                with open(args.export, "x", encoding="utf-8", newline="\n") as f:
                     f.write(text)
             except OSError as exc:
                 raise Invalid(f"cannot write the export: {type(exc).__name__}; it must be a new file") from None
@@ -668,4 +668,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main())
