@@ -318,6 +318,19 @@ source_rule = [
     'post: (__return__ in ("off", "nothing")) == (reads_data and not live and not (on and asked))',
 ]
 
+['skills/data/ontology-validation/scripts/test_receipts.py']
+settle_rule = [
+    '(live: int, billed: int, received: int, billing: int, receiving: int, rows: int, complete: bool, stated: Optional[int], said: Optional[int]) -> Tuple[str, Optional[int], Optional[int]]',
+    'pre: live >= 0 and billing >= 0 and receiving >= 0 and rows >= 0',
+    'post: len(__return__) == 3',
+    'post: (__return__[0] == "nothing billed") == (billing == 0 and said == billed and live == 0)',
+    'post: (__return__[0] == "enough") == (billing == 0 and said == billed and live > 0 and receiving == 0 and (rows > 0 and stated == received or rows == 0 and complete and stated in (None, received)) and received >= billed)',
+    'post: (__return__[0] == "not enough") == (billing == 0 and said == billed and live > 0 and receiving == 0 and (rows > 0 and stated == received or rows == 0 and complete and stated in (None, received)) and received < billed)',
+    'post: __return__[0] in ("nothing billed", "enough", "not enough", "unknown")',
+    'post: __return__[1] == (received if __return__[0] in ("enough", "not enough") else None)',
+    'post: __return__[2] == {"unknown": None, "not enough": billed - received}.get(__return__[0], 0)',
+]
+
 ['skills/data/ontology/scripts/test_identities.py']
 link_rule = [
     '(decided: bool, tested: bool, agree: bool, conflict: bool, unique: bool, affects: bool, waits: bool) -> bool',
