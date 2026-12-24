@@ -715,7 +715,8 @@ def read_pdf(raw, out):
     try:
         import pypdf
     except ImportError:
-        raise Missing(f"reading a PDF needs pypdf {PYPDF}, which is not installed") from None
+        raise Missing(f"reading a PDF needs pypdf {PYPDF}, which is not installed; with uv, add "
+                      f"--with pypdf=={PYPDF} after uv run") from None
     log, warnings = logging.getLogger("pypdf"), Counting()
     before = log.propagate, log.level
     log.propagate = False
