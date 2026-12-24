@@ -58,7 +58,7 @@ set `UV_PYTHON` to a compatible version for this session.
    `uv run --no-project --python=">=3.11" --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --report <new-file>.json --draft-claim <new-file>.toml` (PDF: add `--with pypdf==7.4.2`)
    on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
    against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
-   place in the original file. Check it with `--replay <report> --sources sources.toml`, again whenever the sources
+   place in the original file. Check it with `--replay <report> --sources sources.toml` (PDF: add `--with pypdf==7.4.2`), again whenever the sources
    record changes. Exit 3 means spaCy or its language data is missing: say so, and continue by hand from step 8.
    When the report says a person with access must check the candidates, say so before anyone shares them.
    The rules find only the wordings they list, so read all permitted text for exceptions yourself, also where

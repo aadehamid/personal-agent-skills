@@ -9,6 +9,7 @@ import io
 import json
 import logging
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -1069,9 +1070,18 @@ class CommandLine(unittest.TestCase):
 
     def test_the_skill_names_the_library_beside_each_command_that_can_open_a_pdf(self):
         skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
-        commands = [line for line in skill.splitlines() if "`uv run" in line and "--sources sources.toml" in line]
+        commands = [line for line in skill.splitlines() if "--sources sources.toml" in line]
         self.assertGreater(len(commands), 5)
         self.assertEqual([line for line in commands if PIN not in line], [])
+
+    def test_so_do_the_scripts_and_the_templates_that_print_such_a_command(self):
+        files = [p for p in sorted((HERE.parent / "templates").glob("*.toml")) + sorted(HERE.glob("*.py"))
+                 if not p.name.startswith("test_")]
+        printing = {p.name: p.read_text(encoding="utf-8") for p in files}
+        printing = {name: text for name, text in printing.items()
+                    if "uv run" in text and re.search(r"--sources sources\.toml", text, re.IGNORECASE)}
+        self.assertLessEqual({"extract.py", "score.py", "trace_claim.py", "patterns.toml"}, set(printing))
+        self.assertEqual([name for name, text in printing.items() if PIN not in text], [])
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
   uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python workbook.py --sources sources.toml \\
       --profile workbook-profile.toml --report cells.json
+  a PDF source also needs: --with pypdf==7.4.2
 
 The sources record (contract ontology-sources/1, see trace_claim.py) holds the workbook as kind 'workbook', with its
 sha256, access and protected_columns. The profile (contract ontology-workbook-profile/1, template
