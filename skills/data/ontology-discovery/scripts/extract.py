@@ -60,6 +60,8 @@ import unicodedata
 import trace_claim as tc
 from trace_claim import Invalid
 
+LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
+
 PATTERNS_VERSION = "ontology-patterns/1"
 CANDIDATES_VERSION = "ontology-candidates/1"
 SCREEN_NOTE = ("the sources record holds restricted material from other sources; the check for it in this document "

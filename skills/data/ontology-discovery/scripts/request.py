@@ -41,6 +41,8 @@ import stat
 import sys
 import tomllib
 
+LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
+
 REQUEST_VERSION = "ontology-request/1"
 AUTHORITY_VERSION = "ontology-authority/1"
 TOOLS_VERSION = "ontology-tools/1"

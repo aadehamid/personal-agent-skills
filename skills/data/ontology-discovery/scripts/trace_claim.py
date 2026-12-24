@@ -75,6 +75,8 @@ import sys
 import tomllib
 import unicodedata
 
+LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
+
 SOURCES_VERSION = "ontology-sources/1"
 CLAIM_VERSION = "ontology-claim/1"
 PACKET_VERSION = "ontology-trace/1"
