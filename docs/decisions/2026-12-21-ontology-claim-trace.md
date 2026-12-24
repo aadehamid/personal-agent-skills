@@ -79,3 +79,5 @@ These are the agent's summary, not the owner's words.
 - **Search the whole document for each quotation**, as the knowledge-ingest skill's `kb quotes` does. That proves the words exist somewhere in the document, not at the cited locator, which is what a reviewer opens.
 - **Accept a compiled copy after a fuzzy comparison.** A dropped or changed word in a rule changes its meaning, and question 7 keeps originals authoritative.
 - **Hide only the restricted source's text.** Its title or path can reveal as much, and question 60 forbids exposing restricted information.
+
+Note, 2026-12-24: [Quoting a Word, PowerPoint, email or PDF file itself](2026-12-24-document-evidence.md) adds these files and WebVTT to the text files that a claim can cite.
