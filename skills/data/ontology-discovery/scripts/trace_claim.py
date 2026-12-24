@@ -646,8 +646,12 @@ def restricted_material(sources, docs):
         # What the reading left out, such as a comment, is not for this audience either, except where it only repeats
         # what this audience may see.
         if doc.reading:
-            seen = " ".join(line for n, line in enumerate(doc.loose, 1) if not overlaps((n, n), ranges))
-            runs |= windows(" ".join(doc.reading.unread)) - (set() if hidden else windows(seen))
+            seen = "" if hidden else " ".join(line for n, line in enumerate(doc.loose, 1) if not overlaps((n, n), ranges))
+            whole, plain = windows(seen), f" {' '.join(words(seen))} "
+            for passage in doc.reading.unread:
+                # A passage of one word stays out: a hidden "no" would withhold every line that holds this word.
+                runs |= {run for run in windows(passage) - whole if len(run) == WINDOW or (
+                    len(run) > 1 and f" {' '.join(run)} " not in plain)}
         # The ranges read one after another as well, so a run of words across adjacent ranges, or across a gap of
         # blank lines, counts.
         runs |= windows(" ".join(doc.loose_text(a, b) for a, b in ranges))

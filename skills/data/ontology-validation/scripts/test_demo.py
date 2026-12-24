@@ -611,6 +611,8 @@ class Scan(Case):
                 ("old.txt", "Entrepôt Nord-Est".encode("cp1252"), "a text of the pack"),
                 ("compact.jsonld", json.dumps({"@context": {"d": SPACE[:21]}, "@id": "d:short-delivery/order-1", "d:x": 1}), "the namespace"),
                 ("compact.json", json.dumps({"@context": {"d": SPACE[:21]}, "@id": "d:short-delivery/order-1", "d:x": 1}), "the namespace"),
+                ("value.jsonld", json.dumps({"@id": "urn:s", "urn:p": {"@type": "@json", "@value": {"@context": "http://127.0.0.1:9/"}}}), None),
+                ("settings.json", '{"%40context": "ordinary JSON", "@reverse": true}', None),
                 ("long.txt", note.replace(" ", "\\U00000020"), "a text of the pack"))):
             with self.subTest(name):
                 shutil.rmtree(out, ignore_errors=True)
@@ -618,6 +620,14 @@ class Scan(Case):
                 (out / name).write_bytes(data if isinstance(data, bytes) else data.encode())
                 said = self.scan(out, code=1 if words else 0)
                 self.assertIn(f"TRACE {name}: {words}" if words else "NO TRACE", said)
+
+    def test_a_file_in_a_folder_is_named_with_forward_slashes(self):
+        """On Windows too, and in one order everywhere: capital letters first."""
+        for name in ("deep/B.txt", "deep/a.txt", "deep/down/c.txt"):
+            (self.dir / "out" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.dir / "out" / name).write_text(f"{SPACE}order-1", encoding="utf-8", newline="\n")
+        said = self.scan(self.dir / "out", code=1)
+        self.assertEqual([line.split()[1] for line in said.splitlines() if "the namespace" in line], ["deep/B.txt:", "deep/a.txt:", "deep/down/c.txt:"])
 
     def test_inside_a_zip_and_a_database(self):
         inner = io.BytesIO()
@@ -654,7 +664,9 @@ class Scan(Case):
         (out / "h.txt").write_bytes("caf\u00e9".encode("cp1252"))
         (out / "i.jsonld").write_text('{"@context": "http://127.0.0.1:9/context", "@id": "x:y"}', encoding="utf-8", newline="\n")
         (out / "j.json").write_text('{"@graph": [{"@context": [{"@import": "http://127.0.0.1:9/context"}], "@id": "x:y"}]}', encoding="utf-8", newline="\n")
-        (out / "l.json").write_text('{"@context": ["http://127.0.0.1:9/context"], "@id": "x:y"}', encoding="utf-8", newline="\n")
+        (out / "l.json").write_text('{"@context": [["http://127.0.0.1:9/context"]], "@id": "x:y"}', encoding="utf-8", newline="\n")
+        (out / "m.json-ld").write_text('{"@context": [["http://127.0.0.1:9/context"]], "@id": "x:y"}', encoding="utf-8", newline="\n")
+        (out / "n.json").write_text('{"\\u0040context": "http://127.0.0.1:9/context", "@id": "x:y"}', encoding="utf-8", newline="\n")
         (out / "k").mkdir()
         (out / "k").chmod(0)
         self.addCleanup((out / "k").chmod, 0o700)
@@ -663,7 +675,7 @@ class Scan(Case):
         for name in ("empty.zip", "part.xlsx", "a.gz", "a.bz2", "b.zip", "c.ttl", "d", "e.txt", "f.pdf", "g.png", "h.txt", "i.jsonld", "j.json", "k"):
             self.assertIn(f"TRACE {name}: UNREAD", said)
         self.assertIn("a.gz: UNREAD, compressed", said)
-        for name in ("i.jsonld", "j.json", "l.json"):
+        for name in ("i.jsonld", "j.json", "l.json", "m.json-ld", "n.json"):
             self.assertIn(f"{name}: UNREAD, JSON-LD with a context that lies elsewhere", said)
         self.assertIn("NOT CLEAN", said)
         self.run_("scan", self.dir / "pack", "--model", self.dir / "model.ttl", self.dir / "absent", code=2)

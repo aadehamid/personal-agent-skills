@@ -23,7 +23,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - **The record keeps a digest of the reading.** It covers every line, the place of each and what was left out. If another version of the reader or of pypdf gives other lines, the digest differs. The quote is then unresolved, and an old line number never points at new words.
 - **Each line has a place that a person can find:** a paragraph, a table cell, a slide, a header field, a page or a time.
 - **What a reader does not see at once is counted, not shown.** This holds for comments, speaker notes, hidden words, hidden slides, words that a tracked change deleted, and text that a PDF does not draw. The people who wrote them may not have meant them for this audience. The record includes them only when the source's owner permits it.
-- **What is left out of a restricted source stays protected.** The tool still reads the words of a comment, a hidden slide or an attachment there, for one use: a claim or a quote that repeats them is withheld.
+- **What is left out of a restricted source stays protected.** The tool still reads the words of a comment, a hidden slide or an attachment there, for one use: a claim or a quote that repeats them is withheld. It cannot compare what it cannot read, such as a picture or an attached Word file, so the packet then asks a person with access to look. A part of one word is not compared either, because a hidden "no" would block every claim with that word.
 - **What is not text is counted too:** pictures, charts, formulas, attachments, form fields and pages without text. The review packet names them, so nobody takes the quote for the whole file.
 - **A gap within the text is told apart from a part beside it.** A formula inside a sentence is a gap, and a picture is not. While the original has a gap, no copy of it counts as checked.
 - **A machine's reading of a scan stays unresolved.** It can invent a word that looks right. It is recorded as a compiled copy, and a person compares it with the page.
@@ -36,5 +36,6 @@ The design below is the agent's, made under a standing delegation from the owner
 - An earlier version of the tools refuses a record with the new fields. It never misreads such a file.
 - When a new version of pypdf changes the lines, every PDF source has to be recorded again and its line numbers checked.
 - Numbers that Word gives to headings and list items are not in the file's text. A quote that includes one is a mismatch.
+- A Word file does not say how many pages it has. A header for later pages is read also when there is only one page, and its place says which pages it is for.
 - The tool cannot see that words are covered by a shape, off the page or in the colour of the page.
 - The files in the tests are tidy and made by programs. A PDF with columns, or one from an old scanner, can give lines in an odd order. Each company has to try the tool on its own files first.
