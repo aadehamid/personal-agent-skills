@@ -360,7 +360,7 @@ class Evidence(Case):
         for key in ("contract", "question", "variable", "comparison", "multiplicity", "graph_scope", "inference",
                     "basis"):
             self.assertEqual(result[key], CONTRACT[key])
-        self.assertEqual(result["query"], str(self.dir / "queries/amount.rq"))
+        self.assertEqual(result["query"], (self.dir / "queries/amount.rq").as_posix())
         self.assertEqual(set(result["tools"]), {"check_answer", "python", "rdflib"})
 
     def test_a_candidate_changed_during_the_check_fails(self):

@@ -539,7 +539,7 @@ def evaluate(contract_path, fields, expected, contract_sha256, graph, named, ask
     query, uses, query_sha256 = read_query(query_path, [fields["variable"]])
     scope = "dataset-query" if uses["dataset"] else "service-query" if uses["service"] else None
     result = written_fields(fields, expected)
-    result.update(contract_file=str(contract_path), contract_sha256=contract_sha256, query=str(query_path),
+    result.update(contract_file=Path(contract_path).as_posix(), contract_sha256=contract_sha256, query=query_path.as_posix(),
                   query_sha256=query_sha256, observed=None)
     blocked = next((f"unsupported-{key.replace('_', '-')}" for key, value in SUPPORTED.items()
                     if fields[key] != value), None)
@@ -568,7 +568,7 @@ def evaluate_set(contract_path, fields, spec, contract_sha256, dataset, named, a
     if fields["order"] == "as-listed" and not uses["ordered"]:
         raise Invalid(f"{query_path}: order 'as-listed' needs a query with ORDER BY; without one SPARQL gives no order")
     result = written_fields(fields, spec)
-    result.update(contract_file=str(contract_path), contract_sha256=contract_sha256, query=str(query_path),
+    result.update(contract_file=Path(contract_path).as_posix(), contract_sha256=contract_sha256, query=query_path.as_posix(),
                   query_sha256=query_sha256, observed=None, mismatch=None)
     blocked = set_blocked_reason(fields, uses, named)
     if blocked:

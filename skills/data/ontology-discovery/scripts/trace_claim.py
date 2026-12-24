@@ -122,6 +122,11 @@ def folded(text):
     return unicodedata.normalize("NFKC", text).casefold()
 
 
+def slashed(text):
+    """The text with one forward slash for each run of slashes of either kind."""
+    return re.sub(r"[\\/]+", "/", text)
+
+
 def words(text):
     """The words of a text for the leak check: runs of letters and digits in its folded form. Punctuation and
     spacing both separate words, so "Decision:Approve" is two."""
@@ -580,8 +585,7 @@ def restricted_material(sources, docs):
                           "written")
         if hidden:
             names += [(f"a restricted source's {key}", s[key]) for key in ("id", "title", "path", "version", "sha256")]
-            plain = posixpath.normpath(s["path"].replace("\\", "/"))   # a text may name the file with either slash
-            names += [("a restricted source's path", plain), ("a restricted source's path", plain.replace("/", "\\"))]
+            names.append(("a restricted source's path", posixpath.normpath(slashed(s["path"]))))
             # A workbook's bytes are compressed, so they hold no words to compare; unread_workbooks says so.
             if s["kind"] != "workbook":
                 runs |= windows(doc.loose_text())
@@ -628,9 +632,9 @@ def restricted_docs(sources, record):
 
 def repeated(value, names, runs):
     """What the value repeats of the restricted material, or None."""
-    text = folded(value)
+    texts = {folded(value), slashed(folded(value))}   # a text may name a file with either slash, or with both
     for label, name in names:
-        if bounded(name).search(text):
+        if any(bounded(name).search(text) for text in texts):
             return label
     return "restricted text" if repeats(value, runs) else None
 
@@ -856,10 +860,10 @@ def main(argv=None):
     parser.add_argument("--sources", required=True)
     parser.add_argument("--claim", required=True)
     parser.add_argument("--report", required=True)
-    args = parser.parse_args(argv)
     for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors=errors)
+    args = parser.parse_args(argv)
     try:
         code, summary = run(args.sources, args.claim, args.report)
     except Invalid as exc:

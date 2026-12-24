@@ -691,10 +691,10 @@ def main(argv=None):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--previous")
     parser.add_argument("--candidates")
-    args = parser.parse_args(argv)
     for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors=errors)
+    args = parser.parse_args(argv)
     try:
         code, summary = run(args.sources, args.record, args.report, args.previous, args.candidates)
     except Invalid as exc:

@@ -846,10 +846,10 @@ def main(argv=None):
     parser.add_argument("--ledger", required=True)
     parser.add_argument("--report", required=True)
     parser.add_argument("--previous")
-    args = parser.parse_args(argv)
     for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors=errors)
+    args = parser.parse_args(argv)
     try:
         book = read_ledger(args.ledger)
         report = build(book, read_previous(args.previous) if args.previous else None)

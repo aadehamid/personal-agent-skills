@@ -682,10 +682,10 @@ def main(argv=None):
     for name in ("--cues", "--source", "--report", "--candidates", "--claim", "--on"):
         parser.add_argument(name)
     parser.add_argument("--compare", nargs=4, metavar=("FIRST", "N", "SECOND", "M"))
-    args = parser.parse_args(argv)
     for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors=errors)
+    args = parser.parse_args(argv)
     try:
         if args.compare:
             code, summary = compare(args)

@@ -347,7 +347,7 @@ def run(command, folder, seconds):
         raise Unverified(f"{command[0]} did not finish in {seconds} seconds") from None
     except (OSError, ValueError) as exc:
         raise Unverified(f"{command[0]} cannot run: {getattr(exc, 'strerror', None) or exc}") from None
-    return done.returncode, done.stdout.decode("utf-8", "replace")
+    return done.returncode, done.stdout.decode("utf-8", "replace").replace("\r\n", "\n")   # as a program ends its lines on Windows
 
 
 def look_source(watch, item, uses, today):

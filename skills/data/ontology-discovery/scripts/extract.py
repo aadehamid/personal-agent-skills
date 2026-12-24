@@ -725,10 +725,10 @@ def main(argv=None):
     parser.add_argument("--report")
     parser.add_argument("--draft-claim")
     parser.add_argument("--replay", metavar="CANDIDATES")
-    args = parser.parse_args(argv)
     for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors=errors)
+    args = parser.parse_args(argv)
     try:
         if args.replay:
             code, lines = replay(args.replay, args.sources)

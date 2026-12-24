@@ -545,6 +545,11 @@ class Checkers(Library):
         good = [sys.executable, "-c", "print('checker 1.7')"]
         self.item("tlc", "checker", program=good, says="1.7", seconds=20)
         self.assertEqual(self.run_("scan")[0], 0)
+        lines = "import sys; sys.stdout.buffer.write(b'ready\\r\\npassed\\r\\n')"   # as a program prints on Windows
+        self.items["tlc"]["look"] |= {"program": good[:2] + [lines], "says": "ready\npassed"}
+        (self.dir / "watch.toml.cases.jsonl").unlink()
+        self.assertEqual(self.look()[0], 0)
+        self.items["tlc"]["look"] |= {"program": good, "says": "1.7"}
         for change in ({"program": ["no-such-checker"]}, {"says": "1.8"},
                        {"program": good[:2] + ["print('1.7'); raise SystemExit(4)"]},
                        {"program": good[:2] + ["import time; print('1.7', flush=True); time.sleep(9)"], "seconds": 1}):

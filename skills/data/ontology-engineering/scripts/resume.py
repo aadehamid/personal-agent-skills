@@ -691,10 +691,10 @@ def main(argv=None):
     parser.add_argument("--report", help="write the resume report here as JSON")
     parser.add_argument("--summary", help="write a summary a memory store may keep")
     parser.add_argument("--memory", help="a summary from a memory store, to check against the records")
-    args = parser.parse_args(argv)
     for stream, errors in ((sys.stdout, "surrogateescape"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors=errors)
+    args = parser.parse_args(argv)
     try:
         if args.memory == "":
             raise Invalid("--memory must name a file")
