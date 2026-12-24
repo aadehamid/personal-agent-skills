@@ -18,7 +18,8 @@ description: >-
 You propose; people decide. You read sources the owner permits, propose a claim in your own words, and prove each
 word you quote from them. `scripts/trace_claim.py` opens every cited passage and writes the review packet.
 `scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules, and `scripts/score.py`
-measures what it finds and misses against a key that somebody else wrote. `scripts/qualifiers.py`
+measures what it finds and misses against a key that somebody else wrote. `scripts/find_exceptions.py`, optional, lets
+two open models on this computer point at sentences that may state an exception. `scripts/qualifiers.py`
 lists what limits each claim. `scripts/workbook.py`
 reads a permitted workbook's cells as typed evidence, `scripts/documents.py` gives a Word, PowerPoint, email, PDF or
 transcript file numbered lines with their places, `scripts/reconcile.py` puts a clause beside a cell,
@@ -60,6 +61,11 @@ set `UV_PYTHON` to a compatible version for this session.
    When the report says a person with access must check the candidates, say so before anyone shares them.
    The rules find only the wordings they list, so read all permitted text for exceptions yourself, also where
    nothing was found.
+   When the project has the two models that `scripts/find_exceptions.py` names, let them say where to look first. Run
+   `uv run --no-project --python=">=3.11" --with spacy==3.8.21 --with gliner2==2.2.2 --with torch==2.9.1 --with transformers==4.57.6 --with protobuf==7.37.1 --with sentencepiece==0.2.3 --with tiktoken==0.14.0 python scripts/find_exceptions.py --sources sources.toml --source <id> --gliner <model-folder> --decider http://127.0.0.1:<port>/v1/systemone --report <new-file>.json`
+   and add `--with pypdf==7.4.2` for a PDF. Its exit 1 is the normal end. The report lists every sentence, the marked ones
+   first. A mark can be wrong and an unmarked sentence can hold an exception, so read both groups. Exit 3 means a tool is
+   missing: say which, and read the text without it. Start no model server and fetch no model without permission.
    Before anyone relies on the candidates without that reading, measure them: somebody other than the patterns'
    approver fills `templates/key.toml` for documents the patterns were not written from, before the first run. Then run
    `uv run --no-project --python=">=3.11" python scripts/score.py <report>.json --sources sources.toml --key key.toml --report <new-file>.json`
