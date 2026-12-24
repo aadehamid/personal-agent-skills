@@ -26,7 +26,8 @@ answer is one of:
                     records. Where a second count can be missing, a written date has to say that the receipts are
                     complete: for an order line without any receipt, and for goods that came without an order, because
                     the order's total does not say how much of them came. A shortage is unknown while a receipt record
-                    here names no order line, unless its goods were all matched to order lines.
+                    here names no order line, unless the records show that all its goods were matched to
+                    order lines, in every unit that it gives.
 All records are put together before any order line is judged, so a contradiction counts for every order line it touches.
 These give unknown: a total on the order that the receipts or the invoice lines do not add up to, two units without a
 conversion on record, a kind of receipt this tool does not know, an id used twice, a receipt that is about a record on
@@ -215,18 +216,23 @@ def amounts(bases, group, known):
 
 def left_over(group):
     """The first record of a family that can stand for goods which no order line has yet, or None. Goods that came
-    without an order are used up when, in one unit, the order lines that they were matched to took all of them."""
-    known = {r["id"]: r for r in group}
-    nameless = [r for r in group if not r["order"]]
+    without an order count as placed only when their records show it: each record has an id of its own, and in every
+    unit that the receipt gives, all of them say how much, and the matches to order lines took everything."""
+    known, nameless = {r["id"]: r for r in group}, [r for r in group if not r["order"]]
     for r in nameless:
         base, about = corrected(r, known), r["first"] or r["parent"] in known and not circle(r, known)
         if base is None or base["effect"] != 0 or not about:   # it brought something itself, or the record of what came is not here
             return r
     sources = [r for r in nameless if r["first"]]
-    brought, given = amounts(sources, group, known), amounts([m for m in group if m["about"]], group, known)
-    whole = set.intersection(*map(set, brought + given)) if given else set()
-    used = any(sum((r[u] for r in given), Decimal(0)) >= sum((r[u] for r in brought), Decimal(0)) for u in whole)
-    return sources[0] if sources and not used else None
+    if not sources:
+        return None
+    brought = amounts(sources, group, known)
+    given = amounts([m for m in group if m["about"] and any(known.get(m["parent"]) is r for r in sources)], group, known)
+    units = {u for r in sources for _, u in r["amounts"]}.union(*brought) - {""}
+    clear = units and "" not in known and len(known) == len(group) and all((q is None) == (u == "") and (q or 0) >= 0 for r in sources for q, u in r["amounts"])
+    placed = clear and all(all(u in r for r in brought + given) and sum((r[u] for r in given), Decimal(0)) >= sum((r[u] for r in brought), Decimal(0))
+                           for u in units)
+    return None if placed else sources[0]
 
 
 def over(source, matched, group, known):

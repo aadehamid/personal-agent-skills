@@ -508,6 +508,31 @@ class Answers(Base):
                 self.tables[fusion.RECEIPTS] = [*rows, came(4, "MATCH", matched, 2, PO_LINE_LOCATION_ID="2"), *others]
                 self.expect(answer, *(("6", "4") if answer == "not enough" else (None, None)))
 
+    def test_goods_count_as_placed_only_when_their_records_show_it(self):
+        self.tables[fusion.ORDERS] = [ORDER | {"QUANTITY_RECEIVED": "6"}, ORDER | {"LINE_LOCATION_ID": "2", "QUANTITY_RECEIVED": "4", "QUANTITY_BILLED": "0"}]
+        nowhere, there = {"PO_LINE_LOCATION_ID": ""}, {"PO_LINE_LOCATION_ID": "2"}
+        kg = lambda n: {"SECONDARY_QUANTITY": n, "SECONDARY_UOM_CODE": "KG"}
+        came_4, match = came(2, "UNORDERED", 4, **nowhere, **kg("4")), lambda i, n, parent=2, **more: came(i, "MATCH", n, parent, **there | more)
+        for name, rows, answer in (
+            ("in both units", [came_4, match(3, 4, **kg("4"))], "not enough"),
+            ("in both units, by two", [came_4, match(3, 1, **kg("3")), match(4, 3, **kg("1"))], "not enough"),
+            ("a unit that only the match gives", [came(2, "UNORDERED", 4, **nowhere), match(3, 4, **kg("4"))], "not enough"),
+            ("one kilogram is left", [came_4, match(3, 4, **kg("3"))], "unknown"),
+            ("the match gives no weight", [came_4, match(3, 4)], "unknown"),
+            ("one of two matches gives no weight", [came_4, match(3, 1, **kg("4")), match(4, 3)], "unknown"),
+            ("a correction gives no weight", [came_4, came(5, "CORRECT", 0, 2, **nowhere), match(3, 4, **kg("4"))], "unknown"),
+            ("a weight without a number", [came(2, "UNORDERED", 4, **nowhere, **kg("")), match(3, 4)], "unknown"),
+            ("a weight without a unit", [came(2, "UNORDERED", 4, **nowhere, SECONDARY_QUANTITY="4"), match(3, 4)], "unknown"),
+            ("one match, there twice", [came_4, match(3, 2, **kg("2")), match(3, 2, **kg("2"))], "unknown"),
+            ("a match without an id", [came_4, match("", 4, **kg("4"))], "unknown"),
+            ("a match about a delivery", [came_4, came(5, "DELIVER", 4, 2, **nowhere, **kg("4")), match(3, 4, 5, **kg("4"))], "unknown"),
+            ("a receipt without any amount", [came(2, "UNORDERED", "", **nowhere, unit=""), match(3, 4)], "unknown"),
+            ("a receipt below zero", [came(2, "UNORDERED", -4, **nowhere), match(3, 4)], "unknown"),
+        ):
+            with self.subTest(name):
+                self.tables[fusion.RECEIPTS] = [came(1, "RECEIVE", 6), *rows]
+                self.expect(answer, *(("6", "4") if answer == "not enough" else (None, None)))
+
     def test_receipts_in_two_units_are_not_added_up(self):
         blank = {"PO_LINE_LOCATION_ID": ""}
         self.receipts(came(1, "UNORDERED", 8, **blank), came(2, "MATCH", 8, 1), came(3, "UNORDERED", 1, unit="BOX", **blank),
