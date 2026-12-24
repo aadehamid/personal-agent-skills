@@ -1056,7 +1056,7 @@ def write_atomically(path, report):
     folder = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(prefix=".report-", suffix=".tmp", dir=folder)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             if hasattr(os, "fchmod"):
                 umask = os.umask(0)
                 os.umask(umask)

@@ -585,7 +585,7 @@ def annotate(program, folder, open_page):
     if program.lower().endswith((".bat", ".cmd")):
         raise Invalid("Plannotator must be the program itself: Windows would read a rule's name as part of a batch file's command")
     env, shown, result = surroundings(folder), folder / "claim.html", folder / "answer.json"
-    said = subprocess.run([program, "--version"], capture_output=True, encoding="utf-8", env=env, timeout=30).stdout
+    said = subprocess.run([program, "--version"], capture_output=True, encoding="utf-8", errors="replace", env=env, timeout=30).stdout
     version = said.split()[-1] if said.split() else "none"
     if version not in TESTED:
         raise Invalid(f"this Plannotator says version {version[:40]!r}; tested: {', '.join(TESTED)}")

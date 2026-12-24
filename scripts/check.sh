@@ -70,6 +70,7 @@ echo "== check guard and way-of-working scripts =="
 suites=(
   scripts/test_tree_state.py
   scripts/test_shared_request.py
+  scripts/test_text_files.py
   scripts/test_pre_push_hook.py
   scripts/test_check_contracts.py
   scripts/test_link_skills.py

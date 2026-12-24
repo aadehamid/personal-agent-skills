@@ -259,7 +259,7 @@ def git_env():
 def inside_repository(out, base):
     try:
         top = subprocess.run(["git", "-C", base, "rev-parse", "--show-toplevel"], capture_output=True,
-                             text=True, encoding="utf-8", check=True, stdin=subprocess.DEVNULL,
+                             text=True, encoding="utf-8", errors="surrogateescape", check=True, stdin=subprocess.DEVNULL,
                              env=git_env()).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return False
@@ -482,7 +482,7 @@ def input_list(export_dir, data, shapes, names, graph_of=None):
     that is no release graph was never in the store and is read from the repository; it is marked so.
     In files mode, graph_of gives each data file's graph name and names is empty. Raises Failed when an
     expected graph is missing from the export."""
-    with open(os.path.join(export_dir, "graphs.tsv"), encoding="utf-8") as f:
+    with open(os.path.join(export_dir, "graphs.tsv"), newline="", encoding="utf-8") as f:
         by_graph = {row[1]: os.path.join(export_dir, row[0]) for row in csv.reader(f, delimiter="\t") if row}
     rows, versions = [], {}
     for path in data:
@@ -548,10 +548,15 @@ def compare_reports(rebuild, baseline):
 
 # Running ------------------------------------------------------------------------------------------
 
+def slashed(path):
+    """The path as a report names it: with forward slashes on every computer."""
+    return path.replace(os.sep, "/")
+
+
 def run_command(cmd, cwd=None, env=None, capture=False):
     """Runs one command with stdin closed; returns (exit code, captured stdout or None)."""
     result = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, text=True,
-                            capture_output=capture, encoding="utf-8")
+                            capture_output=capture, encoding="utf-8", errors="replace")
     return result.returncode, (result.stdout if capture else None)
 
 
@@ -680,10 +685,10 @@ class Driver:
                          "class used, each predicate's observed counts), and n10s's defaults apply: literals become "
                          "properties, IRIs relationships")
         manifest = {"mode": self.cfg["mode"],
-                    "data": [{"path": p, "sha256": sha256_file(p), **({"graph": self.graphs[p][0], "graph_from": self.graphs[p][1]}
+                    "data": [{"path": slashed(p), "sha256": sha256_file(p), **({"graph": self.graphs[p][0], "graph_from": self.graphs[p][1]}
                                                                       if self.files else {})} for p in self.data],
-                    "shapes": [{"path": p, "sha256": sha256_file(p)} for p in self.shapes],
-                    "catalogs": [{"path": c, "sha256": sha256_file(c)} for c in self.catalogs()],
+                    "shapes": [{"path": slashed(p), "sha256": sha256_file(p)} for p in self.shapes],
+                    "catalogs": [{"path": slashed(c), "sha256": sha256_file(c)} for c in self.catalogs()],
                     "default_shapes": self.default_shapes, "notes": notes}
         if self.cfg.get("candidate"):
             manifest["candidate"] = True
@@ -989,10 +994,10 @@ class Driver:
             if manifest.get("projection_files") != {name: sha256_file(self.out_file(name)) for name in PROJECTION_FILES}:
                 raise Failed("the candidate projection files differ from the completed project run")
         recorded = {e["path"]: e["sha256"] for e in manifest["data"] + manifest["shapes"]}
-        now = {p: sha256_file(p) for p in self.data + self.shapes if os.path.isfile(p)}
+        now = {slashed(p): sha256_file(p) for p in self.data + self.shapes if os.path.isfile(p)}
         if recorded != now:
             raise Failed("the inputs differ from the ones out/run-manifest.json records: run project again first")
-        catalogs = {c: sha256_file(c) for c in self.catalogs()}
+        catalogs = {slashed(c): sha256_file(c) for c in self.catalogs()}
         if {e["path"]: e["sha256"] for e in manifest.get("catalogs", [])} != catalogs:
             raise Failed("the catalogs differ from the ones out/run-manifest.json records: run project again first")
 
@@ -1097,5 +1102,7 @@ def main(argv, *, managed_driver=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every host
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.stdout.reconfigure(line_buffering=True)   # this run's lines stay in order with the scripts' output
     sys.exit(main(sys.argv[1:]))

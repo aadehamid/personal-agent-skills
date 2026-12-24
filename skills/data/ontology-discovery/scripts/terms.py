@@ -669,8 +669,9 @@ def main(argv=None):
         for option in ("profile", "matcher") + options:
             command.add_argument(f"--{option}", required=True)
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=errors)
     try:
         if args.command == "build":
             code, summary = build(args.profile, args.authority, args.matcher)

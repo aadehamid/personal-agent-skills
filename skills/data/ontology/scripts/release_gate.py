@@ -432,7 +432,7 @@ def new_report(path, releases):
         real = os.path.realpath(path)
         if any(os.path.commonpath([root, real]) == root for root in roots):
             raise Refusal("write the report outside the releases folder and its packages; a package never changes")
-        return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), "w", encoding="utf-8")
+        return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), "w", encoding="utf-8", newline="\n")
     except OSError as exc:
         raise Refusal(f"cannot create the report ({type(exc).__name__}); an existing one is never replaced") from None
 

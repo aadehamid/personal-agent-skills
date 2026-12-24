@@ -348,7 +348,7 @@ def write(answers, releases, files=None, last_look=None):
 
 
 def git(*args, cwd):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8")
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
 
 
 def in_git(folder, top):
