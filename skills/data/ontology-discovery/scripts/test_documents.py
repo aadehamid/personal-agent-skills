@@ -26,6 +26,7 @@ import extract  # noqa: E402
 import trace_claim as tc  # noqa: E402
 from test_trace_claim import Project, sha  # noqa: E402
 
+PIN = f"--with pypdf=={documents.PYPDF}"
 HAS_PYPDF = importlib.util.find_spec("pypdf") is not None
 HAS_SPACY = importlib.util.find_spec("spacy") is not None
 if os.environ.get("REQUIRE_PYPDF") and not HAS_PYPDF:
@@ -1062,7 +1063,15 @@ class CommandLine(unittest.TestCase):
     def test_a_missing_library(self):
         path = Project(self).file("a.pdf", b"%PDF-1.4")
         with unittest.mock.patch.dict(sys.modules, {"pypdf": None}):
-            self.assertEqual(self.call("--file", path, "--format", "pdf")[0], 3)
+            code, *said = self.call("--file", path, "--format", "pdf")
+        self.assertEqual(code, 3)
+        self.assertIn(PIN, "".join(said))
+
+    def test_the_skill_names_the_library_beside_each_command_that_can_open_a_pdf(self):
+        skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
+        commands = [line for line in skill.splitlines() if "`uv run" in line and "--sources sources.toml" in line]
+        self.assertGreater(len(commands), 5)
+        self.assertEqual([line for line in commands if PIN not in line], [])
 
 
 if __name__ == "__main__":
