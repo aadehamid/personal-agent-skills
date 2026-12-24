@@ -160,8 +160,15 @@ class Build(Workspace):
         before = self.manifest()
         code, out = self.build(description="Something else.")
         self.assertEqual(code, 2)
-        self.assertIn("already released", out)
+        place = os.path.join(self.releases, "lending", "1.0.0").replace(os.sep, "/")
+        self.assertIn(f"already released at {place};", out)
         self.assertEqual(self.manifest(), before)
+
+    def test_a_package_that_was_never_written(self):
+        code, out = run(["verify", self.write_answers(), "--releases", self.releases])
+        place = os.path.join(self.releases, "lending", "1.0.0").replace(os.sep, "/")
+        self.assertEqual(code, 1)
+        self.assertIn(f"no written package at {place}\n", out)
 
     def test_known_gaps_must_be_stated(self):
         code, out = self.build(known_gaps=None)

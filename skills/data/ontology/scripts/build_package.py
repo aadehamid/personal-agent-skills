@@ -319,7 +319,7 @@ def write(answers, releases, files=None, last_look=None):
     a = answers
     final = os.path.join(releases, a["module"], a["version"])
     if os.path.exists(final):
-        raise Refusal(f"{a['module']} {a['version']} is already released at {final}; a released package never "
+        raise Refusal(f"{a['module']} {a['version']} is already released at {final.replace(os.sep, '/')}; a released package never "
                       "changes, so cut a new version (release.md, rule 10)")
     files = build(a, releases) if files is None else files
     module_dir = os.path.dirname(final)
@@ -388,7 +388,7 @@ def verify(answers, releases):
     a = answers
     folder = os.path.join(releases, a["module"], a["version"])
     if not os.path.isdir(folder):
-        return [f"{a['module']} {a['version']}: no written package at {folder}"]
+        return [f"{a['module']} {a['version']}: no written package at {folder.replace(os.sep, '/')}"]
     fresh = build(a, releases)
     fails = []
     present = set(os.listdir(folder))

@@ -588,8 +588,8 @@ def undo(current, done):
 
     def keep(out, kept):
         if not put_back(out, kept):
-            problems.append(f"the earlier content of {out.shown} is kept in "
-                            f"{os.path.join(os.path.dirname(out.shown), kept)}")
+            place = os.path.join(os.path.dirname(out.shown), kept).replace(os.sep, "/")
+            problems.append(f"the earlier content of {out.shown} is kept in {place}")
 
     if current is not None:
         keep(*current)
