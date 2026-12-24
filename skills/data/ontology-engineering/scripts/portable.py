@@ -297,7 +297,12 @@ class Folder:
 
     def __init__(self, path, *, inside=None):
         """The folder at path, or, with inside, the one of that name in another open Folder, which is not a link."""
-        self.path = os.path.abspath(path) if inside is None else os.path.join(inside.path, path)
+        if inside is not None:
+            self.path = os.path.join(inside.path, path)
+        elif WINDOWS and os.fspath(path).startswith("\\\\?\\"):
+            self.path = os.fspath(path)      # exact as it stands; Python 3.11 takes a last dot off its name
+        else:
+            self.path = os.path.abspath(path)
         self.fd = self.handle = None
         flags = getattr(os, "O_DIRECTORY", 0) | os.O_RDONLY
         if not WINDOWS:

@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 from rdflib import BNode, Graph, Literal, URIRef
@@ -346,6 +347,12 @@ class TaxonomyChecks(OneBreak, unittest.TestCase):
             code, out = run_main(check_taxonomy.main, [path])
         self.assertEqual(code, 1)
         self.assertIn("FAIL definition: lib:renewal has no skos:definition", out)
+
+    def test_an_address_in_place_of_a_file_is_never_fetched(self):
+        with mock.patch.object(check_taxonomy.Graph, "parse", side_effect=AssertionError("it reads the address")):
+            code, out = run_main(check_taxonomy.main, ["http://127.0.0.1:9/x.ttl"])
+        self.assertEqual(code, 2)
+        self.assertNotIn("it reads the address", out)
 
     def test_cli_only_limits_the_result(self):
         g = skeleton()

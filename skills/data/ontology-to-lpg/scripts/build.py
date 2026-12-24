@@ -67,6 +67,7 @@ BUILTIN = (str(OWL), str(RDFS))
 def parse(paths):
     g = Graph()
     for path in paths:
+        os.stat(path)     # rdflib takes a name without a file for an address, and fetches it
         g.parse(path, format="nt" if path.endswith(".nt") else "turtle")
     return g
 

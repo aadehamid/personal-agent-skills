@@ -166,6 +166,7 @@ def main(argv):
     files = []
     try:
         for path in data + [opts["--inferred"]]:
+            os.stat(path)     # as in build.py: rdflib fetches a name without a file
             g = Graph().parse(path, format="nt" if path.endswith(".nt") else "turtle")
             iri = base + "inferred" if path == opts["--inferred"] else graph_iri(g, path, base)
             files.append((path, iri, g))

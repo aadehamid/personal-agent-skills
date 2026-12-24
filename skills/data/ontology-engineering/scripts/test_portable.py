@@ -209,11 +209,13 @@ class OnWindows(Case):
             with open(os.path.join(path, "f"), "wb") as f:
                 f.write(b"right")
             here = portable.Folder(path)
-            self.assertEqual(here.names(), ["f"])
-            fd = here.open("f", os.O_RDONLY)
-            self.assertEqual(os.read(fd, 10), b"right")
-            os.close(fd)
-            here.close()
+            try:
+                self.assertEqual(here.names(), ["f"])
+                fd = here.open("f", os.O_RDONLY)
+                self.assertEqual(os.read(fd, 10), b"right")
+                os.close(fd)
+            finally:
+                here.close()
         shutil.rmtree(top, ignore_errors=True)
 
 
