@@ -40,6 +40,7 @@ SKILLS = ("ontology", "ontology-change", "ontology-discovery", "ontology-enginee
 KNOWN = {"ontology-to-lpg": ("test_it_agrees_with_the_pinned_mcp_package", "No module named 'mcp_neo4j_data_modeling'"),
          "ontology-visualization": ("test_guide", "guide.py needs markdown-it-py")}
 INSTALLED = "and the installed copy of"
+SPACY = "spacy==3.8.21"       # as the commands in ontology-discovery's SKILL.md name it
 MAC = """(version 1)
 (allow default)
 (deny network*)
@@ -209,9 +210,11 @@ class Rehearsal:
 
     def suite(self, folder, environment, *command):
         code, out = self.run("uv", "run", "-q", "--no-project", *command, cwd=folder, VIRTUAL_ENV=environment)
-        ran, end = re.search(r"^Ran (\d+) tests?", out, re.M), re.search(r"^(?:OK|FAILED)(.*)$", out, re.M)
+        ran, end = re.search(r"^Ran (\d+) tests?", out, re.M), re.search(r"^(?:OK|FAILED)(?: \((.*)\))?$", out, re.M)
         bad = [m[1] for m in re.finditer(r"^(?:ERROR|FAIL): (\w+)", out, re.M)]
-        return {"code": code, "tests": int(ran[1]) if ran else 0, "bad": bad, "counts": f"{ran[1] if ran else 0} tests{end[1] if end else ''}", "out": out}
+        counts = [c for c in (end[1] or "").split(", ") if c] if end else ["no result"]
+        return {"code": code, "tests": int(ran[1]) if ran else 0, "bad": bad, "out": out, "counts": ", ".join([f"{ran[1] if ran else 0} tests", *counts]),
+                "one error": [c for c in counts if not c.startswith("skipped=")] == ["errors=1"]}
 
     def suites(self, route):
         """The tests of every skill, as {skill: number of tests}."""
@@ -223,7 +226,7 @@ class Rehearsal:
             r = self.suite(route.core / "skills" / skill / "scripts", route.environment, "--with", "rdflib", "--with", "pyyaml", "--with",
                            "pyshacl", "--with", "owlrl", "python", "-W", "ignore", "-m", "unittest", "discover", "-p", "test_*.py")
             gap, reason = KNOWN.get(skill, (None, None))
-            expected = r["bad"] == [gap] and reason in r["out"] if gap else r["code"] == 0 and not r["bad"]
+            expected = r["one error"] and r["bad"] == [gap] and reason in r["out"] if gap else r["code"] == 0 and not r["bad"]
             ok = r["tests"] > 0 and expected
             self.note(f"{route.name}: tests of {skill}", "PASSED" if ok else "FAILED",
                       r["counts"] + (f"; {gap} cannot run: {reason}" if gap else "") if ok else f"{r['counts']} {r['bad']} {r['out'][-1200:]}")
@@ -300,6 +303,7 @@ class Rehearsal:
             self.formal(route)
             self.interview(route)
             self.expect(f"{route.name}: after all of it, the core is unchanged", self.check(route, "new", "core"), 0, "SAME")
+            self.remove(route, records)
         self.same("the project's own files are unchanged", tree(self.files), records)
         self.note("the new home folder", "PASSED", "it holds " + ", ".join(sorted(p.name for p in self.home.iterdir())))
 
@@ -407,7 +411,18 @@ class Rehearsal:
         self.answer(f"{say}: way back, the old answer again", skills, environment, like=first)
         for place in [p for p in skills.iterdir() if p.is_symlink()]:
             place.unlink()
-        self.same(f"{say}: removal, only the person's own skill is left", tree(skills), {f"{own}/SKILL.md": hashlib.sha256(b"mine\n").hexdigest()})
+        self.same(f"{say}: links removed, only the person's own skill is left", tree(skills), {f"{own}/SKILL.md": hashlib.sha256(b"mine\n").hexdigest()})
+
+    def remove(self, route, records):
+        """As INSTALL.md says: the links, the folder and the environment of each version."""
+        for place in [p for p in route.skills.iterdir() if p.is_symlink()]:
+            place.unlink()
+        folders = [route.core.parent, self.work / f"from-{route.name}", route.environment, self.work / "environments" / f"old-{route.name}"]
+        for folder in folders:
+            shutil.rmtree(folder)
+        self.same(f"{route.name}: removal, no link, folder or environment of a version is left",
+                  [str(p) for p in (*folders, *route.skills.iterdir()) if p.exists() or p.is_symlink()], [])
+        self.same(f"{route.name}: removal, the project's files are unchanged", tree(self.files), records)
 
     def beside(self, route, name):
         """Install, upgrade and remove an optional profile that is nothing but skill folders, beside the core's."""
@@ -434,16 +449,16 @@ class Rehearsal:
             r = self.suite(scripts, place, "python", "-W", "ignore", "-m", "unittest", *names)
             return r["code"], r["out"]
 
-        def extract(name, place):
+        def extract(name, place, *command):
             report = self.work / f"found-{route.name}-{name}.json"
-            got = self.run("uv", "run", "-q", "--no-project", "python", scripts / "extract.py", "--sources", self.files / "sources.toml", "--patterns",
+            got = self.run("uv", "run", "-q", "--no-project", *(command or ("--with", SPACY, "python")), scripts / "extract.py", "--sources", self.files / "sources.toml", "--patterns",
                            self.files / "patterns.toml", "--source", "S1", "--report", report, VIRTUAL_ENV=place)
             return got[0], got[1] + (report.read_text(encoding="utf-8") if report.exists() else "")
         found = 1, '"text": "relief fund"', "no claim candidate was found"
         self.expect(f"{say}: their tests pass", tests(environment, "test_extract", "test_views.Phrases"), 0, "OK", absent=("skipped",))
         self.expect(f"{say}: the project's phrase is found", extract("new", environment), *found)
         self.expect(f"{say}: and it stands where the report says",
-                    self.run("uv", "run", "-q", "--no-project", "python", scripts / "extract.py", "--replay", self.work / f"found-{route.name}-new.json",
+                    self.run("uv", "run", "-q", "--no-project", "--with", SPACY, "python", scripts / "extract.py", "--replay", self.work / f"found-{route.name}-new.json",
                              "--sources", self.files / "sources.toml", VIRTUAL_ENV=environment), 0)
         english, aside = next(environment.glob("lib/python*/site-packages/spacy/lang/en")), self.work / f"english-{route.name}"
         english.rename(aside)
@@ -454,7 +469,9 @@ class Rehearsal:
         self.expect(f"{say}: way back, the phrase is found with the old packages", extract("old", earlier), *found)
         for folder in (environment, earlier, profile, route.places["old", "local-nlp"]):
             shutil.rmtree(folder)
-        self.expect(f"{say}: after their removal, the tool says what is missing", extract("removed", route.environment), 3, "spaCy is not installed")
+        self.expect(f"{say}: after their removal, the skill's command stops at uv, which names spaCy", extract("removed", route.environment), 1, "spacy")
+        self.expect(f"{say}: after their removal, the tool alone says what is missing", extract("alone", route.environment, "python"), 3,
+                    "spaCy is not installed")
         self.expect(f"{say}: after their removal, document intake still works", tests(route.environment, "test_trace_claim", "test_check_request"), 0, "OK")
 
     def formal(self, route):
@@ -499,7 +516,8 @@ def clones(values, work):
         folder = Path(os.path.abspath(place))
         if name not in known or name in found:
             raise CannotStart(f"--upstream takes each of these names once: {', '.join(sorted(known))}")
-        if not place or folder != Path(os.path.realpath(folder)) or not (folder / ".git").is_dir():
+        # The path as it was given is resolved: a "..", too, can lead somewhere else after a link.
+        if not place or folder != Path(os.path.realpath(place)) or not (folder / ".git").is_dir():
             raise CannotStart(f"--upstream {name} has to be the folder of a clone, not a link and not a folder within one")
         if any(a in (b, *b.parents) for a, b in ((folder, ROOT), (ROOT, folder), (folder, work), (work, folder), (folder, Path.home()))):
             raise CannotStart(f"--upstream {name} must not hold the checkout, WORK or your home folder, or lie in one of the first two")

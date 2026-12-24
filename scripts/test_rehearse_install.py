@@ -39,9 +39,12 @@ class Clones(unittest.TestCase):
         (self.dir / "link").symlink_to(self.clone)
         (self.dir / "shared").mkdir()
         (self.clone / "part").mkdir()
-        for place in ("link", "shared", "clone/part", "nothing"):
+        (self.dir / "far/away").mkdir(parents=True)
+        (self.dir / "far/clone/.git").mkdir(parents=True)
+        (self.dir / "mount").symlink_to(self.dir / "far/away")     # mount/../clone is far/clone, not clone
+        for place in ("link", "shared", "clone/part", "nothing", "mount/../clone"):
             with self.subTest(place=place):
-                self.refused(f"cursor-plugins={self.dir / place}", words="has to be the folder of a clone")
+                self.refused(f"cursor-plugins={self.dir}/{place}", words="has to be the folder of a clone")
         self.refused("cursor-plugins=", words="has to be the folder of a clone")
         self.refused("cursor-plugins", words="has to be the folder of a clone")
 
@@ -78,6 +81,9 @@ class KnownGaps(unittest.TestCase):
         self.assertEqual(self.result(skill, "ERROR guide.py needs markdown-it-py: run it\n" + head + foot), "PASSED")
         self.assertEqual(self.result(skill, head + "No module named 'guide'\n" + foot), "FAILED")
         self.assertEqual(self.result(skill, "guide.py needs markdown-it-py\n" + head + "FAIL: test_other (x)\n" + foot), "FAILED")
+        for more in ("errors=2", "failures=1, errors=1", "errors=1, unexpected successes=1"):
+            self.assertEqual(self.result(skill, "guide.py needs markdown-it-py\n" + head + foot.replace("errors=1", more)), "FAILED")
+        self.assertEqual(self.result(skill, "guide.py needs markdown-it-py\n" + head + foot.replace("errors=1", "errors=1, skipped=3")), "PASSED")
         self.assertEqual(self.result("rdf-store", head + foot), "FAILED")
         self.assertEqual(self.result("rdf-store", "Ran 5 tests in 1s\n\nOK\n", code=0), "PASSED")
         self.assertEqual(self.result("rdf-store", "Ran 0 tests in 0s\n\nOK\n", code=0), "FAILED")

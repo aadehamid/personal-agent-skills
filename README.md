@@ -182,7 +182,7 @@ changes. Start the workflow yourself before a release. On your own computer, lea
 python3 -B scripts/rehearse_install.py /tmp/rehearsal --old "$commit_in_use" --quick
 ```
 
-`$commit_in_use` is the version that people have now; it has to differ from the checked-out one. `--quick` leaves out most
+`$commit_in_use` is the version that people have now; its core skills have to differ from the checked-out ones. `--quick` leaves out most
 of the skills' own tests. The result is a table and `result.json`. `NOT_RUN` names what was not tried and why.
 
 ## Install on a machine
