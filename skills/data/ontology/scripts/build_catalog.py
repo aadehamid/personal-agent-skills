@@ -135,7 +135,7 @@ def main(argv):
     if not args.title.strip() or not args.description.strip():
         print("ERROR --title and --description must hold text", file=sys.stderr)
         return 2
-    out = args.out or os.path.join(args.releases, "catalog.ttl")
+    out = args.out or os.path.join(args.releases, "catalog.ttl").replace(os.sep, "/")
     text, fails = build(args.releases, args.title.strip(), args.description.strip())
     for line in fails:
         print("FAIL", line)

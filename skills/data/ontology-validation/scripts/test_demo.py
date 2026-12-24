@@ -621,6 +621,14 @@ class Scan(Case):
                 said = self.scan(out, code=1 if words else 0)
                 self.assertIn(f"TRACE {name}: {words}" if words else "NO TRACE", said)
 
+    def test_a_file_in_a_folder_is_named_with_forward_slashes(self):
+        """On Windows too, and in one order everywhere: capital letters first."""
+        for name in ("deep/B.txt", "deep/a.txt", "deep/down/c.txt"):
+            (self.dir / "out" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.dir / "out" / name).write_text(f"{SPACE}order-1", encoding="utf-8", newline="\n")
+        said = self.scan(self.dir / "out", code=1)
+        self.assertEqual([line.split()[1] for line in said.splitlines() if "the namespace" in line], ["deep/B.txt:", "deep/a.txt:", "deep/down/c.txt:"])
+
     def test_inside_a_zip_and_a_database(self):
         inner = io.BytesIO()
         with zipfile.ZipFile(inner, "w", zipfile.ZIP_DEFLATED) as z:

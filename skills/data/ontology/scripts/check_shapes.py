@@ -64,7 +64,7 @@ def unlisted_shapes(root, listed):
         for name in files:
             path = os.path.join(folder, name)
             if name.endswith("-shapes.ttl") and os.path.realpath(path) not in listed:
-                found.append(path)
+                found.append(path.replace(os.sep, "/"))
     return sorted(found)
 
 

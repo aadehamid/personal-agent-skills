@@ -563,8 +563,8 @@ def main(argv):
                 print("FAIL", line)
             if found:
                 return 1
-            print(f"wrote {answers['module']} {answers['version']} to "
-                  f"{os.path.join(args.releases, answers['module'], answers['version'])}; it passes the package and changelog checks")
+            folder = os.path.join(args.releases, answers["module"], answers["version"]).replace(os.sep, "/")
+            print(f"wrote {answers['module']} {answers['version']} to {folder}; it passes the package and changelog checks")
             print(describe_setup(args.releases))
             return 0
         if args.command == "verify":
