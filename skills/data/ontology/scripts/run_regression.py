@@ -18,7 +18,7 @@ query counts as one row when it answers true and none when it answers false. A r
 variables has a value.
 The runner merges RDF graph inputs and evaluates them without a reasoner. It rejects files
 with named-graph triples, a JSON-LD file whose context lies outside the file, and queries using
-GRAPH, FROM or SERVICE, so neither a file nor a query asks another server. Every .rq file in the query directory must appear in the inventory. See regression.md,
+GRAPH, FROM or SERVICE, so the result depends only on the files given. Every .rq file in the query directory must appear in the inventory. See regression.md,
 rule 13, for selecting the harness.
 
 Prints one line of coverage, then one FAIL line per failure. Exit 0 when nothing fails, 1 when anything

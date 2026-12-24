@@ -1,40 +1,45 @@
 """Read an RDF file for a check, from the file alone.
 
-rdflib asks a server in two cases that look like reading a file: a JSON-LD file whose @context is an address, and an
-address given in place of a file name. A check over saved files must give the same result tomorrow and without a
-network, so both are refused before rdflib reads anything.
+rdflib leaves the file in two cases that look like reading it: a JSON-LD file whose @context lies on a server or in
+another file, and an address given in place of a file name. A check over saved files must give the same result tomorrow
+and without a network, so both are refused before rdflib reads anything outside the file.
 """
-import json
+from contextlib import contextmanager
 from pathlib import Path
 
+from rdflib.plugins.shared.jsonld import context
 from rdflib.util import guess_format
 
 
-def outside_context(node):
-    """The first context that this JSON-LD names but does not hold, or None. rdflib would read it from elsewhere."""
-    if isinstance(node, dict):
-        contexts = [node.get("@context")]
-        while contexts:   # a list, in which rdflib also follows a list
-            context = contexts.pop(0)
-            if isinstance(context, str):
-                return context
-            contexts[:0] = context if isinstance(context, list) else []
-        if "@import" in node:
-            return str(node["@import"])
-        node = list(node.values())
-    if isinstance(node, list):
-        return next((found for found in map(outside_context, node) if found is not None), None)
-    return None
+class Elsewhere(ValueError):
+    """A context that the JSON-LD names but does not hold."""
+
+
+@contextmanager
+def nothing_from_elsewhere():
+    """While this holds, rdflib loads no JSON-LD context from outside the document. rdflib has no setting for it, so
+    this takes the place of the one function through which it loads a context. test_validation.py shows that it does."""
+    read = context.source_to_json
+
+    def held(source, *rest, **more):
+        if not str(source).startswith("data:"):   # a data: address holds the context itself
+            raise Elsewhere(str(source))
+        return read(source, *rest, **more)
+    context.source_to_json = held
+    try:
+        yield
+    finally:
+        context.source_to_json = read
 
 
 def load(graph, path):
     """graph.parse(path) for a file on this computer that needs nothing else. Raises ValueError when it does."""
     if not Path(path).exists():
         raise FileNotFoundError(f"{path}: there is no such file")
-    data, kind = Path(path).read_bytes(), guess_format(str(path)) or "turtle"
-    if kind == "json-ld":
-        name = outside_context(json.loads(data))
-        if name is not None:
-            raise ValueError(f"{path}: names a context outside the file ({name}). To check it without asking a server, "
-                             "copy that context into the file.")
-    graph.parse(data=data, format=kind, publicID=Path(path).absolute().as_uri())   # what was looked at, and nothing else
+    full = Path(path).absolute()
+    try:
+        with nothing_from_elsewhere():
+            graph.parse(data=full.read_bytes(), format=guess_format(str(full)) or "turtle", publicID=full.as_uri())
+    except Elsewhere as exc:
+        raise ValueError(f"{path}: names a context outside the file ({exc}). To check it from the file alone, "
+                         "copy that context into the file.") from None

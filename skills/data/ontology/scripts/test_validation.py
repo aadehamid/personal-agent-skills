@@ -352,7 +352,7 @@ class OnlyTheFiles(Files):
         for script, (code, out) in self.every_script(self.document("near.jsonld", "context.jsonld")):
             with self.subTest(script):
                 self.assertEqual(code, 2, out)
-                self.assertIn("names a context outside the file (context.jsonld)", out)
+                self.assertIn("/context.jsonld). To check it from the file alone", out)
 
     def test_a_context_in_the_file_still_works(self):
         path = self.document("own.jsonld", [None, {"title": "https://id.example.org/library/title"}])
@@ -371,6 +371,32 @@ class OnlyTheFiles(Files):
                 path, graph = self.write(name, text, prefixes=False), Graph()
                 read_rdf.load(graph, path)
                 self.assertEqual((len(graph), set(graph)), (1, set(Graph().parse(path))))
+
+    def test_what_only_looks_like_a_context_elsewhere_is_read(self):
+        data = "data:application/ld+json,%7B%22%40context%22%3A%7B%22title%22%3A%22https%3A%2F%2Fid.example.org%2Flibrary%2Ftitle%22%7D%7D"
+        for name, text in (("value.jsonld", {"@id": "urn:s", "urn:p": {"@type": "@json", "@value": {"@context": self.url}}}),
+                           ("term.jsonld", {"@context": {"p": {"@id": "urn:p", "@type": "@json"}}, "@id": "urn:s", "p": {"@context": self.url, "@import": self.url}}),
+                           ("data.jsonld", {"@context": data, "@id": "urn:s", "title": "A"})):
+            with self.subTest(name):
+                path, graph = self.write(name, json.dumps(text), prefixes=False), Graph()
+                read_rdf.load(graph, path)
+                self.assertEqual((len(graph), set(graph)), (1, set(Graph().parse(path))))
+        self.assertEqual(self.calls, [])
+
+    def test_rdflib_is_left_as_it_was(self):
+        path = self.document("one.jsonld", self.url + "context")
+        with self.assertRaises(ValueError):
+            read_rdf.load(Graph(), path)
+        self.assertEqual((len(Graph().parse(path)), self.calls), (1, ["/context"]))
+
+    def test_the_name_of_a_file_near_here_does_not_choose_its_format(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.dir)
+        self.write("jsonld", "<> <urn:p> <child> .", prefixes=False)
+        for name in ("jsonld", "./jsonld"):
+            graph = Graph()
+            read_rdf.load(graph, name)
+            self.assertEqual((len(graph), set(graph)), (1, set(Graph().parse(name))))
 
     def test_an_address_is_no_file(self):
         for script, (code, out) in self.every_script(self.url + "data.jsonld"):
