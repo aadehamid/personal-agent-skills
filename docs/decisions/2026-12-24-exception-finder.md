@@ -10,9 +10,13 @@ A rule without its exception is wrong. The word rules of `extract.py` find only 
 
 ## Decision
 
-The owner asked on 23 December 2026 for open tools on the user's own computer, and set the rule for choosing them:
+On 23 December 2026 the owner said which tools to use:
 
-> should we just use the best tool for the job? It doesn't have to be spacey, it's whatever tools give us the best coverage for these exceptions.
+> we should be using  Our open source tools for this..
+
+The owner then set the rule for choosing among them:
+
+> Also for these exceptions, should we just use the best tool for the job? It doesn't have to be spacey, it's whatever tools give us the best coverage for these exceptions.
 
 The same day the owner added a condition for every tool:
 
