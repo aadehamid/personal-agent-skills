@@ -704,6 +704,27 @@ class Inputs(Base):
                 self.assertEqual(code, 2)
                 self.assertIn(words, out)
 
+    def test_a_table_that_is_named_twice_or_unknown(self):
+        self.run_(1)
+        setup = (self.dir / "setup.toml").read_text(encoding="utf-8")
+        name = f"table = '{fusion.HOLDS}'"
+        for other, words in ((fusion.RECEIPTS, "is there twice"), ("LAMPS", "is no table of this layout")):
+            with self.subTest(other):
+                self.assertEqual(setup.count(name), 1)
+                (self.dir / "setup.toml").write_text(setup.replace(name, f"table = '{other}'"), encoding="utf-8", newline="\n")
+                code, out = receipts_exit(self.dir)
+                self.assertEqual(code, 2)
+                self.assertIn(f"{other} {words}", out)
+
+    def test_the_printed_line_gives_the_same_numbers_as_the_report(self):
+        for stated, line in (("8", "NOT ENOUGH order line 1: billed 10, received 8, short by 2; hold: none on record"),
+                             ("", "UNKNOWN order line 1: billed 10; hold: none on record")):
+            with self.subTest(line):
+                self.receipts(came(1, "RECEIVE", 8), QUANTITY_RECEIVED=stated)
+                self.assertEqual(self.run_(1)[2].splitlines()[0], line)
+        self.receipts(came(1, "RECEIVE", 10), QUANTITY_RECEIVED="10")
+        self.assertEqual(self.run_(0)[2].splitlines()[0], "ENOUGH order line 1: billed 10, received 10; hold: none on record")
+
     def test_a_link_that_leads_to_itself_and_a_setup_nested_too_deep(self):
         self.run_(1)
         setup = self.dir / "setup.toml"
