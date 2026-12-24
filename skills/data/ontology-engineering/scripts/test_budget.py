@@ -66,6 +66,17 @@ class LedgerCase(unittest.TestCase):
 
 
 class Allowance(LedgerCase):
+    def test_the_ledger_is_the_same_on_every_system(self):
+        """The digest was taken on macOS. The same bytes can be read wherever they were written."""
+        self.init(start=1000)
+        for key, now in (("k1", 1001), ("k2", 1002)):
+            done = budget.transact(str(self.ledger), {"op": "reserve", "key": key, "step": key, "worker": "w1", "locality": "local",
+                                                      "amount": 20}, now)
+            self.assertEqual(done["status"], "done")
+        budget.transact(str(self.ledger), {"op": "settle", "key": "k1", "cost": 15, "meter": "meter-1"}, 1003)
+        written = self.ledger.read_bytes()
+        self.assertEqual(hashlib.sha256(written).hexdigest(), "0fdb0f3eae3b6ae547aee1313dadc1a6881d23b8660329c577312a92da1723bc", written.decode())
+
     def test_a_reservation_within_the_limit_is_held_and_one_beyond_it_is_refused(self):
         self.init(limit=300)
         code, out = self.reserve("k1", 200)

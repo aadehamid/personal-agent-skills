@@ -170,6 +170,13 @@ of directly stale checks on each of the 64 graphs of four checks whose `after` e
 Another checks that the result does not depend on the order the record lists checks in, and another that a chain
 of 5,000 checks does not reach Python's recursion limit.
 
+## On Windows
+
+On each change, CI runs the tests of these scripts on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+
+- `portable.py` has tests of its own for what Windows does differently: locks, links, private folders and paths.
+- Skipped there: the tests that put a named pipe in a folder, make a second process with `fork` or set a limit on open files. Python offers none of the three on Windows. The TLA+ models and the CrossHair conditions are checked on Linux.
+
 ## Status
 
 - Resuming added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-project-record.md`.
