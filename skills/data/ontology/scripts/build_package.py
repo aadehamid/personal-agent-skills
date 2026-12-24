@@ -366,14 +366,17 @@ def tag_name(a):
 
 
 def tag_on_remotes(top, remotes, tag):
-    """{remote: the commit its tag is on} for the remotes that hold the tag (git ls-remote; reads only, never
-    pushes). A tag with a message is an object of its own, and its ^{} line names the commit."""
-    held = {}
+    """{remote: the commit its tag is on} for the remotes that hold the tag, and the remotes that do not answer
+    (git ls-remote; reads only, never pushes). A tag with a message is an object of its own, and its ^{} line names
+    the commit."""
+    held, silent = {}, []
     for r in remotes:
         out = git("ls-remote", "--tags", r, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}", cwd=top)
-        if out.returncode == 0 and out.stdout.strip():
+        if out.returncode != 0:
+            silent.append(r)
+        elif out.stdout.strip():
             held[r] = sorted(line.split("\t")[::-1] for line in out.stdout.splitlines())[-1][1]
-    return held
+    return held, silent
 
 
 def verify(answers, releases):
@@ -422,16 +425,19 @@ def tag(answers, releases):
     if git("status", "--porcelain", "--", rel, cwd=top).stdout.strip():
         return 1, [f"commit the package first: {rel} has uncommitted changes"]
     name = tag_name(a)
+    if git("rev-parse", "--is-shallow-repository", cwd=top).stdout.strip() == "true":
+        return 1, ["this clone holds only the last commits, so the release's commit cannot be found: run "
+                   "git fetch --unshallow, then tag again"]
     # Without a remote the tag goes on the commit that last changed the package, not on HEAD: a later, unrelated
     # commit must not become the release's commit. With a remote it waits for the merge (release.md, rule 16).
-    commit = git("log", "-1", "--format=%H", "--", rel, cwd=top).stdout.strip()
+    commit, before = git("log", "-1", "--format=%H", "--", rel, cwd=top).stdout.strip(), ""
     if setup == "remote":
         # The evidence is the remote's default branch as the remote reports it now (git ls-remote), never a cached
         # remote-tracking ref, so a branch deleted or rewritten on the remote cannot vouch for the merge. A fetch
-        # first brings its commits here (it reads; it never pushes). Any failure, or a default branch that cannot
-        # be named, stops the tag. The first remote git lists is the one asked.
+        # first brings its commits here, and no tags (it reads; it never pushes). Any failure, or a default branch
+        # that cannot be named, stops the tag. The first remote git lists is the one asked.
         r = remotes[0]
-        fetched = git("fetch", "--quiet", r, cwd=top)
+        fetched = git("fetch", "--quiet", "--no-tags", r, cwd=top)
         symref = git("ls-remote", "--symref", r, "HEAD", cwd=top)
         first = symref.stdout.splitlines()[0].split() if symref.returncode == 0 and symref.stdout.strip() else []
         if fetched.returncode != 0 or len(first) < 3 or first[0] != "ref:" or not first[1].startswith("refs/heads/"):
@@ -442,30 +448,46 @@ def tag(answers, releases):
         # The release's commit there is the earliest commit on the default branch's first-parent line whose
         # package folder is exactly this release's folder: the merge commit after a merge, the squash commit after
         # a squash, the package's own commit after a fast-forward. A later commit that edits the folder never wins.
+        # The release is the package as it first came onto that branch: before is where it came, if that was another.
         released = git("rev-parse", f"{commit}:{rel}", cwd=top).stdout.strip()
-        brought, before = "", ""
+        brought = ""
         if head_sha:
             for c in git("log", "--first-parent", "--reverse", "--format=%H", head_sha, "--", rel, cwd=top).stdout.split():
                 if git("rev-parse", f"{c}:{rel}", cwd=top).stdout.strip() == released:
                     brought = c
                     break
-                before = before or c
+                if not before and git("cat-file", "-e", f"{c}:{rel}/manifest.json", cwd=top).returncode == 0:
+                    before = c
         if not brought:
             return 1, [f"{rel} is not on {r}'s default branch yet: tag it after the release merges (release.md, rule 16)"]
         commit = brought
     lines = []
-    here = git("rev-parse", "-q", "--verify", f"refs/tags/{name}^{{commit}}", cwd=top).stdout.strip()
-    there = tag_on_remotes(top, remotes, name)
-    wrong = [f"{name} is on {on[:7]} {where}, and the release's commit is {commit[:7]}: nothing tagged"
-             for where, on in [("here", here), *((f"on {r}", on) for r, on in there.items())] if on and on != commit]
+    here = [git("rev-parse", "-q", "--verify", f"refs/tags/{name}{of}", cwd=top).stdout.strip()
+            for of in ("^{commit}", "")]
+    here = here[0] or here[1]       # a tag may be on something that is no commit
+    there, silent = tag_on_remotes(top, remotes, name)
+    if silent:
+        return 1, [f"cannot read {', '.join(silent)}, so nobody can say which commit {name} is on there: nothing "
+                   "tagged; try again when it answers"]
+    wrong = [f"{name} is on {on[:7]} {where}, and the release's commit is {commit[:7]}: nothing tagged. If nobody uses "
+             f"that tag yet, delete it and tag again: git {delete} {name}; else cut a new release"
+             for where, delete, on in [("here", "tag -d", here),
+                                       *((f"on {r}", f"push {r} --delete", on) for r, on in there.items())]
+             if on and on != commit]
     if wrong:
         return 1, wrong
-    if setup == "remote" and before and not here and "-" not in a["version"]:
+    if before and not here and not there and "-" not in a["version"]:
         # A release is cut in one commit and never changes (release.md, rules 10 and 15), so a person has to say.
         return 1, [f"{a['module']} {a['version']} changed on {remotes[0]}'s default branch, from {before[:7]} to "
                    f"{commit[:7]}, and a release never changes: cut a new release, or, if {commit[:7]} is what was "
                    f"approved, tag it yourself: git tag {name} {commit}"]
-    if here:
+    if there and not here:
+        r = next(iter(there))       # the same tag, with its message if it has one
+        made = git("fetch", "--quiet", "--no-tags", r, f"refs/tags/{name}:refs/tags/{name}", cwd=top)
+        if made.returncode != 0:
+            return 1, [f"git fetch failed: {made.stderr.strip()}"]
+        lines.append(f"{name} was on {r} already; fetched from there")
+    elif here:
         lines.append(f"{name} already exists; nothing tagged")
     else:
         made = git("tag", name, commit, cwd=top)
