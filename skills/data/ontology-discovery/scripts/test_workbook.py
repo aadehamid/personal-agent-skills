@@ -218,7 +218,7 @@ class Project:
         r = subprocess.run([sys.executable, "-c", WRAPPER, str(HERE / "workbook.py"), *map(str, args)],
                            capture_output=True, text=True, cwd=self.dir,
                            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1",
-                                **(env or {})})
+                                **(env or {})}, encoding="utf-8")
         self.case.assertNotIn("NETWORK ATTEMPT", r.stderr)
         self.case.assertNotIn("Traceback", r.stderr)
         return r.returncode, r.stdout + r.stderr
@@ -536,7 +536,7 @@ class Intake(unittest.TestCase):
             report = p.dir / "cells.json"
             code, out = workbook.run(p.write_sources(), p.profile(), report)
         self.assertEqual(code, 1, out)
-        self.assertNotIn("91000", shown(report.read_text(), out))
+        self.assertNotIn("91000", shown(report.read_text(encoding="utf-8"), out))
         self.assertEqual([call.args[1] for call in decoded.call_args_list], ["K1"])
 
     KEY = '<c r="A2" t="inlineStr"><is><t>K1</t></is></c>'
@@ -970,7 +970,7 @@ class Intake(unittest.TestCase):
         p.file("cells.json", "keep me")
         code, out, _ = p.intake()
         self.assertEqual(code, 2, out)
-        self.assertEqual((p.dir / "cells.json").read_text(), "keep me")
+        self.assertEqual((p.dir / "cells.json").read_text(encoding="utf-8"), "keep me")
 
     def test_a_workbook_that_is_not_the_recorded_version_is_refused(self):
         p = Project(self)
@@ -1048,7 +1048,7 @@ class WithoutOpenpyxl(unittest.TestCase):
         p = self.project()
         p.document("S1", "memo.md", "A memo.\n")
         p.profile()
-        body = (p.dir / "profile.toml").read_text().replace('source = "W1"', 'source = "S1"')
+        body = (p.dir / "profile.toml").read_text(encoding="utf-8").replace('source = "W1"', 'source = "S1"')
         p.file("profile.toml", body)
         code, out, _ = p.intake(env={"BLOCK_OPENPYXL": "1"})
         self.assertEqual(code, 2, out)
@@ -1069,7 +1069,7 @@ class WithoutOpenpyxl(unittest.TestCase):
 
     def test_a_wrong_command_line_names_this_tools_options(self):
         r = subprocess.run([sys.executable, str(HERE / "workbook.py"), "--sources", "salary-91000.toml"],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 2)
         self.assertIn("give --sources, --profile and --report", r.stderr)
         self.assertNotIn("91000", r.stderr)

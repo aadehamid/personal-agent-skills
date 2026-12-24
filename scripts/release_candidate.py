@@ -146,7 +146,7 @@ MODEL = re.compile(r"[a-z]{2,3}-(?:core|dep|ent|sent|lookups)-[\w-]+"
 TOKENIZER = {"ja": "sudachipy", "ko": "natto-py", "ru": "pymorphy3", "th": "pythainlp", "uk": "pymorphy3",
              "vi": "pyvi", "zh": "spacy-pkuseg"}
 # How to ask each program for its version. A declaration may name only these, so it cannot run anything else.
-PROBE = {"bash": ["--version"], "bun": ["--version"], "deno": ["--version"], "git": ["--version"],
+PROBE = {"bash": ["--version"], "bun": ["--version"], "deno": ["--version"], "git": ["--version"], "icacls": None,
          "java": ["-version"], "lean": ["--version"],
          "mise": ["--version"], "node": ["--version"], "plannotator": ["--version"], "python3": ["--version"],
          "relate": ["--version"], "uv": ["--version"]}
@@ -249,6 +249,8 @@ def declaration(raw, profile):
     for t in data["tool"]:
         if ("env" in t) != ("sha256" in t) or ("env" not in t and t["name"] not in PROBE):
             raise Refused(f"tool {t['name']}: give env and sha256 for a file, or one of {', '.join(PROBE)}")
+        if "env" not in t and PROBE[t["name"]] is None and {"at_least", "exactly"} & set(t):
+            raise Refused(f"tool {t['name']}: it does not say its version, so none can be asked for")
     names = [s["name"] for s in data["source"]]
     if len(set(names)) != len(names):
         raise Refused("two sources have the same name")
@@ -919,6 +921,8 @@ def tool_state(tool):
     program = shutil.which(tool["name"]) if tool["name"] in PROBE else None
     if program is None:
         return False, "not found"
+    if PROBE[tool["name"]] is None:
+        return True, "found; it has no version of its own"
     try:
         done = subprocess.run([program, *PROBE[tool["name"]]], capture_output=True, text=True, errors="replace",
                               timeout=30, stdin=subprocess.DEVNULL)

@@ -169,6 +169,11 @@ required = false
 needed_for = "the test of the check script that a new project may copy"
 
 [[tool]]
+name = "icacls"
+required = false
+needed_for = "the test of a private folder on Windows, which brings the program"
+
+[[tool]]
 name = "python3"
 required = false
 needed_for = "the test that a project resumes on a plain host"
@@ -312,5 +317,5 @@ limits = "the scripts and their tests ran from the unpacked candidate; one test 
 
 [[capability]]
 name = "Windows"
-tested = []
-limits = "not tested; several scripts lock files in a way that Windows does not have"
+tested = ["GitHub's Windows Server runner, Python 3.11, an account without administrator rights"]
+limits = "the tests of the data skills ran from the repository, not from the unpacked candidate; tests that need a symbolic link, a shell script, Docker or a chart library are skipped there; the clean-host certification has not run"

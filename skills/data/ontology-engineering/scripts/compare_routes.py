@@ -234,8 +234,9 @@ def lines(task, routes, unit, selected, excluded, measured):
 
 
 def main(argv=None):
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
+    for stream, errors in ((sys.stdout, "surrogateescape"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=errors)
     p = argparse.ArgumentParser(description="Choose the route a task may use, from controlled metering.")
     p.add_argument("routes")
     p.add_argument("--metering", required=True)

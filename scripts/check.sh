@@ -70,6 +70,7 @@ echo "== check guard and way-of-working scripts =="
 suites=(
   scripts/test_tree_state.py
   scripts/test_shared_request.py
+  scripts/test_text_files.py
   scripts/test_pre_push_hook.py
   scripts/test_check_contracts.py
   scripts/test_link_skills.py
@@ -122,7 +123,7 @@ echo "== ontology skill scripts =="
 
 echo
 echo "== ontology-engineering skill scripts =="
-(cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_resume test_route test_budget test_compare_routes)
+(cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_portable test_resume test_route test_budget test_compare_routes)
 (cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with rdflib --with owlrl python -m unittest -q test_reader)
 echo "== ontology-discovery skill scripts =="
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_trace_claim test_check_request test_extract test_workbook test_reconcile test_reuse test_terms test_views test_qualifiers test_score)
@@ -150,6 +151,10 @@ echo
 echo "== ontology-lifecycle skill scripts =="
 (cd skills/data/ontology-lifecycle/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_RDFLIB=1 REQUIRE_SPACY=1 uv run --no-project --with rdflib --with spacy==3.8.21 python -m unittest -q test_watch)
 (cd skills/data/ontology-lifecycle/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_STORE=1 uv run --no-project --with rdflib --with pyshacl --with pyoxigraph python -m unittest -q test_closing test_retire test_rehearsal)
+
+echo
+echo "== every command that a data skill prints starts its script =="
+uv run --no-project python3 scripts/test_printed_commands.py -q
 
 echo
 echo "== ontology-to-lpg skill scripts =="

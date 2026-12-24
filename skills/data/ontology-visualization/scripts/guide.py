@@ -244,7 +244,7 @@ class Guide:
     def read(self, entry, where):
         """The bytes of a file, and whether they are the ones that the guide file names."""
         name = words(entry["path"], f"{where}: path")
-        if Path(name).is_absolute():
+        if Path(name).anchor:   # a root or a drive; on Windows neither alone makes a path absolute
             raise Invalid(f"{where}: path must start at the guide file's folder")
         if not re.fullmatch(r"[0-9a-f]{64}", words(entry["sha256"], f"{where}: sha256")):
             raise Invalid(f"{where}: sha256 must be 64 hexadecimal digits")
@@ -809,4 +809,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main())

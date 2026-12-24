@@ -1,0 +1,3 @@
+# The files keep the bytes that were committed: releases, evidence and packages are checked by their SHA-256,
+# and git for Windows would otherwise change every line ending.
+* -text

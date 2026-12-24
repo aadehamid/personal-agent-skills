@@ -504,6 +504,7 @@ def check(data, shapes, cfg, releases=None, candidate=False):
 def parse(paths):
     g = Graph()
     for path in paths:
+        os.stat(path)     # as in build.py: rdflib fetches a name without a file
         g.parse(path, format="nt" if path.endswith(".nt") else "turtle")
     return g
 
@@ -567,4 +568,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

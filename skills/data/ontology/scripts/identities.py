@@ -911,9 +911,10 @@ def main(argv=None):
     parser.add_argument("--report")
     parser.add_argument("--previous")
     parser.add_argument("--show", metavar="ID")
+    for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=errors)
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         if bool(args.report) == bool(args.show) or args.show and args.previous:
             raise Invalid("give --report, with or without --previous, or --show")

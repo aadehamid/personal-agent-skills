@@ -8,7 +8,6 @@ from http.client import IncompleteRead
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,7 +45,7 @@ class FakeRun:
             if flag in cmd:
                 path = cmd[cmd.index(flag) + 1]
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "w", encoding="utf-8") as f:
+                with open(path, "w", encoding="utf-8", newline="\n") as f:
                     if path.endswith("projection-report.json"):
                         json.dump(self.report, f)
                     elif path.endswith("loadable.nt"):
@@ -58,10 +57,10 @@ class FakeRun:
             os.makedirs(ttl)
             rows = []
             for n, (graph, text) in enumerate(self.graphs, 1):
-                with open(os.path.join(ttl, f"graph-{n}.ttl"), "w", encoding="utf-8") as f:
+                with open(os.path.join(ttl, f"graph-{n}.ttl"), "w", encoding="utf-8", newline="\n") as f:
                     f.write(text)
                 rows.append(f"graph-{n}.ttl\t{graph}\n")
-            with open(os.path.join(ttl, "graphs.tsv"), "w", encoding="utf-8") as f:
+            with open(os.path.join(ttl, "graphs.tsv"), "w", encoding="utf-8", newline="\n") as f:
                 f.writelines(rows)
         return 0, ""
 
@@ -87,8 +86,7 @@ class FakeRun:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.tmp)
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())   # it removes git's read-only files on Windows too
         self.jar = self.write("robot.jar", "jar")
         patch = mock.patch.object(rp, "ROBOT_SHA256", hashlib.sha256(b"jar").hexdigest())
         patch.start()
@@ -105,7 +103,7 @@ class Base(unittest.TestCase):
     def write(self, name, text):
         path = os.path.join(self.tmp, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         return path
 

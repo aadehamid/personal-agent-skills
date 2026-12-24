@@ -720,7 +720,7 @@ def cmd_status(args):
     if report["tell"]:
         print(f"TELL {report['tell']}: this has taken longer than {rollout.fields['finish_within_hours']} hours")
     if args.report:
-        with open(args.report, "x", encoding="utf-8") as f:
+        with open(args.report, "x", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(report, indent=2) + "\n")
     if report["verdict"] in ("not started", "moved", "restored"):
         return 0
@@ -752,4 +752,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main())

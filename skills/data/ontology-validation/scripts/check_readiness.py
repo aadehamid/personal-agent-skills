@@ -187,8 +187,8 @@ def read_check(contract_path):
     """
     fields, expectation, contract_sha256 = read_contract(contract_path)
     query = Path(contract_path).parent / fields["query"]
-    return {"question": fields["question"], "contract_file": str(contract_path), "contract_sha256": contract_sha256,
-            "query": str(query), "query_sha256": digest(query, "query"),
+    return {"question": fields["question"], "contract_file": Path(contract_path).as_posix(), "contract_sha256": contract_sha256,
+            "query": query.as_posix(), "query_sha256": digest(query, "query"),
             "identity": (file_identity(contract_path, "contract"), file_identity(query, "query")),
             "fields": fields, "expectation": expectation}
 
@@ -395,10 +395,10 @@ def main(argv):
     unknown_uses = [u for u in auth["uses"] if u not in use_ids] if auth else []
     ready = STATUSES[STATUSES.index("ready-for-authorization"):]
     code = 0 if all(u["status"] in ready for u in assessed) else 1
-    candidates = [{"path": f, "format": context[0], "base_iri": context[1], "sha256": d}
+    candidates = [{"path": f.replace(os.sep, "/"), "format": context[0], "base_iri": context[1], "sha256": d}
                   for f, d, context in zip(args.files, digests, contexts)]
     if args.report is not None:
-        report = {"report": REPORT_VERSION, "exit": code, "profile": args.profile, "profile_sha256": profile_sha256,
+        report = {"report": REPORT_VERSION, "exit": code, "profile": args.profile.replace(os.sep, "/"), "profile_sha256": profile_sha256,
                   "baseline_sha256": baseline_sha256,
                   "as_of": as_of.isoformat(), "candidates": candidates, "uses": assessed,
                   "unmatched_exceptions": unmatched, "authorization_unknown_uses": unknown_uses,
@@ -416,7 +416,7 @@ def main(argv):
         print(f"exception for {e['question']} names use {e['use']}, which the profile does not list: not applied")
     for u in unknown_uses:
         print(f"authorization names use {u}, which the profile does not list: not applied")
-    print(f"profile {args.profile} sha256 {profile_sha256}, baseline sha256 {baseline_sha256}")
+    print(f"profile {args.profile.replace(os.sep, '/')} sha256 {profile_sha256}, baseline sha256 {baseline_sha256}")
     for c in candidates:
         print(f"candidate {c['path']} sha256 {c['sha256']}")
     return code
@@ -428,4 +428,6 @@ def error(message):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

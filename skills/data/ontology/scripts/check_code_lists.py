@@ -46,6 +46,7 @@ from rdflib.collection import Collection
 from rdflib.namespace import OWL, RDF, RDFS, SH, SKOS
 
 from check_shapes import rule_nodes
+from read_rdf import load
 
 SKIP_NAMESPACES = (str(RDF), str(RDFS), str(OWL), str(SKOS))
 
@@ -189,9 +190,9 @@ def main(argv):
     excluded = {URIRef(s) for s in args.not_code_list}
     try:
         for path in args.shapes:
-            shapes.parse(path)
+            load(shapes, path)
         for path in args.data:
-            data.parse(path)
+            load(data, path)
         fails = check(data, shapes, excluded)
     except Exception as exc:  # a parser error, or pySHACL rejecting a malformed shape
         print(f"ERROR cannot read or apply the input: {exc}", file=sys.stderr)
@@ -207,4 +208,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

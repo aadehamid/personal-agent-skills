@@ -31,6 +31,12 @@ On 2026-12-22 `deliver.py` ran against two Fuseki 6.2.0 datasets: a release was 
 
 On 2026-10-24 and 25 the 33 graphs of an 11-module enterprise ontology's newest releases (36,575 quads, 1,995 of them with blank nodes) round-tripped with equal hashes through Fuseki 6.2.0, published in one update request, and through a Delta table on a Databricks serverless SQL warehouse, by way of a staging table; the Databricks load took about 70 seconds. The Databricks copy exported back to N-Quads compared equal to the release. The skolemized copy round-tripped through Fuseki too.
 
+## On Windows
+
+On each change, CI runs the tests that need no running store on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+
+- Not run there: anything against a real Fuseki or Databricks. The Fuseki image is not built there either. A test only compares its two Dockerfiles.
+
 ## Files
 
 - `SKILL.md`: the steps the agent follows.

@@ -113,7 +113,7 @@ class ManagedDriver(Driver):
             os.chmod(os.path.join(run, sub), 0o755)
         password = os.urandom(12).hex()
         fd = os.open(os.path.join(run, "run.env"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(f"PROJECT={self.cfg['neo4j']['compose_project']}\nPORT={self.cfg['neo4j']['bolt_port']}\n"
                     f"PASSWORD={password}\n")
         env = self.neo4j_env(password)
@@ -176,5 +176,7 @@ class ManagedDriver(Driver):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every host
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.stdout.reconfigure(line_buffering=True)
     sys.exit(main(sys.argv[1:], managed_driver=ManagedDriver))

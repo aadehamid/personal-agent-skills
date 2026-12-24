@@ -45,6 +45,8 @@ from rdflib import Graph, Literal
 from rdflib.collection import Collection
 from rdflib.namespace import OWL, RDF, RDFS, SH
 
+from read_rdf import load
+
 PROPERTY_KINDS = (OWL.ObjectProperty, OWL.DatatypeProperty, OWL.AnnotationProperty)
 CLASS_KINDS = (RDFS.Class, OWL.Class)
 TARGETS = (SH.targetClass, SH.targetNode, SH.targetSubjectsOf, SH.targetObjectsOf, SH.target)
@@ -168,9 +170,9 @@ def main(argv):
     shapes, data = Graph(), Graph()
     try:
         for path in args.shapes:
-            shapes.parse(path)
+            load(shapes, path)
         for path in args.data:
-            data.parse(path)
+            load(data, path)
     except Exception as exc:  # a missing file or an rdflib parser error
         print(f"ERROR cannot read the input: {exc}", file=sys.stderr)
         return 2
@@ -186,4 +188,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

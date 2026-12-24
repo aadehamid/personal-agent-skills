@@ -44,6 +44,7 @@ skipped question as agreement is recorded here.
 | 2026-12-22 | [Reading only what a caller may](2026-12-22-governed-reader.md) | Decided |
 | 2026-12-22 | [Letting a reader challenge a rule](2026-12-22-reader-review.md) | Decided |
 | 2026-12-22 | [Showing what a change would break](2026-12-22-change-impact.md) | Decided |
+| 2026-12-23 | [The ontology skills run on Windows](2026-12-23-windows.md) | Decided |
 | 2026-12-23 | [Moving a consumer to a new release and back](2026-12-23-consumer-rollout.md) | Decided |
 | 2026-12-23 | [Finding a change that nobody reported](2026-12-23-missed-change.md) | Decided |
 | 2026-12-23 | [Closing a case only when every consumer holds the repair](2026-12-23-case-closure.md) | Decided |

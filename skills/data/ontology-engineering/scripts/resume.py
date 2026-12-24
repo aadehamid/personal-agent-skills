@@ -39,14 +39,13 @@ resume.py expects the project and output folders to hold still while it runs, as
 and writes a report does. It guards against mistakes in the record and the arguments, not against another
 process renaming files during the run: a process that can rename the project's files can delete them.
 The console report is UTF-8 whatever the console's encoding, so its bytes too are the same on any host.
-resume.py needs a POSIX host (Linux or macOS): it relies on dir_fd file operations.
 """
 import argparse
 import contextlib
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 import re
 import secrets
 import stat
@@ -54,7 +53,8 @@ import sys
 import tomllib
 import unicodedata
 
-sys.dont_write_bytecode = True   # importing project_state must write no __pycache__ beside the scripts
+sys.dont_write_bytecode = True   # importing them must write no __pycache__ beside the scripts
+from portable import Folder, READ_FLAGS, WINDOWS  # noqa: E402
 from project_state import (CHECK_RESULTS, NEXT_STATUSES, ROLES, SUMMARY_FIELDS, SUMMARY_VERSION,  # noqa: E402
                            assess, reconcile, summary, topological)
 
@@ -311,11 +311,11 @@ def identity(info):
     return info.st_dev, info.st_ino
 
 
-def open_regular(path, dir_fd=None):
-    """The open binary file at path (relative to the folder dir_fd, if given) and its (device, inode), or
+def open_regular(path, folder=None):
+    """The open binary file at path (a name in the open Folder, if given) and its (device, inode), or
     (None, None) when path is not a regular file. The file is opened without blocking, so a named pipe is
     refused rather than waited on. Raises OSError as os.open does."""
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0), dir_fd=dir_fd)
+    fd = folder.follow(path) if folder else os.open(path, READ_FLAGS)
     try:
         info = os.fstat(fd)
     except OSError:
@@ -327,10 +327,10 @@ def open_regular(path, dir_fd=None):
     return os.fdopen(fd, "rb"), identity(info)
 
 
-def read_input(path, where, dir_fd=None):
+def read_input(path, where, folder=None):
     """The bytes of an input file and its (device, inode); anything but a readable regular file is an error."""
     try:
-        f, found = open_regular(path, dir_fd)
+        f, found = open_regular(path, folder)
         if f is None:
             raise Invalid(f"{where} {path} is not a regular file")
         with f:
@@ -357,12 +357,8 @@ def own_output(f):
                                        or data.get("report") == REPORT_VERSION)
 
 
-DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-FILE_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-
-
-def walk(root_fd, rel, where):
-    """Open the artifact at rel, below the open folder root_fd, one name at a time, and return (f, file_id,
+def walk(root, rel, where):
+    """Open the artifact at rel, below the open Folder root, one name at a time, and return (f, file_id,
     place): f is the open file, or None when it is missing; file_id its (device, inode); place the (device,
     inode) of its folder and its name, or None when a folder on the way is missing.
 
@@ -373,33 +369,33 @@ def walk(root_fd, rel, where):
     name that is not a regular file, is an input error."""
     # Each name as the operating system spells the record's UTF-8 bytes, whatever the locale's encoding.
     names = [os.fsdecode(name.encode("utf-8")) for name in rel.split("/")]
-    fd = os.dup(root_fd)
+    here, held = root, []
     try:
         for i, name in enumerate(names):
             last = i == len(names) - 1
             try:
-                os.stat(".", dir_fd=fd)   # needs search permission, as any lookup in the folder does
-                listed = name in os.listdir(fd)
-                folder = identity(os.fstat(fd))
+                listed = name in here.names()
+                folder = identity(here.info())
             except OSError as exc:
                 raise Invalid(f"{where}: cannot read the folder holding {'/'.join(names[:i + 1])}: {exc}") from None
             if not listed:
                 return None, None, (folder, name) if last else None
             try:
-                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                info = here.info(name)
                 if stat.S_ISLNK(info.st_mode):
                     raise Invalid(f"{where}: {rel} goes through a link at {'/'.join(names[:i + 1])}; list the "
                                   "file by its own path")
                 if not last:
                     if not stat.S_ISDIR(info.st_mode):
                         return None, None, None   # a file where a folder should be: nothing is there
-                    next_fd = os.open(name, DIR_FLAGS | getattr(os, "O_NOFOLLOW", 0), dir_fd=fd)
-                    os.close(fd)
-                    fd = next_fd
+                    here = Folder(name, inside=here)
+                    held.append(here)
+                    if len(held) > 1 and not WINDOWS:   # there the folders above stay open too: see portable.py
+                        held[-2].close()
                     continue
                 if not stat.S_ISREG(info.st_mode):
                     raise Invalid(f"{where}: {rel} is not a file")
-                file_fd = os.open(name, FILE_FLAGS, dir_fd=fd)
+                file_fd = here.open(name, os.O_RDONLY)
             except FileNotFoundError:
                 return None, None, (folder, name) if last else None
             except OSError as exc:
@@ -410,20 +406,21 @@ def walk(root_fd, rel, where):
                 raise Invalid(f"{where}: {rel} is not a file")
             return os.fdopen(file_fd, "rb"), identity(info), (folder, name)
     finally:
-        os.close(fd)
+        for folder in reversed(held):
+            folder.close()
 
 
-def hash_files(root_fd, artifacts):
+def hash_files(root, artifacts):
     """Each file artifact's sha256 now, or None when it is missing; the (device, inode) of each file found,
     mapped to its artifact id; and the place (folder identity, name) of each artifact, found or missing.
-    root_fd is the record's folder, open. Two artifacts that are one file (a hard link), a report or summary
+    root is the record's folder, open. Two artifacts that are one file (a hard link), a report or summary
     resume.py wrote listed as an artifact, or a file that cannot be read, is an input error."""
     current, owner, places = {}, {}, {}
     for a in artifacts:
         if a["role"] == "memory":
             continue
         where = f"artifact {a['id']}"
-        f, file_id, place = walk(root_fd, a["path"], where)
+        f, file_id, place = walk(root, a["path"], where)
         if place is not None:
             places[place] = a["id"]
         if f is None:
@@ -525,11 +522,11 @@ class Output:
             raise Invalid(f"{target} does not end in a file name")
         self.shown = target
         try:
-            self.fd = os.open(head or ".", DIR_FLAGS)
+            self.folder = Folder(head or ".")
         except OSError as exc:
             raise Invalid(f"cannot use {target}: {exc}") from None
         try:
-            self.place = identity(os.fstat(self.fd)), self.name
+            self.place = identity(self.folder.info()), self.name
             self.existing = self.lookup()
             if self.existing is False:
                 raise Invalid(f"{target} is a link or not a regular file; give a new path")
@@ -543,7 +540,7 @@ class Output:
         """The (device, inode) of the file at this name now, None when nothing is there, or False when what is
         there is not a regular file."""
         try:
-            info = os.stat(self.name, dir_fd=self.fd, follow_symlinks=False)
+            info = self.folder.info(self.name)
         except FileNotFoundError:
             return None
         except OSError as exc:
@@ -552,7 +549,7 @@ class Output:
 
     def close(self):
         with contextlib.suppress(OSError):
-            os.close(self.fd)
+            self.folder.close()
 
 
 def as_json(value):
@@ -567,7 +564,7 @@ def kind_at(out, name):
     """The (device, inode) of the regular file at name in out's folder, None if nothing is there, or False if
     what is there is not a regular file."""
     try:
-        info = os.stat(name, dir_fd=out.fd, follow_symlinks=False)
+        info = out.folder.info(name)
     except FileNotFoundError:
         return None
     return identity(info) if stat.S_ISREG(info.st_mode) else False
@@ -577,8 +574,8 @@ def put_back(out, kept):
     """Return the file kept aside to out's name, without replacing anything that has appeared there since.
     True when it is back."""
     try:
-        os.link(kept, out.name, src_dir_fd=out.fd, dst_dir_fd=out.fd, follow_symlinks=False)
-        os.unlink(kept, dir_fd=out.fd)
+        out.folder.link(kept, out.name)
+        out.folder.unlink(kept)
         return True
     except OSError:
         return False
@@ -591,15 +588,15 @@ def undo(current, done):
 
     def keep(out, kept):
         if not put_back(out, kept):
-            problems.append(f"the earlier content of {out.shown} is kept in "
-                            f"{os.path.join(os.path.dirname(out.shown), kept)}")
+            place = os.path.join(os.path.dirname(out.shown), kept).replace(os.sep, "/")
+            problems.append(f"the earlier content of {out.shown} is kept in {place}")
 
     if current is not None:
         keep(*current)
     for out, kept, made in reversed(done):
         try:
             if kind_at(out, out.name) == made:   # remove only the output this run installed
-                os.unlink(out.name, dir_fd=out.fd)
+                out.folder.unlink(out.name)
         except OSError as exc:
             problems.append(f"the new {out.shown} is still in place ({exc})")
         if kept:
@@ -621,22 +618,21 @@ def write_outputs(outputs, files):
         try:
             for out, value in outputs:
                 temp = f".resume-{secrets.token_hex(8)}.json"
-                fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644,
-                             dir_fd=out.fd)
+                fd = out.folder.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
                 temps.append((out, temp, identity(os.fstat(fd))))
-                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
                     stream.write(as_json(value) + "\n")
             for out, temp, made in temps:
                 kept = None
                 if kind_at(out, out.name) is not None:
                     kept = temp + ".old"
-                    os.rename(out.name, kept, src_dir_fd=out.fd, dst_dir_fd=out.fd)
+                    out.folder.rename(out.name, kept)
                     current = (out, kept)
                     moved = kind_at(out, kept)
                     if moved is False or moved in files or moved in {m for _, _, m in done}:
                         raise Invalid(f"{out.shown} is an input, another output or not a regular file; "
                                       "no output was written")
-                os.link(temp, out.name, src_dir_fd=out.fd, dst_dir_fd=out.fd, follow_symlinks=False)
+                out.folder.link(temp, out.name)
                 current = None
                 done.append((out, kept, made))
         except (OSError, Invalid) as exc:
@@ -647,12 +643,12 @@ def write_outputs(outputs, files):
         for out, kept, _ in done:   # every output is in place: the earlier contents are replaced
             if kept:
                 with contextlib.suppress(OSError):
-                    os.unlink(kept, dir_fd=out.fd)
+                    out.folder.unlink(kept)
     finally:
         for out, temp, made in temps:   # the temporary names; each output keeps its own name
             with contextlib.suppress(OSError):
                 if kind_at(out, temp) == made:
-                    os.unlink(temp, dir_fd=out.fd)
+                    out.folder.unlink(temp)
         for out, _ in outputs:
             out.close()
 
@@ -697,22 +693,23 @@ def main(argv=None):
     parser.add_argument("--report", help="write the resume report here as JSON")
     parser.add_argument("--summary", help="write a summary a memory store may keep")
     parser.add_argument("--memory", help="a summary from a memory store, to check against the records")
+    for stream, errors in ((sys.stdout, "surrogateescape"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=errors)
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):   # the console report is UTF-8 on every host, whatever the locale
-        sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")   # a path's own bytes, as given
     try:
         if args.memory == "":
             raise Invalid("--memory must name a file")
         try:   # the record's folder, opened first: the record and every artifact are read through it
-            root_fd = os.open(os.path.dirname(args.record) or ".", DIR_FLAGS)
+            folder = Folder(os.path.dirname(args.record) or ".")
         except OSError as exc:
             raise Invalid(f"cannot read the record's folder: {exc}") from None
         try:
-            raw, record, record_file = read_record(os.path.basename(args.record), root_fd)
-            current, files, places = hash_files(root_fd, record["artifacts"])
-            root = identity(os.fstat(root_fd))
+            raw, record, record_file = read_record(os.path.basename(args.record), folder)
+            current, files, places = hash_files(folder, record["artifacts"])
+            root = identity(folder.info())
         finally:
-            os.close(root_fd)
+            folder.close()
         if record_file in files:
             raise Invalid(f"artifact {files[record_file]} is the record itself")
         files[record_file] = "the record"

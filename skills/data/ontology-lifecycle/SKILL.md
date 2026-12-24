@@ -16,7 +16,7 @@ You find a change, contain it, hand it to the person who decides, and prove the 
 ledger; its docstring holds the file format, the outcomes, the states of a use and the exit codes. **A quiet scan is not
 proof**: only an item that was compared in time supports a use.
 
-The script needs Python 3.11 or later, macOS or Linux, and the `ontology-change` skill beside this one. A `terms` item
+The script needs Python 3.11 or later on macOS, Linux or Windows, and the `ontology-change` skill beside this one. A `terms` item
 also needs `ontology-discovery`. A `rollout` item needs `rdf-store` and `ontology-validation`, and
 `--with rdflib --with pyoxigraph` in each command below. `retire.py` needs `ontology` and `ontology-validation`. If uv picks an older interpreter, set `UV_PYTHON` for this session.
 

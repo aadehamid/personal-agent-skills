@@ -87,7 +87,7 @@ class RouteCase(unittest.TestCase):
         paths = []
         for name, data in (("request.toml", self.request), ("authority.toml", self.roster),
                            ("tools.toml", self.tools)):
-            (self.dir / name).write_text(to_toml(data), encoding="utf-8")
+            (self.dir / name).write_text(to_toml(data), encoding="utf-8", newline="\n")
             paths.append(str(self.dir / name))
         return paths
 
@@ -345,6 +345,7 @@ class InvalidInput(RouteCase):
             "action not a string": lambda r: r["grant"].append({"action": 3, "granted_by": "lead"}),
             "bad digest": lambda r: r["target"][0].update(sha256="xyz"),
             "climbing path": lambda r: r["target"][0].update(path="../secret.ttl"),
+            **({"path from a drive": lambda r: r["target"][0].update(path="C:secret.ttl")} if os.name == "nt" else {}),
             "absolute path": lambda r: r["target"][0].update(path="/etc/passwd"),
             "two-line purpose": lambda r: r.update(purpose="one\ntwo"),
             "a C1 control in the purpose": lambda r: r.update(purpose="one\x9btwo"),
@@ -398,7 +399,7 @@ class InvalidInput(RouteCase):
 
     def test_an_integer_too_long_to_read_is_refused(self):
         req, roster, tools = self.write()
-        Path(req).write_text(Path(req).read_text().replace('id = "REQ-1"', "id = " + "9" * 5000))
+        Path(req).write_text(Path(req).read_text(encoding="utf-8").replace('id = "REQ-1"', "id = " + "9" * 5000), encoding="utf-8", newline="\n")
         code, out = run([req, "--authority", roster, "--tools", tools])
         self.assertEqual(code, 2, out)
         self.assertIn("ERROR cannot read the request", out)
@@ -434,7 +435,7 @@ class Conduct(RouteCase):
     def test_route_py_runs_as_a_script_from_any_folder(self):
         req, roster, tools = self.write()
         result = subprocess.run([sys.executable, str(HERE / "route.py"), req, "--authority", roster,
-                                 "--tools", tools, "--json"], cwd=self.dir, capture_output=True, text=True)
+                                 "--tools", tools, "--json"], cwd=self.dir, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["entry"]["skill"], "ontology-validation")
 

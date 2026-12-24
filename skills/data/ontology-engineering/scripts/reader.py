@@ -6,7 +6,9 @@ Run: uv run --no-project --python=">=3.11" --with rdflib --with owlrl python rea
   token --out <new file>            Make a caller's secret and print the SHA-256 that the access file holds.
   apply <access.toml> --state <folder>
                                     Put this access file in force. When the command returns, no answer that the file
-                                    no longer permits leaves the service.
+                                    no longer permits leaves the service. A new state folder is open to its owner
+                                    only. Put it in a folder that no other account can change: who can rename the
+                                    state folder can put another one in its place.
   serve --state <folder> [--port N] Answer on 127.0.0.1 until stopped.
 
 The access file (templates/access.toml, contract ontology-access/1) is TOML, and its paths are relative to it:
@@ -55,7 +57,6 @@ import argparse
 from collections import OrderedDict
 import contextlib
 from datetime import datetime, timezone
-import fcntl
 import hashlib
 import http.server
 import json
@@ -78,6 +79,9 @@ from rdflib.plugins.sparql import CUSTOM_EVALS
 from rdflib.plugins.sparql.algebra import translateQuery
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
+
+sys.dont_write_bytecode = True   # importing portable must write no __pycache__ beside the scripts
+import portable  # noqa: E402
 
 VERSION, STATE, SUGGESTION = "ontology-access/1", "ontology-access-state/1", "ontology-suggestion/1"
 INTERFACES = ("query", "infer", "search", "excerpt", "export", "about", "suggest")
@@ -270,16 +274,19 @@ class View(tuple):
 # ---- the boundary ------------------------------------------------------------------------
 
 @contextlib.contextmanager
-def locked(state, name, how):
+def locked(state, name, shared):
     try:
-        fd = os.open(Path(state) / name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = portable.open_plain(Path(state) / name, os.O_RDWR | os.O_CREAT, steady=True)
     except OSError as exc:
         raise Invalid(f"cannot open a lock in the state folder: {exc.strerror}") from None
     try:
-        fcntl.flock(fd, how)
-        yield
+        portable.lock(fd, shared)
+        try:
+            yield
+        finally:
+            portable.unlock(fd)
     finally:
-        os.close(fd)   # this also releases the lock
+        os.close(fd)
 
 
 @contextlib.contextmanager
@@ -287,14 +294,14 @@ def handing_over(state):
     """Shared, for the last look at the permission and the handing over of one answer. Whoever waits to put an access
     file in force holds the door, so new answers queue behind it."""
     with contextlib.ExitStack() as held:
-        with locked(state, "door.lock", fcntl.LOCK_SH):
-            held.enter_context(locked(state, "gate.lock", fcntl.LOCK_SH))
+        with locked(state, "door.lock", True):
+            held.enter_context(locked(state, "gate.lock", True))
         yield
 
 
 @contextlib.contextmanager
 def changing(state):
-    with locked(state, "door.lock", fcntl.LOCK_EX), locked(state, "gate.lock", fcntl.LOCK_EX):
+    with locked(state, "door.lock", False), locked(state, "gate.lock", False):
         yield
 
 
@@ -314,7 +321,7 @@ def in_force(state):
 
 def write_new(path, data):
     """A new file that only its owner can read, whole or not at all."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fd = portable.open_plain(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
@@ -332,9 +339,13 @@ def apply(path, state):
         policy = Policy(path.read_bytes().decode("utf-8"), path.parent)
     except (OSError, UnicodeDecodeError):
         raise Invalid("the access file cannot be read") from None
-    state.mkdir(mode=0o700, exist_ok=True)
-    if state.stat().st_mode & 0o077:
-        raise Invalid("the state folder must be open to its owner only (chmod 700)")
+    try:
+        portable.make_private(state)
+    except FileExistsError:
+        if not state.is_dir():
+            raise
+    if not portable.private(state):
+        raise Invalid("the state folder must be open to its owner only (chmod 700; on Windows, a folder that no other account can read)")
     with changing(state):
         before = in_force(state)
         if before and before != (policy.content, str(policy.folder)):
@@ -343,7 +354,7 @@ def apply(path, state):
                 raise Invalid(f"revision {policy.revision} is not above revision {revision}, which is in force")
         new = state / f".active.{secrets.token_hex(8)}"
         write_new(new, json.dumps({"state": STATE, "folder": str(policy.folder), "content": policy.content}).encode())
-        os.replace(new, state / "active.json")
+        portable.replace(new, state / "active.json")
     return policy
 
 
@@ -752,4 +763,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main())

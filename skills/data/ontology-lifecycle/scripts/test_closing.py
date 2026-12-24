@@ -391,7 +391,7 @@ class Closing(Library):
     def test_the_ledger_keeps_who_gave_a_receipt(self):
         self.repair()
         self.run_("scan")
-        last = json.loads((self.dir / "watch.toml.cases.jsonl").read_text().splitlines()[-1])
+        last = json.loads((self.dir / "watch.toml.cases.jsonl").read_text(encoding="utf-8").splitlines()[-1])
         self.assertEqual(last["found"]["van"]["by"], "driver")
 
     def test_a_difference_that_was_dismissed_proves_no_repair(self):
@@ -531,7 +531,7 @@ class Closing(Library):
         self.days(2)
 
     def ledger(self):
-        return [json.loads(line) for line in (self.dir / "watch.toml.cases.jsonl").read_text().splitlines()]
+        return [json.loads(line) for line in (self.dir / "watch.toml.cases.jsonl").read_text(encoding="utf-8").splitlines()]
 
     def test_a_run_that_starts_again_on_the_same_day_is_another_run(self):
         self.repair()
@@ -658,7 +658,7 @@ class Closing(Library):
         self.act("accept", "--use", "reminders", "--unchanged", "letters", "van", by="head", case="C2")
         self.days(2)
         self.assertEqual(self.act("close", by="head", case="C2")[0], 0)
-        kept = (self.dir / "letters.txt").read_text()
+        kept = (self.dir / "letters.txt").read_text(encoding="utf-8")
         self.write("letters.txt", "Late after 21 days.\n")
         self.run_("scan")
         self.write("letters.txt", kept)
@@ -679,7 +679,7 @@ class Closing(Library):
         self.receipt("10 days")
         self.run_("scan")
         self.receipt("10 days")
-        kept = (self.dir / "van.toml").read_text()
+        kept = (self.dir / "van.toml").read_text(encoding="utf-8")
         self.write("van.toml", "")
         self.clock += timedelta(minutes=1)
         self.run_("scan")
@@ -730,7 +730,7 @@ class Closing(Library):
         look = watch.look
 
         def new_owner(*args):
-            text = (self.dir / "watch.toml").read_text()
+            text = (self.dir / "watch.toml").read_text(encoding="utf-8")
             self.write("watch.toml", text.replace('"steward"', '"clerk"'))
             return look(*args)
 
@@ -1059,7 +1059,7 @@ class Closing(Library):
         self.run_("scan")
         self.run_("scan")
         path = self.dir / "watch.toml.cases.jsonl"
-        events = [json.loads(line) for line in path.read_text().splitlines()]
+        events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         path.unlink()
         for event in (e for e in events if e["event"] != "watched"):   # that version did not note the watch file
             for found in event["found"].values():
@@ -1120,7 +1120,7 @@ class Bakery(Till or unittest.TestCase):
     def case(self, name="C1"):
         self.ask("status", "--report", self.home / f"w-{next(self.numbers)}.json")
         newest = max(self.home.glob("w-*.json"), key=lambda p: int(p.stem[2:]))
-        return next((c for c in json.loads(newest.read_text())["open_cases"] if c["id"] == name), None)
+        return next((c for c in json.loads(newest.read_text(encoding="utf-8"))["open_cases"] if c["id"] == name), None)
 
     def act(self, command, *more, by):
         return self.ask(command, "--case", "C1", "--review", self.case()["review"], "--by", by, "--words", "Done.",
@@ -1226,7 +1226,7 @@ class Bakery(Till or unittest.TestCase):
     def test_a_changed_file_that_says_how_a_copy_should_look_proves_nothing(self):
         self.ready()
         self.refresh("2.0.0", "viewer")
-        self.write("viewer-1.0.0.html", (self.home / "viewer-2.0.0.html").read_text())
+        self.write("viewer-1.0.0.html", (self.home / "viewer-2.0.0.html").read_text(encoding="utf-8"))
         code, out = self.act("close", by="baker")
         self.assertEqual(code, 2)
         self.assertIn("the last look at store did not find it good", out)
@@ -1235,16 +1235,16 @@ class Bakery(Till or unittest.TestCase):
     def test_an_acceptance_is_of_the_files_that_say_how_a_copy_should_look(self):
         """Before the first move no approval keeps them the same. The page still shows what tells the sides apart."""
         self.ready()
-        self.write("viewer-1.0.0.html", (self.home / "viewer-1.0.0.html").read_text() + "<p>Collect no price.</p>")
+        self.write("viewer-1.0.0.html", (self.home / "viewer-1.0.0.html").read_text(encoding="utf-8") + "<p>Collect no price.</p>")
         self.refresh("1.0.0", "viewer")
         code, out = self.act("close", by="baker")
         self.assertEqual(code, 2)
         self.assertIn("till owner has not accepted the repair as it is now", out)
         self.assertIn("store has to be found good for 1 days", out)
-        self.write("viewer-2.0.0.html", (self.home / "viewer-2.0.0.html").read_text() + "<p>Soon.</p>")
+        self.write("viewer-2.0.0.html", (self.home / "viewer-2.0.0.html").read_text(encoding="utf-8") + "<p>Soon.</p>")
         self.assertEqual(self.act("accept", "--use", "till", "--unchanged", "store", by="till owner")[0], 0)
         self.clock += timedelta(days=1)   # how the release looks that is still to come is no part of this repair
-        self.write("viewer-2.0.0.html", (self.home / "viewer-2.0.0.html").read_text() + "<p>Very soon.</p>")
+        self.write("viewer-2.0.0.html", (self.home / "viewer-2.0.0.html").read_text(encoding="utf-8") + "<p>Very soon.</p>")
         self.assertEqual(self.act("close", by="baker")[0], 0)
 
     def test_what_is_wrong_elsewhere_does_not_hide_a_copy_that_is_wrong(self):
@@ -1287,7 +1287,7 @@ class Bakery(Till or unittest.TestCase):
         self.ready()
         close = self.close_with()
         self.refresh("2.0.0", "tablet")   # the tablet moved without a word
-        plan = (self.home / "rollout.toml").read_text()
+        plan = (self.home / "rollout.toml").read_text(encoding="utf-8")
         start, end = plan.index('[[copy]]\nid = "tablet"'), plan.index('[[copy]]\nid = "viewer"')
         for code, out, _, _ in self.at_every_moment((plan[:start] + plan[end:]).encode(), close):
             self.assertEqual(code, 2, out)
@@ -1352,7 +1352,7 @@ class Bakery(Till or unittest.TestCase):
     def test_a_side_that_cannot_be_read_proves_nothing_wrong(self):
         self.ask("scan")
         self.pins["till"] = "0" * 64
-        text = (self.home / "delivery-1.0.0.toml").read_text()
+        text = (self.home / "delivery-1.0.0.toml").read_text(encoding="utf-8")
         self.write("delivery-1.0.0.toml", "")
         self.ask("scan")
         self.assertEqual(self.case()["findings"][0]["outcome"], "unverified")
@@ -1368,7 +1368,7 @@ class Bakery(Till or unittest.TestCase):
         self.ask("scan")
         self.assertEqual(self.act("accept", "--use", "till", "--unchanged", "store", by="till owner")[0], 0)
         self.clock += timedelta(days=1)
-        text = (self.home / "rollout.toml").read_text()
+        text = (self.home / "rollout.toml").read_text(encoding="utf-8")
         self.write("rollout.toml", text[:text.index('[[copy]]\nid = "viewer"')])
         code, out = self.act("close", by="baker")
         self.assertEqual(code, 2)

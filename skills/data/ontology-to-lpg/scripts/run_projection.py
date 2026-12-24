@@ -259,7 +259,8 @@ def git_env():
 def inside_repository(out, base):
     try:
         top = subprocess.run(["git", "-C", base, "rev-parse", "--show-toplevel"], capture_output=True,
-                             text=True, check=True, stdin=subprocess.DEVNULL, env=git_env()).stdout.strip()
+                             text=True, encoding="utf-8", errors="surrogateescape", check=True, stdin=subprocess.DEVNULL,
+                             env=git_env()).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return False
     top = os.path.realpath(top)
@@ -308,7 +309,8 @@ def step_names(text):
 def version_iri(path):
     from rdflib import Graph
     from rdflib.namespace import OWL, RDF
-    g = Graph().parse(path)
+    os.stat(path)     # as in build.py: rdflib fetches a name without a file
+    g = Graph().parse(path, format="nt" if path.endswith(".nt") else "turtle")   # as build.py reads it
     found = {str(v) for s in g.subjects(RDF.type, OWL.Ontology) for v in g.objects(s, OWL.versionIRI)}
     if len(found) != 1:
         raise Failed(f"{os.path.basename(path)}: expected one owl:versionIRI")
@@ -331,7 +333,8 @@ def file_version_iri(path):
     """The file's one owl:versionIRI, or None when it has none; two distinct values refuse."""
     from rdflib import Graph
     from rdflib.namespace import OWL, RDF
-    g = Graph().parse(path)
+    os.stat(path)     # as in build.py: rdflib fetches a name without a file
+    g = Graph().parse(path, format="nt" if path.endswith(".nt") else "turtle")   # as build.py reads it
     found = {str(v) for s in g.subjects(RDF.type, OWL.Ontology) for v in g.objects(s, OWL.versionIRI)}
     if len(found) > 1:
         raise Failed(f"{os.path.basename(path)}: more than one owl:versionIRI")
@@ -343,7 +346,8 @@ def expand_files(paths):
     out = []
     for path in paths:
         if os.path.isdir(path):
-            found = sorted(os.path.join(d, f) for d, _, names in os.walk(path) for f in names if f.endswith(RDF_SUFFIXES))
+            found = sorted((os.path.join(d, f) for d, _, names in os.walk(path) for f in names if f.endswith(RDF_SUFFIXES)),
+                           key=lambda p: p.replace(os.sep, "/"))   # one order on every system
             if not found:
                 raise Failed(f"no .ttl or .nt file under {os.path.basename(path)}")
             out += found
@@ -373,8 +377,10 @@ def graph_names(files, mapping, base):
             names[path] = (v, "owl:versionIRI")
         elif path in mapping:
             names[path] = (mapping[path], "graphs")
+        elif os.path.splitdrive(path)[0].lower() != os.path.splitdrive(base)[0].lower():
+            raise Failed(f"{os.path.basename(path)} is on another drive than the run configuration; name its graph in graphs")
         else:
-            names[path] = (FILE_GRAPH + urllib.parse.quote(os.path.relpath(path, base), safe="/"), "file name")
+            names[path] = (FILE_GRAPH + urllib.parse.quote(os.path.relpath(path, base).replace(os.sep, "/"), safe="/"), "file name")
     taken = [g for g, _ in names.values()]
     if len(set(taken)) != len(taken):
         raise Failed("two files would have the same graph name; name one in graphs")
@@ -400,7 +406,8 @@ def default_shapes(paths, inverse=None):
     SH = Namespace("http://www.w3.org/ns/shacl#")
     data = Graph()
     for path in paths:
-        data.parse(path)
+        os.stat(path)
+        data.parse(path, format="nt" if path.endswith(".nt") else "turtle")
     shapes = Graph()
     shapes.bind("sh", SH)
     classes = sorted({o for o in data.objects(None, RDF.type)
@@ -479,7 +486,7 @@ def input_list(export_dir, data, shapes, names, graph_of=None):
     that is no release graph was never in the store and is read from the repository; it is marked so.
     In files mode, graph_of gives each data file's graph name and names is empty. Raises Failed when an
     expected graph is missing from the export."""
-    with open(os.path.join(export_dir, "graphs.tsv"), encoding="utf-8") as f:
+    with open(os.path.join(export_dir, "graphs.tsv"), newline="", encoding="utf-8") as f:
         by_graph = {row[1]: os.path.join(export_dir, row[0]) for row in csv.reader(f, delimiter="\t") if row}
     rows, versions = [], {}
     for path in data:
@@ -508,6 +515,7 @@ def literal_terms(path):
 
     def plain(t):
         return Literal(str(t)) if isinstance(t, Literal) and t.datatype == XSD.string else t
+    os.stat(path)
     return {tuple(plain(t) for t in triple) for triple in Graph().parse(path, format="nt")}
 
 
@@ -545,10 +553,15 @@ def compare_reports(rebuild, baseline):
 
 # Running ------------------------------------------------------------------------------------------
 
+def slashed(path):
+    """The path as a report names it: with forward slashes on every computer."""
+    return path.replace(os.sep, "/")
+
+
 def run_command(cmd, cwd=None, env=None, capture=False):
     """Runs one command with stdin closed; returns (exit code, captured stdout or None)."""
     result = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, text=True,
-                            capture_output=capture)
+                            capture_output=capture, encoding="utf-8", errors="replace")
     return result.returncode, (result.stdout if capture else None)
 
 
@@ -628,9 +641,12 @@ class Driver:
             return list(self.cfg["data"]), list(self.cfg["shapes"]), {}
         lists = []
         for kind in ("data", "shapes"):
-            code, text = self.run(list(PY) + [self.cfg["inputs_script"], kind], capture=True)
+            code, text = self.run(list(PY) + [self.cfg["inputs_script"], kind], capture=True,
+                                  env={**os.environ, "PYTHONIOENCODING": "utf-8"})
             if code != 0:
                 raise Failed(f"inputs_script {kind} exited {code}")
+            if "\ufffd" in text:   # a path read wrongly could name another file
+                raise Failed(f"inputs_script {kind} must print its paths in UTF-8")
             paths = [line for line in text.splitlines() if line]
             if not paths or not all(os.path.isabs(p) for p in paths):
                 raise Failed(f"inputs_script {kind} must print one absolute path per line")
@@ -677,16 +693,16 @@ class Driver:
                          "class used, each predicate's observed counts), and n10s's defaults apply: literals become "
                          "properties, IRIs relationships")
         manifest = {"mode": self.cfg["mode"],
-                    "data": [{"path": p, "sha256": sha256_file(p), **({"graph": self.graphs[p][0], "graph_from": self.graphs[p][1]}
+                    "data": [{"path": slashed(p), "sha256": sha256_file(p), **({"graph": self.graphs[p][0], "graph_from": self.graphs[p][1]}
                                                                       if self.files else {})} for p in self.data],
-                    "shapes": [{"path": p, "sha256": sha256_file(p)} for p in self.shapes],
-                    "catalogs": [{"path": c, "sha256": sha256_file(c)} for c in self.catalogs()],
+                    "shapes": [{"path": slashed(p), "sha256": sha256_file(p)} for p in self.shapes],
+                    "catalogs": [{"path": slashed(c), "sha256": sha256_file(c)} for c in self.catalogs()],
                     "default_shapes": self.default_shapes, "notes": notes}
         if self.cfg.get("candidate"):
             manifest["candidate"] = True
             manifest["projection_config_sha256"] = sha256_file(self.cfg["projection_config"])
             manifest["projection_files"] = {name: sha256_file(self.out_file(name)) for name in PROJECTION_FILES}
-        with open(self.out_file("run-manifest.json"), "w", encoding="utf-8") as f:
+        with open(self.out_file("run-manifest.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(manifest, f, indent=2)
             f.write("\n")
         for note in notes:
@@ -985,12 +1001,12 @@ class Driver:
                 raise Failed("the candidate projection configuration differs from the completed project run")
             if manifest.get("projection_files") != {name: sha256_file(self.out_file(name)) for name in PROJECTION_FILES}:
                 raise Failed("the candidate projection files differ from the completed project run")
-        recorded = {e["path"]: e["sha256"] for e in manifest["data"] + manifest["shapes"]}
-        now = {p: sha256_file(p) for p in self.data + self.shapes if os.path.isfile(p)}
+        recorded = {slashed(e["path"]): e["sha256"] for e in manifest["data"] + manifest["shapes"]}
+        now = {slashed(p): sha256_file(p) for p in self.data + self.shapes if os.path.isfile(p)}
         if recorded != now:
             raise Failed("the inputs differ from the ones out/run-manifest.json records: run project again first")
-        catalogs = {c: sha256_file(c) for c in self.catalogs()}
-        if {e["path"]: e["sha256"] for e in manifest.get("catalogs", [])} != catalogs:
+        catalogs = {slashed(c): sha256_file(c) for c in self.catalogs()}
+        if {slashed(e["path"]): e["sha256"] for e in manifest.get("catalogs", [])} != catalogs:
             raise Failed("the catalogs differ from the ones out/run-manifest.json records: run project again first")
 
     def finish(self):
@@ -1089,10 +1105,12 @@ def main(argv, *, managed_driver=None):
     except (OSError, ValueError) as exc:
         print(f"ERROR {q(error_line('the run stopped', exc))}", file=sys.stderr)
         return 2
-    print(f"{q(len(steps))} configured steps passed; outputs in {q(cfg['out'])}")
+    print(f"{q(len(steps))} configured steps passed; outputs in {q(slashed(cfg['out']))}")
     return 0
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every host
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.stdout.reconfigure(line_buffering=True)   # this run's lines stay in order with the scripts' output
     sys.exit(main(sys.argv[1:]))

@@ -60,11 +60,12 @@ def build(jar, releases, docs, module, version, java="java"):
     try:
         run = subprocess.run([java, "-jar", jar, "-ontFile", os.path.join(package, f"{module}.ttl"), "-outFolder",
                               staging, "-rewriteAll", "-noPlaceHolderText", "-lang", "en"],
-                             capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL, encoding="utf-8",
+                             errors="replace")   # Java writes in the computer's own character set
         if run.returncode != 0 or not os.path.isfile(os.path.join(staging, "index-en.html")):
             print(f"FAIL widoco: {module} {version}: {(run.stdout + run.stderr).strip()[-500:]}")
             return False
-        with open(os.path.join(staging, "docs-source.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(staging, "docs-source.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump({"module": module, "version": version,
                        "manifest_sha256": sha256(os.path.join(package, "manifest.json")),
                        "built_with": os.path.basename(jar)}, f, indent=2, sort_keys=True)
@@ -81,8 +82,9 @@ def build(jar, releases, docs, module, version, java="java"):
                     os.rename(old, out)   # the previous pages go back where check_docs.py looks for them
                 except OSError as restore:
                     # Leave the previous pages where they are and say where, so a person can move them back.
+                    kept, place = (p.replace(os.sep, "/") for p in (old, out))
                     print(f"FAIL promote: {module} {version}: {exc}; restoring the previous pages also failed "
-                          f"({restore}); they are at {old}: move that folder back to {out}")
+                          f"({restore}); they are at {kept}: move that folder back to {place}")
                     return False
             print(f"FAIL promote: {module} {version}: {exc}; the previous pages are unchanged")
             return False
@@ -92,7 +94,7 @@ def build(jar, releases, docs, module, version, java="java"):
     finally:
         if staging and os.path.isdir(staging):
             shutil.rmtree(staging)
-    print(f"built {out}")
+    print(f"built {out.replace(os.sep, '/')}")
     return True
 
 
@@ -124,4 +126,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

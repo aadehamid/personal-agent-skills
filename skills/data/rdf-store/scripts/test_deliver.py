@@ -110,7 +110,7 @@ class Base(unittest.TestCase):
             "Content-Type": "application/sparql-update"})).read()
 
     def write(self, name, text):
-        (self.dir / name).write_text(text, encoding="utf-8")
+        (self.dir / name).write_text(text, encoding="utf-8", newline="\n")
 
     def release(self, version, days, **changes):
         """The files of one release, its question and its delivery file."""
@@ -158,7 +158,7 @@ basis = "Lending rules"
         report = self.dir / f"report-{next(self.numbers)}.json"
         code, out = self.run_tool("load", self.dir / f"delivery-{version}.toml", "--slot", slot, "--report", report,
                                   *more)
-        return code, out, json.loads(report.read_text()) if report.exists() else None
+        return code, out, json.loads(report.read_text(encoding="utf-8")) if report.exists() else None
 
     def status(self, *more):
         code, out = self.run_tool("status", self.dir / "current.json", *more)
@@ -168,7 +168,7 @@ basis = "Lending rules"
         path = self.dir / "current.json"
         if not path.exists():
             return None
-        c = json.loads(path.read_text())["current"]
+        c = json.loads(path.read_text(encoding="utf-8"))["current"]
         return c["slot"], c["release"]["graphs"]
 
     def held(self, slot):
@@ -437,8 +437,8 @@ class Failures(Base):
         self.write("lending-1.0.0.ttl", (self.dir / "lending-1.0.0.ttl").read_text(encoding="utf-8")
                    + "e:Loan e:open false .")
         path = self.dir / "days-1.0.0.toml"
-        path.write_text(path.read_text().replace(f'"21"^^<{INTEGER}>',
-                                                 '"false"^^<http://www.w3.org/2001/XMLSchema#boolean>'))
+        path.write_text(path.read_text(encoding="utf-8").replace(f'"21"^^<{INTEGER}>',
+                                                 '"false"^^<http://www.w3.org/2001/XMLSchema#boolean>'), encoding="utf-8", newline="\n")
         self.deliver_first()
         self.server.answer = lambda found: found.replace(b'"false"', b'"yes"')
         self.assertEqual(self.status()[:2], (1, "damaged"))
@@ -480,7 +480,7 @@ class Failures(Base):
         record, checks = self.dir / "current.json", deliver.checks
 
         def meanwhile(*args):
-            record.write_text(record.read_text() + "\n")
+            record.write_text(record.read_text(encoding="utf-8") + "\n", encoding="utf-8", newline="\n")
             return checks(*args)
         with mock.patch.object(deliver, "checks", meanwhile):
             code, out, _ = self.load("1.1.0", "b")
@@ -540,10 +540,10 @@ class Freshness(Base):
                                (delivery, "Lending desk", "Another desk"), (question, "Lending rules", "Other rules"),
                                (question, '"21"', '"99"'), (self.dir / "q.rq", "?d }", "?d  }")):
             with self.subTest(new=new):
-                before = path.read_text()
-                path.write_text(before.replace(old, new))
+                before = path.read_text(encoding="utf-8")
+                path.write_text(before.replace(old, new), encoding="utf-8", newline="\n")
                 code, state, out = self.status("--contract", delivery)
-                path.write_text(before)
+                path.write_text(before, encoding="utf-8", newline="\n")
                 self.assertEqual((code, state), (1, "stale"), out)
                 self.assertIn("other questions or terms", out)
                 self.assertIn("read the release files" if new == '"use-files"' else "consumer: stop", out)
@@ -551,7 +551,7 @@ class Freshness(Base):
     def test_a_copy_is_stale_when_a_release_file_was_packed_again(self):
         self.deliver_first()
         path = self.dir / "lending-1.0.0.ttl"
-        path.write_text(path.read_text(encoding="utf-8") + "# packed again\n", encoding="utf-8")
+        path.write_text(path.read_text(encoding="utf-8") + "# packed again\n", encoding="utf-8", newline="\n")
         code, state, out = self.status("--contract", self.dir / "delivery-1.0.0.toml")
         self.assertEqual((code, state), (1, "stale"), out)
         self.assertIn("other release files", out)
@@ -569,7 +569,7 @@ class Freshness(Base):
 
     def test_the_record_names_the_release_and_needs_no_other_file(self):
         self.deliver_first()
-        current = json.loads((self.dir / "current.json").read_text())["current"]
+        current = json.loads((self.dir / "current.json").read_text(encoding="utf-8"))["current"]
         self.assertEqual([f["sha256"] for f in current["release"]["files"]],
                          [deliver.digest(self.dir / f"{n}-1.0.0.ttl") for n in ("lending", "fines")])
         self.assertEqual([f["graphs"] for f in current["release"]["files"]], [[OLD[1][1]], [OLD[1][0]]])
@@ -603,13 +603,13 @@ class Input(Base):
                 self.assertEqual((self.load("1.0.0", "a")[0], self.server.seen), (2, []))
         self.delivery("1.0.0")
         path = self.dir / "delivery-1.0.0.toml"
-        good = path.read_text()
+        good = path.read_text(encoding="utf-8")
         for old, new in (("/b/", "/a/"), ("http://", "ftp://"), ("http://", "http://user:word@"),
                          ("[slots.a]\n", "[slots.a]\nmore = \"x\"\n")):
             with self.subTest(new=new):
-                path.write_text(good.replace(old, new))
+                path.write_text(good.replace(old, new), encoding="utf-8", newline="\n")
                 self.assertEqual((self.load("1.0.0", "a")[0], self.server.seen), (2, []))
-        path.write_text(good)
+        path.write_text(good, encoding="utf-8", newline="\n")
         self.assertEqual(self.load("1.0.0", "c")[0], 2)
 
     def test_a_release_file_that_changes_while_it_is_read_is_refused(self):
@@ -633,9 +633,9 @@ class Input(Base):
 
         def later(name):   # the file is put back as soon as it was parsed
             found = read(name)
-            path.write_text(good, encoding="utf-8")
+            path.write_text(good, encoding="utf-8", newline="\n")
             return found
-        path.write_text(good.replace("Lending rules", "Other rules"), encoding="utf-8")
+        path.write_text(good.replace("Lending rules", "Other rules"), encoding="utf-8", newline="\n")
         with mock.patch.object(ca, "read_contract", later):
             delivery = deliver.Delivery(self.dir / "delivery-1.0.0.toml", True)
         self.assertEqual(delivery.terms["questions"][0], delivery.questions[0][3])
@@ -650,7 +650,7 @@ class Input(Base):
         for name in ("empty.ttl", "empty.nq"):
             self.write(name, "# nothing\n")
             self.delivery("1.0.0", files=["lending-1.0.0.ttl", name])
-            with open(self.dir / "delivery-1.0.0.toml", "a") as f:
+            with open(self.dir / "delivery-1.0.0.toml", "a", encoding="utf-8", newline="\n") as f:
                 f.write('[graphs]\n"empty.ttl" = "https://e.org/empty"\n' if name == "empty.ttl" else "")
             self.assertEqual((self.load("1.0.0", "a")[0], self.server.seen), (2, []))
 
@@ -658,7 +658,7 @@ class Input(Base):
         self.write("shapes.ttl", "<https://e.org/S> a <https://e.org/Shape> .")
         self.delivery("1.0.0", files=["lending-1.0.0.ttl", "shapes.ttl"])
         self.assertEqual(self.load("1.0.0", "a")[0], 2)
-        with open(self.dir / "delivery-1.0.0.toml", "a") as f:
+        with open(self.dir / "delivery-1.0.0.toml", "a", encoding="utf-8", newline="\n") as f:
             f.write('[graphs]\n"shapes.ttl" = "https://e.org/shapes"\n')
         self.assertEqual(self.load("1.0.0", "a")[0], 0)
         self.assertEqual(self.current(), ("a", [LENDING.format("1.0.0"), "https://e.org/shapes"]))
@@ -667,27 +667,27 @@ class Input(Base):
         self.assertEqual(self.status()[0], 2)
         self.deliver_first()
         record = self.dir / "current.json"
-        good = json.loads(record.read_text())
+        good = json.loads(record.read_text(encoding="utf-8"))
         for spoil in (lambda c: c.pop("release"), lambda c: c.update(urls={}), lambda c: c.update(answers=[{}]),
                       lambda c: c.pop("terms"), lambda c: c.update(loaded_at="2026-12-22T10:00:00"),
                       lambda c: c.update(fresh_days="30")):
             bad = json.loads(json.dumps(good))
             spoil(bad["current"])
-            record.write_text(json.dumps(bad))
+            record.write_text(json.dumps(bad), encoding="utf-8", newline="\n")
             self.assertEqual(self.status()[0], 2)
             self.assertEqual(self.load("1.1.0", "b")[0], 2)
         for text in ("", "[]", "{}", '{"record": "other", "current": {}}'):
-            record.write_text(text)
+            record.write_text(text, encoding="utf-8", newline="\n")
             self.assertEqual(self.status()[0], 2)
 
     def test_a_report_replaces_nothing(self):
         self.write("earlier.json", "{}")
         for name in ("earlier.json", "lending-1.0.0.ttl", "current.json", "days-1.0.0.toml"):
-            before = (self.dir / name).read_text() if (self.dir / name).exists() else None
+            before = (self.dir / name).read_text(encoding="utf-8") if (self.dir / name).exists() else None
             code, _ = self.run_tool("load", self.dir / "delivery-1.0.0.toml", "--slot", "a",
                                     "--report", self.dir / name)
             self.assertEqual((code, self.server.seen), (2, []))
-            self.assertEqual((self.dir / name).read_text() if before else None, before)
+            self.assertEqual((self.dir / name).read_text(encoding="utf-8") if before else None, before)
 
     def test_the_template_is_a_sound_delivery_file(self):
         text = (Path(deliver.__file__).parents[1] / "templates/delivery.toml").read_text(encoding="utf-8")

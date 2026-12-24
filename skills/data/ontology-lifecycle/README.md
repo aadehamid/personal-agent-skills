@@ -11,6 +11,7 @@ This README is for people. Agents read `SKILL.md`.
 | Path | Who reads it | What it does |
 |---|---|---|
 | `SKILL.md` | the agent | How to handle an incident and how to set up what is watched. |
+| `scripts/portable.py` | `watch.py` | A byte-identical copy of ontology-engineering's `portable.py`: locks and replacing a file on Linux, macOS and Windows. The repository's `scripts/test_shared_request.py` keeps it equal to the master. |
 | `scripts/watch.py` | the agent | Looks at every watched item, keeps the ledger of cases, and gives each use a state. Its docstring holds the file format and the exit codes. |
 | `templates/watch.toml` | the project | What is watched, for which uses, who acts, and what stops on its own. |
 | `scripts/retire.py` | the agent | Says whether a term or a release may be deprecated, lose support or be retired today, and what is missing. |
@@ -61,6 +62,12 @@ A property ends in one of four ways. It is *in sync*. It was *updated*: the mode
 
 The model assumes that a receipt is true. The models are kept in step with the script by hand.
 
+## On Windows
+
+On each change, CI runs the tests of these scripts on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+
+- Skipped there: a folder that its mode closes, and a link in place of the lock file, since many Windows accounts cannot make a link. The TLA+ models and the CrossHair conditions are checked on Linux.
+
 ## What it does not do
 
 - It stops no program. Each consumer has to ask `watch.py status watch.toml --use <id>` before it reads, and go on only on exit 0.
@@ -87,4 +94,4 @@ The model assumes that a receipt is true. The models are kept in step with the s
 - It runs the check, the witness and the checker commands that the watch file names. It cannot stop such a command from writing files, and it does not notice when the program behind a checker command becomes another one.
 - The ledger holds no text of a document. For a changed property it names the file, and `assurance.py` shows the lines. The words that a person gives to `report` or `dismiss` are kept as given.
 - The ledger shows an edited or missing line in the middle, not lines cut from the end. Keep it under version control or in a backup.
-- It needs a file system with `flock`, on macOS or Linux.
+- It needs a file system whose locks work. Some network drives do not have them.

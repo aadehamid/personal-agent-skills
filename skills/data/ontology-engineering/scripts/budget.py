@@ -32,7 +32,7 @@ Each operation reads, decides and writes under one exclusive lock on LEDGER.lock
 last of the allowance cannot both win. The ledger is created and replaced atomically, so an interrupted worker
 leaves no ledger, the old one or the new one, and a worker that restarts reads its open reservations with status. The ledger, its lock
 and a temporary file while it is replaced are the only files written; nothing opens a network connection. The
-lock needs a POSIX host (Linux or macOS) whose file system supports flock. Nothing else may write the ledger
+lock needs a file system that supports locks: flock on macOS and Linux, LockFileEx on Windows. Nothing else may write the ledger
 while workers use it.
 
 Exit 0: done, or a duplicate that changed nothing. Exit 1: refused; the REFUSED line says why and nothing
@@ -41,7 +41,6 @@ Exit 0: done, or a duplicate that changed nothing. Exit 1: refused; the REFUSED 
 """
 import argparse
 import copy
-import fcntl
 import json
 import os
 import re
@@ -49,6 +48,9 @@ import secrets
 import stat
 import sys
 import time
+
+sys.dont_write_bytecode = True   # importing portable must write no __pycache__ beside the scripts
+import portable  # noqa: E402
 
 LEDGER_VERSION = "ontology-budget/1"
 INPUT_LIMIT = 4 << 20
@@ -287,7 +289,7 @@ def parse(raw):
 
 def read_bytes(path):
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = portable.open_plain(path, os.O_RDONLY)
     except OSError as exc:
         raise Invalid(f"cannot open the ledger {path}: {exc.strerror}") from None
     try:
@@ -330,7 +332,7 @@ def write_temporary(path, ledger):
     """Write the whole ledger to a temporary file beside path; return the folder and the temporary file."""
     folder = os.path.dirname(os.path.abspath(path))
     tmp = os.path.join(folder, f".{os.path.basename(path)}.{secrets.token_hex(8)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    fd = portable.open_plain(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     try:
         write_all(fd, encode(ledger))
     except BaseException:
@@ -357,29 +359,42 @@ def sync_folder(folder):
 
 
 class Locked:
-    """An exclusive flock on LEDGER.lock, held for one read, decide and write."""
+    """An exclusive lock on LEDGER.lock, held for one read, decide and write."""
 
     def __init__(self, path):
         self.path = f"{path}.lock"
 
     def __enter__(self):
         try:
-            self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+            self.fd = portable.open_plain(self.path, os.O_RDWR | os.O_CREAT, 0o644, steady=True)
         except OSError as exc:
             raise Invalid(f"cannot open the lock {self.path}: {exc.strerror}") from None
-        if not stat.S_ISREG(os.fstat(self.fd).st_mode):
+        try:
+            if not stat.S_ISREG(os.fstat(self.fd).st_mode):
+                raise Invalid(f"the lock {self.path} is not a regular file")
+            portable.lock(self.fd)
+        except BaseException:
             os.close(self.fd)
-            raise Invalid(f"the lock {self.path} is not a regular file")
-        fcntl.flock(self.fd, fcntl.LOCK_EX)
+            raise
         return self
 
     def __exit__(self, *exc):
-        fcntl.flock(self.fd, fcntl.LOCK_UN)
-        os.close(self.fd)
+        try:
+            portable.unlock(self.fd)
+        finally:
+            os.close(self.fd)
+
+
+def one_place(path):
+    """The path with its folder's own name in place of any link to it, so that the lock and the ledger stay beside each
+    other when somebody points the link elsewhere meanwhile."""
+    folder, name = os.path.split(path)
+    return os.path.join(os.path.realpath(folder or "."), name)
 
 
 def transact(path, op, now=None):
     """Read the ledger, apply one operation and write the result, all under the ledger's lock."""
+    path = one_place(path)
     with Locked(path):
         ledger = load(path)
         after, outcome = apply(ledger, op, int(time.time()) if now is None else now)
@@ -391,13 +406,14 @@ def transact(path, op, now=None):
 def store(path, ledger):
     """Replace the ledger at path atomically. Holds no lock: transact calls it under the lock."""
     folder, tmp = write_temporary(path, ledger)
-    os.replace(tmp, path)
+    portable.replace(tmp, path)
     sync_folder(folder)
 
 
 def init(path, values):
     """Create the ledger whole or not at all; an existing file, or a link, at path is never replaced."""
     ledger = check({"ledger": LEDGER_VERSION, **values, "entries": []})
+    path = one_place(path)
     with Locked(path):
         try:
             folder, tmp = write_temporary(path, ledger)
@@ -414,7 +430,7 @@ def init(path, values):
             os.unlink(tmp)
             raise Invalid(f"the ledger {path} already exists; init never replaces one")
         try:
-            os.replace(tmp, path)
+            portable.replace(tmp, path)
         except OSError as exc:
             os.unlink(tmp)
             raise Invalid(f"cannot create the ledger {path}: {exc.strerror}") from None
@@ -489,8 +505,9 @@ def operation(args):
 
 
 def main(argv=None):
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
+    for stream, errors in ((sys.stdout, "surrogateescape"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=errors)
     try:
         args = parser().parse_args(argv)
         if args.op == "init":

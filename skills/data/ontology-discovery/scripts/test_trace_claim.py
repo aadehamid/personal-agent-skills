@@ -6,7 +6,6 @@ import hashlib
 import itertools
 import json
 import os
-import resource
 import shutil
 import subprocess
 import sys
@@ -87,14 +86,14 @@ class Project:
         sources = sources or self.write_sources()
         claim = claim or self.dir / "claim.toml"
         r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(sources), "--claim", str(claim),
-                            "--report", str(self.dir / report)], capture_output=True, text=True)
+                            "--report", str(self.dir / report)], capture_output=True, text=True, encoding="utf-8")
         packet = None
         path = self.dir / report
         if r.returncode != 2:
             packet = json.loads(path.read_text(encoding="utf-8"))
         elif report == "packet.json" and path.exists():
             # Exit 2 writes nothing: a packet.json there is the one the test made before the run.
-            self.case.assertEqual(path.read_text(), "keep me")
+            self.case.assertEqual(path.read_text(encoding="utf-8"), "keep me")
         return r.returncode, r.stdout + r.stderr, packet
 
 
@@ -273,7 +272,7 @@ class Unresolved(unittest.TestCase):
         p.source("S1", "policy.md", POLICY)
         p.claim([basis()])
         p.write_sources()
-        (p.dir / "policy.md").write_text(POLICY + "Amended.\n", encoding="utf-8")
+        (p.dir / "policy.md").write_text(POLICY + "Amended.\n", encoding="utf-8", newline="\n")
         code, out, packet = p.run(sources=p.dir / "sources.toml")
         self.assertEqual(packet["basis"][0]["status"], "unresolved")
         self.assertIn("not the version recorded", packet["basis"][0]["reason"])
@@ -751,7 +750,7 @@ class Inputs(unittest.TestCase):
         p.file("packet.json", "keep me")
         code, out, _ = p.run()
         self.assertEqual(code, 2, out)
-        self.assertEqual((p.dir / "packet.json").read_text(), "keep me")
+        self.assertEqual((p.dir / "packet.json").read_text(encoding="utf-8"), "keep me")
 
     def test_unknown_or_missing_fields(self):
         p = Project(self)
@@ -801,15 +800,17 @@ class Inputs(unittest.TestCase):
         p = Project(self)
         p.source("S1", "policy.md", POLICY)
         claim = p.claim([basis()])
-        claim.write_text(claim.read_text().replace("ontology-claim/1", "ontology-claim/2"))
+        claim.write_text(claim.read_text(encoding="utf-8").replace("ontology-claim/1", "ontology-claim/2"), encoding="utf-8", newline="\n")
         self.refused(p, "ontology-claim/1")
 
     def test_a_source_path_that_leaves_the_project(self):
         p = Project(self)
         p.source("S1", "policy.md", POLICY)
-        p.sources[0]["path"] = "../policy.md"
         p.claim([basis()])
-        self.refused(p, "path")
+        for path in ("../policy.md", "/policy.md", *(("C:policy.md", "C:/policy.md") if os.name == "nt" else ())):
+            with self.subTest(path):
+                p.sources[0]["path"] = path
+                self.refused(p, "path")
 
 
 MARKER = "Zanzibar-Quill"
@@ -926,7 +927,7 @@ class RestrictedFailsClosed(unittest.TestCase):
                 if now is None:
                     (p.dir / "private.txt").unlink()
                 else:
-                    (p.dir / "private.txt").write_text(now)
+                    (p.dir / "private.txt").write_text(now, encoding="utf-8", newline="\n")
                 out = self.refused(p, sources=sources)
                 self.assertIn(f"source 2: its restricted material cannot be checked: {why}", out)
                 self.assertNotIn("pilot", out)
@@ -965,7 +966,7 @@ class ErrorsNeverEcho(unittest.TestCase):
         def missing_sources(p):
             return {"sources": p.dir / f"{MARKER} sources.toml"}
         def malformed_sources(p):
-            return {"sources": p.file(f"{MARKER} sources.toml", p.write_sources().read_text() + "\nextra = [\n")}
+            return {"sources": p.file(f"{MARKER} sources.toml", p.write_sources().read_text(encoding="utf-8") + "\nextra = [\n")}
         def repeated_table(p):
             return {"sources": p.file("sources2.toml", f'sources = "ontology-sources/1"\n[{MARKER}]\n[{MARKER}]\n')}
         def repeated_inline_key(p):
@@ -990,7 +991,7 @@ class ErrorsNeverEcho(unittest.TestCase):
         p.claim([basis()])
         r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(p.write_sources()),
                             "--claim", str(p.dir / "claim.toml"), "--report", "Review", f"{MARKER}.json"],
-                           capture_output=True, text=True, cwd=p.dir)
+                           capture_output=True, text=True, cwd=p.dir, encoding="utf-8")
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertNotIn(MARKER, r.stdout + r.stderr)
         self.assertIn("ERROR the command line is not valid", r.stderr)
@@ -1110,6 +1111,7 @@ class StructuralGuarantee(unittest.TestCase):
                 self.assertEqual("the glossary link GLOSSARY.md#approval does not resolve" not in packet["to_review"],
                                  resolves, out)
 
+    @unittest.skipIf(sys.platform == "win32", "needs a limit on file size")
     def test_a_report_that_cannot_be_written_in_full_is_removed(self):
         import resource
         p = Project(self)
@@ -1118,7 +1120,7 @@ class StructuralGuarantee(unittest.TestCase):
         r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(p.write_sources()),
                             "--claim", str(p.dir / "claim.toml"), "--report", str(p.dir / "packet.json")],
                            capture_output=True, text=True,
-                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128)))
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128)), encoding="utf-8")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("ERROR cannot write the report in full; nothing was kept", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
@@ -1128,7 +1130,7 @@ class StructuralGuarantee(unittest.TestCase):
         p = Project(self)
         p.source("S1", "policy.md", POLICY)
         claim = p.claim([basis()])
-        claim.write_text(claim.read_text().replace('id = "C1"', "id = " + "9" * 4500))
+        claim.write_text(claim.read_text(encoding="utf-8").replace('id = "C1"', "id = " + "9" * 4500), encoding="utf-8", newline="\n")
         code, out, packet = p.run()
         self.assertEqual(code, 2, out)
         self.assertIn("ERROR cannot read the claim: it is not valid TOML", out)
@@ -1209,7 +1211,9 @@ class AuthorScreen(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("records the same file as source", out)
 
+    @unittest.skipIf(sys.platform == "win32", "needs a limit on file size")
     def test_a_partial_report_that_cannot_be_removed_is_named_as_left(self):
+        import resource
         p = Project(self)
         p.source("S1", "policy.md", POLICY)
         p.claim([basis()])
@@ -1219,7 +1223,7 @@ class AuthorScreen(unittest.TestCase):
         r = subprocess.run([sys.executable, "-c", wrapper, str(HERE / "trace_claim.py"), "--sources",
                             str(p.write_sources()), "--claim", str(p.dir / "claim.toml"), "--report",
                             str(p.dir / "packet.json")], capture_output=True, text=True,
-                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128)))
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128)), encoding="utf-8")
         out = r.stdout + r.stderr
         self.assertEqual(r.returncode, 2, out)
         self.assertIn("could not be removed", out)
@@ -1237,6 +1241,12 @@ class AuthorScreen(unittest.TestCase):
     def test_equivalent_spellings_of_restricted_names_are_caught(self):
         cases = {"a path with ./": ({"path": "evidence/internal-memo.md"}, "./evidence/internal-memo.md",
                                     "See evidence/internal-memo.md for the background."),
+                 "a path with the other slash": ({"path": "evidence/internal-memo.md"}, "evidence/internal-memo.md",
+                                                 "See evidence\\internal-memo.md for the background."),
+                 "a path with both slashes": ({"path": "evidence/legal/internal-memo.md"}, "evidence/legal/internal-memo.md",
+                                              "See evidence\\legal/internal-memo.md for the background."),
+                 "a path as a program writes it": ({"path": "evidence/legal/internal-memo.md"}, "evidence/legal/internal-memo.md",
+                                                   "See evidence\\\\legal\\\\internal-memo.md for the background."),
                  "a decomposed title": ({"title": "Caf\u00e9 expansion plan"}, "memo.md",
                                         "The Cafe\u0301 expansion plan sets the dates.")}
         for label, (meta, path, inference) in cases.items():

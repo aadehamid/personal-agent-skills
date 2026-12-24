@@ -63,6 +63,7 @@ or does not give its answers, or a trace or an unread file was found. Exit 2: an
 nothing was changed.
 """
 import argparse
+import contextlib
 import hashlib
 import html
 import io
@@ -80,6 +81,7 @@ from pathlib import Path, PurePosixPath
 
 from rdflib import BNode, Dataset, Graph, Literal, URIRef
 from rdflib.namespace import OWL, RDF, RDFS, SH, SKOS, XSD
+from rdflib.plugins.shared.jsonld import context as jsonld
 from rdflib.query import Result
 from rdflib.util import guess_format
 
@@ -97,7 +99,7 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 PACKED = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ\0", b"7z\xbc\xaf\x27\x1c", b"\x28\xb5\x2f\xfd", b"%PDF")
 ZIPS = (".zip", ".xlsx", ".docx", ".pptx", ".odt", ".ods", ".epub", ".jar", ".whl")
 SUFFIXES = {".ttl": "turtle", ".turtle": "turtle", ".n3": "n3", ".nt": "nt", ".nq": "nquads", ".nquads": "nquads",
-            ".trig": "trig", ".trix": "trix", ".rdf": "xml", ".owl": "xml", ".jsonld": "json-ld"}
+            ".trig": "trig", ".trix": "trix", ".rdf": "xml", ".owl": "xml", ".jsonld": "json-ld", ".json-ld": "json-ld"}
 
 
 class Refused(Exception):
@@ -314,7 +316,7 @@ class Pack:
     def add(self, entry, where, seen):
         name = words(entry["path"], f"{where}: path")
         path = PurePosixPath(name)
-        if path.is_absolute() or ".." in path.parts or "\\" in name or str(path) != name or name in seen:
+        if Path(name).anchor or ".." in path.parts or "\\" in name or str(path) != name or name in seen:
             raise Invalid(f"{where}: path must be a file inside the pack, named once")
         if (self.dir / name).resolve() != self.dir.resolve() / name:
             raise Invalid(f"{where} is a link, or lies behind one")
@@ -484,25 +486,34 @@ def markers(pack, model):
             *(("a text of the pack", t) for t in sorted(texts) if len(plain(t)) >= 6 and plain(t) not in known)]
 
 
-def fetches(node):
-    """Whether JSON-LD names a context that lies elsewhere, which rdflib would fetch."""
-    if isinstance(node, list):
-        return any(map(fetches, node))
-    if not isinstance(node, dict):
-        return False
-    context = node.get("@context")
-    return "@import" in node or any(isinstance(c, str) for c in (context if isinstance(context, list) else [context])
-                                    ) or any(map(fetches, node.values()))
+class Elsewhere(Exception):
+    """A context that JSON-LD names but does not hold."""
+
+
+@contextlib.contextmanager
+def nothing_from_elsewhere():
+    """While this holds, rdflib loads no JSON-LD context by its address. rdflib has no setting for it, so this takes
+    the place of the one function through which it loads a context. test_demo.py shows that it does."""
+    read = jsonld.source_to_json
+
+    def refuse(*_, **__):
+        raise Elsewhere
+    jsonld.source_to_json = refuse
+    try:
+        yield
+    finally:
+        jsonld.source_to_json = read
 
 
 def rdf_terms(name, data, kind):
     """Every term of an RDF file in full, or why it cannot be read."""
     try:
-        if kind == "json-ld" and fetches(json.loads(data)):
-            return [], [f"{name}: UNREAD, JSON-LD with a context that lies elsewhere"]
         graph = Dataset()
-        graph.parse(data=data, format=kind, publicID=BASE)
+        with nothing_from_elsewhere():
+            graph.parse(data=data, format=kind, publicID=BASE)
         return [str(term) for quad in graph.quads() for term in quad if term is not None], []
+    except Elsewhere:
+        return [], [f"{name}: UNREAD, JSON-LD with a context that lies elsewhere"]
     except Exception:
         return [], [f"{name}: UNREAD, it is not valid RDF"]
 
@@ -517,7 +528,7 @@ def traces_in(name, data, marks):
     texts += [re.sub(r"<[^<>]*>", gap, t) for t in texts[:] for gap in ("", " ")]   # a text with markup inside it
     suffix = Path(name).suffix.lower()
     kind = SUFFIXES.get(suffix)
-    if (suffix, True) in ((".json", '"@context"' in texts[0]), (".xml", str(RDF) in texts[0])):
+    if (suffix, True) in ((".json", any('"@context"' in re.sub(r"\\u(00[0-9a-fA-F]{2})", lambda m: chr(int(m[1], 16)), t) for t in texts)), (".xml", str(RDF) in texts[0])):
         kind = {".json": "json-ld", ".xml": "xml"}[suffix]
     if kind:
         terms, wrong = rdf_terms(name, data, kind)
@@ -566,10 +577,10 @@ def scan(paths, marks):
             found = [Path(d) / n for d, folders, files in tree
                      for n in (*files, *(f for f in folders if (Path(d) / f).is_symlink()))]
             for folder in (Path(d) for d, *_ in tree if Path(d) != top):
-                out += named(str(folder.relative_to(top)), folder.name, marks)
-        out += [f"{path.relative_to(top)}: UNREAD, a folder that may not be opened" for path in closed]
-        for path in sorted(found):
-            name = str(path.relative_to(top)) if path != top else path.name
+                out += named(folder.relative_to(top).as_posix(), folder.name, marks)
+        out += [f"{path.relative_to(top).as_posix()}: UNREAD, a folder that may not be opened" for path in closed]
+        for path in sorted(found, key=lambda p: p.parts):   # Windows compares paths without their case
+            name = path.relative_to(top).as_posix() if path != top else path.name
             count += 1
             out += named(name, path.name, marks) if path != top else []
             if path != top and path.is_symlink():
@@ -620,7 +631,7 @@ def run(args):
         text = json.dumps(out, indent=2, ensure_ascii=False) + "\n"
         if args.export is not None:
             try:
-                with open(args.export, "x", encoding="utf-8") as f:
+                with open(args.export, "x", encoding="utf-8", newline="\n") as f:
                     f.write(text)
             except OSError as exc:
                 raise Invalid(f"cannot write the export: {type(exc).__name__}; it must be a new file") from None
@@ -657,4 +668,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main())

@@ -85,7 +85,7 @@ class Ledger:
     def tool(self, *args):
         lines = [f"{k} = {toml(v)}" for k, v in self.data.items() if not isinstance(v, list)]
         lines += [f"{k} = {toml(v)}" for k, v in self.data.items() if isinstance(v, list)]
-        (self.dir / "ledger.toml").write_text("\n".join(lines), encoding="utf-8")
+        (self.dir / "ledger.toml").write_text("\n".join(lines), encoding="utf-8", newline="\n")
         r = subprocess.run([sys.executable, str(TOOL), "--ledger", "ledger.toml", *args], cwd=self.dir,
                            capture_output=True, text=True, encoding="utf-8")
         self.case.assertNotIn("Traceback", r.stderr)
@@ -810,18 +810,18 @@ class PreviousReport(Base):
     def test_an_edited_report_is_refused(self):
         self.book.report("first.json")
         path = self.book.dir / "first.json"
-        good = json.loads(path.read_text())
+        good = json.loads(path.read_text(encoding="utf-8"))
         def sealed(d):
             return {**d, "digest": identities.digest(d)}
         body = {k: v for k, v in good.items() if k != "digest"}
-        path.write_text('{"events": [], ' + json.dumps(good)[1:])   # json would keep the second and hide the first
+        path.write_text('{"events": [], ' + json.dumps(good)[1:], encoding="utf-8", newline="\n")   # json would keep the second and hide the first
         self.assertEqual(self.book.report("twice.json", previous="first.json")[0], 2)
         for bad in (sealed({"identities": good["identities"]}), sealed({**body, "events": {}}),
                     sealed({**body, "events": []}), sealed({**body, "tables": []}), {**good, "to_review": []},
                     {**good, "events": good["events"][:1]},
                     {k: v for k, v in good.items() if k != "digest"}, [], "x"):
             with self.subTest(bad=type(bad)):
-                path.write_text(json.dumps(bad))
+                path.write_text(json.dumps(bad), encoding="utf-8", newline="\n")
                 code, out, _ = self.book.report("second.json", previous="first.json")
                 self.assertEqual(code, 2, out)
                 self.assertIn("not one this tool wrote, or was edited", out)
@@ -930,7 +930,7 @@ class Input(Base):
                 if data is not None:
                     path.write_bytes(data)
                 r = subprocess.run([sys.executable, str(TOOL), "--ledger", str(path), "--report", "r.json"],
-                                   cwd=self.book.dir, capture_output=True, text=True)
+                                   cwd=self.book.dir, capture_output=True, text=True, encoding="utf-8")
                 self.assertEqual((r.returncode, r.stderr), (2, ""))
                 self.assertTrue(r.stdout.startswith("ERROR "), r.stdout)
 
@@ -940,9 +940,9 @@ class Input(Base):
         self.assertIn("record x-1 has no identifier yet", report["to_review"])
 
     def test_an_existing_report_is_kept(self):
-        (self.book.dir / "report.json").write_text("mine")
+        (self.book.dir / "report.json").write_text("mine", encoding="utf-8", newline="\n")
         code, out = self.book.tool("--report", "report.json")
-        self.assertEqual((code, (self.book.dir / "report.json").read_text()), (2, "mine"), out)
+        self.assertEqual((code, (self.book.dir / "report.json").read_text(encoding="utf-8")), (2, "mine"), out)
 
     @unittest.skipIf(sys.platform == "win32", "needs a limit on file size")
     def test_a_report_that_cannot_be_written_in_full_leaves_nothing(self):
@@ -950,7 +950,7 @@ class Input(Base):
         self.book.tool("--report", "whole.json")
         r = subprocess.run([sys.executable, str(TOOL), "--ledger", "ledger.toml", "--report", "part.json"],
                            cwd=self.book.dir, capture_output=True, text=True,
-                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024)))
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024)), encoding="utf-8")
         self.assertEqual((r.returncode, r.stderr, (self.book.dir / "part.json").exists()), (2, "", False), r.stdout)
 
     def test_the_command_needs_one_task(self):
@@ -984,8 +984,8 @@ class EveryShortHistory(Base):
                 state, _ = identities.replay(read(data))
                 got = {x: (state.now(x)[0], sorted(state.records(state.now(x)[0]))) for x in ("p1", "p2", "p3")}
                 applied += 1
-            except identities.Invalid:
-                got, refused = None, refused + 1
+            except identities.Invalid as exc:
+                got, refused, story = None, refused + 1, (story, str(exc))
             self.assertEqual(got, expected, story)
         self.assertGreater(min(refused, applied), 100)
 
@@ -1022,10 +1022,11 @@ def model(story):
 
 
 def read(data):
-    with tempfile.NamedTemporaryFile("w", suffix=".toml", encoding="utf-8") as f:
-        f.write("\n".join(f"{k} = {toml(v)}" for k, v in sorted(data.items(), key=lambda kv: isinstance(kv[1], list))))
-        f.flush()
-        return identities.read_ledger(f.name)
+    with tempfile.TemporaryDirectory() as folder:       # Windows cannot open a temporary file a second time
+        path = Path(folder) / "ledger.toml"
+        path.write_text("\n".join(f"{k} = {toml(v)}" for k, v in sorted(data.items(), key=lambda kv: isinstance(kv[1], list))),
+                        encoding="utf-8", newline="\n")
+        return identities.read_ledger(path)
 
 
 # The rule for a link, checked over every combination here and symbolically by CrossHair in the check script.

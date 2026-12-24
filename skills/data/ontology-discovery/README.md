@@ -99,6 +99,12 @@ Two rules of `qualifiers.py` are pure functions too: which days a date of two nu
 
 The leak rule works on words, which CrossHair does not settle. A test therefore enumerates every text of up to four words and every passage of one to four words from a five-token vocabulary, with windows of two and three words. That is 1,218,360 cases. Each result is compared with a word map written by hand, which shows that case and trailing punctuation do not hide a word. These are bounded checks, not a general proof.
 
+## On Windows
+
+On each change, CI runs the tests of these scripts, those with spaCy and openpyxl too, on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+
+- Skipped there: the tests of a disk that is full, because they need a limit on file size. The CrossHair conditions are checked on Linux.
+
 ## Status
 
 - **Traces one claim** to permitted documents, compiled copies and interview transcripts, with its exception and contrary evidence.

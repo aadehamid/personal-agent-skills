@@ -6,6 +6,7 @@ The model in formal/ needs tla2tools.jar 1.7.4 in TLA2TOOLS. Without it, it is s
 REQUIRE_TLC=1 a missing TLA2TOOLS fails instead.
 """
 import contextlib
+import hashlib
 import io
 import itertools
 import json
@@ -110,7 +111,7 @@ def toml(value):
 
 def git(folder, *args):
     return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.org", *args],
-                          check=True, capture_output=True, text=True).stdout.strip()
+                          check=True, capture_output=True, text=True, encoding="utf-8").stdout.strip()
 
 
 class Library(unittest.TestCase):
@@ -140,7 +141,7 @@ class Library(unittest.TestCase):
     def write(self, name, text):
         path = self.dir / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
     def sha(self, name):
@@ -412,6 +413,12 @@ class FalseAlarms(Library):
         self.write("policy.md", "A loan lasts at most  21 days.\n")
         self.run_("scan")
 
+    def test_the_ledger_is_the_same_on_every_system(self):
+        """The digest was taken on macOS. The same bytes can be read wherever they were written."""
+        self.assertEqual(self.dismiss()[0], 0)
+        written = (self.dir / "watch.toml.cases.jsonl").read_bytes()
+        self.assertEqual(hashlib.sha256(written).hexdigest(), "75cb0b14b0cb8360f1ce940ae27cd793d103fd620318d2fac7d173f4383a0424", written.decode())
+
     def test_a_dismissed_difference_stays_quiet_and_the_next_one_does_not(self):
         code, out = self.dismiss()
         self.assertEqual(code, 0, out)
@@ -436,7 +443,7 @@ class FalseAlarms(Library):
         self.stays("not what was reviewed", review=review)
 
     def test_what_came_and_went_since_the_review_counts_too(self):
-        layout, review = (self.dir / "policy.md").read_text(), self.status()["open_cases"][0]["review"]
+        layout, review = (self.dir / "policy.md").read_text(encoding="utf-8"), self.status()["open_cases"][0]["review"]
         self.write("policy.md", "A loan lasts at most 14 days.\n")
         self.run_("scan")
         self.write("policy.md", layout)
@@ -486,15 +493,39 @@ class FalseAlarms(Library):
 
     def test_who_may_dismiss_is_read_after_the_wait_for_the_lock(self):
         review = self.status()["open_cases"][0]["review"]
-        lock = watch.fcntl.flock
+        lock = watch.portable.lock
 
         def waited(*args):
             self.items["policy"] |= {"owner": "head", "deputy": ""}
             self.file()
             return lock(*args)
 
-        with mock.patch.object(watch.fcntl, "flock", waited):
+        with mock.patch.object(watch.portable, "lock", waited):
             self.stays("only head may dismiss it", review=review)
+
+    @unittest.skipUnless(os.name == "nt", "macOS and Linux let a file be renamed while it is open")
+    def test_the_lock_file_keeps_its_name_while_a_command_holds_it(self):
+        lock, tried = watch.portable.lock, []
+
+        def taken(*args):
+            lock(*args)
+            for change in (lambda: os.rename(*names), lambda: os.unlink(names[0])):
+                with self.assertRaises(PermissionError):
+                    change()
+                tried.append(1)
+
+        names = str(self.dir / "watch.toml.cases.jsonl.lock"), str(self.dir / "elsewhere")
+        with mock.patch.object(watch.portable, "lock", taken):
+            self.assertEqual(self.dismiss()[0], 0)
+        self.assertEqual(len(tried), 2)
+
+    @unittest.skipIf(os.name == "nt", "many Windows accounts cannot make a link")
+    def test_a_link_in_place_of_the_lock_file_is_refused(self):
+        lock = self.dir / "watch.toml.cases.jsonl.lock"
+        lock.unlink()
+        lock.symlink_to(self.dir / "elsewhere")
+        self.assertEqual(self.dismiss()[0], 2)
+        self.assertFalse((self.dir / "elsewhere").exists())
 
     def test_a_case_that_reaches_more_uses_has_to_be_reviewed_again(self):
         review = self.status()["open_cases"][0]["review"]
@@ -545,6 +576,11 @@ class Checkers(Library):
         good = [sys.executable, "-c", "print('checker 1.7')"]
         self.item("tlc", "checker", program=good, says="1.7", seconds=20)
         self.assertEqual(self.run_("scan")[0], 0)
+        lines = "import sys; sys.stdout.buffer.write(b'ready\\r\\npassed\\r\\n')"   # as a program prints on Windows
+        self.items["tlc"]["look"] |= {"program": good[:2] + [lines], "says": "ready\npassed"}
+        (self.dir / "watch.toml.cases.jsonl").unlink()
+        self.assertEqual(self.look()[0], 0)
+        self.items["tlc"]["look"] |= {"program": good, "says": "1.7"}
         for change in ({"program": ["no-such-checker"]}, {"says": "1.8"},
                        {"program": good[:2] + ["print('1.7'); raise SystemExit(4)"]},
                        {"program": good[:2] + ["import time; print('1.7', flush=True); time.sleep(9)"], "seconds": 1}):
@@ -618,7 +654,7 @@ class Properties(Library):
         code, found, says = self.shown()
         self.assertEqual((code, found), (3, "blocked"))
         self.assertIn("the model is out of date and not the code", says)
-        self.write("model/steps.txt", (self.dir / "src/loans.py").read_text())
+        self.write("model/steps.txt", (self.dir / "src/loans.py").read_text(encoding="utf-8"))
         self.assertEqual(self.shown()[1], "blocked")   # the check passes, but nobody confirmed it at a revision
         self.confirm()
         code, found, _ = self.shown()
@@ -667,7 +703,7 @@ class Properties(Library):
         shutil.copytree(watch.SKILLS, skills, ignore=shutil.ignore_patterns("__pycache__"))
         clean = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
         done = subprocess.run([sys.executable, str(skills / "ontology-lifecycle" / "scripts" / "watch.py"), "status",
-                               str(self.file())], env=clean, capture_output=True, text=True)
+                               str(self.file())], env=clean, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
         self.assertFalse(list(skills.rglob("__pycache__")))
 
@@ -677,7 +713,7 @@ class Properties(Library):
         self.assertEqual(code, 3)
         self.assertIn("model/steps.txt changed", says)
         self.assertIn("run assurance.py on verified.toml", says)
-        self.assertNotIn("exemption", (self.dir / "watch.toml.cases.jsonl").read_text())
+        self.assertNotIn("exemption", (self.dir / "watch.toml.cases.jsonl").read_text(encoding="utf-8"))
         self.write("model/steps.txt", CODE + "# Seniors must ask.\n")
         self.shown()
         self.assertEqual(len(self.status()["open_cases"][0]["findings"]), 2)   # another change is another finding
@@ -687,7 +723,7 @@ class Properties(Library):
         self.assertFalse(list(self.dir.glob("wach*")))
 
     def test_a_map_that_is_another_one_for_a_moment_changes_nothing(self):
-        kept, look = (self.dir / "verified.toml").read_text(), watch.look
+        kept, look = (self.dir / "verified.toml").read_text(encoding="utf-8"), watch.look
 
         def for_a_moment(*args):
             self.write("verified.toml", kept.replace("[[property]]", "[[other]]"))
@@ -737,7 +773,7 @@ class Terms(Library):
         self.assertEqual(code, 0, out)
         self.items["memo"]["look"]["sha256"] = self.sha("base.json")
         self.assertIn(self.sha("base.json"), out)
-        self.assertNotIn("amount owed", (self.dir / "base.json").read_text())
+        self.assertNotIn("amount owed", (self.dir / "base.json").read_text(encoding="utf-8"))
         self.assertEqual(self.run_("baseline", "--item", "memo", "--out", self.dir / "base.json")[0], 2)
         self.assertEqual(self.run_("baseline", "--item", "plan", "--out", self.dir / "other.json")[0], 2)
 
@@ -776,7 +812,7 @@ class Terms(Library):
         code, states, says = self.found()
         self.assertEqual((code, states), (1, {"reminders": "suspended", "shelves": "supported"}))
         self.assertIn("1 approved labels of https://example.org/lending/exposure are new", says)
-        self.assertNotIn("sum at risk", (self.dir / "watch.toml.cases.jsonl").read_text())
+        self.assertNotIn("sum at risk", (self.dir / "watch.toml.cases.jsonl").read_text(encoding="utf-8"))
         self.assertEqual(self.dismiss()[0], 0)
         self.assertEqual(self.found()[0], 0)
 
@@ -814,7 +850,7 @@ class Terms(Library):
         code, states, says = self.found()
         self.assertEqual((code, states), (1, {"reminders": "suspended", "shelves": "under review"}))
         self.assertIn("hold no known term and are new", says)
-        self.assertNotIn("forbearance", (self.dir / "watch.toml.cases.jsonl").read_text())
+        self.assertNotIn("forbearance", (self.dir / "watch.toml.cases.jsonl").read_text(encoding="utf-8"))
 
     def test_one_of_two_equal_lines_and_the_order_of_lines_count(self):
         twice = TERMS.MEMO + "\nA moratorium is new.\n"
@@ -1015,7 +1051,7 @@ class Terms(Library):
             code, _, says = self.found()
             self.assertEqual(code, 1)
             self.assertIn(f"{closed} lines of this version may not be read here (0 in the approved one)", says)
-            self.assertNotIn("amber", (self.dir / "watch.toml.cases.jsonl").read_text())
+            self.assertNotIn("amber", (self.dir / "watch.toml.cases.jsonl").read_text(encoding="utf-8"))
             case = self.status()["open_cases"][0]["id"]
             self.assertEqual(self.dismiss(case)[0], 0)
             self.assertEqual(self.found()[0], 0)
@@ -1037,7 +1073,7 @@ class Terms(Library):
         path = self.file()
         code = ("import sys\nsys.modules['spacy'] = sys.modules['rdflib'] = None\nsys.path.insert(0, sys.argv[1])\n"
                 "import watch\nsys.exit(watch.main(['scan', sys.argv[2]]))\n")
-        done = subprocess.run([sys.executable, "-B", "-c", code, str(HERE), str(path)], capture_output=True, text=True)
+        done = subprocess.run([sys.executable, "-B", "-c", code, str(HERE), str(path)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
@@ -1099,7 +1135,7 @@ class TheFile(Library):
     def test_the_template_is_valid(self):
         shutil.copy(TEMPLATE, self.dir / "watch.toml")
         self.assertEqual(set(watch.Watch(self.dir / "watch.toml").items), {"lending-policy"})
-        self.assertEqual(tomllib.loads(TEMPLATE.read_text())["watch"], watch.WATCH)
+        self.assertEqual(tomllib.loads(TEMPLATE.read_text(encoding="utf-8"))["watch"], watch.WATCH)
 
 
 class Tlc(unittest.TestCase):
@@ -1117,11 +1153,11 @@ class Tlc(unittest.TestCase):
             for old, new in zip(change[::2], change[1::2], strict=True):
                 self.assertEqual(config.count(old), 1)
                 config = config.replace(old, new)
-            (Path(work) / f"{self.module}.cfg").write_text(config, encoding="utf-8")
+            (Path(work) / f"{self.module}.cfg").write_text(config, encoding="utf-8", newline="\n")
             # TLC unpacks its modules into the temporary folder, so two runs at once need one each
             java = [os.environ.get("JAVA", "java"), f"-Djava.io.tmpdir={work}", "-XX:+UseParallelGC", "-cp", jar]
             r = subprocess.run([*java, "tlc2.TLC", "-workers", "2", "-deadlock", f"{self.module}.tla"],
-                               capture_output=True, text=True, cwd=work, timeout=600)
+                               capture_output=True, text=True, cwd=work, timeout=600, encoding="utf-8")
         return r.returncode, r.stdout + r.stderr
 
 

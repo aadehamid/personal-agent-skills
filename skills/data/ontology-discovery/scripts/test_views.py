@@ -25,11 +25,11 @@ Invoice approval: a manager accepts that an invoice may be paid.
 Credit approval: a lender accepts the risk of a new loan.
 Finance: the department that keeps the accounts.
 Lending: the department that grants loans.
-Purchase to pay: the steps from an order to its payment.
+Procure to pay: the steps from an order to its payment.
 Loan origination: the steps from an application to a loan.
 Finance approves every invoice.
 Lending approves every loan.
-An invoice is approved in purchase to pay.
+An invoice is approved in procure to pay.
 A loan is approved in loan origination.
 An invoice under ten dollars is paid without approval.
 """
@@ -68,12 +68,12 @@ class Project(tt.Project):
             "views": "ontology-views/1", "id": "V1", "question": "Where does each approval belong?",
             "item": [item("invoice-approval", "Invoice approval", 2), item("credit-approval", "Credit approval", 3),
                      item("finance", "Finance", 4), item("lending", "Lending", 5),
-                     item("purchase-to-pay", "Purchase to pay", 6), item("origination", "Loan origination", 7)],
+                     item("procure-to-pay", "Procure to pay", 6), item("origination", "Loan origination", 7)],
             "view": [{"id": "by-department", "label": "Department", "criterion": "Who does the work?", "strict": True},
                      {"id": "by-process", "label": "Process", "criterion": "When is it done?", "strict": True}],
             "place": [place("invoice-approval", "by-department", "finance", 8),
                       place("credit-approval", "by-department", "lending", 9),
-                      place("invoice-approval", "by-process", "purchase-to-pay", 10, "is a step of"),
+                      place("invoice-approval", "by-process", "procure-to-pay", 10, "is a step of"),
                       place("credit-approval", "by-process", "origination", 11, "is a step of")],
             "use": [{"id": "route", "statement": "Send each invoice to the people who approve it.",
                      "needs": ["invoice-approval"], "views": ["by-department"]},
@@ -108,7 +108,7 @@ class Project(tt.Project):
             args += ["--previous", self.dir / previous]
         if candidates:
             args += ["--candidates", self.dir / candidates]
-        r = subprocess.run([sys.executable, str(HERE / "views.py"), *map(str, args)], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(HERE / "views.py"), *map(str, args)], capture_output=True, text=True, encoding="utf-8")
         path = self.dir / name
         if r.returncode == 2:
             self.case.assertFalse(path.exists(), r.stderr)
@@ -149,11 +149,11 @@ class OneItemInTwoViews(Base):
         self.assertEqual([i["id"] for i in report["items"]].count("invoice-approval"), 1)
         places = self.entry(report, "invoice-approval")["places"]
         self.assertEqual([(p["view"], p["path"], p["standing"]) for p in places],
-                         [("by-department", ["finance"], "stands"), ("by-process", ["purchase-to-pay"], "stands")])
+                         [("by-department", ["finance"], "stands"), ("by-process", ["procure-to-pay"], "stands")])
         self.assertEqual(places[0]["parents"][0]["relation"], "is done by")
         self.assertEqual(places[0]["parents"][0]["basis"][0]["original_wording"], LINES[7])
         self.assertIn("Department: Finance", out)
-        self.assertIn("Process: Purchase to pay", out)
+        self.assertIn("Process: Procure to pay", out)
 
     def test_a_path_goes_up_to_the_top(self):
         p = Project(self)
@@ -402,7 +402,7 @@ class LeftOut(Base):
         _, out, report = Project(self).check()
         self.assertEqual({i["id"]: i["not_in"] for i in report["items"]}, {
             "invoice-approval": [], "credit-approval": [], "finance": ["by-process"], "lending": ["by-process"],
-            "purchase-to-pay": ["by-department"], "origination": ["by-department"]})
+            "procure-to-pay": ["by-department"], "origination": ["by-department"]})
         self.assertIn("not in Process", out)
 
     def test_an_omission_names_an_item_and_a_view_or_neither(self):
@@ -788,7 +788,7 @@ class NextSession(Base):
         p = Project(self)
         p.check(name="first.json")
         path = p.dir / "first.json"
-        path.write_text(path.read_text().replace("Finance", "Money"))
+        path.write_text(path.read_text(encoding="utf-8").replace("Finance", "Money"), encoding="utf-8", newline="\n")
         code, out, _ = p.check(name="second.json", previous="first.json")
         self.assertEqual(code, 2)
         self.assertIn("previous report", out)
@@ -888,7 +888,7 @@ class Phrases(Base):
         p.r["phrase"] = [{"pattern": "one", "item": "secured-loan"}, {"pattern": "two", "item": "agreement"}]
         self.candidates(p, {"one": ("collateral", None)})
         path = p.dir / "candidates.json"
-        path.write_text(path.read_text().replace('["one"]', '["one", "two"]'))
+        path.write_text(path.read_text(encoding="utf-8").replace('["one"]', '["one", "two"]'), encoding="utf-8", newline="\n")
         report = self.reviewed(p, '1 "collateral" (secured-loan, agreement)', candidates="candidates.json")
         self.assertEqual(report["document"]["overlaps"], [[1]])
 
@@ -906,11 +906,11 @@ class Phrases(Base):
     def test_a_claim_is_not_a_phrase(self):
         p = self.candidates(self.project())
         path = p.dir / "candidates.json"
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         data["items"].insert(1, {**data["items"][0], "label": "claim"})
         for n, i in enumerate(data["items"], 1):
             i["n"] = n
-        path.write_text(json.dumps(data))
+        path.write_text(json.dumps(data), encoding="utf-8", newline="\n")
         _, _, report = p.check(candidates="candidates.json")
         self.assertEqual(len(report["document"]["terms"]), 4)
 
@@ -964,14 +964,14 @@ class Phrases(Base):
     def test_a_phrase_across_two_blocks_is_refused(self):
         p = self.candidates(self.project())
         a, b = LOAN.index("policy"), LOAN.index("A secured") + 1
-        p.file("candidates.json", json.dumps({**json.loads((p.dir / "candidates.json").read_text()), "items": [
+        p.file("candidates.json", json.dumps({**json.loads((p.dir / "candidates.json").read_text(encoding="utf-8")), "items": [
             {**self.first(p), "text": LOAN[a:b], "chars": [a, b], "bytes": [a, b], "lines": [1, 3]}]}))
         code, out, _ = p.check(candidates="candidates.json")
         self.assertEqual(code, 2, out)
         self.assertIn("does not match the document", out)
 
     def first(self, p):
-        return json.loads((p.dir / "candidates.json").read_text())["items"][0]
+        return json.loads((p.dir / "candidates.json").read_text(encoding="utf-8"))["items"][0]
 
     def test_a_phrase_that_stands_for_another_item_since_then_is_listed(self):
         p = self.candidates(self.project())
@@ -999,7 +999,7 @@ class Phrases(Base):
                                                   for k, (phrase, _) in self.PATTERNS.items()]}))
         r = subprocess.run([sys.executable, str(HERE / "extract.py"), "--sources", str(p.write_sources()), "--patterns",
                             str(p.dir / "patterns.toml"), "--source", "L1", "--report", str(p.dir / "candidates.json")],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8")
         self.assertIn(r.returncode, (0, 1), r.stderr)
         _, _, report = p.check(candidates="candidates.json")
         kept = [t["text"] for t in report["document"]["terms"]]
@@ -1051,8 +1051,8 @@ class Input(Base):
         p.file("report.json", "keep me")
         r = subprocess.run([sys.executable, str(HERE / "views.py"), "--sources", str(p.write_sources()), "--record",
                             str(p.file("views.toml", toml(p.r))), "--report", str(p.dir / "report.json")],
-                           capture_output=True, text=True)
-        self.assertEqual((r.returncode, (p.dir / "report.json").read_text()), (2, "keep me"))
+                           capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual((r.returncode, (p.dir / "report.json").read_text(encoding="utf-8")), (2, "keep me"))
 
     def test_the_template_is_a_valid_record(self):
         import tomllib
