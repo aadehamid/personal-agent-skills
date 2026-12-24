@@ -1,7 +1,8 @@
 # Two open models point at possible exceptions
 
 Status: Decided  
-Date: 2026-12-24
+Date: 2026-12-24  
+Answers: [2026-12-24-exception-finder-answers.md](2026-12-24-exception-finder-answers.md)
 
 ## Context
 
