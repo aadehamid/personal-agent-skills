@@ -93,7 +93,7 @@ def build(jar, releases, docs, module, version, java="java"):
     finally:
         if staging and os.path.isdir(staging):
             shutil.rmtree(staging)
-    print(f"built {out}")
+    print(f"built {out.replace(os.sep, '/')}")
     return True
 
 
