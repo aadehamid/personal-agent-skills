@@ -344,7 +344,8 @@ def expand_files(paths):
     out = []
     for path in paths:
         if os.path.isdir(path):
-            found = sorted(os.path.join(d, f) for d, _, names in os.walk(path) for f in names if f.endswith(RDF_SUFFIXES))
+            found = sorted((os.path.join(d, f) for d, _, names in os.walk(path) for f in names if f.endswith(RDF_SUFFIXES)),
+                           key=lambda p: p.replace(os.sep, "/"))   # one order on every system
             if not found:
                 raise Failed(f"no .ttl or .nt file under {os.path.basename(path)}")
             out += found

@@ -566,10 +566,10 @@ def scan(paths, marks):
             found = [Path(d) / n for d, folders, files in tree
                      for n in (*files, *(f for f in folders if (Path(d) / f).is_symlink()))]
             for folder in (Path(d) for d, *_ in tree if Path(d) != top):
-                out += named(str(folder.relative_to(top)), folder.name, marks)
-        out += [f"{path.relative_to(top)}: UNREAD, a folder that may not be opened" for path in closed]
-        for path in sorted(found):
-            name = str(path.relative_to(top)) if path != top else path.name
+                out += named(folder.relative_to(top).as_posix(), folder.name, marks)
+        out += [f"{path.relative_to(top).as_posix()}: UNREAD, a folder that may not be opened" for path in closed]
+        for path in sorted(found, key=lambda p: p.parts):   # Windows compares paths without their case
+            name = path.relative_to(top).as_posix() if path != top else path.name
             count += 1
             out += named(name, path.name, marks) if path != top else []
             if path != top and path.is_symlink():
