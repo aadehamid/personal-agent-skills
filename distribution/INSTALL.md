@@ -35,6 +35,24 @@ Take the digest from them and not from the candidate.
 Use the candidate as it is. When Python runs a script it may write `__pycache__` beside it, and `check` reports
 such files: set `PYTHONDONTWRITEBYTECODE=1`, or check before the first use.
 
+## Upgrade, go back, remove
+
+Keep each version in a folder of its own, with an environment of its own. The links decide which version is in use.
+
+1. Unpack the new version beside the old one. Check it as in step 1 above, with its own digest. If `check` ends with
+   `REFUSED`, stop: the links still lead to the old version, and nothing has changed.
+2. Make the environment of the new version (step 2 above).
+3. Replace the links in your agent's skills folder and set `VIRTUAL_ENV` to the new environment. Then ask what is
+   installed: `python3 -B tools/release_candidate.py check . --reviewed <digest> --installed <skills folder>`.
+4. To go back, link the old folders again and set `VIRTUAL_ENV` back. Delete the old version only when you no longer
+   need this way back.
+
+If you move a version to another folder, make its links again. The old links lead nowhere, and `check` refuses them.
+
+To remove a version, delete its links, its folder and its environment. If you copied the skills instead of linking
+them, delete those copies and no other folder. Your project's files are outside all of this: no step reads or changes
+them.
+
 ## Optional profiles
 
 Each optional profile is a candidate of its own, with its own folder. Install it the same way, with the tool in the

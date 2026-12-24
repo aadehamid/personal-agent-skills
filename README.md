@@ -179,6 +179,20 @@ every check and its limits. A staged candidate is not certified, and without a l
 owner's own computers only. When a change makes a skill use a new package, program or path, add it to
 `distribution/core.toml` in the same pull request; the repository's tests refuse it otherwise.
 
+### Rehearse the installation
+
+`scripts/rehearse_install.py` installs the candidate of the checked-out commit as a receiver does, from Git and from the
+ZIP, and uses it: without the checkout, without a network, after a move, an upgrade, a refused upgrade, a way back and a
+removal. The `install` workflow runs it on a new macOS and a new Linux machine when `distribution/` or the staging script
+changes. Start the workflow yourself before a release. On your own computer, leave out `--remove-source`:
+
+```sh
+python3 -B scripts/rehearse_install.py /tmp/rehearsal --old "$commit_in_use" --quick
+```
+
+`$commit_in_use` is the version that people have now; its core skills have to differ from the checked-out ones. `--quick` leaves out most
+of the skills' own tests. The result is a table and `result.json`. `NOT_RUN` names what was not tried and why.
+
 ## Install on a machine
 
 ```bash
