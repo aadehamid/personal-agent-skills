@@ -87,6 +87,12 @@ The `ontology` skill builds the ontology and hands over to this one at its Step 
 
 **A new n10s release.** Run `load_verify.py` on the library templates with a shape for every term in the new version: the `listShapes()` comparison and the fail cases (`references/pipeline.md`, rules 13 and 14) show what changed. Then compare the new `SHACLValidator.java` with `N10S_DATATYPES`, `INVERSE_UNREAD`, the prediction queries and every cited line number in `scripts/in_graph_shapes.py`. Update them, `references/pipeline.md`, rules 13 and 14, the jar checksums in `references/running.md`, rule 2, and the versions in `SOURCES.md`.
 
+## On Windows
+
+On each change, CI runs the tests that need no database on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+
+- Not run there: anything against a real Neo4j, and anything that needs Docker.
+
 ## Status
 
 Last updated 2026-12-22.

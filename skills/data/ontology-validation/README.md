@@ -69,6 +69,12 @@ CrossHair could not exhaust part 4 within 300 seconds per condition, so it is en
 
 **Kept in step.** The guard texts in `verify_guards.py` must match the covered code exactly once, so any edit to a guard fails the check until someone looks. Confirmed against the code in the commit that last changed this section.
 
+## On Windows
+
+On each change, CI runs the tests of these scripts on Windows Server 2025 with Python 3.11, in an account without administrator rights. It also starts the scripts in Windows PowerShell, by the commands that this skill prints. Neither WSL nor Docker is used. Windows 10 and 11 have not been tried.
+
+- Skipped there: two tests with a colon in a file or folder name, which Windows does not allow. The CrossHair conditions are checked on Linux.
+
 ## Status
 
 - Added on 2026-12-20. Decided in `docs/decisions/2026-12-20-ontology-validation-skill.md`.

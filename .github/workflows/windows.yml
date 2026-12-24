@@ -7,9 +7,9 @@ name: windows
 on:
   push:
     branches: [main]
-    paths: ["skills/data/**", "scripts/check.sh", "scripts/check_windows.sh", ".github/workflows/windows.yml", ".gitattributes"]
+    paths: ["skills/data/**", "scripts/check.sh", "scripts/check_windows.sh", "scripts/test_printed_commands.py", ".github/workflows/windows.yml", ".gitattributes"]
   pull_request:
-    paths: ["skills/data/**", "scripts/check.sh", "scripts/check_windows.sh", ".github/workflows/windows.yml", ".gitattributes"]
+    paths: ["skills/data/**", "scripts/check.sh", "scripts/check_windows.sh", "scripts/test_printed_commands.py", ".github/workflows/windows.yml", ".gitattributes"]
 
 permissions:
   contents: read

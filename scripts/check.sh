@@ -152,6 +152,10 @@ echo "== ontology-lifecycle skill scripts =="
 (cd skills/data/ontology-lifecycle/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_STORE=1 uv run --no-project --with rdflib --with pyshacl --with pyoxigraph python -m unittest -q test_closing test_retire test_rehearsal)
 
 echo
+echo "== every command that a data skill prints starts its script =="
+uv run --no-project python3 scripts/test_printed_commands.py -q
+
+echo
 echo "== ontology-to-lpg skill scripts =="
 (cd skills/data/ontology-to-lpg/scripts && uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python3 -m unittest -q test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection test_replay test_measure)
 uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python3 scripts/test_lpg_output_privacy.py -q
