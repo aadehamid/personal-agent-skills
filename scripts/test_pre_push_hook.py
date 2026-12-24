@@ -133,7 +133,8 @@ esac
     def check_gate(self, report, calls, code=0, warning=""):
         self.trace.write_text("")
         env = hook_env()
-        env.update(DRIVER_PYTHON=self.python,
+        # One step at a time: the gate is the second step, and the calls below are counted in order.
+        env.update(DRIVER_PYTHON=self.python, CHECK_JOBS="1",
                    PATH=str(self.root) + os.pathsep + env["PATH"], REPORT=report,
                    WARNING=warning, CODE=str(code), TRACE=str(self.trace))
         p = subprocess.run(["bash", "scripts/check.sh"], cwd=self.root, env=env,

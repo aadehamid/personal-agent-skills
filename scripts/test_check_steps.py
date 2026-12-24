@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Tests for how scripts/check.sh runs its steps: side by side, one after another, and in shards.
+
+The first class reads the real list of steps. The others run a copy of check.sh whose steps are replaced by small
+ones, so what they exercise is the script's own code for running steps and for reporting them."""
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+
+SCRIPTS = Path(__file__).resolve().parent
+CHECK = SCRIPTS / "check.sh"
+FIRST_STEP = 'step "knowledge-ingest CLI" <<\'SH\'\n'
+AFTER_STEPS = "# The steps of this run:"
+
+
+def clean_env(**more):
+    # Leave Git's hook variables, CHECK_JOBS and shell startup files behind, as test_pre_push_hook.py does.
+    return {"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1", **more}
+
+
+def listed(*args):
+    p = subprocess.run(["bash", str(CHECK), "--list", *args], capture_output=True, encoding="utf-8",
+                       env=clean_env(), cwd=SCRIPTS.parent)
+    assert p.returncode == 0, p
+    return [line.split(None, 1) for line in p.stdout.splitlines()]
+
+
+class RealSteps(unittest.TestCase):
+    def test_the_shards_of_every_count_run_each_step_exactly_once(self):
+        whole = listed()
+        self.assertGreater(len(whole), 30)
+        self.assertEqual([number for number, _ in whole], [str(n) for n in range(1, len(whole) + 1)])
+        for count in range(1, 13):
+            with self.subTest(shards=count):
+                parts = [listed("--shard", f"{k}/{count}") for k in range(1, count + 1)]
+                together = sorted((step for part in parts for step in part), key=lambda step: int(step[0]))
+                self.assertEqual(together, whole)
+
+    def test_a_shard_or_a_number_of_jobs_that_makes_no_sense_is_refused(self):
+        for args in (["--shard", "0/3"], ["--shard", "4/3"], ["--shard", "1"], ["--shard", "a/b"], ["--shard", "1/0"],
+                     ["--shard", "-1/3"], ["--shard", "1/3/5"], ["--shard"], ["--jobs", "0"], ["--jobs", "two"],
+                     ["--jobs"], ["--everything"]):
+            with self.subTest(args=args):
+                p = subprocess.run(["bash", str(CHECK), *args], capture_output=True, encoding="utf-8",
+                                   env=clean_env(), cwd=SCRIPTS.parent)
+                self.assertEqual(p.returncode, 2, p)
+                self.assertEqual(p.stdout, "")
+
+    def test_the_commands_for_windows_stay_one_line_each_at_the_left_margin(self):
+        """check_windows.sh takes its commands from check.sh with this pattern; each must be a whole command."""
+        text = (SCRIPTS / "check_windows.sh").read_text(encoding="utf-8")
+        self.assertIn(r"'^\(cd skills/data/[^ ]+ && .*-m unittest |^uv run .* scripts/test_(lpg_|printed_)'", text)
+        commands = [line for line in CHECK.read_text(encoding="utf-8").splitlines()
+                    if line.startswith("(cd skills/data/") and "-m unittest " in line]
+        self.assertGreater(len(commands), 20)
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertTrue(command.endswith(")"), "the command continues on another line")
+                self.assertEqual(command.count("("), command.count(")"))
+
+
+class Runs(unittest.TestCase):
+    """check.sh with small steps in place of its own. Each step writes outside the checkout, into $OUT."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        self.root = base / "test checkout"
+        self.out = base / "out"
+        self.out.mkdir()
+        (self.root / "scripts").mkdir(parents=True)
+        shutil.copy2(SCRIPTS / "tree-state.py", self.root / "scripts" / "tree-state.py")
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, env=clean_env())
+
+    def check(self, steps, *args, **env):
+        text = CHECK.read_text(encoding="utf-8")
+        start, end = text.index(FIRST_STEP), text.index(AFTER_STEPS)
+        self.assertLess(start, end)
+        path = self.root / "scripts" / "check.sh"
+        path.write_text(text[:start] + steps + text[end:], encoding="utf-8")
+        return subprocess.run(["bash", "scripts/check.sh", *args], cwd=self.root, capture_output=True,
+                              encoding="utf-8", env=clean_env(OUT=str(self.out), **env), timeout=120)
+
+    def ran(self):
+        return sorted(p.name for p in self.out.iterdir())
+
+    SIX = "".join(f"step 's{n}' <<'SH'\necho out-{n}\ntouch \"$OUT/{n}\"\nSH\n" for n in range(1, 7))
+
+    def test_every_step_runs_and_the_run_passes(self):
+        for jobs in ("1", "2", "4", "16"):
+            with self.subTest(jobs=jobs):
+                for p in self.out.iterdir():
+                    p.unlink()
+                p = self.check(self.SIX, "--jobs", jobs)
+                self.assertEqual(p.returncode, 0, p)
+                self.assertEqual(self.ran(), ["1", "2", "3", "4", "5", "6"])
+                self.assertEqual(p.stdout.splitlines()[-1], "All checks passed.")
+                for n in range(1, 7):
+                    self.assertIn(f"== s{n} ==\nout-{n}\n", p.stdout)
+                self.assertEqual(p.stderr, "")
+
+    def test_the_default_number_of_jobs_and_CHECK_JOBS_both_run_every_step(self):
+        self.assertEqual(self.check(self.SIX).returncode, 0)
+        self.assertEqual(self.ran(), ["1", "2", "3", "4", "5", "6"])
+        p = self.check(self.SIX, CHECK_JOBS="3")
+        self.assertEqual(p.returncode, 0, p)
+        self.assertIn("with up to 3 at a time", p.stdout)
+        p = self.check(self.SIX, "--jobs", "2", CHECK_JOBS="3")
+        self.assertIn("with up to 2 at a time", p.stdout)
+
+    def test_steps_run_at_the_same_time(self):
+        """Each step waits for the other's file, so the run passes only when both run at once."""
+        wait = 'touch "$OUT/{a}"\nfor _ in $(seq 300); do [ -e "$OUT/{b}" ] && exit 0; sleep 0.1; done\nexit 1\n'
+        steps = ("step 'a' <<'SH'\n" + wait.format(a="a", b="b") + "SH\n"
+                 "step 'b' <<'SH'\n" + wait.format(a="b", b="a") + "SH\n")
+        p = self.check(steps, "--jobs", "2")
+        self.assertEqual(p.returncode, 0, p)
+        for p in self.out.iterdir():
+            p.unlink()
+        p = self.check(steps.replace("seq 300", "seq 10"), "--jobs", "1")
+        self.assertEqual(p.returncode, 1, p)
+        self.assertEqual(self.ran(), ["a"])
+
+    def test_one_step_per_line_and_comments_are_no_steps(self):
+        steps = ("step_per_line 'lines' <<'SH'\n"
+                 'touch "$OUT/1"\n\n# A comment between two commands.\ntouch "$OUT/2"\n(cd "$OUT" && touch 3)\nSH\n')
+        p = self.check(steps, "--list")
+        self.assertEqual(p.stdout.split("\n"), ["  1  lines #1", "  2  lines #2", "  3  lines #3", ""])
+        self.assertEqual(self.ran(), [])
+        p = self.check(steps, "--jobs", "2")
+        self.assertEqual(p.returncode, 0, p)
+        self.assertEqual(self.ran(), ["1", "2", "3"])
+        self.assertIn('== lines #3 ==\n$ (cd "$OUT" && touch 3)\n', p.stdout)
+
+    def test_a_failed_step_fails_the_run_and_shows_its_output(self):
+        steps = ("step 'good' <<'SH'\necho fine\nSH\n"
+                 "step 'bad' <<'SH'\necho to-stdout\necho to-stderr >&2\nexit 7\nSH\n")
+        for jobs in ("1", "2"):
+            with self.subTest(jobs=jobs):
+                p = self.check(steps, "--jobs", jobs)
+                self.assertEqual(p.returncode, 1, p)
+                self.assertNotIn("All checks passed.", p.stdout + p.stderr)
+                self.assertIn("to-stderr\n", p.stderr)
+                self.assertIn("FAIL: bad\n", p.stderr)
+                self.assertNotIn("FAIL: good", p.stderr)
+                self.assertIn("to-stdout\n", p.stdout if jobs == "1" else p.stderr)
+
+    def test_a_failed_command_ends_its_step_at_once(self):
+        steps = "step 'two commands' <<'SH'\nfalse\ntouch \"$OUT/reached\"\nSH\n"
+        for jobs in ("1", "2"):
+            with self.subTest(jobs=jobs):
+                p = self.check(steps, "--jobs", jobs)
+                self.assertEqual(p.returncode, 1, p)
+                self.assertEqual(self.ran(), [])
+
+    def test_one_at_a_time_keeps_the_order_and_stops_at_the_first_failure(self):
+        steps = "".join(f"step 's{n}' <<'SH'\ndate +%s%N > \"$OUT/{n}\"\n{'exit 1' if n == 3 else 'true'}\nSH\n"
+                        for n in range(1, 6))
+        p = self.check(steps, "--jobs", "1")
+        self.assertEqual(p.returncode, 1, p)
+        self.assertEqual(self.ran(), ["1", "2", "3"])
+        self.assertEqual(p.stderr.splitlines()[-3:],
+                         ["FAIL: s3", "not run after the failure: s4", "not run after the failure: s5"])
+        self.assertLess(p.stdout.index("== s1 =="), p.stdout.index("== s2 =="))
+        self.assertLess(p.stdout.index("== s2 =="), p.stdout.index("== s3 =="))
+
+    def test_side_by_side_starts_no_step_after_a_failure(self):
+        steps = ("step 'bad' <<'SH'\nexit 1\nSH\n"
+                 "step 'slow' <<'SH'\nsleep 1\ntouch \"$OUT/slow\"\nSH\n"
+                 "step 'late' <<'SH'\ntouch \"$OUT/late\"\nSH\n")
+        p = self.check(steps, "--jobs", "2")
+        self.assertEqual(p.returncode, 1, p)
+        self.assertEqual(self.ran(), ["slow"])
+        self.assertIn("-- passed in", p.stdout)
+        self.assertEqual(p.stderr.splitlines()[-2:], ["FAIL: bad", "not run after the failure: late"])
+
+    def test_a_shard_runs_its_own_steps_only(self):
+        p = self.check(self.SIX, "--shard", "2/3", "--jobs", "2")
+        self.assertEqual(p.returncode, 0, p)
+        self.assertEqual(self.ran(), ["2", "5"])
+        self.assertIn("All checks passed. This was shard 2 of 3", p.stdout.splitlines()[-1])
+        p = self.check(self.SIX, "--shard", "7/7")
+        self.assertEqual(p.returncode, 0, p)
+        self.assertEqual(self.ran(), ["2", "5"])
+
+    def test_a_step_that_writes_into_the_checkout_fails_the_run(self):
+        steps = "step 'quiet' <<'SH'\ntrue\nSH\nstep 'writes' <<'SH'\necho x > written-by-a-check\nSH\n"
+        for jobs in ("1", "2"):
+            with self.subTest(jobs=jobs):
+                (self.root / "written-by-a-check").unlink(missing_ok=True)
+                p = self.check(steps, "--jobs", jobs)
+                self.assertEqual(p.returncode, 1, p)
+                self.assertIn("FAIL: the checks changed the working tree.", p.stderr)
+                self.assertNotIn("All checks passed.", p.stdout)
+
+    def test_a_step_reads_no_input_and_sees_the_variables_of_the_script(self):
+        steps = ("greeting=hello\nshow() { echo \"$greeting from $1\"; }\n"
+                 "step 'reads' <<'SH'\nif read -r line; then exit 1; fi\nshow a-function\nSH\n")
+        for jobs in ("1", "2"):
+            with self.subTest(jobs=jobs):
+                p = self.check(steps, "--jobs", jobs)
+                self.assertEqual(p.returncode, 0, p)
+                self.assertIn("hello from a-function\n", p.stdout)
+
+    def test_ending_the_run_ends_the_programs_its_steps_started(self):
+        steps = ("step 'long' <<'SH'\nsleep 300 &\necho $! > \"$OUT/pid\"\nwait\nSH\n"
+                 "step 'other' <<'SH'\nsleep 300\nSH\n")
+        text = CHECK.read_text(encoding="utf-8")
+        path = self.root / "scripts" / "check.sh"
+        path.write_text(text[:text.index(FIRST_STEP)] + steps + text[text.index(AFTER_STEPS):], encoding="utf-8")
+        run = subprocess.Popen(["bash", "scripts/check.sh", "--jobs", "2"], cwd=self.root, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, env=clean_env(OUT=str(self.out)))
+        try:
+            pid_file = self.out / "pid"
+            for _ in range(300):
+                if pid_file.exists() and pid_file.read_text().strip():
+                    break
+                time.sleep(0.1)
+            pid = int(pid_file.read_text())
+            os.kill(pid, 0)
+            run.send_signal(signal.SIGTERM)
+            self.assertEqual(run.wait(timeout=30), 143)
+            for _ in range(100):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
+                os.kill(pid, signal.SIGKILL)
+                self.fail("the step's program outlived the run")
+        finally:
+            if run.poll() is None:
+                run.kill()
+
+
+if __name__ == "__main__":
+    unittest.main()

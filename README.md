@@ -80,6 +80,23 @@ workspaces/       eval run outputs (not tracked)
 
 Category names are short and lowercase: `writing`, `coding`, `data`, `engineering`, `ops`, `research`. Add a new one when no existing category fits.
 
+## Run the checks
+
+`scripts/check.sh` runs every check of this repository. The pre-push hook and
+CI call it. It runs its steps side by side, one per core and at most 8 at a
+time. It prints each step's output whole when the step ends, and it ends with
+the slowest steps and their seconds.
+
+- `scripts/check.sh --jobs 1`, or `CHECK_JOBS=1`, runs one step at a time in
+  the order of the file, with the output as it comes. Use it to follow one
+  failing step.
+- `scripts/check.sh --shard 2/4` runs step 2 and every fourth step after it.
+  The four shards together run every step once.
+- `scripts/check.sh --list` prints the numbered steps and runs nothing.
+
+A step must be able to run beside every other step. It makes its own
+temporary folders and writes nothing into the repository.
+
 ## Check on Windows
 
 The data skills have to run on Windows. The CI job `windows` runs
