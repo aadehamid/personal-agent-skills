@@ -170,7 +170,7 @@ class Private(Case):
         mine.mkdir(mode=0o700)
         open_to_all.mkdir()
         if portable.WINDOWS:
-            user = subprocess.run(["whoami"], capture_output=True, text=True, check=True, encoding="utf-8").stdout.strip()
+            user = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
             subprocess.run(["icacls", str(mine), "/inheritance:r", "/grant:r", f"{user}:(OI)(CI)F"], check=True,
                            capture_output=True)
             subprocess.run(["icacls", str(open_to_all), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True)

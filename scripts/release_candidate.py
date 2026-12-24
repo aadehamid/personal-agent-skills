@@ -146,7 +146,7 @@ MODEL = re.compile(r"[a-z]{2,3}-(?:core|dep|ent|sent|lookups)-[\w-]+"
 TOKENIZER = {"ja": "sudachipy", "ko": "natto-py", "ru": "pymorphy3", "th": "pythainlp", "uk": "pymorphy3",
              "vi": "pyvi", "zh": "spacy-pkuseg"}
 # How to ask each program for its version. A declaration may name only these, so it cannot run anything else.
-PROBE = {"bash": ["--version"], "bun": ["--version"], "deno": ["--version"], "git": ["--version"],
+PROBE = {"bash": ["--version"], "bun": ["--version"], "deno": ["--version"], "git": ["--version"], "icacls": ["/?"],
          "java": ["-version"], "lean": ["--version"],
          "mise": ["--version"], "node": ["--version"], "plannotator": ["--version"], "python3": ["--version"],
          "relate": ["--version"], "uv": ["--version"]}
