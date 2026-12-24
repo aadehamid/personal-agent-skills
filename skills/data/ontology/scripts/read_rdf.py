@@ -5,7 +5,7 @@ address given in place of a file name. A check over saved files must give the sa
 network, so both are refused before rdflib reads anything.
 """
 import json
-import os
+from pathlib import Path
 
 from rdflib.util import guess_format
 
@@ -13,10 +13,14 @@ from rdflib.util import guess_format
 def outside_context(node):
     """The first context that this JSON-LD names but does not hold, or None. rdflib would read it from elsewhere."""
     if isinstance(node, dict):
-        contexts = node.get("@context")
-        named = [c for c in (contexts if isinstance(contexts, list) else [contexts]) if isinstance(c, str)]
-        if named or "@import" in node:
-            return named[0] if named else str(node["@import"])
+        contexts = [node.get("@context")]
+        while contexts:   # a list, in which rdflib also follows a list
+            context = contexts.pop(0)
+            if isinstance(context, str):
+                return context
+            contexts[:0] = context if isinstance(context, list) else []
+        if "@import" in node:
+            return str(node["@import"])
         node = list(node.values())
     if isinstance(node, list):
         return next((found for found in map(outside_context, node) if found is not None), None)
@@ -25,12 +29,12 @@ def outside_context(node):
 
 def load(graph, path):
     """graph.parse(path) for a file on this computer that needs nothing else. Raises ValueError when it does."""
-    if not os.path.exists(path):
+    if not Path(path).exists():
         raise FileNotFoundError(f"{path}: there is no such file")
-    if guess_format(os.fspath(path)) == "json-ld":
-        with open(path, "rb") as f:
-            name = outside_context(json.loads(f.read()))
+    data, kind = Path(path).read_bytes(), guess_format(str(path)) or "turtle"
+    if kind == "json-ld":
+        name = outside_context(json.loads(data))
         if name is not None:
             raise ValueError(f"{path}: names a context outside the file ({name}). To check it without asking a server, "
                              "copy that context into the file.")
-    graph.parse(path)
+    graph.parse(data=data, format=kind, publicID=Path(path).absolute().as_uri())   # what was looked at, and nothing else

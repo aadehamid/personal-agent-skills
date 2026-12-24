@@ -490,9 +490,13 @@ def fetches(node):
         return any(map(fetches, node))
     if not isinstance(node, dict):
         return False
-    context = node.get("@context")
-    return "@import" in node or any(isinstance(c, str) for c in (context if isinstance(context, list) else [context])
-                                    ) or any(map(fetches, node.values()))
+    contexts = [node.get("@context")]
+    while contexts:   # a list, in which rdflib also follows a list
+        context = contexts.pop()
+        if isinstance(context, str):
+            return True
+        contexts += context if isinstance(context, list) else []
+    return "@import" in node or any(map(fetches, node.values()))
 
 
 def rdf_terms(name, data, kind):

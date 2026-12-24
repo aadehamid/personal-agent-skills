@@ -336,7 +336,7 @@ class OnlyTheFiles(Files):
 
     def test_a_context_that_lies_elsewhere_is_refused_and_not_fetched(self):
         url = self.url + "context"
-        cases = (("one.jsonld", url, {}), ("list.jsonld", [{}, url], {}), ("import.json", {"@version": 1.1, "@import": url}, {}),
+        cases = (("one.jsonld", url, {}), ("list.jsonld", [{}, url], {}), ("lists.jsonld", [[{}, [url]]], {}), ("import.json", {"@version": 1.1, "@import": url}, {}),
                  ("term.json-ld", {"@version": 1.1, "part": {"@id": "https://id.example.org/part", "@context": url}}, {"part": {"title": "B"}}),
                  ("inside.JSONLD", {}, {"https://id.example.org/part": {"@context": url, "title": "B"}}))
         for name, context, more in cases:
@@ -362,6 +362,15 @@ class OnlyTheFiles(Files):
         graph = Graph()
         read_rdf.load(graph, path)
         self.assertEqual([str(p) for p in graph.predicates()], ["https://id.example.org/library/title"])
+
+    def test_a_file_means_what_it_means_to_rdflib(self):
+        for name, text in (("a.ttl", "<> <#p> <b> ."), ("no-ending", "<> <#p> <b> ."), ("a#b %20.nt", "<urn:a> <urn:p> <urn:b> ."),
+                           ("a.jsonld", '{"@id": "", "https://id.example.org/p": {"@id": "b"}}'),
+                           ("a.rdf", '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about=""><rdf:value rdf:resource="b"/></rdf:Description></rdf:RDF>')):
+            with self.subTest(name):
+                path, graph = self.write(name, text, prefixes=False), Graph()
+                read_rdf.load(graph, path)
+                self.assertEqual((len(graph), set(graph)), (1, set(Graph().parse(path))))
 
     def test_an_address_is_no_file(self):
         for script, (code, out) in self.every_script(self.url + "data.jsonld"):

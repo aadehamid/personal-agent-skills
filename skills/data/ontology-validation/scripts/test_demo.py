@@ -651,7 +651,7 @@ class Scan(Case):
         (out / "h.txt").write_bytes("caf\u00e9".encode("cp1252"))
         (out / "i.jsonld").write_text('{"@context": "http://127.0.0.1:9/context", "@id": "x:y"}')
         (out / "j.json").write_text('{"@graph": [{"@context": [{"@import": "http://127.0.0.1:9/context"}], "@id": "x:y"}]}')
-        (out / "l.json").write_text('{"@context": ["http://127.0.0.1:9/context"], "@id": "x:y"}')
+        (out / "l.json").write_text('{"@context": [["http://127.0.0.1:9/context"]], "@id": "x:y"}')
         (out / "k").mkdir()
         (out / "k").chmod(0)
         self.addCleanup((out / "k").chmod, 0o700)

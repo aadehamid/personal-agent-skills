@@ -308,7 +308,7 @@ def step_names(text):
 def version_iri(path):
     from rdflib import Graph
     from rdflib.namespace import OWL, RDF
-    g = Graph().parse(path)
+    g = Graph().parse(path, format="nt" if path.endswith(".nt") else "turtle")   # as build.py reads it
     found = {str(v) for s in g.subjects(RDF.type, OWL.Ontology) for v in g.objects(s, OWL.versionIRI)}
     if len(found) != 1:
         raise Failed(f"{os.path.basename(path)}: expected one owl:versionIRI")
@@ -331,7 +331,7 @@ def file_version_iri(path):
     """The file's one owl:versionIRI, or None when it has none; two distinct values refuse."""
     from rdflib import Graph
     from rdflib.namespace import OWL, RDF
-    g = Graph().parse(path)
+    g = Graph().parse(path, format="nt" if path.endswith(".nt") else "turtle")   # as build.py reads it
     found = {str(v) for s in g.subjects(RDF.type, OWL.Ontology) for v in g.objects(s, OWL.versionIRI)}
     if len(found) > 1:
         raise Failed(f"{os.path.basename(path)}: more than one owl:versionIRI")
@@ -400,7 +400,7 @@ def default_shapes(paths, inverse=None):
     SH = Namespace("http://www.w3.org/ns/shacl#")
     data = Graph()
     for path in paths:
-        data.parse(path)
+        data.parse(path, format="nt" if path.endswith(".nt") else "turtle")
     shapes = Graph()
     shapes.bind("sh", SH)
     classes = sorted({o for o in data.objects(None, RDF.type)
