@@ -103,7 +103,7 @@ def tool_sha256():
         try:
             with open(module.__file__, "rb") as f:
                 source = f.read()
-            if compile(source, module.__file__, "exec", dont_inherit=True) != module.LOADED:
+            if compile(source, module.__file__, "exec", dont_inherit=True) != getattr(module, "LOADED", None):
                 return None
         except (OSError, SyntaxError, ValueError):       # an update that is half done
             return None

@@ -739,6 +739,14 @@ class Match(unittest.TestCase):
                         update()
             if changed == "terms.py":
                 sys.meta_path.insert(0, Update())
+            elif added == "from a release without LOADED":
+                with open(changed, encoding="utf-8") as f:
+                    new = f.read()
+                with open(changed, "w", encoding="utf-8") as f:
+                    f.writelines(line for line in new.splitlines(True) if not line.startswith("LOADED = "))
+                importlib.import_module(changed.removesuffix(".py"))
+                with open(changed, "w", encoding="utf-8") as f:
+                    f.write(new)
             else:
                 importlib.import_module(changed.removesuffix(".py"))
                 update()
@@ -754,7 +762,9 @@ class Match(unittest.TestCase):
                  p.write_sources(), "--source", "S1", "--report", late]
         for name in ("terms.py", "extract.py", "request.py", "reuse.py", "trace_claim.py"):
             for added, stopped in (("ADDED = 1\n", True), ("def (\n", True), ("\\0", True), ("", True),
-                                   ("# a comment\n", False)):
+                                   ("from a release without LOADED", True), ("# a comment\n", False)):
+                if name == "terms.py" and "LOADED" in added:
+                    continue        # it takes the version itself, so the two always come from one release
                 for args in (build, match):
                     with self.subTest(name, added=added, command=args[0]), tempfile.TemporaryDirectory() as d:
                         copy = Path(d).resolve() / "scripts"
