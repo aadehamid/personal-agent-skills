@@ -1,16 +1,16 @@
 ---
 name: ontology-discovery
 description: >-
-  Ontology discovery from documents and interviews: record each source with its permission and version, then
-  trace a proposed claim, its exception and any contrary evidence to the exact passages they cite, in a review
-  packet that withholds restricted evidence. Use when new ontology work starts from a document or an expert
-  interview; when someone asks what a source says about a term or rule; when terms, claims and exceptions
-  should be found with local spaCy rules, or measured against a key; when a rule's conditions, exceptions,
-  amounts or dates must not get lost; when someone asks which approved vocabulary terms a document uses; when
-  a workbook's cells are evidence, or may disagree with a document; when a new term must be compared with
-  existing ones; when one item belongs in several classifications, or one word has several meanings; or when a
-  claim's evidence needs a check before review. Not for formal modeling, validation or release (the ontology
-  and ontology-validation skills); it never approves a claim.
+  Ontology discovery from documents (text, Word, PowerPoint, email, PDF) and interviews: record each source with
+  its permission and version, then trace a proposed claim, its exception and any contrary evidence to the exact
+  passages they cite and withhold restricted evidence. Use when new ontology work starts from a document or an
+  expert interview; when someone asks what a source says about a term or rule; when terms, claims and exceptions
+  should be found by rule, or measured against a key; when a rule's conditions, exceptions, amounts or dates
+  must not get lost; when someone asks which approved vocabulary terms a document uses; when a workbook's cells
+  are evidence, or may disagree with a document; when a new term must be compared with existing ones; when one
+  item belongs in several classifications, or one word has several meanings; or when a claim's evidence needs a
+  check before review. Not for formal modeling, validation or release (the ontology and ontology-validation
+  skills); it never approves a claim.
 ---
 
 # Ontology discovery
@@ -20,7 +20,8 @@ word you quote from them. `scripts/trace_claim.py` opens every cited passage and
 `scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules, and `scripts/score.py`
 measures what it finds and misses against a key that somebody else wrote. `scripts/qualifiers.py`
 lists what limits each claim. `scripts/workbook.py`
-reads a permitted workbook's cells as typed evidence, `scripts/reconcile.py` puts a clause beside a cell,
+reads a permitted workbook's cells as typed evidence, `scripts/documents.py` gives a Word, PowerPoint, email, PDF or
+transcript file numbered lines with their places, `scripts/reconcile.py` puts a clause beside a cell,
 `scripts/terms.py` finds approved vocabulary terms in a document, `scripts/reuse.py` compares a term with existing
 ones, and `scripts/views.py` shows where one item belongs in several classifications. Each docstring holds its file formats, rules and exit codes.
 
@@ -39,6 +40,14 @@ set `UV_PYTHON` to a compatible version for this session.
    owner has said this audience may see it, and list any withheld lines in `restricted_lines`. A source whose
    access you do not know stays restricted. For a workbook, ask its owner which columns this audience may not see,
    and list their letters in `protected_columns`.
+   For a Word, PowerPoint, email (.eml), PDF or WebVTT file, run
+   `uv run --no-project --python=">=3.11" --with pypdf==7.4.2 python scripts/documents.py --file <path> --format <docx|pptx|eml|pdf|vtt>`
+   and copy the fields it prints into the entry. Tell the source's owner each `LEFT OUT` line, and add `include` only for
+   a part they permit: comments, speaker notes, hidden words or deleted words. Then read the file as
+   `uv run --no-project --python=">=3.11" --with pypdf==7.4.2 python scripts/documents.py --sources sources.toml --source <id> --lines <new-file>.txt`
+   writes it, and cite those line numbers. Exit 3 means pypdf is missing: say so, and quote the page by hand as
+   unresolved. For a scan, cite a machine's reading as a `compiled` copy. It stays unresolved until a person has
+   compared it with the page.
    Done when every file you will cite has an entry, and each permitted one names who permitted it in the request
    or the project record.
 2. **Optionally, find candidates locally.** When the owner has approved patterns, copy `templates/patterns.toml`

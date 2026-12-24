@@ -17,6 +17,22 @@ access = 'permitted'
 # Optional: line ranges withheld from a permitted source, as [first, last].
 # restricted_lines = [[40, 42]]
 
+# A Word, PowerPoint, email, PDF or WebVTT file gets three more fields, which documents.py prints for it:
+#   documents.py --file evidence/leave-policy.docx --format docx
+# Its lines are then the lines of that reading. include names the parts that a reader does not see at once and that
+# this audience may see: comments, notes, hidden, deleted. Leave a part out, and it is counted but never shown.
+# [[source]]
+# id = 'S3'
+# path = 'evidence/leave-policy.docx'
+# sha256 = '...'
+# format = 'docx'
+# reading = '...'
+# include = ['comments']
+# version = 'issue 2'
+# title = 'Leave policy'
+# kind = 'original'
+# access = 'permitted'
+
 # A compiled copy (a converted or extracted version). It counts only when its words match the original's.
 # [[source]]
 # id = 'S2'

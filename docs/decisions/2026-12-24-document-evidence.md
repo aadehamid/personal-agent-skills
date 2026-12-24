@@ -1,0 +1,38 @@
+# Quoting a Word, PowerPoint, email or PDF file itself
+
+Status: Decided  
+Date: 2026-12-24
+
+## Context
+
+[Tracing a proposed claim to its evidence](2026-12-21-ontology-claim-trace.md) reads text files. Most policies are Word or PDF files. Until now such a file needed a text copy, and a claim that cited the copy stayed unresolved, because no program could compare the copy with its original.
+
+## Decision
+
+The owner asked on 23 December 2026 for tests with documents in the formats that companies use, scans included, and set one condition for every tool:
+
+> by the way whatever tools we pick must run on Windows.
+
+For libraries, the owner had said on 22 December:
+
+> It is okay if you need to insall any library to accomplish the task. you have my approval
+
+The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
+
+- **A claim quotes the original file, and no copy stands between them.** The first design wrote a text copy and recorded it as a second source. Two files can differ, so that design needed a rule for when they do. Now the record of the original names its format, and `documents.py` reads the file again at each check.
+- **The record keeps a digest of the reading.** It covers every line, the place of each and what was left out. If another version of the reader or of pypdf gives other lines, the digest differs. The quote is then unresolved, and an old line number never points at new words.
+- **Each line has a place that a person can find:** a paragraph, a table cell, a slide, a header field, a page or a time.
+- **What a reader does not see at once is counted, not shown.** This holds for comments, speaker notes, hidden words, hidden slides, words that a tracked change deleted, and text that a PDF does not draw. The people who wrote them may not have meant them for this audience. The record includes them only when the source's owner permits it.
+- **What is not text is counted too:** pictures, charts, formulas, attachments, form fields and pages without text. The review packet names them, so nobody takes the quote for the whole file.
+- **A machine's reading of a scan stays unresolved.** It can invent a word that looks right. It is recorded as a compiled copy, and a person compares it with the page.
+- **Python's own library reads Word, PowerPoint, email and WebVTT files.** They are XML or plain text, and the format says which words are hidden or deleted. Common readers drop that difference.
+- **pypdf 7.4.2 reads PDF files.** On twelve made-up policies it and pypdfium2 5.16.0 both missed no word. pypdf is written in Python only, so it runs wherever Python does. Its licence is BSD-3-Clause. It is optional: without it only PDF files stay unread.
+
+## Consequences
+
+- Records written before stay valid, and text files and workbooks give the same results as before.
+- An earlier version of the tools refuses a record with the new fields. It never misreads such a file.
+- When a new version of pypdf changes the lines, every PDF source has to be recorded again and its line numbers checked.
+- Numbers that Word gives to headings and list items are not in the file's text. A quote that includes one is a mismatch.
+- The tool cannot see that words are covered by a shape, off the page or in the colour of the page.
+- The files in the tests are tidy and made by programs. A PDF with columns, or one from an old scanner, can give lines in an odd order. Each company has to try the tool on its own files first.

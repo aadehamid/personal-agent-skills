@@ -7,7 +7,8 @@ rules, keeping each one's place in the original file. Nothing here establishes a
     uv run --no-project --python=">=3.11" python extract.py --replay CANDIDATES.json --sources SOURCES.toml
 
 SOURCES is the record trace_claim.py reads (ontology-sources/1). The chosen source must be a permitted original
-whose file is the version recorded and is UTF-8 text throughout. PATTERNS (ontology-patterns/1,
+whose file is the version recorded and is UTF-8 text throughout, or a file with a format (docx, pptx, eml, pdf, vtt), whose
+text is then its reading (documents.py): each item also gives its places in the file, and offsets count in the reading. PATTERNS (ontology-patterns/1,
 templates/patterns.toml) gives a language, who approved the patterns, and [[pattern]] tables, each an id, a label
 (term, claim or exception) and a phrase, matched as words, ignoring case.
 
@@ -57,6 +58,7 @@ import sys
 import tomllib
 import unicodedata
 
+import documents
 import trace_claim as tc
 from trace_claim import Invalid
 
@@ -167,6 +169,14 @@ class Text:
         if self.sha256 != source["sha256"]:
             raise Invalid("the chosen source is not the version recorded (sha256); record the version you mean to "
                           f"read, then {then}")
+        self.document = None
+        if "format" in source:         # the text is the reading's, line by line, and so are all offsets
+            self.document = tc.Document(source)
+            if not self.document.readable() or not self.document.current:
+                raise Invalid(f"the chosen source cannot be read as recorded: "
+                              f"{self.document.error or self.document.stale()}")
+            self.raw = "".join(f"{tc.REPLACEMENT if line is None else line}\n"
+                               for line in self.document.lines).encode("utf-8")
         try:
             self.text = self.raw.decode("utf-8")
         except UnicodeDecodeError:
@@ -317,6 +327,8 @@ def item(doc, label, a, b, pids):
     nfc = unicodedata.normalize("NFC", text)
     if nfc != text:
         entry["normalized"] = nfc
+    if doc.document:
+        entry["places"] = doc.document.places_of(*entry["lines"])
     return entry
 
 
@@ -501,6 +513,11 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
     report = {"candidates": CANDIDATES_VERSION,
               "source": {"id": source["id"], "title": source["title"], "version": source["version"],
                          "sha256": doc.sha256, "read_sha256": read_sha256(doc, parts)}}
+    if doc.document:
+        report["source"] |= {"format": source["format"], "reading": source["reading"]}
+        left_out = documents.leftovers(doc.document.reading)
+        if left_out:
+            to_review.append(f"parts of the file were not read ({'; '.join(left_out)}); look at them in the file")
     try:
         version, nlp = pipeline(patterns)
     except Skipped as exc:
@@ -556,8 +573,10 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
                                "normalization": "NFC, one character and its combining marks at a time, mapped back "
                                                 "to the original text; a block listed in to_review as matched "
                                                 "without NFC normalization is matched as written",
-                               "offsets": "chars are code points and bytes are UTF-8 bytes of the original file; "
-                                          "start included, end excluded",
+                               "offsets": "chars are code points and bytes are UTF-8 bytes of the "
+                                          + ("reading of the file (documents.py), one line feed after each line; "
+                                             if doc.document else "original file; ")
+                                          + "start included, end excluded",
                                "blocks": "a blank line ends a block and a heading line is a block of its own; a "
                                          "sentence ends at spaCy's sentencizer punctuation"},
                    "note": NOTE, "skipped": skipped, "items": items, "to_review": to_review})
@@ -659,17 +678,20 @@ def check_items(source, sha256, items, sources):
     if hashlib.sha256(raw).hexdigest() != sha256:
         return 1, ["FAILED the file is not the version the report names (sha256): every offset is unchecked"]
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8") if "format" not in source else ""
     except UnicodeDecodeError:
         text = None
     if text is None or tc.REPLACEMENT in text:
         return 1, ["FAILED the file is not text (it holds bytes that are not UTF-8), so its offsets cannot be checked"]
     doc = Text(source)
+    raw, text = doc.raw, doc.text
     parts = screened(doc, source, sources)[0]
     out, failed = [], 0
     for k, entry in enumerate(items, 1):
         # An item is named by its place in the list, never by a value the report holds.
         reason = replay_item(entry, raw, text) or not_read_now(entry, doc, parts)
+        if not reason and doc.document and entry.get("places") != doc.document.places_of(*entry_lines(entry, doc)):
+            reason = "its places are not where its text stands in the file"
         if reason:
             failed += 1
             out.append(f"FAILED item {k}: {reason}")
@@ -704,10 +726,14 @@ def replay_item(entry, raw, text):
     return None
 
 
+def entry_lines(entry, doc):
+    return doc.line_of(entry["chars"][0]), doc.line_of(entry["chars"][1] - 1)
+
+
 def not_read_now(entry, doc, parts):
     """Why an item that replays may not stand: with the sources record as it is now, extraction would not read its
     lines. They are restricted, repeat what another source restricts, or are not in one block."""
-    first, last = doc.line_of(entry["chars"][0]), doc.line_of(entry["chars"][1] - 1)
+    first, last = entry_lines(entry, doc)
     if any(a <= first and last <= b for a, b in parts):
         return None
     return "its lines are restricted now, or extraction does not read them as one block"
