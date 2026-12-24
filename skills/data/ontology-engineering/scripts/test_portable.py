@@ -192,6 +192,15 @@ class OnWindows(Case):
         os.close(fd)
         os.unlink(self.dir / "f")   # nothing holds it any more
 
+    def test_a_drive_that_cannot_keep_a_secret_gets_none(self):
+        """A FAT drive takes the access list and forgets it."""
+        with mock.patch.object(portable, "private", return_value=False):
+            with self.assertRaises(PermissionError):
+                portable.open_plain(self.dir / "f", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with self.assertRaises(PermissionError):
+                portable.make_private(self.dir / "folder")
+        self.assertEqual(os.listdir(self.dir), [])
+
     def test_a_folder_with_a_long_path_or_a_name_that_ends_in_a_dot(self):
         top = "\\\\?\\" + os.path.realpath(self.dir)
         for path in (os.path.join(top, *["a long name for a folder"] * 14), os.path.join(top, "out.")):

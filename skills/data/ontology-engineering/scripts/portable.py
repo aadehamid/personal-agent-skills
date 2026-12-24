@@ -35,6 +35,9 @@ if WINDOWS:
     class _Tag(ctypes.Structure):
         _fields_ = [("attributes", wintypes.DWORD), ("tag", wintypes.DWORD)]
 
+    class _Basic(ctypes.Structure):
+        _fields_ = [("times", ctypes.c_longlong * 4), ("attributes", wintypes.DWORD)]
+
     class _Security(ctypes.Structure):
         _fields_ = [("size", wintypes.DWORD), ("descriptor", ctypes.c_void_p), ("inherit", wintypes.BOOL)]
 
@@ -127,11 +130,16 @@ if WINDOWS:
         return found
 
     def _reparse(handle):
-        """The reparse tag of what the handle has open, or 0."""
-        tag = _Tag()
+        """The reparse tag of what the handle has open, or 0. A drive without such tags, such as a FAT one, can refuse
+        the question for the tag itself, so whether there is one is asked first."""
+        basic, tag = _Basic(), _Tag()
+        if not _about(handle, 0, ctypes.byref(basic), ctypes.sizeof(basic)):
+            raise _failed()
+        if not basic.attributes & 0x400:
+            return 0
         if not _about(handle, 9, ctypes.byref(tag), ctypes.sizeof(tag)):
             raise _failed()
-        return tag.tag if tag.attributes & 0x400 else 0
+        return tag.tag
 
     def _file(path, flags, share, creation, extra, security=None):
         """A file descriptor for path, and its reparse tag. A link is refused."""
@@ -188,6 +196,13 @@ def open_plain(path, flags, mode=0o600, *, steady=False):
     private = flags & os.O_CREAT and not mode & 0o077
     with _only_me() if private else contextlib.nullcontext() as security:
         fd, tag = _file(path, flags, share, creation, _REPARSE_ITSELF, security)
+    if private and creation == _CREATE_NEW:
+        try:
+            _must_be_private(path)
+        except BaseException:
+            os.close(fd)
+            os.unlink(path)
+            raise
     if not tag:
         return fd
     # A file that a cloud folder keeps online is opened again, so that its content is fetched. Between the two, one more
@@ -223,6 +238,17 @@ def make_private(folder):
     with _only_me("OICI") as security:
         if not _mkdir(os.fspath(folder), security):
             raise _failed()
+    try:
+        _must_be_private(folder)
+    except BaseException:
+        os.rmdir(folder)
+        raise
+
+
+def _must_be_private(path):
+    """Some drives, such as a FAT one, keep no access lists, and take one without a word."""
+    if not private(path):
+        raise PermissionError(errno.EPERM, "this drive cannot keep it private", os.fspath(path))
 
 
 def private(path):

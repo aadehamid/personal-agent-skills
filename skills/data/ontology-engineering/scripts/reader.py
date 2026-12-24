@@ -6,7 +6,9 @@ Run: uv run --no-project --python=">=3.11" --with rdflib --with owlrl python rea
   token --out <new file>            Make a caller's secret and print the SHA-256 that the access file holds.
   apply <access.toml> --state <folder>
                                     Put this access file in force. When the command returns, no answer that the file
-                                    no longer permits leaves the service.
+                                    no longer permits leaves the service. A new state folder is open to its owner
+                                    only. Put it in a folder that no other account can change: who can rename the
+                                    state folder can put another one in its place.
   serve --state <folder> [--port N] Answer on 127.0.0.1 until stopped.
 
 The access file (templates/access.toml, contract ontology-access/1) is TOML, and its paths are relative to it:

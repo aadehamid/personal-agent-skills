@@ -133,6 +133,40 @@ class Race(LedgerCase):
                 self.assertEqual((held, committed), (300, 0))
                 self.assertEqual(len(self.data()["entries"]), 2)
 
+    def test_the_lock_file_is_closed_when_the_system_refuses_the_lock_or_its_end(self):
+        self.init(limit=300)
+        for step in ("lock", "unlock"):
+            with self.subTest(step):
+                held = budget.Locked(self.ledger)
+                with mock.patch.object(budget.portable, step, side_effect=OSError("no")), self.assertRaises(OSError):
+                    with held:
+                        pass
+                with self.assertRaises(OSError):
+                    os.fstat(held.fd)
+
+    def test_a_link_to_the_folder_that_moves_meanwhile_does_not_split_the_lock_from_the_ledger(self):
+        """A worker who has the lock of one folder must not write the ledger of another one."""
+        for name in ("one", "two"):
+            (self.dir / name).mkdir()
+            self.ledger = self.dir / name / "ledger.json"
+            self.init(limit=300)
+        live = self.dir / "live"
+        try:
+            live.symlink_to(self.dir / "one", target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"this account cannot make a symbolic link: {exc}")
+        lock = budget.portable.lock
+
+        def moved(fd, *more):
+            live.unlink()
+            live.symlink_to(self.dir / "two", target_is_directory=True)
+            return lock(fd, *more)
+        with mock.patch.object(budget.portable, "lock", moved):
+            done = budget.transact(str(live / "ledger.json"), {"op": "reserve", "key": "k", "step": "s", "worker": "w",
+                                                               "locality": "local", "amount": 100})
+        self.assertEqual(done["status"], "done")
+        self.assertEqual([len(budget.load(str(self.dir / n / "ledger.json"))["entries"]) for n in ("one", "two")], [1, 0])
+
     def test_a_worker_waits_for_the_lock_and_decides_on_what_the_holder_wrote(self):
         self.init(limit=300)
         with budget.Locked(self.ledger):

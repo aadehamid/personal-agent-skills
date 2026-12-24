@@ -249,6 +249,8 @@ def declaration(raw, profile):
     for t in data["tool"]:
         if ("env" in t) != ("sha256" in t) or ("env" not in t and t["name"] not in PROBE):
             raise Refused(f"tool {t['name']}: give env and sha256 for a file, or one of {', '.join(PROBE)}")
+        if "env" not in t and PROBE[t["name"]] is None and {"at_least", "exactly"} & set(t):
+            raise Refused(f"tool {t['name']}: it does not say its version, so none can be asked for")
     names = [s["name"] for s in data["source"]]
     if len(set(names)) != len(names):
         raise Refused("two sources have the same name")

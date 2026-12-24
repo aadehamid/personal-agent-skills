@@ -369,19 +369,32 @@ class Locked:
             self.fd = portable.open_plain(self.path, os.O_RDWR | os.O_CREAT, 0o644, steady=True)
         except OSError as exc:
             raise Invalid(f"cannot open the lock {self.path}: {exc.strerror}") from None
-        if not stat.S_ISREG(os.fstat(self.fd).st_mode):
+        try:
+            if not stat.S_ISREG(os.fstat(self.fd).st_mode):
+                raise Invalid(f"the lock {self.path} is not a regular file")
+            portable.lock(self.fd)
+        except BaseException:
             os.close(self.fd)
-            raise Invalid(f"the lock {self.path} is not a regular file")
-        portable.lock(self.fd)
+            raise
         return self
 
     def __exit__(self, *exc):
-        portable.unlock(self.fd)
-        os.close(self.fd)
+        try:
+            portable.unlock(self.fd)
+        finally:
+            os.close(self.fd)
+
+
+def one_place(path):
+    """The path with its folder's own name in place of any link to it, so that the lock and the ledger stay beside each
+    other when somebody points the link elsewhere meanwhile."""
+    folder, name = os.path.split(path)
+    return os.path.join(os.path.realpath(folder or "."), name)
 
 
 def transact(path, op, now=None):
     """Read the ledger, apply one operation and write the result, all under the ledger's lock."""
+    path = one_place(path)
     with Locked(path):
         ledger = load(path)
         after, outcome = apply(ledger, op, int(time.time()) if now is None else now)
@@ -400,6 +413,7 @@ def store(path, ledger):
 def init(path, values):
     """Create the ledger whole or not at all; an existing file, or a link, at path is never replaced."""
     ledger = check({"ledger": LEDGER_VERSION, **values, "entries": []})
+    path = one_place(path)
     with Locked(path):
         try:
             folder, tmp = write_temporary(path, ledger)

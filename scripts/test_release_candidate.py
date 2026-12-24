@@ -895,6 +895,10 @@ class Tools(Fixture):
         env = self.bin(git="git version 2.50.1", icacls="Usage: icacls name /save file")
         code, said = self.run_tool("tools", self.home / "out", env=env)
         self.assertEqual((code, "OK: icacls: found; it has no version of its own" in said), (0, True), said)
+        for asked in ('at_least = "1.0"', 'exactly = "1.0"'):
+            self.write("distribution/core.toml", CORE + f'[[tool]]\nname = "icacls"\nrequired = false\nneeded_for = "x"\n{asked}\n')
+            code, said = self.stage()
+            self.assertEqual((code != 0, "it does not say its version" in said), (True, True), said)
 
     def test_an_optional_tool_that_answers_nonsense_blocks_nothing(self):
         self.declared('name = "node"\nrequired = false')

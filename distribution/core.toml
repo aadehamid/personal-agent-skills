@@ -317,5 +317,5 @@ limits = "the scripts and their tests ran from the unpacked candidate; one test 
 
 [[capability]]
 name = "Windows"
-tested = ["GitHub's Windows Server runner, Python 3.12"]
+tested = ["GitHub's Windows Server runner, Python 3.11, an account without administrator rights"]
 limits = "the tests of the data skills ran from the repository, not from the unpacked candidate; tests that need a symbolic link, a shell script, Docker or a chart library are skipped there; the clean-host certification has not run"
