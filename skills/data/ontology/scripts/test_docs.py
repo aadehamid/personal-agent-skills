@@ -161,9 +161,12 @@ class Docs(unittest.TestCase):
             self.assertEqual(check_docs.main(["--releases", self.releases, "--docs", self.docs]), 1)
             self.assertEqual(check_docs.main(["--releases", self.releases, "--docs", os.path.join(self.root, "no")]), 2)
 
-    def build_with_fake_java(self, mode, *packages, java_on_path=True, extra=()):
-        if sys.platform == "win32":
+    def build_with_fake_java(self, mode, *packages, java_on_path=True, extra=(), starts=True):
+        """starts: whether the build gets as far as starting java."""
+        if sys.platform == "win32" and starts:
             self.skipTest("the stand-in for java is a shell script")
+        if not starts and "--java" not in extra:
+            extra = (*extra, "--java", sys.executable)
         path = self.bin + os.pathsep + os.environ["PATH"] if java_on_path else os.environ["PATH"]
         env = {"PATH": path, "FAKE_JAVA": mode, "FAKE_JAVA_LOG": self.java_log}
         saved = {k: os.environ.get(k) for k in env}
@@ -191,7 +194,7 @@ class Docs(unittest.TestCase):
     def test_a_turtle_changed_after_release_stops_the_build_before_widoco(self):
         with open(os.path.join(self.releases, "lending", "1.1.0", "lending.ttl"), "a", encoding="utf-8", newline="\n") as f:
             f.write("<https://id.example.org/library/Extra> a <http://www.w3.org/2002/07/owl#Class> .\n")
-        code, out = self.build_with_fake_java("ok", "lending/1.1.0")
+        code, out = self.build_with_fake_java("ok", "lending/1.1.0", starts=False)
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL package: lending 1.1.0: lending.ttl does not match the SHA-256 in its manifest", out)
         self.assertFalse(os.path.exists(self.java_log), "Widoco ran on a package that does not match its manifest")
@@ -199,7 +202,7 @@ class Docs(unittest.TestCase):
     def test_a_manifest_that_lists_no_turtle_stops_the_build(self):
         with open(os.path.join(self.releases, "lending", "1.1.0", "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump({"module": "lending", "version": "1.1.0", "files": {}}, f)
-        code, out = self.build_with_fake_java("ok", "lending/1.1.0")
+        code, out = self.build_with_fake_java("ok", "lending/1.1.0", starts=False)
         self.assertEqual(code, 1, out)
         self.assertIn("its manifest lists no lending.ttl", out)
 
@@ -238,7 +241,7 @@ class Docs(unittest.TestCase):
 
     def test_a_java_path_that_is_not_a_program_stops_before_any_build(self):
         self.write_old_pages()
-        code, out = self.build_with_fake_java("ok", "lending/1.1.0", extra=("--java", os.path.join(self.root, "no-java")))
+        code, out = self.build_with_fake_java("ok", "lending/1.1.0", extra=("--java", os.path.join(self.root, "no-java")), starts=False)
         self.assertEqual(code, 2, out)
         self.assertIn("no Java program at", out)
         self.assertFalse(os.path.exists(self.java_log))

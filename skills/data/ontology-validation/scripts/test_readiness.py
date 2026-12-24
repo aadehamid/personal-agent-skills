@@ -168,7 +168,7 @@ class Verdicts(ReadinessCase):
         self.assertIn(f"READY-FOR-AUTHORIZATION {USE}", out)
         self.assertIn("not authorized", out)
         self.assertEqual([c["outcome"] for c in self.use(report)["checks"]], ["pass", "pass", "pass"])
-        self.assertEqual(report["candidates"], [{"path": str(self.cand), "format": "turtle",
+        self.assertEqual(report["candidates"], [{"path": self.cand.as_posix(), "format": "turtle",
                                                   "base_iri": self.cand.absolute().as_uri(), "sha256": digest(self.cand)}])
         self.assertEqual(report["profile_sha256"], digest(self.dir / "readiness.toml"))
         self.assertEqual(report["baseline_sha256"], self.baseline())

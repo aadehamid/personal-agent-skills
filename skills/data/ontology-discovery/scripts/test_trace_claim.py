@@ -1243,6 +1243,10 @@ class AuthorScreen(unittest.TestCase):
                                     "See evidence/internal-memo.md for the background."),
                  "a path with the other slash": ({"path": "evidence/internal-memo.md"}, "evidence/internal-memo.md",
                                                  "See evidence\\internal-memo.md for the background."),
+                 "a path with both slashes": ({"path": "evidence/legal/internal-memo.md"}, "evidence/legal/internal-memo.md",
+                                              "See evidence\\legal/internal-memo.md for the background."),
+                 "a path as a program writes it": ({"path": "evidence/legal/internal-memo.md"}, "evidence/legal/internal-memo.md",
+                                                   "See evidence\\\\legal\\\\internal-memo.md for the background."),
                  "a decomposed title": ({"title": "Caf\u00e9 expansion plan"}, "memo.md",
                                         "The Cafe\u0301 expansion plan sets the dates.")}
         for label, (meta, path, inference) in cases.items():

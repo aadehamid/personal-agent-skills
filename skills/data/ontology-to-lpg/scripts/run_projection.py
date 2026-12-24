@@ -634,9 +634,12 @@ class Driver:
             return list(self.cfg["data"]), list(self.cfg["shapes"]), {}
         lists = []
         for kind in ("data", "shapes"):
-            code, text = self.run(list(PY) + [self.cfg["inputs_script"], kind], capture=True)
+            code, text = self.run(list(PY) + [self.cfg["inputs_script"], kind], capture=True,
+                                  env={**os.environ, "PYTHONIOENCODING": "utf-8"})
             if code != 0:
                 raise Failed(f"inputs_script {kind} exited {code}")
+            if "\ufffd" in text:   # a path read wrongly could name another file
+                raise Failed(f"inputs_script {kind} must print its paths in UTF-8")
             paths = [line for line in text.splitlines() if line]
             if not paths or not all(os.path.isabs(p) for p in paths):
                 raise Failed(f"inputs_script {kind} must print one absolute path per line")
@@ -991,12 +994,12 @@ class Driver:
                 raise Failed("the candidate projection configuration differs from the completed project run")
             if manifest.get("projection_files") != {name: sha256_file(self.out_file(name)) for name in PROJECTION_FILES}:
                 raise Failed("the candidate projection files differ from the completed project run")
-        recorded = {e["path"]: e["sha256"] for e in manifest["data"] + manifest["shapes"]}
+        recorded = {slashed(e["path"]): e["sha256"] for e in manifest["data"] + manifest["shapes"]}
         now = {slashed(p): sha256_file(p) for p in self.data + self.shapes if os.path.isfile(p)}
         if recorded != now:
             raise Failed("the inputs differ from the ones out/run-manifest.json records: run project again first")
         catalogs = {slashed(c): sha256_file(c) for c in self.catalogs()}
-        if {e["path"]: e["sha256"] for e in manifest.get("catalogs", [])} != catalogs:
+        if {slashed(e["path"]): e["sha256"] for e in manifest.get("catalogs", [])} != catalogs:
             raise Failed("the catalogs differ from the ones out/run-manifest.json records: run project again first")
 
     def finish(self):
@@ -1095,7 +1098,7 @@ def main(argv, *, managed_driver=None):
     except (OSError, ValueError) as exc:
         print(f"ERROR {q(error_line('the run stopped', exc))}", file=sys.stderr)
         return 2
-    print(f"{q(len(steps))} configured steps passed; outputs in {q(cfg['out'])}")
+    print(f"{q(len(steps))} configured steps passed; outputs in {q(slashed(cfg['out']))}")
     return 0
 
 

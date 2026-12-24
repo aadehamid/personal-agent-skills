@@ -286,8 +286,14 @@ class Steps(Base):
         manifest = os.path.join(d.out, "run-manifest.json")
         with open(manifest, encoding="utf-8") as f:
             ran = json.load(f)
-        self.assertEqual(ran["catalogs"], [{"path": path, "sha256": rp.sha256_file(path)}])
+        self.assertEqual(ran["catalogs"], [{"path": rp.slashed(path), "sha256": rp.sha256_file(path)}])
         d.same_source()
+        with open(manifest, "w", encoding="utf-8", newline="\n") as f:   # as an earlier version wrote it on Windows
+            json.dump({**ran, **{k: [{**e, "path": e["path"].replace("/", "\\")} for e in ran[k]] for k in ("data", "shapes", "catalogs")}}, f)
+        with mock.patch.object(rp, "slashed", lambda p: p.replace("\\", "/")):
+            d.same_source()
+        with open(manifest, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(ran, f)
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write("# edited\n")
         with self.assertRaisesRegex(rp.Failed, "catalogs differ"):
@@ -474,6 +480,18 @@ class Steps(Base):
             return 0, "a.ttl\n"
         with self.assertRaises(rp.Failed):
             ManagedDriver(cfg, run=relative)
+
+    def test_the_inputs_script_prints_its_paths_in_utf_8(self):
+        path = os.path.join(self.tmp, "caf\u00e9.ttl")
+        cfg = self.run_config()
+        del cfg["data"], cfg["shapes"]
+        cfg["inputs_script"] = self.write("inputs.py", f"print({path!r})\n")
+        python = mock.patch.object(rp, "PY", [sys.executable])
+        with python, mock.patch.dict(os.environ, {"PYTHONIOENCODING": "cp1252"}):   # as on many Windows computers
+            self.assertEqual(ManagedDriver(cfg, log=lambda line: None).data, [path])
+        cfg["inputs_script"] = self.write("inputs.py", "import sys; sys.stdout.buffer.write(b'/caf\\xe9.ttl')\n")
+        with python, self.assertRaisesRegex(rp.Failed, "in UTF-8"):
+            ManagedDriver(cfg, log=lambda line: None)
 
 
 class Rebuild(Base):
