@@ -2,7 +2,7 @@
 # examples. Every definition, place, counterexample and exception cites passages in a recorded source: lines and exact
 # words. Run
 #   uv run --no-project --python=">=3.11" python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json
-# A PDF source also needs: --with pypdf==7.4.2.
+# A PDF source also needs --with pypdf==7.4.2 after uv run.
 # The docstring of scripts/views.py explains each field, and when a use is ready to model.
 views = 'ontology-views/1'
 id = 'V1'

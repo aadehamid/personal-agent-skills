@@ -2,7 +2,7 @@
 # with the words your documents use, and have the person who approves them sign below. Run
 #   uv run --no-project --python=">=3.11" python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source S1 \
 #       --candidates candidates.json --report qualifiers.json
-# A PDF source also needs: --with pypdf==7.4.2.
+# A PDF source also needs --with pypdf==7.4.2 after uv run.
 # A phrase matches as whole words, ignoring case. {date} stands for a date and {amount} for a number with its unit.
 # A longer phrase counts instead of a shorter one inside it, so 'must not' is one cue, not 'must' and 'not'. Only a
 # plain obligation, permission or recommendation such as 'may only' does not hide the limit in it.
