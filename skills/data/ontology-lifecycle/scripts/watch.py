@@ -721,9 +721,11 @@ def alone(path, command, args):
     ledger_at = ledger_of(path)   # whatever the watch file says before the lock is taken, nobody has read it
     if not Path(path).is_file():
         raise BadInput(f"cannot read {path}: there is no such file")
-    with open(str(ledger_at) + ".lock", "ab") as f, contextlib.ExitStack() as held:
-        portable.lock(f.fileno())
-        held.callback(portable.unlock, f.fileno())
+    with contextlib.ExitStack() as held:
+        lock = portable.open_plain(str(ledger_at) + ".lock", os.O_RDWR | os.O_CREAT, 0o644, steady=True)
+        held.callback(os.close, lock)
+        portable.lock(lock)
+        held.callback(portable.unlock, lock)
         for _ in range(3):
             watch, ledger = Watch(path), Ledger(ledger_at)
             note(ledger, around(watch))
