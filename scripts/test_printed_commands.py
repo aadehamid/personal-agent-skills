@@ -19,15 +19,17 @@ SKILLS = Path(__file__).resolve().parent.parent / "skills/data"
 COMMAND = re.compile(r"uv run [^`\n]*?python (scripts/\w+\.py)\b")
 # A package here takes gigabytes, so the command that names it is not started.
 HEAVY = ("torch==",)
-# Python loads this by itself. When the program ends, it notes the file that ran as the main program, if one did.
-WITNESS = '''import atexit, os, sys
+# Python loads this by itself. It notes the main program's file at the moment that Python runs its code. A program that is
+# not there never gets so far, and Python 3.14 has forgotten the name when the program ends.
+WITNESS = '''import os, sys
 
-@atexit.register
-def note():
-    ran = getattr(sys.modules["__main__"], "__file__", None)
-    if ran:
+def note(event, args):
+    main = getattr(sys.modules.get("__main__"), "__file__", None)
+    if event == "exec" and main and getattr(args[0], "co_filename", None) == main:
         with open(os.environ["WITNESS"], "w", encoding="utf-8", newline="\\n") as f:
-            f.write(os.path.abspath(ran))
+            f.write(os.path.abspath(main))
+
+sys.addaudithook(note)
 '''
 
 
