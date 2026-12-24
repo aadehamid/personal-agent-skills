@@ -1069,7 +1069,7 @@ class CommandLine(unittest.TestCase):
 
     def test_the_skill_names_the_library_beside_each_command_that_can_open_a_pdf(self):
         skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
-        commands = [line for line in skill.splitlines() if "`uv run" in line and "--sources sources.toml" in line]
+        commands = [line for line in skill.splitlines() if "--sources sources.toml" in line]
         self.assertGreater(len(commands), 5)
         self.assertEqual([line for line in commands if PIN not in line], [])
 
