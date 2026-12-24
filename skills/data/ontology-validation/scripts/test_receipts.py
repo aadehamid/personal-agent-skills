@@ -539,6 +539,9 @@ class Answers(Base):
         self.assertEqual([r["id"] for r in report["receipts_not_placed"]], ["2"])
         self.tables[fusion.RECEIPTS].pop(1)   # goods that are left over may belong to line 1 too
         self.assertEqual([r["answer"] for r in self.run_(1)[1]["results"]], ["unknown", "enough"])
+        for kind in ("RECEIVE", "RETURN TO VENDOR"):   # any record that should name an order line is listed
+            self.tables[fusion.RECEIPTS] = [came(1, "RECEIVE", 20, PO_LINE_LOCATION_ID="2"), came(2, kind, 10, 1, **nowhere)]
+            self.assertEqual([r["id"] for r in self.run_(1)[1]["receipts_not_placed"]], ["2"], kind)
 
     def test_goods_without_an_order_need_a_date_up_to_which_their_records_are_complete(self):
         rows = [came(1, "UNORDERED", 10, PO_LINE_LOCATION_ID=""), came(2, "MATCH", 10, 1, TRANSACTION_DATE="2026-11-05")]
