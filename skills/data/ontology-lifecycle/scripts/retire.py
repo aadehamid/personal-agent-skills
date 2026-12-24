@@ -69,9 +69,9 @@ not read for that. Answers are judged by check_answer.py of the ontology-validat
 for the same number. All RDF files of a package are read, by their suffix, and for the questions only its Turtle and
 its shapes. <module>.jsonld is taken for the copy that the package builder makes; any other JSON-LD stops the check. A
 package leads to every one that its manifest requires, and so on. All of them have to pass the check of the ontology
-skill, to describe one ontology in their Turtle, and to require the same in its header as in the manifest. A consumer
-has left when its record says that it is retired since a day that has come, and was attested on that day or later. That
-is a fact of the past, so it needs no newer attestation.
+skill, to have one header in their Turtle, with one version IRI and their own version as owl:versionInfo, and to
+require the same in its header as in the manifest. A consumer has left when its record says that it is retired since a
+day that has come, and was attested on that day or later. That is a fact of the past, so it needs no newer attestation.
 
 Exit 0: the stage may be in force, and the last line says "may be". 1: something is missing; each NO line says what.
 2: an input or argument is not valid.
@@ -264,15 +264,18 @@ class Packages:
             if path.suffix.lower() in (".jsonld", ".json-ld") and path.name != f"{module}.jsonld":
                 yield f"holds {path.name}, and JSON-LD cannot be looked at here: ship it as Turtle"
 
-        def said(package, p):
-            graph = impact.load([self.folder / package[0] / package[1] / f"{package[0]}.ttl"])
-            headers = graph.subjects(RDF.type, OWL.Ontology)
-            return {o for s in headers for o in graph.objects(s, p)}, len(headers)
+        def header(m, v):
+            return impact.header(impact.load([self.folder / m / v / f"{m}.ttl"]), m, v)
 
-        requires, headers = said((module, version), DCTERMS.requires)
-        if headers > 1:
-            yield f"describes {headers} ontologies in {module}.ttl, so nobody can say which one is its header"
-        elif requires != set().union(*(said(d, OWL.versionIRI)[0] for d in self.asks(module, version).items())):
+        _, requires, wrong = header(module, version)
+        if wrong:
+            yield wrong
+            return
+        needed = {package: header(*package) for package in self.asks(module, version).items()}
+        bad = [" ".join(package) for package, (_, _, wrong) in sorted(needed.items()) if wrong]
+        if bad:
+            yield f"requires {', '.join(bad)}, without a proper header"
+        elif requires != {own for own, _, _ in needed.values()}:
             yield "requires other versions in its header than in its manifest"
 
     def asks(self, module, version):
