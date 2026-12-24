@@ -15,18 +15,21 @@ SETUP (receipt-evidence/1, templates/receipt-evidence.toml) names:
                     [mentions.kinds], which kind each of its concepts is. The words are looked up again at their
                     place; that terms.py wrote the report, with the vocabularies it names, is taken on trust.
 
-Every order line that a billed line names is compared once, with all the lines billed to it: a shortage is not given to
-one of two invoice lines, because no record says whose it is. The answer is one of:
+Every order line that an invoice line names, or whose own total says that something was billed, is compared once, with
+all the lines billed to it: a shortage is not given to one of two invoice lines, because no record says whose it is. The
+answer is one of:
   enough            at least as much was received as is billed.
   not enough        less was received; short gives the difference.
   nothing billed    no live invoice line is left on it.
-  unknown           with every reason why. Data that is missing is unknown. An answer needs two counts that agree: the
-                    total received that the order gives, and the sum of the receipts. Without any receipt it needs a
-                    date up to which the receipts are complete, and no receipt here that names no order line.
+  unknown           with every reason why. Data that is missing is unknown. An answer needs two counts that agree, for
+                    what was billed and for what was received: the total that the order gives, and the sum of the
+                    records. Without any receipt it needs a date up to which the receipts are complete, and no receipt
+                    here that names no order line.
 All records are put together before any order line is judged, so a contradiction counts for every order line it touches.
 These give unknown: a total on the order that the receipts or the invoice lines do not add up to, two units without a
 conversion on record, a kind of receipt this tool does not know, an id used twice, a receipt that is about a record on
 another order line or about one that is missing, more goods back than came, more matched to orders than came without one,
+goods without an order whose records give the item's own units only in part,
 a line that still counts on a cancelled invoice or on one that is no ordinary one, and a line that is not billed by quantity.
 A hold stands where its record puts it: on the whole invoice, or on one invoice line, order line or receipt of it. One
 that fits nowhere here is listed under holds_not_placed, and goods that came in without any order line under
@@ -71,15 +74,16 @@ class Invalid(Exception):
 
 # --- the decision, on whole numbers or decimals
 
-def settle(live, billed, received, billing, receiving, rows, complete, stated):
+def settle(live, billed, received, billing, receiving, rows, complete, stated, said):
     """(answer, received, short) for one order line.
 
     live: how many invoice lines count. billing, receiving: how many reasons there are to doubt what was billed, and what
     was received. rows: how many records say that goods came in. complete: whether the records say that no receipt is
     missing. stated: the total received that the order gives, or None. It must agree with the receipts, and only an
-    order line without any can do without it. test_receipts.settle_rule says in full which answer each case must get,
-    and CrossHair confirms it."""
-    if billing:
+    order line without any can do without it. said: the total billed that the order gives, or None. It must agree with
+    the invoice lines. test_receipts.settle_rule says in full which answer each case must get, and CrossHair confirms
+    it."""
+    if billing or said != billed:
         return UNKNOWN, None, None
     if not live:
         return NOTHING, None, 0
@@ -213,11 +217,14 @@ def over(source, matched, group, known):
         return [f"{source['at']}: what came without an order and what was matched have no unit in common"]
     sums = [(sum((r[u] for r in given if u in r), Decimal(0)), sum((r[u] for r in brought), Decimal(0)), u)
             for u in sorted(whole.intersection(set().union(*given)))]
-    return [f"{source['at']}: {plain(a)} {u} was matched to orders, and only {plain(b)} {u} came" for a, b, u in sums if a > b]
+    own = {u for r in group if any(corrected(r, known) is b for b in [source, *matched]) for q, u in r["amounts"][2:] if q is not None and u}
+    part = sorted(u for u in own if not all(u in r for r in brought + given))   # a blank can hide that more was given than came
+    return [f"{source['at']}: {plain(a)} {u} was matched to orders, and only {plain(b)} {u} came" for a, b, u in sums if a > b] or [
+        f"{source['at']}: only some of the records about these goods give a quantity in {u}, so nothing shows that no more was matched than came" for u in part]
 
 
 def join(records):
-    """(the order lines that an invoice line names, the invoice lines that are not compared, the holds without a place,
+    """(the order lines that an invoice line names or that say that something was billed, the invoice lines that are not compared, the holds without a place,
     the receipts without an order line)."""
     known, lines, loose, spots, bills, receipts, heads, adrift = {}, {}, [], [], {}, {}, {}, []
     for o in records["orders"]:
@@ -228,6 +235,10 @@ def join(records):
         heads.setdefault(h["id"], []).append(h)
     for b in records["bills"]:
         bills.setdefault((b["invoice"], b["line"]), []).append(b)
+
+    def line_of(o):
+        return lines.setdefault(o["id"], {**o, "billing": list(o["billing_doubts"]), "receiving": list(o["doubts"]), "bills": [], "receipts": [],
+                                          "total": Decimal(0), "rows": 0, "units": set(), "complete_to": None, "holds": [], "notes": []})
     for b in records["bills"]:
         twice = len(bills[b["invoice"], b["line"]]) > 1
         doubts = b["doubts"] + [f"{b['at']}: this invoice line is there {len(bills[b['invoice'], b['line']])} times"] * twice
@@ -242,9 +253,7 @@ def join(records):
             loose.append({"invoice": b["invoice"], "line": b["line"], "why": "; ".join([why, *doubts]), "source": b["at"], "holds": []})
             spots.append((loose[-1], b))
             continue
-        o = known[b["order"]][0]
-        line = lines.setdefault(b["order"], {**o, "billing": list(o["billing_doubts"]), "receiving": list(o["doubts"]), "bills": [], "receipts": [],
-                                             "total": Decimal(0), "rows": 0, "units": set(), "complete_to": None, "holds": [], "notes": []})
+        line = line_of(known[b["order"]][0])
         line["bills"].append(b)
         spots.append((line, b))
         line["billing"] += doubts
@@ -259,12 +268,16 @@ def join(records):
     for _, b in spots:
         for i in {r["order"] for r in receipts.get(b["receipt"], []) if b["receipt"] and b["live"] and not b["other"]} & lines.keys() - {b["order"]}:
             lines[i]["billing"].append(f"{b['at']}: it names receipt record {b['receipt']} of this order line, and is billed to {'order line ' + b['order'] if b['order'] else 'none'}")
+    for o in records["orders"]:
+        if o["billed"] or o["billing_doubts"]:   # also when no invoice line here names it
+            line_of(o)
     for i, line in lines.items():
         if len(known[i]) > 1:
             line["billing"].append(f"order line {i} is there {len(known[i])} times")
     for group in families(records["receipts"]):
         if not any(r["order"] for r in group):
-            adrift += [{"id": r["id"], "kind": r["kind"], "source": r["at"]} for r in group if r["first"]]
+            tops = [r for r in group if not r["parent"] or r["parent"] not in receipts] or group[:1]   # a circle has no top
+            adrift += [{"id": r["id"], "kind": r["kind"], "source": r["at"]} for r in tops]
         for i in {r["order"] for r in group} & lines.keys():
             line = lines[i]
             total, rows, units, doubts = tally(group, line["unit"])
@@ -322,14 +335,17 @@ def compare(line):
     live = [b for b in line["bills"] if b["live"]]
     billed = None if any(b["quantity"] is None for b in live) or len({b["unit"] for b in live}) > 1 else sum((b["quantity"] for b in live), Decimal(0))
     came, stated, to = line["total"], line["received"], line["complete_to"]
-    if billed is not None and line["billed"] is not None and line["billed"] != billed:
-        billing.append(f"the order says {plain(line['billed'])} billed, and the invoice lines here add up to {plain(billed)}")
+    said = line["billed"]
+    if said is None and not line["billing_doubts"]:
+        billing.append("the order gives no total billed, so nothing confirms that every invoice line is here")
+    elif None not in (said, billed) and said != billed and not {b["unit"] for b in live} - {line["unit"]}:
+        billing.append(f"the order says {plain(said)} billed, and the invoice lines here add up to {plain(billed)}")
     for doubts, units in ((billing, {b["unit"] for b in live}), (receiving, line["units"])):
         if units - {line["unit"]}:
             doubts.append("the units differ and no conversion is on record: " + ", ".join(sorted(u or "none" for u in units | {line["unit"]})))
     if {b["unit"] for b in live} | {line["unit"]} | line["units"] == {""}:
         receiving.append("no record gives a unit")
-    answer, received, short = settle(len(live), billed or 0, came, len(billing), len(receiving), line["rows"], to is not None, stated)
+    answer, received, short = settle(len(live), billed or 0, came, len(billing), len(receiving), line["rows"], to is not None, stated, said)
     why = billing + (receiving if live else [])
     if live and line["rows"] == 0 and to is None:
         why.append("receipt records are missing: there are none for this order line, and nothing says that they are "

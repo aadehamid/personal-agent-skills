@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Optional, Tuple
 from unittest import mock
@@ -27,7 +27,7 @@ A difference of one lamp is accepted.
 Lamps on the opening order may be paid before all of them arrive.
 The shop manager decides about a hold.
 """
-ORDER = {"LINE_LOCATION_ID": "1", "QUANTITY": "10", "QUANTITY_RECEIVED": "", "QUANTITY_BILLED": "", "UOM_CODE": "EA",
+ORDER = {"LINE_LOCATION_ID": "1", "QUANTITY": "10", "QUANTITY_RECEIVED": "", "QUANTITY_BILLED": None, "UOM_CODE": "EA",
          "MATCHING_BASIS": "QUANTITY", "CONSIGNED_FLAG": ""}
 BILL = {"INVOICE_ID": "I1", "LINE_NUMBER": "1", "LINE_TYPE_LOOKUP_CODE": "ITEM", "QUANTITY_INVOICED": "10",
         "UNIT_MEAS_LOOKUP_CODE": "Each", "PO_LINE_LOCATION_ID": "1", "RCV_TRANSACTION_ID": "", "DISCARDED_FLAG": "N",
@@ -52,6 +52,16 @@ def head(i="I1", kind="STANDARD", cancelled=""):
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def added(bills, order):
+    """The total billed that Oracle would show at an order line for these invoice lines."""
+    live = [b["QUANTITY_INVOICED"] for b in bills if isinstance(b, dict) and b["PO_LINE_LOCATION_ID"] == order and b["LINE_TYPE_LOOKUP_CODE"] == "ITEM" and "Y" not in (b["DISCARDED_FLAG"], b["CANCELLED_FLAG"])]
+    with localcontext(receipts.EXACT):
+        try:
+            return format(sum(map(Decimal, live), Decimal(0)), "f")
+        except ArithmeticError:
+            return "10"
 
 
 class Base(unittest.TestCase):
@@ -80,6 +90,8 @@ class Base(unittest.TestCase):
         for name, rows in ({fusion.INVOICES: heads, fusion.UNITS: UNITS, fusion.COMPLETE: whole} | self.tables).items():
             if rows is None:
                 continue
+            if name == fusion.ORDERS and isinstance(rows, list):   # None: what the invoice lines here add up to
+                rows = [o | {"QUANTITY_BILLED": added(bills or [], o["LINE_LOCATION_ID"])} if o["QUANTITY_BILLED"] is None else o for o in rows]
             text += f"[[file]]\ntable = '{name}'\n" + self.file(f"{name}.csv", rows if isinstance(rows, bytes) else self.csv(name, rows))
         text += "[policy]\ntitle = 'Paying for lamps'\n" + self.file("policy.md", self.policy.encode()) + self.extra
         (self.dir / "setup.toml").write_text(text, encoding="utf-8", newline="\n")
@@ -150,7 +162,8 @@ class Answers(Base):
         self.expect("enough", "10", "0")
         self.receipts(came(1, "UNORDERED", 1, unit="BOX", **blank), came(2, "MATCH", 1, 1, unit="BOX", SOURCE_DOC_QUANTITY="10", SOURCE_DOC_UOM_CODE="EA"))
         self.expect("enough", "10", "0")
-        self.receipts(came(1, "UNORDERED", 1, unit="BOX", **blank), came(2, "CORRECT", "-0.5", 1, unit="BOX", PRIMARY_QUANTITY="-5", PRIMARY_UOM_CODE="EA", **blank),
+        self.receipts(came(1, "UNORDERED", 1, unit="BOX", PRIMARY_QUANTITY="20", PRIMARY_UOM_CODE="EA", **blank),
+                      came(2, "CORRECT", "-0.5", 1, unit="BOX", PRIMARY_QUANTITY="-10", PRIMARY_UOM_CODE="EA", **blank),
                       came(3, "MATCH", "0.5", 1, unit="BOX", PRIMARY_QUANTITY="10", PRIMARY_UOM_CODE="EA"))
         self.expect("enough", "10", "0")   # half a box is left, and half a box is matched
         for weight, answer in (("8", "enough"), ("10", "unknown")):
@@ -160,6 +173,9 @@ class Answers(Base):
         self.receipts(came(1, "UNORDERED", 10, SECONDARY_QUANTITY="8", SECONDARY_UOM_CODE="KG", **blank),   # one match gives no weight
                       came(2, "MATCH", 9, 1, SECONDARY_QUANTITY="10", SECONDARY_UOM_CODE="KG"), came(3, "MATCH", 1, 1), QUANTITY_RECEIVED="10")
         self.expect("unknown", None, None, "10 KG was matched to orders, and only 8 KG came")
+        weight = {"SECONDARY_QUANTITY": "8", "SECONDARY_UOM_CODE": "KG"}   # the blank weight can hide that 10 KG were matched, and fewer were left
+        self.receipts(came(1, "UNORDERED", 11, **weight, **blank), came(2, "CORRECT", -1, 1, **blank), came(3, "MATCH", 10, 1, **weight))
+        self.expect("unknown", None, None, "only some of the records about these goods give a quantity in KG")
         self.receipts(came(1, "UNORDERED", 10, **blank), came(2, "MATCH", 12, 1), came(3, "CORRECT", -2, 2))
         self.expect("enough", "10", "0")
 
@@ -488,6 +504,34 @@ class Answers(Base):
         self.assertIn("the order says 7 received, and the receipts add up to 0", why)
         self.assertIn("receipt records are missing", why)
 
+    def test_an_invoice_that_is_not_among_the_records(self):
+        one, two = BILL | {"QUANTITY_INVOICED": "8"}, BILL | {"INVOICE_ID": "I2", "QUANTITY_INVOICED": "4"}
+        self.receipts(came(1, "RECEIVE", 10), QUANTITY_RECEIVED="10", QUANTITY_BILLED="12")
+        self.tables[fusion.BILLS] = [one, two]
+        self.expect("not enough", "10", "2")
+        self.tables[fusion.BILLS] = [one]
+        self.expect("unknown", None, None, "the order says 12 billed, and the invoice lines here add up to 8")
+        self.receipts(came(1, "RECEIVE", 10), QUANTITY_RECEIVED="10", QUANTITY_BILLED="")
+        self.expect("unknown", None, None, "nothing confirms that every invoice line is here")
+
+    def test_an_order_line_that_says_billed_is_never_left_out(self):
+        self.receipts(came(1, "RECEIVE", 10), came(2, "RECEIVE", 2, PO_LINE_LOCATION_ID="2"), came(3, "RETURN TO VENDOR", 2, 2, PO_LINE_LOCATION_ID="2"))
+        for billed, results in (("4", ["enough", "unknown"]), ("four", ["enough", "unknown"]), ("0", ["enough"]), ("", ["enough"])):
+            with self.subTest(billed):
+                self.tables[fusion.ORDERS] = [ORDER | {"QUANTITY_RECEIVED": "10"}, ORDER | {"LINE_LOCATION_ID": "2", "QUANTITY_RECEIVED": "0", "QUANTITY_BILLED": billed}]
+                _, report, out = self.run_(len(results) - 1)
+                self.assertEqual([r["answer"] for r in report["results"]], results, out)
+
+    def test_a_match_without_an_order_line_or_its_receipt_makes_zero_unclear(self):
+        self.receipts(came(1, "MATCH", 10, 9, PO_LINE_LOCATION_ID=""))
+        self.expect("unknown", None, None, "receipt record 1 names no order line, so it may belong to this one")
+        self.assertEqual([r["id"] for r in self.run_(1)[1]["receipts_not_placed"]], ["1"])
+
+    def test_a_billed_total_is_not_compared_with_another_unit(self):
+        self.receipts(came(1, "RECEIVE", 10), QUANTITY_RECEIVED="10", QUANTITY_BILLED="10")
+        self.tables[fusion.BILLS] = [BILL | {"QUANTITY_INVOICED": n, "LINE_NUMBER": n, "UNIT_MEAS_LOOKUP_CODE": "Box"} for n in ("2", "3")]
+        self.assertEqual(self.expect("unknown", None, None)["why"], ["the units differ and no conversion is on record: BX, EA"])
+
     def test_all_lines_taken_back_while_the_order_says_billed(self):
         self.tables[fusion.BILLS] = [BILL | {"CANCELLED_FLAG": "Y"}]
         self.receipts(came(1, "RECEIVE", 10), QUANTITY_BILLED="10")
@@ -780,18 +824,18 @@ def receipts_exit(folder):
 
 
 def settle_rule(live: int, billed: int, received: int, billing: int, receiving: int, rows: int, complete: bool,
-                stated: Optional[int]) -> Tuple[str, Optional[int], Optional[int]]:
+                stated: Optional[int], said: Optional[int]) -> Tuple[str, Optional[int], Optional[int]]:
     """
     pre: live >= 0 and billing >= 0 and receiving >= 0 and rows >= 0
     post: len(__return__) == 3
-    post: (__return__[0] == "nothing billed") == (billing == 0 and live == 0)
-    post: (__return__[0] == "enough") == (billing == 0 and live > 0 and receiving == 0 and (rows > 0 and stated == received or rows == 0 and complete and stated in (None, received)) and received >= billed)
-    post: (__return__[0] == "not enough") == (billing == 0 and live > 0 and receiving == 0 and (rows > 0 and stated == received or rows == 0 and complete and stated in (None, received)) and received < billed)
+    post: (__return__[0] == "nothing billed") == (billing == 0 and said == billed and live == 0)
+    post: (__return__[0] == "enough") == (billing == 0 and said == billed and live > 0 and receiving == 0 and (rows > 0 and stated == received or rows == 0 and complete and stated in (None, received)) and received >= billed)
+    post: (__return__[0] == "not enough") == (billing == 0 and said == billed and live > 0 and receiving == 0 and (rows > 0 and stated == received or rows == 0 and complete and stated in (None, received)) and received < billed)
     post: __return__[0] in ("nothing billed", "enough", "not enough", "unknown")
     post: __return__[1] == (received if __return__[0] in ("enough", "not enough") else None)
     post: __return__[2] == {"unknown": None, "not enough": billed - received}.get(__return__[0], 0)
     """
-    return receipts.settle(live, billed, received, billing, receiving, rows, complete, stated)
+    return receipts.settle(live, billed, received, billing, receiving, rows, complete, stated, said)
 
 
 def by_hand(rows):
@@ -831,8 +875,8 @@ class Rules(unittest.TestCase):
     def test_every_small_case_of_the_answer(self):
         lines = [x.strip().removeprefix("post: ") for x in settle_rule.__doc__.splitlines() if "post:" in x]
         self.assertEqual(len(lines), 7)
-        names = ("live", "billed", "received", "billing", "receiving", "rows", "complete", "stated")
-        for case in itertools.product((0, 1), range(-1, 4), range(-1, 4), (0, 1), (0, 1), (0, 1), (False, True), (None, 0, 1, 2)):
+        names = ("live", "billed", "received", "billing", "receiving", "rows", "complete", "stated", "said")
+        for case in itertools.product((0, 1), range(-1, 4), range(-1, 4), (0, 1), (0, 1), (0, 1), (False, True), (None, 0, 1, 2), (None, 0, 1, 2)):
             known = dict(zip(names, case)) | {"__return__": settle_rule(*case)}
             for line in lines:
                 self.assertTrue(eval(line, {}, known), (line, known))
@@ -854,11 +898,50 @@ class Rules(unittest.TestCase):
     def joined(self, rows):
         known = [{"id": str(n), "parent": "" if p is None else str(p), "kind": k, "effect": fusion.EFFECT[k], "first": k in fusion.FIRST,
                   "about": fusion.ABOUT.get(k), "order": line, "date": "2026-11-03",
-                  "amounts": [(Decimal(q), "EA"), (None, "")], "at": f"row {n}", "doubts": [], "amount_doubts": []} for n, (k, p, q, line) in enumerate(rows)]
+                  "amounts": [(Decimal(q), "EA"), (None, ""), (None, ""), (None, "")], "at": f"row {n}", "doubts": [], "amount_doubts": []} for n, (k, p, q, line) in enumerate(rows)]
         order = {"unit": "EA", "ordered": Decimal(1), "received": Decimal(0), "billed": None, "at": "order", "doubts": [], "billing_doubts": []}
         bill = {"invoice": "I", "line": "1", "order": "1", "receipt": "", "quantity": Decimal(1), "unit": "EA", "live": True, "other": None, "at": "bill", "doubts": []}
         lines, *_ = receipts.join({"orders": [order | {"id": "1"}, order | {"id": "2"}], "receipts": known, "invoices": [{"id": "I", "doubts": []}], "bills": [bill], "holds": [], "complete": []})
         return None if lines[0]["receiving"] else lines[0]["total"]
+
+
+    def test_what_is_missing_never_changes_an_answer(self):
+        """Complete records of four order lines, with the answers worked out by hand. Then every row is left out, every value is
+        left blank, and every two of these together. Each order line keeps its answer and its numbers, or is unknown. None is
+        lost while its own record still says that something was billed, or while an invoice line names it."""
+        weight = lambda q: {"SECONDARY_QUANTITY": q, "SECONDARY_UOM_CODE": "KG"}
+        nowhere, line = {"PO_LINE_LOCATION_ID": ""}, lambda n: {"PO_LINE_LOCATION_ID": n}
+        whole = {
+            fusion.ORDERS: [ORDER | {"LINE_LOCATION_ID": n, "QUANTITY_RECEIVED": got, "QUANTITY_BILLED": billed} for n, got, billed in
+                            (("1", "8", "10"), ("2", "7", "7"), ("3", "0", "5"), ("4", "3", "3"))],
+            fusion.RECEIPTS: [came(1, "RECEIVE", 10), came(2, "RETURN TO VENDOR", 3, 1), came(3, "CORRECT", -1, 2),
+                              came(4, "UNORDERED", 12, **weight("8"), **nowhere), came(5, "CORRECT", -5, 4, **weight("-3"), **nowhere), came(6, "MATCH", 7, 4, **weight("5"), **line("2")),
+                              came(7, "UNORDERED", 5, **nowhere), came(8, "RECEIVE", 1, **line("4")), came(9, "RECEIVE", 2, **line("4")), came(10, "DELIVER", 2, 9, **line("4"))],
+            fusion.INVOICES: [head("I1"), head("I2")],
+            fusion.BILLS: [BILL | {"QUANTITY_INVOICED": "6"}, BILL | {"INVOICE_ID": "I2", "QUANTITY_INVOICED": "4"}, BILL | {"LINE_NUMBER": "2", "QUANTITY_INVOICED": "7", **line("2")},
+                           BILL | {"LINE_NUMBER": "3", "QUANTITY_INVOICED": "5", **line("3")}, BILL | {"LINE_NUMBER": "4", "QUANTITY_INVOICED": "3", **line("4")},
+                           BILL | {"LINE_NUMBER": "5", "QUANTITY_INVOICED": "9", "DISCARDED_FLAG": "Y", **line("4")}],
+            fusion.UNITS: UNITS[:1], fusion.HOLDS: [], fusion.COMPLETE: [{"PO_LINE_LOCATION_ID": "3", "RECEIPTS_COMPLETE_TO": "2026-12-31"}]}
+        truth = {"1": ("not enough", "10", "8", "2"), "2": ("enough", "7", "7", "0"), "3": ("not enough", "5", "0", "5"), "4": ("enough", "3", "3", "0")}
+
+        def judged(gone):
+            tables = {t: [receipts.Row({c: "" if (t, n, c) in gone else v for c, v in row.items()}, f"{t} row {n}") for n, row in enumerate(rows) if (t, n, None) not in gone]
+                      for t, rows in whole.items()}
+            lines, loose, _, _ = receipts.join(fusion.read(tables, receipts.number, receipts.day))
+            return tables, {x["order_line"]: (x["answer"], x["billed"], x["received"], x["short"]) for x in map(receipts.compare, lines)}, loose
+
+        self.assertEqual(judged(())[1], truth)
+        steps = [(t, n, c) for t, rows in whole.items() for n, row in enumerate(rows) for c in (None, *(k for k, v in row.items() if v))]
+        kept = 0
+        for gone in itertools.chain(((x,) for x in steps), itertools.combinations(steps, 2)):
+            tables, found, loose = judged(gone)
+            for n, answer in found.items():
+                if answer[0] != "unknown":
+                    kept += 1
+                    self.assertEqual(answer, truth.get(n), (n, gone))
+            named = {o["LINE_LOCATION_ID"] for o in tables[fusion.ORDERS] if o["QUANTITY_BILLED"]} | {b["PO_LINE_LOCATION_ID"] for b in tables[fusion.BILLS]}
+            self.assertLessEqual(named - {""} - found.keys(), {b["PO_LINE_LOCATION_ID"] for b in tables[fusion.BILLS]} if loose else set(), gone)
+        self.assertGreater(kept, 10000)
 
 
 def by_hand_family(rows):

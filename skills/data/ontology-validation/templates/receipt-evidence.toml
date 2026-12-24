@@ -21,7 +21,7 @@ table = 'AP_INVOICES_ALL'             # the invoices: which are ordinary ones, a
 path = 'records/AP_INVOICES_ALL.csv'
 sha256 = 'replace with the 64 hex digits of the file'
 [[file]]
-table = 'AP_INVOICE_LINES_ALL'        # the invoice lines
+table = 'AP_INVOICE_LINES_ALL'        # every invoice line billed to these order lines, not only those of one invoice
 path = 'records/AP_INVOICE_LINES_ALL.csv'
 sha256 = 'replace with the 64 hex digits of the file'
 [[file]]
