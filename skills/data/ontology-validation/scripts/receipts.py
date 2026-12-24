@@ -20,8 +20,9 @@ one of two invoice lines, because no record says whose it is. The answer is one 
   enough            at least as much was received as is billed.
   not enough        less was received; short gives the difference.
   nothing billed    no live invoice line is left on it.
-  unknown           with every reason why. Data that is missing is unknown. It is zero only when the records themselves
-                    say up to which date the receipts are complete.
+  unknown           with every reason why. Data that is missing is unknown. An answer needs a sign that no receipt is
+                    missing: the total received that the order gives, or a date up to which the receipts are complete.
+                    Without any receipt, only the date is enough.
 All records are put together before any order line is judged, so a contradiction counts for every order line it touches.
 These give unknown: a total on the order that the receipts or the invoice lines do not add up to, two units without a
 conversion on record, a kind of receipt this tool does not know, an id used twice, a receipt that is about a record on
@@ -74,13 +75,13 @@ def settle(live, billed, received, billing, receiving, rows, complete, stated):
 
     live: how many invoice lines count. billing, receiving: how many reasons there are to doubt what was billed, and what
     was received. rows: how many records say that goods came in. complete: whether the records say that no receipt is
-    missing. stated: the total received that the order gives, or None. test_receipts.settle_rule says in full which
+    missing. stated: the total received that the order gives, or None; with a receipt, a total that agrees shows it too. test_receipts.settle_rule says in full which
     answer each case must get, and CrossHair confirms it."""
     if billing:
         return UNKNOWN, None, None
     if not live:
         return NOTHING, None, 0
-    if receiving or (rows == 0 and not complete) or (stated is not None and stated != received):
+    if receiving or not (complete or (rows > 0 and stated is not None)) or stated not in (None, received):
         return UNKNOWN, None, None
     return (ENOUGH, received, 0) if received >= billed else (SHORT, received, billed - received)
 
@@ -131,7 +132,7 @@ def circle(r, known):
 def measure(r, unit, doubts):
     """(quantity, unit) of a receipt record, in the order's unit when the record gives it."""
     doubts += r["amount_doubts"]
-    first, ordered, _ = r["amounts"]
+    first, ordered, *_ = r["amounts"]
     given = [first] + [x for x in r["amounts"][1:] if x != (None, "")]
     if first[0] is None:
         return first
@@ -181,7 +182,8 @@ def tally(group, unit):
         if quantity is not None:
             if quantity < 0 and r is base:
                 doubts.append(f"{r['at']}: a {r['kind']} below zero is not understood")
-            left[id(base)] = left.get(id(base), 0) + quantity
+            if not unordered:   # over() counts these, unit by unit
+                left[id(base)] = left.get(id(base), 0) + quantity
     total, rows = Decimal(0), 0
     for r in group:
         if left.get(id(r), 0) < 0:
@@ -282,10 +284,9 @@ def place(holds, spots, receipts, lines):
         def fits(b):
             if b["invoice"] != h["invoice"] or h["order"] not in ("", b["order"]) or h["line"] not in ("", b["line"]):
                 return False
-            if h["line"] or h["receipt"] in ("", b["receipt"]):
+            if h["line"] or h["order"] or h["receipt"] in ("", b["receipt"]):
                 return True
-            on = {r["order"] for r in receipts.get(h["receipt"], []) if r["order"]}   # empty when that receipt is not here
-            return not b["receipt"] and (b["order"] in on if on else bool(h["order"]))
+            return not b["receipt"] and b["order"] in {r["order"] for r in receipts.get(h["receipt"], []) if r["order"]}
         found = h | {"on": ", ".join(scope) or "the whole invoice", "repeated": seen.count(h["id"]) > 1}
         at = {id(x): x for x, b in spots if h["invoice"] and fits(b)}
         for x in at.values():
@@ -310,7 +311,7 @@ def compare(line):
     """The finding for one order line."""
     billing, receiving, notes = list(line["billing"]), list(line["receiving"]), list(line["notes"])
     live = [b for b in line["bills"] if b["live"]]
-    billed = None if any(b["quantity"] is None for b in live) else sum((b["quantity"] for b in live), Decimal(0))
+    billed = None if any(b["quantity"] is None for b in live) or len({b["unit"] for b in live}) > 1 else sum((b["quantity"] for b in live), Decimal(0))
     came, stated, to = line["total"], line["received"], line["complete_to"]
     if billed is not None and line["billed"] is not None and line["billed"] != billed:
         billing.append(f"the order says {plain(line['billed'])} billed, and the invoice lines here add up to {plain(billed)}")
@@ -324,6 +325,8 @@ def compare(line):
     if live and line["rows"] == 0 and to is None:
         why.append("receipt records are missing: there are none for this order line, and nothing says that they are "
                    "complete. This does not show that nothing was delivered")
+    if live and line["rows"] and to is None and stated is None:
+        why.append("nothing shows that no receipt is missing: the order gives no total received, and the records give no date up to which they are complete")
     if live and stated is not None and stated != came:
         why.append(f"the order and the receipts disagree: the order says {plain(stated)} received, and the receipts add up to {plain(came)}")
     if answer in (ENOUGH, SHORT):
@@ -331,8 +334,6 @@ def compare(line):
         if to is not None:
             notes.append(f"the records say that they hold every receipt up to {to}" + (
                 f"; {len(later)} later receipt records are counted too, and others may be missing" if later else ". What came or went back later is not here"))
-        elif stated is None:
-            notes.append("nothing says that the receipts are complete, so more may have come or gone back than these records show")
     return {"order_line": line["id"], "answer": answer, "ordered": plain(line["ordered"]), "received": plain(received),
             "billed": None if billing else plain(billed), "short": plain(short), "unit": line["unit"] or None, "why": list(dict.fromkeys(why)) if answer == UNKNOWN else [],
             "notes": notes, "hold": state(line["holds"]), "holds": line["holds"],

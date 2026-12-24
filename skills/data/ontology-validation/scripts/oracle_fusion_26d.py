@@ -23,7 +23,8 @@ ORDERS, RECEIPTS, INVOICES, BILLS, HOLDS, UNITS, COMPLETE = (
 TABLES = {
     ORDERS: ("LINE_LOCATION_ID", "QUANTITY", "QUANTITY_RECEIVED", "QUANTITY_BILLED", "UOM_CODE", "MATCHING_BASIS", "CONSIGNED_FLAG"),
     RECEIPTS: ("TRANSACTION_ID", "PARENT_TRANSACTION_ID", "TRANSACTION_TYPE", "TRANSACTION_DATE", "QUANTITY", "UOM_CODE",
-               "SOURCE_DOC_QUANTITY", "SOURCE_DOC_UOM_CODE", "PRIMARY_QUANTITY", "PRIMARY_UOM_CODE", "PO_LINE_LOCATION_ID", "CONSIGNED_FLAG"),
+               "SOURCE_DOC_QUANTITY", "SOURCE_DOC_UOM_CODE", "PRIMARY_QUANTITY", "PRIMARY_UOM_CODE",
+               "SECONDARY_QUANTITY", "SECONDARY_UOM_CODE", "PO_LINE_LOCATION_ID", "CONSIGNED_FLAG"),
     INVOICES: ("INVOICE_ID", "INVOICE_TYPE_LOOKUP_CODE", "CANCELLED_DATE"),
     BILLS: ("INVOICE_ID", "LINE_NUMBER", "LINE_TYPE_LOOKUP_CODE", "QUANTITY_INVOICED", "UNIT_MEAS_LOOKUP_CODE",
             "PO_LINE_LOCATION_ID", "RCV_TRANSACTION_ID", "DISCARDED_FLAG", "CANCELLED_FLAG", "CORRECTED_INV_ID", "PREPAY_INVOICE_ID"),
@@ -63,9 +64,10 @@ def receipt(row, number, day):
     return {"id": row["TRANSACTION_ID"], "parent": "" if row["PARENT_TRANSACTION_ID"] in ("0", "-1") else row["PARENT_TRANSACTION_ID"],
             "kind": row["TRANSACTION_TYPE"], "effect": EFFECT.get(row["TRANSACTION_TYPE"]), "first": row["TRANSACTION_TYPE"] in FIRST,
             "about": ABOUT.get(row["TRANSACTION_TYPE"]), "order": row["PO_LINE_LOCATION_ID"], "date": day(row, "TRANSACTION_DATE", doubts, needed=True),
-            "amounts": [(number(row, "QUANTITY", amounts, needed=True), row["UOM_CODE"]),   # as counted, in the order's unit, in the item's own
+            "amounts": [(number(row, "QUANTITY", amounts, needed=True), row["UOM_CODE"]),   # as counted, in the order's unit, in the item's own two
                         (number(row, "SOURCE_DOC_QUANTITY", amounts), row["SOURCE_DOC_UOM_CODE"]),
-                        (number(row, "PRIMARY_QUANTITY", amounts), row["PRIMARY_UOM_CODE"])],
+                        (number(row, "PRIMARY_QUANTITY", amounts), row["PRIMARY_UOM_CODE"]),
+                        (number(row, "SECONDARY_QUANTITY", amounts), row["SECONDARY_UOM_CODE"])],
             "at": row.at, "doubts": doubts, "amount_doubts": amounts}
 
 
