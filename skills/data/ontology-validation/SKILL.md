@@ -113,7 +113,7 @@ set `UV_PYTHON` to a compatible version for this session.
 - **A demonstration shows the scenarios it names.** It is no evidence of how the organization works or that the
   ontology is complete. Keep its records out of the ontology, of project memory and of a release.
 - **A difference between invoice and receipts is a finding, not a verdict.** Repeat `receipts.py`'s answer as it
-  is. Say that a hold exists only when the report quotes its record. "Unknown" never means that goods did not
+  is. Say that a hold exists only when the report quotes its record, and pass on every hold listed as not placed. "Unknown" never means that goods did not
   arrive. Tolerances and exceptions are quoted; the reviewer applies them.
 - **Write only the report.** `demo.py` writes only its switch file and a new export. The answer check refuses a
   report path that is a candidate, a contract or a query, or

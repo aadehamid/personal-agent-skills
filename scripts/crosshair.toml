@@ -320,14 +320,14 @@ source_rule = [
 
 ['skills/data/ontology-validation/scripts/test_receipts.py']
 settle_rule = [
-    '(billed: int, received: int, problems: int, rows: int, complete: bool, stated: Optional[int]) -> str',
-    'pre: rows >= 0 and problems >= 0',
-    'post: __return__ != "enough" or (problems == 0 and received >= billed > 0)',
-    'post: __return__ != "not enough" or (problems == 0 and received < billed)',
-    'post: __return__ == "unknown" or problems == 0',
-    'post: __return__ == "unknown" or billed <= 0 or rows > 0 or complete',
-    'post: __return__ == "unknown" or billed <= 0 or stated is None or stated == received',
-    'post: __return__ != "unknown" or problems > 0 or (rows == 0 and not complete) or (stated is not None and stated != received)',
+    '(live: int, billed: int, received: int, billing: int, receiving: int, rows: int, complete: bool, stated: Optional[int]) -> Tuple[str, Optional[int], Optional[int]]',
+    'pre: live >= 0 and billing >= 0 and receiving >= 0 and rows >= 0',
+    'post: (__return__[0] == "nothing billed") == (billing == 0 and live == 0)',
+    'post: (__return__[0] == "enough") == (billing == 0 and live > 0 and receiving == 0 and (rows > 0 or complete) and stated in (None, received) and received >= billed)',
+    'post: (__return__[0] == "not enough") == (billing == 0 and live > 0 and receiving == 0 and (rows > 0 or complete) and stated in (None, received) and received < billed)',
+    'post: __return__[0] in ("nothing billed", "enough", "not enough", "unknown")',
+    'post: __return__[1] == (received if __return__[0] in ("enough", "not enough") else None)',
+    'post: __return__[2] == {"unknown": None, "not enough": billed - received}.get(__return__[0], 0)',
 ]
 
 ['skills/data/ontology/scripts/test_identities.py']

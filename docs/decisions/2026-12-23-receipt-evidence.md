@@ -14,9 +14,10 @@ The owner chose the version of the system, made-up records and policy, and who r
 
 - **Four answers.** Enough, not enough with the shortage, nothing billed, or unknown with every reason.
 - **Missing is unknown.** No receipts count as zero only when whoever made the extract wrote up to which date the receipts are complete.
-- **Contradictions are unknown.** That holds for totals that do not add up, two units without a conversion on record, a record that is there twice, and a kind of receipt record that the tool does not know. The tool does not choose which record is right.
+- **All records are put together first, and each order line is judged after that.** A return or a correction on another order line, or an id that is there twice, then counts against every order line it touches. A first version sorted the records by order line and checked them after that. It called ten lamps received that had all gone back, because the return stood on another line.
+- **Contradictions are unknown.** That holds for totals that do not add up, two units without a conversion on record, a record that is there twice, a record about one that is missing, more goods back than came, and a kind of receipt record that the tool does not know. The tool does not choose which record is right.
 - **The policy is quoted and never applied.** A person names the passage that applies and the order line it is about. The tool checks that the quote is in the policy, word for word, and prints it beside the result. A tolerance or an exception changes no number and no answer.
-- **A hold comes from a hold record.** Without one, the report says "none on record".
+- **A hold comes from a hold record,** and stands on the invoice that the record names. Without one, the report says "none on record". A hold that fits no invoice line here is listed apart, so that none is lost.
 - **Lines billed to one order line are compared together.** No record says which of two invoice lines a shortage belongs to.
 - **The policy's words are found with the project's approved vocabulary,** through ontology-discovery's `terms.py`. The receipt check looks up each word again at its place. The vocabulary stays with the project that owns it.
 - **One system's tables, in a file of their own.** The comparison knows nothing about Oracle. The first layout is Oracle Fusion Cloud 26D.
@@ -28,7 +29,8 @@ The owner chose the version of the system, made-up records and policy, and who r
 - An exception that allows payment before delivery still shows as "not enough". The reviewer sees the exception and decides.
 - Tried on made-up records only. Units, matching and corrections differ between companies, so a company's own records need a check of their own first.
 - Oracle's pages do not say whether the quantity of a correction carries its sign. The tool assumes that it does, and compares with the order's total where there is one.
-- Services billed by amount, consignment stock, prepayments and corrections of earlier invoices are not compared.
+- Services billed by amount, consignment stock, prepayments and corrections of earlier invoices are not compared. An extract has to hold the columns that mark them; without these columns it is refused.
+- When receipts are later than the date up to which they are complete, they count too, and the report says that others may be missing.
 
 ## Alternatives considered
 

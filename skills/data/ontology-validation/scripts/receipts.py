@@ -12,7 +12,8 @@ SETUP (receipt-evidence/1, templates/receipt-evidence.toml) names:
                     place of the policy), by (who says so) and orders (the ids of the order lines it is about; without
                     it, all of them).
   [mentions]        optional: report, a report of ontology-discovery's terms.py on this same policy, its sha256, and
-                    [mentions.kinds], which kind each of its concepts is.
+                    [mentions.kinds], which kind each of its concepts is. The words are looked up again at their
+                    place; that terms.py wrote the report, with the vocabularies it names, is taken on trust.
 
 Every order line that a billed line names is compared once, with all the lines billed to it: a shortage is not given to
 one of two invoice lines, because no record says whose it is. The answer is one of:
@@ -21,8 +22,12 @@ one of two invoice lines, because no record says whose it is. The answer is one 
   nothing billed    no live invoice line is left on it.
   unknown           with every reason why. Data that is missing is unknown. It is zero only when the records themselves
                     say up to which date the receipts are complete.
-Records that contradict each other give unknown: a total on the order that the receipts or the invoice lines do not add
-up to, two units without a conversion on record, a kind of receipt this tool does not know, an id used twice.
+All records are put together before any order line is judged, so a contradiction counts for every order line it touches.
+These give unknown: a total on the order that the receipts or the invoice lines do not add up to, two units without a
+conversion on record, a kind of receipt this tool does not know, an id used twice, a receipt that is about a record on
+another order line or about one that is missing, more goods back than came, and a line that is not billed by quantity.
+A hold stands where its record puts it: on the order line for that invoice, or on the whole invoice. One that fits
+nowhere here is listed under holds_not_placed.
 
 What the report never does: it applies no tolerance, exception or price rule of the policy. It quotes the passage beside
 the difference, and the reviewer applies it. A difference is no hold: a hold is stated only when a hold record says so.
@@ -43,7 +48,7 @@ import re
 import sys
 import tomllib
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, Inexact, InvalidOperation, localcontext
 from pathlib import Path
 
 VERSION, REPORT = "receipt-evidence/1", "receipt-evidence-report/1"
@@ -51,6 +56,7 @@ KINDS = ("invoice", "order", "receipt", "threshold", "unit", "authority", "excep
 ENOUGH, SHORT, NOTHING, UNKNOWN = "enough", "not enough", "nothing billed", "unknown"
 LAYOUTS = {"oracle-fusion-26d": "oracle_fusion_26d"}
 MAX_BYTES = 64 * 1024 * 1024
+EXACT = Context(prec=100, traps=[Inexact, InvalidOperation])   # sums are exact: a rounded one could hide a shortage
 NOTE = ("A difference is not a hold. This report applies no tolerance or exception of the policy: the passages are "
         "quoted for the reviewer.")
 
@@ -61,41 +67,242 @@ class Invalid(Exception):
 
 # --- the decision, on whole numbers or decimals
 
-def settle(billed, received, problems, rows, complete, stated):
-    """(answer, received, short). problems: how many reasons there are to trust neither total. rows: receipt records seen.
-    complete: whether the records say that no receipt is missing. stated: the total received that the order gives, or None.
-    test_receipts.settle_rule states what must hold, and CrossHair confirms it."""
-    if problems:
+def settle(live, billed, received, billing, receiving, rows, complete, stated):
+    """(answer, received, short) for one order line.
+
+    live: how many invoice lines count. billing, receiving: how many reasons there are to doubt what was billed, and what
+    was received. rows: how many records say that goods came in. complete: whether the records say that no receipt is
+    missing. stated: the total received that the order gives, or None. test_receipts.settle_rule says in full which
+    answer each case must get, and CrossHair confirms it."""
+    if billing:
         return UNKNOWN, None, None
-    if billed <= 0:
+    if not live:
         return NOTHING, None, 0
-    if (rows == 0 and not complete) or (stated is not None and stated != received):
+    if receiving or (rows == 0 and not complete) or (stated is not None and stated != received):
         return UNKNOWN, None, None
     return (ENOUGH, received, 0) if received >= billed else (SHORT, received, billed - received)
 
 
-def net(events):
-    """(what stayed, the problems). events: id to {parent, effect, quantity}. effect is +1 for goods that came in, -1 for
-    goods that left again, 0 for a move that changes nothing, None for a kind that is not known, and "correct" for a
-    change to its parent, whose sign its quantity carries."""
-    total, problems = Decimal(0), []
-    for i, e in events.items():
-        effect, seen, at = e["effect"], {i}, e
-        while effect == "correct":
-            parent = at["parent"]
-            if parent in seen or parent not in events:
-                problems.append(f"{e['at']}: it corrects a record that is not among these receipts")
-                effect = None
-                break
-            seen.add(parent)
-            at = events[parent]
-            effect = at["effect"]
-        else:
-            if effect is None:
-                problems.append(f"{at['at']}: {at['kind']!r} is not a kind of receipt record that this tool knows")
-        if effect and e["quantity"] is not None:
-            total += effect * e["quantity"]
-    return total, problems
+# --- putting the records together, all of them before any order line is judged
+
+def families(receipts):
+    """The receipt records in groups: a record, what it is about, and what is about it."""
+    first, at = {}, list(range(len(receipts)))
+
+    def top(n):
+        while at[n] != n:
+            at[n] = n = at[at[n]]
+        return n
+
+    for n, r in enumerate(receipts):
+        if r["id"]:
+            at[top(n)] = top(first.setdefault(r["id"], n))
+    for n, r in enumerate(receipts):
+        if r["parent"] in first:
+            at[top(n)] = top(first[r["parent"]])
+    groups = {}
+    for n, r in enumerate(receipts):
+        groups.setdefault(top(n), []).append(r)
+    return list(groups.values())
+
+
+def corrected(r, known):
+    """The record that r changes in the end, r itself when it is no correction, or None when there is none."""
+    seen = set()
+    while r is not None and r["effect"] == "correct":
+        if r["id"] in seen:
+            return None
+        seen.add(r["id"])
+        r = known.get(r["parent"])
+    return r
+
+
+def measure(r, unit, doubts):
+    """(quantity, unit) of a receipt record, in the order's unit when the record gives it."""
+    (quantity, its), (converted, other) = r["amount"], r["in_order_unit"]
+    doubts += r["amount_doubts"]
+    if quantity is None or converted is None and not other:
+        return quantity, its
+    sign = (quantity > 0) - (quantity < 0)
+    if converted is None or not other:
+        doubts.append(f"{r['at']}: the quantity in the order's unit has no number or no unit")
+    elif sign != (converted > 0) - (converted < 0) or its == other and quantity != converted:
+        doubts.append(f"{r['at']}: its two quantities contradict each other: {plain(quantity)} {its} and {plain(converted)} {other}")
+    elif other != unit:
+        doubts.append(f"{r['at']}: it gives {other} as the order's unit, and the order says {unit or 'none'}")
+    elif its != unit:
+        return converted, other
+    return quantity, its
+
+
+def tally(group, unit):
+    """What one family of receipt records says: (came in less went back, how many records say that goods came in, the
+    units of what was counted, the doubts). A doubt is about every order line that the family names."""
+    known, doubts, amounts, units = {}, [], {}, set()
+    for r in group:
+        doubts += r["doubts"]
+        if not r["id"]:
+            doubts.append(f"{r['at']}: the record has no id")
+        elif r["id"] in known:
+            doubts.append(f"{r['at']}: receipt record {r['id']} is there twice")
+        known.setdefault(r["id"], r)
+    names = sorted({r["order"] for r in group if r["order"]})
+    if len(names) > 1:
+        doubts.append(f"{group[0]['at']}: records that belong together name different order lines: {', '.join(names)}")
+    for r in group:
+        # an unordered receipt has no order line until a MATCH gives it one, so it is looked at only when it names one
+        if r["effect"] is None and r["order"]:
+            doubts.append(f"{r['at']}: {r['kind']!r} is not a kind of receipt record that this tool knows")
+        if r["effect"] is not None and not r["order"]:
+            doubts.append(f"{r['at']}: the record names no order line, and others of its family do")
+        if r["parent"] and r["parent"] not in known:
+            doubts.append(f"{r['at']}: it is about receipt record {r['parent']}, which is not among these")
+        if not r["parent"] and r["effect"] in (0, -1, "correct"):
+            doubts.append(f"{r['at']}: a {r['kind']} has to name the record that it is about")
+        base = corrected(r, known)
+        if base is None and r["parent"] in known:
+            doubts.append(f"{r['at']}: the corrections lead round in a circle")
+        if base is None or base["effect"] not in (1, -1):
+            continue
+        quantity, its = measure(r, unit, doubts)
+        units.add(its)
+        if quantity is not None:
+            if quantity < 0 and r is base:
+                doubts.append(f"{r['at']}: a {r['kind']} below zero is not understood")
+            amounts[id(base)] = amounts.get(id(base), 0) + quantity
+    total, rows = Decimal(0), 0
+    for r in group:
+        if r["effect"] in (1, -1):
+            left = amounts.get(id(r), 0)
+            if left < 0:
+                doubts.append(f"{r['at']}: after its corrections, less than nothing is left of this {r['kind']}")
+            total += r["effect"] * left
+            rows += r["effect"] == 1
+    if total < 0:
+        doubts.append(f"{group[0]['at']}: more went back than came ({plain(total)})")
+    return total, rows, units, doubts
+
+
+def join(records):
+    """(the order lines that an invoice line names, the invoice lines that are not compared, the holds without a place)."""
+    known, lines, loose, bills, receipts = {}, {}, [], {}, {}
+    for o in records["orders"]:
+        known.setdefault(o["id"], []).append(o)
+    for r in records["receipts"]:
+        receipts.setdefault(r["id"], []).append(r)
+    for b in records["bills"]:
+        bills.setdefault((b["invoice"], b["line"]), []).append(b)
+    for b in records["bills"]:
+        twice = len(bills[b["invoice"], b["line"]]) > 1
+        doubts = b["doubts"] + [f"{b['at']}: this invoice line is there {len(bills[b['invoice'], b['line']])} times"] * twice
+        if not b["invoice"] or not b["line"]:
+            doubts.append(f"{b['at']}: the invoice line has no invoice or no number")
+        why = b["other"] or (None if b["order"] in known and b["order"] else
+                             f"order line {b['order']} is not among the records" if b["order"] else "it names no order line")
+        if why:
+            loose.append({"invoice": b["invoice"], "line": b["line"], "why": "; ".join([why, *doubts]), "source": b["at"], "holds": []})
+            continue
+        o = known[b["order"]][0]
+        line = lines.setdefault(b["order"], {**o, "billing": list(o["billing_doubts"]), "receiving": list(o["doubts"]), "bills": [], "receipts": [],
+                                             "total": Decimal(0), "rows": 0, "units": set(), "complete_to": None, "holds": [], "notes": []})
+        line["bills"].append(b)
+        line["billing"] += doubts
+        if b["live"]:
+            if b["quantity"] is not None and b["quantity"] <= 0:
+                line["billing"].append(f"{b['at']}: it bills {plain(b['quantity'])}, and this check compares only what is billed, not what is credited")
+            named = receipts.get(b["receipt"], []) if b["receipt"] else None
+            if named == []:
+                line["receiving"].append(f"{b['at']}: it names receipt record {b['receipt']}, which is not among these, so receipts are missing")
+            elif named and any(r["order"] != b["order"] for r in named):
+                line["receiving"].append(f"{b['at']}: it names receipt record {b['receipt']}, which is on another order line")
+    for i, line in lines.items():
+        if len(known[i]) > 1:
+            line["billing"].append(f"order line {i} is there {len(known[i])} times")
+    for group in families(records["receipts"]):
+        for i in {r["order"] for r in group} & lines.keys():
+            line = lines[i]
+            total, rows, units, doubts = tally(group, line["unit"])
+            line["total"], line["rows"], line["units"] = line["total"] + total, line["rows"] + rows, line["units"] | units
+            line["receiving"] += doubts
+            line["receipts"] += group
+    for c in records["complete"]:
+        if c["order"] in lines:
+            line = lines[c["order"]]
+            line["receiving"] += c["doubts"]
+            if line["complete_to"] and c["to"] and c["to"] != line["complete_to"]:
+                line["receiving"].append(f"{c['at']}: a second date for the same order line")
+            line["complete_to"] = line["complete_to"] or c["to"]
+    return list(lines.values()), loose, place(records["holds"], lines, loose)
+
+
+def place(holds, lines, loose):
+    """Put each hold where its record says that it stands, and return those that stand nowhere here."""
+    left = []
+    for h in holds:
+        named = h["order"]
+        at = [x for i, x in lines.items() if named in ("", i) and any(b["invoice"] == h["invoice"] for b in x["bills"])] if h["invoice"] else []
+        if not named and h["invoice"]:
+            at += [x for x in loose if x["invoice"] == h["invoice"]]
+        for x in at:
+            x["holds"].append({k: v for k, v in h.items() if k != "order"} | {"on": "this order line" if named else "the whole invoice"})
+        if not at:
+            why = ("it names no invoice" if not h["invoice"] else f"no line of invoice {h['invoice']} is billed to order line {named} here" if named
+                   else f"no line of invoice {h['invoice']} is among the records")
+            left.append(h | {"why": why})
+            if named in lines:
+                lines[named]["notes"].append(f"hold {h['id'] or 'without an id'} names this order line, but {why}: see holds_not_placed")
+    return left
+
+
+def state(holds):
+    return "on record" if any(not h["released"] for h in holds) else "released" if holds else "none on record"
+
+
+# --- one order line
+
+def compare(line):
+    """The finding for one order line."""
+    billing, receiving, notes = list(line["billing"]), list(line["receiving"]), list(line["notes"])
+    live = [b for b in line["bills"] if b["live"]]
+    billed = None if any(b["quantity"] is None for b in live) else sum((b["quantity"] for b in live), Decimal(0))
+    came, stated, to = line["total"], line["received"], line["complete_to"]
+    if billed is not None and line["billed"] is not None and line["billed"] != billed:
+        billing.append(f"the order says {plain(line['billed'])} billed, and the invoice lines here add up to {plain(billed)}")
+    units = {b["unit"] for b in live} | {line["unit"]} | line["units"]
+    if len(units) > 1:
+        receiving.append("the units differ and no conversion is on record: " + ", ".join(sorted(u or "none" for u in units)))
+    elif units == {""}:
+        receiving.append("no record gives a unit")
+    answer, received, short = settle(len(live), billed or 0, came, len(billing), len(receiving), line["rows"], to is not None, stated)
+    why = billing + (receiving if live else [])
+    if live and line["rows"] == 0 and to is None:
+        why.append("receipt records are missing: there are none for this order line, and nothing says that they are "
+                   "complete. This does not show that nothing was delivered")
+    elif live and stated is not None and stated != came:
+        why.append(f"the order and the receipts disagree: the order says {plain(stated)} received, and the receipts add up to {plain(came)}")
+    if answer in (ENOUGH, SHORT):
+        later = [r for r in line["receipts"] if to is not None and r["date"] > to]
+        if to is not None:
+            notes.append(f"the records say that they hold every receipt up to {to}" + (
+                f"; {len(later)} later receipt records are counted too, and others may be missing" if later else ". What came or went back later is not here"))
+        elif stated is None:
+            notes.append("nothing says that the receipts are complete, so more may have come or gone back than these records show")
+    return {"order_line": line["id"], "answer": answer, "ordered": plain(line["ordered"]), "received": plain(received),
+            "billed": plain(billed), "short": plain(short), "unit": line["unit"] or None, "why": list(dict.fromkeys(why)) if answer == UNKNOWN else [],
+            "notes": notes, "hold": state(line["holds"]), "holds": line["holds"],
+            "invoice_lines": [{"invoice": b["invoice"], "line": b["line"], "quantity": plain(b["quantity"]),
+                               "counted": b["live"], "source": b["at"]} for b in line["bills"]],
+            "receipts": [{"id": r["id"], "kind": r["kind"], "quantity": plain(r["amount"][0]), "unit": r["amount"][1], "date": r["date"], "source": r["at"]}
+                         for r in line["receipts"]],
+            "source": line["at"]}
+
+
+def plain(n):
+    """A number as a person writes it, without an exponent or closing zeros."""
+    if n is None:
+        return None
+    text = format(Decimal(n), "f")
+    return (text.rstrip("0").rstrip(".") if "." in text else text) or "0"
 
 
 # --- reading
@@ -129,7 +336,7 @@ def pinned(folder, entry, where):
     name = words(entry["path"], f"{where}: path")
     try:
         real = (folder / name).resolve()
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:   # a link that leads to itself is a RuntimeError before 3.13
         raise Invalid(f"{where}: cannot read {name!r}: {type(exc).__name__}") from None
     if Path(name).anchor or not real.is_relative_to(folder):
         raise Invalid(f"{where}: path must stay in the setup's folder")
@@ -179,94 +386,27 @@ def records(name, data, needs):
     return found
 
 
-def number(row, column, problems, blank=None):
-    """The exact number in a column. A blank gives blank; one that must be there is a problem."""
-    value = row.get(column, "")
-    if value == "":
-        if blank is not None:
-            problems.append(f"{row.at}: {column} is empty")
-        return None
-    try:
-        n = Decimal(value) if re.fullmatch(r"-?\d{1,18}(\.\d{1,12})?", value, re.A) else None
-    except InvalidOperation:
-        n = None
-    if n is None:
-        problems.append(f"{row.at}: {column} is not a plain number")
-    return n
+def number(row, column, doubts, needed=False):
+    """The exact number in a column. None when it is empty, and a doubt when it is needed or no plain number."""
+    value = row[column]
+    if re.fullmatch(r"-?\d{1,18}(\.\d{1,12})?", value, re.A):
+        return Decimal(value)
+    if value or needed:
+        doubts.append(f"{row.at}: {column} is " + ("not a plain number" if value else "empty"))
+    return None
 
 
-def day(row, column, problems):
-    value = row.get(column, "")
-    if not value:
-        return None
+def day(row, column, doubts, needed=False):
+    """The date in a column as 2026-11-30, without a time of day that stands behind it. None as for number."""
+    value = row[column]
     try:
-        return date.fromisoformat(value) if re.fullmatch(r"\d{4}-\d\d-\d\d", value, re.A) else problems.append(
-            f"{row.at}: {column} is not a date such as 2026-11-30")
+        if re.fullmatch(r"\d{4}-\d\d-\d\d([T ][0-9:.+Z-]*)?", value, re.A):
+            return date.fromisoformat(value[:10]).isoformat()
     except ValueError:
-        problems.append(f"{row.at}: {column} is not a date")
-
-
-# --- one order line
-
-def compare(order):
-    """The finding for one order line, as the layout read it."""
-    problems = list(order["problems"])
-    came, more = net(order["events"])
-    problems += more
-    if came < 0:
-        problems.append(f"the receipts add up to less than zero ({plain(came)}): more went back than came")
-    live = [b for b in order["bills"] if b["live"]]
-    billed = sum((b["quantity"] for b in live if b["quantity"] is not None), Decimal(0))
-    units = {b["unit"] for b in live} | {order["unit"]} | {e["unit"] for e in order["events"].values() if e["effect"] != 0}
-    if len(units) > 1:
-        problems.append("the units differ and no conversion is on record: " + ", ".join(sorted(u or "none" for u in units)))
-    elif units == {""}:
-        problems.append("no record gives a unit")
-    if live and order["billed"] is not None and order["billed"] != billed:
-        problems.append(f"the order says {plain(order['billed'])} billed, and the invoice lines here add up to {plain(billed)}")
-    complete = order["complete_to"] is not None
-    answer, received, short = settle(billed, came, len(problems), len(order["events"]), complete, order["received"])
-    why = problems
-    if answer == UNKNOWN and not problems:
-        if order["events"] or complete:
-            why = [f"the order and the receipts disagree: the order says {plain(order['received'])} received, "
-                   f"and the receipts add up to {plain(came)}"]
-        else:
-            why = ["receipt records are missing: there are none for this order line, and nothing says that they are "
-                   "complete. This does not show that nothing was delivered"]
-    notes = []
-    if answer in (ENOUGH, SHORT):
-        if complete:
-            notes.append(f"the receipts are complete to {order['complete_to']}, so this holds as of that date")
-        elif order["received"] is None:
-            notes.append("nothing says that the receipts are complete, so more may have come than these records show")
-        for receipt in sorted({b["receipt"] for b in live if b["receipt"]}):
-            if receipt not in order["events"]:
-                notes.append(f"an invoice line names receipt {receipt}, which is not among the records of this order line")
-    holds = order["holds"]
-    open_, released = [h for h in holds if not h["released"]], [h for h in holds if h["released"]]
-    if open_:
-        hold = "on record"
-    elif released:
-        hold = "released"
-    else:
-        hold = "none on record"
-    return {"order_line": order["id"], "answer": answer, "ordered": plain(order["ordered"]), "received": plain(received),
-            "billed": plain(billed), "short": plain(short), "unit": order["unit"] or None, "why": why, "notes": notes,
-            "hold": hold, "holds": holds,
-            "invoice_lines": [{"invoice": b["invoice"], "line": b["line"], "quantity": plain(b["quantity"]),
-                               "counted": b["live"], "source": b["at"]} for b in order["bills"]],
-            "receipts": [{"id": i, "kind": e["kind"], "quantity": plain(e["quantity"]), "date": e["date"], "source": e["at"]}
-                         for i, e in order["events"].items()],
-            "source": order["at"]}
-
-
-def plain(n):
-    """A number as a person writes it, without an exponent or closing zeros."""
-    if n is None:
-        return None
-    text = format(Decimal(n), "f")
-    return (text.rstrip("0").rstrip(".") if "." in text else text) or "0"
+        pass
+    if value or needed:
+        doubts.append(f"{row.at}: {column} is " + ("not a date such as 2026-11-30" if value else "empty"))
+    return None
 
 
 # --- the policy
@@ -310,6 +450,9 @@ def read_mentions(setup, folder, policy, text):
             raise Invalid("mentions: this is not a report of terms.py on this policy")
         if report["matching"] != "done":
             raise Invalid("mentions: terms.py did not finish that report, so what it does not list shows nothing")
+        used = {k: report["matcher"][k] for k in ("version", "sha256", "vocabularies")}
+        if not all(isinstance(x, list) for x in (report["items"], report["skipped"], used["vocabularies"], *(i["candidates"] for i in report["items"]))):
+            raise TypeError
         found = {k: [] for k in KINDS if k in kinds.values()}
         for item in report["items"]:
             a, b = item["bytes"]
@@ -318,19 +461,19 @@ def read_mentions(setup, folder, policy, text):
             for kind in {kinds[c["concept"]] for c in item["candidates"] if c["concept"] in kinds}:
                 at = len(raw[:a].decode("utf-8"))
                 found[kind].append({"text": item["text"], "lines": lines(text, at, at + len(item["text"]))})
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
         raise Invalid(f"mentions: the report cannot be used: {type(exc).__name__}") from None
-    return found
+    return {"found": found, "matcher": used, "skipped": report["skipped"]}
 
 
 # --- the run
 
 def check(path):
-    folder = Path(path).resolve().parent
     try:
+        folder = Path(path).resolve().parent
         setup = tomllib.loads(text_of(Path(path).read_bytes(), "the setup"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise Invalid(f"cannot read the setup: {exc}") from None
+    except (OSError, ValueError, RuntimeError) as exc:   # nested too deep is a RuntimeError
+        raise Invalid(f"cannot read the setup: {type(exc).__name__}: {str(exc)[:200]}") from None
     table(setup, "the setup", ("check", "layout", "product", "release", "permitted_by", "reviewer", "file", "policy"), ("mentions",))
     if setup["check"] != VERSION:
         raise Invalid(f"check must be {VERSION!r}")
@@ -355,8 +498,11 @@ def check(path):
         raise Invalid(f"no file for the table {absent[0]}")
     policy, text, passages = read_policy(setup, folder)
     mentions = read_mentions(setup, folder, policy, text)
-    orders, loose = layout.read(tables, number, day)
-    results = [compare(o) for o in orders]
+    if not tables[layout.BILLS]:
+        raise Invalid(f"{layout.BILLS} has no rows, so there is nothing to check")
+    with localcontext(EXACT):
+        orders, loose, unplaced = join(layout.read(tables, number, day))
+        results = [compare(o) for o in orders]
     ids = {r["order_line"] for r in results}
     for p in passages:
         unknown = sorted(set(p["orders"] or ()) - ids)
@@ -364,25 +510,29 @@ def check(path):
             raise Invalid(f"a passage names order line {unknown[0]}, which no invoice line names")
     for r in results:
         r["passages"] = [{k: v for k, v in p.items() if k != "orders"} for p in passages if p["orders"] is None or r["order_line"] in p["orders"]]
-    missing = [] if mentions is None else [k for k, v in mentions.items() if not v]
+    missing = [] if mentions is None else [k for k, v in mentions["found"].items() if not v]
     return {"report": REPORT, "product": setup["product"], "release": setup["release"], "layout": setup["layout"],
             "permitted_by": setup["permitted_by"], "reviewer": setup["reviewer"], "note": NOTE, "files": files,
             "policy": {k: policy[k] for k in ("title", "path", "sha256")}, "mentions": mentions,
-            "kinds_not_found": missing, "results": results, "invoice_lines_without_an_order_line": loose}
+            "kinds_not_found": missing, "results": results,
+            "invoice_lines_not_compared": [x | {"hold": state(x["holds"])} for x in loose], "holds_not_placed": unplaced}
 
 
 def summary(report):
     for r in report["results"]:
-        numbers = f"billed {r['billed']}" + (f", received {r['received']}" if r["received"] is not None else "")
+        numbers = f"billed {r['billed'] or 'unknown'}" + (f", received {r['received']}" if r["received"] is not None else "")
         yield f"{r['answer'].upper()} order line {r['order_line']}: {numbers}" + (
             f", short by {r['short']}" if r["answer"] == SHORT else "") + f"; hold: {r['hold']}"
         yield from (f"  why: {w}" for w in r["why"])
         yield from (f"  note: {w}" for w in r["notes"])
         yield from (f"  policy, line {p['lines'][0]}, {p['kind']}: {' '.join(p['quote'].split())}" for p in r["passages"])
-    for b in report["invoice_lines_without_an_order_line"]:
-        yield f"UNKNOWN invoice {b['invoice']} line {b['line']}: {b['why']}"
+    for b in report["invoice_lines_not_compared"]:
+        yield f"UNKNOWN invoice {b['invoice']} line {b['line']}: {b['why']}; hold: {b['hold']}"
+    for h in report["holds_not_placed"]:
+        yield f"HOLD NOT PLACED {h['id']} ({h['source']}): {h['why']}"
     for k in report["kinds_not_found"]:
-        yield f"NOT FOUND in the policy by the vocabulary: {k}. This does not show that the policy has none."
+        yield f"NOT FOUND in the policy by the vocabulary: {k}. This does not show that the policy has none." + (
+            f" {len(report['mentions']['skipped'])} parts of the policy were not searched." if report["mentions"]["skipped"] else "")
     yield report["note"]
 
 
@@ -410,7 +560,7 @@ def main(argv=None):
         return 2
     for line in summary(report):
         print(line)
-    good = all(r["answer"] in (ENOUGH, NOTHING) for r in report["results"]) and not report["invoice_lines_without_an_order_line"]
+    good = all(r["answer"] in (ENOUGH, NOTHING) for r in report["results"]) and not report["invoice_lines_not_compared"]
     return 0 if good else 1
 
 
