@@ -1,7 +1,8 @@
 # Quoting a Word, PowerPoint, email or PDF file itself
 
 Status: Decided  
-Date: 2026-12-24
+Date: 2026-12-24  
+Answers: [2026-12-24-document-evidence-answers.md](2026-12-24-document-evidence-answers.md)
 
 ## Context
 
@@ -9,7 +10,11 @@ Date: 2026-12-24
 
 ## Decision
 
-The owner asked on 23 December 2026 for tests with documents in the formats that companies use, scans included, and set one condition for every tool:
+The owner asked on 23 December 2026 for tests with made-up documents:
+
+> Can we create a synthetic document of these various formats, especially the formats that we have in enterprise context engineering, ECE, Rebo? We can also potentially create a synthetic scanned copy of a document as well so that we can test how well this is gonna do.
+
+The same day the owner set one condition for every tool:
 
 > by the way whatever tools we pick must run on Windows.
 
