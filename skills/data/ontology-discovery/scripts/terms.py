@@ -6,6 +6,7 @@ Nothing here says that two things are the same, and nothing is approved.
         --authority AUTHORITY.toml --matcher MATCHER.json
     uv run --no-project --python=">=3.11" --with spacy==3.8.21 python terms.py match --profile TERMS.toml --matcher MATCHER.json \\
         --sources SOURCES.toml --source ID --report REPORT.json
+    a PDF source also needs: --with pypdf==7.4.2
 
 PROFILE (ontology-terms/1, templates/terms.toml) says which labels may be matched:
   version (of the matcher), language (a code such as en; labels tagged en or en-GB count, untagged ones do not) and
