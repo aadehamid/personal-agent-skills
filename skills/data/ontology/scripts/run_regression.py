@@ -17,8 +17,8 @@ The marker sits in the query file itself: a query whose first non-blank line is 
 query counts as one row when it answers true and none when it answers false. A row counts even when none of its
 variables has a value.
 The runner merges RDF graph inputs and evaluates them without a reasoner. It rejects files
-with named-graph triples and queries using GRAPH, FROM or SERVICE, so no query asks
-another server. Every .rq file in the query directory must appear in the inventory. See regression.md,
+with named-graph triples, a JSON-LD file whose context lies outside the file, and queries using
+GRAPH, FROM or SERVICE, so neither a file nor a query asks another server. Every .rq file in the query directory must appear in the inventory. See regression.md,
 rule 13, for selecting the harness.
 
 Prints one line of coverage, then one FAIL line per failure. Exit 0 when nothing fails, 1 when anything
@@ -36,6 +36,8 @@ from rdflib import Graph
 from rdflib.plugins.sparql.algebra import translateQuery
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
+
+from read_rdf import load
 
 COLUMNS = ["question", "status", "queries", "waits_for"]
 NO_QUERY = ("waiting", "parked", "drafted")
@@ -140,7 +142,7 @@ def main(argv):
             rows = list(reader)
         graph = Graph()
         for path in args.files:
-            graph.parse(path)
+            load(graph, path)
             if any(context.identifier != graph.identifier and len(context)
                    for context in graph.store.contexts()):
                 print(f"ERROR {path}: contains named-graph triples. Use a project regression harness.",
