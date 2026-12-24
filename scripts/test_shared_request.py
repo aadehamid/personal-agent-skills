@@ -7,6 +7,10 @@ copy, so it accepts and refuses the same requests for the same reasons. After ed
     cp skills/data/ontology-engineering/scripts/request.py skills/data/ontology-discovery/scripts/request.py
     cp skills/data/ontology-engineering/scripts/request.py skills/data/ontology-lifecycle/scripts/request.py
 
+portable.py (locks, links and private folders on every system) is shared with ontology-lifecycle in the same way:
+
+    cp skills/data/ontology-engineering/scripts/portable.py skills/data/ontology-lifecycle/scripts/portable.py
+
 A specialist serves some kinds of request. For those it must give the coordinator's answer; for any other kind it
 stops and sends the request back to the coordinator.
 
@@ -111,6 +115,10 @@ class SharedRequest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual((folder / "request.py").read_bytes(), MASTER.read_bytes(),
                                  f"copy {MASTER.relative_to(REPO)} to {name}'s scripts folder")
+
+    def test_the_copy_of_portable_is_byte_identical_to_the_master(self):
+        self.assertEqual((DATA / "ontology-lifecycle/scripts/portable.py").read_bytes(), (MASTER.parent / "portable.py").read_bytes(),
+                         "copy ontology-engineering's portable.py to ontology-lifecycle's scripts folder")
 
     def test_the_coordinator_and_each_specialist_give_the_same_answer_to_the_same_request(self):
         with tempfile.TemporaryDirectory() as tmp:

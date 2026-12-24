@@ -30,7 +30,8 @@ class Inputs:
         self.home, self.found, self.asked = Path(home).resolve(), {}, {}   # asked: each path as given, to its name
 
     def name(self, path):
-        return Path(os.path.relpath(Path(path).resolve(), self.home)).as_posix()
+        path = Path(path).resolve()   # a file on another Windows drive has no path from here, so it keeps its own
+        return Path(os.path.relpath(path, self.home) if path.drive.lower() == self.home.drive.lower() else path).as_posix()
 
     def read(self, path, data=None):
         """The content of a file, which counts as read. data is that content when the caller has it already."""

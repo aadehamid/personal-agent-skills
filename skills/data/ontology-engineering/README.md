@@ -3,7 +3,7 @@
 Coordinates ontology work. `route.py` routes a request to the one skill that serves it, with exactly the
 actions its grants allow. `budget.py` holds billable work within the cost owner's limits, and `compare_routes.py`
 chooses a route for a task from held-out results. `reader.py` answers agents and applications from the graphs and
-passages that each may read. `resume.py` keeps the project resumable on any POSIX host (Linux or macOS).
+passages that each may read. `resume.py` keeps the project resumable on any computer with Linux, macOS or Windows.
 
 A request (new work, a read-only review, a change or an incident) names who asks, who owns the outcome, the
 pinned targets and each grant with who gave it. `route.py` checks it against an authority roster (who may grant
@@ -34,6 +34,8 @@ needs only the Python standard library: no network, no memory store and no conve
 | `templates/authority.toml` | A commented authority roster: who may grant which actions. |
 | `templates/tools.toml` | A commented tools profile: the skills, checkers, companions and workflows a host has installed. |
 | `templates/interview-record.md` | The manual record to keep when an interview companion is missing or declined. |
+| `scripts/portable.py` | What `budget.py`, `reader.py` and `resume.py` need from the system, the same on Linux, macOS and Windows: locks, opening a file without following a link, replacing a file, and folders. ontology-lifecycle ships an identical copy. |
+| `scripts/test_portable.py` | Tests for it on the system that runs them, with locks between separate processes. |
 | `scripts/budget.py` | The spending ledger (`ontology-budget/1`): the cost owner's limits, and reserve, settle, timeout and release under one lock. |
 | `scripts/test_budget.py` | The ledger tests, a race between two processes, the replay of the model's failing interleaving, an enumeration of every operation on every small ledger, the TLC model check, and two arithmetic contracts CrossHair checks. |
 | `scripts/compare_routes.py` | Chooses a route for a task (`ontology-routes/1`) from controlled metering on held-out tasks (`ontology-metering/1`), and says why each other route was excluded. |
@@ -99,7 +101,7 @@ both reservations are granted and the second write loses the first. The same ord
 refuses the second. Two processes racing for the last allowance, twelve rounds, never both win.
 
 The model does not cover costs that vary per attempt, more than two workers or attempts, the elapsed and
-locality limits (checked by the tests), or a file system whose flock does not work. To check the model, set
+locality limits (checked by the tests), or a file system whose locks do not work, as on some network drives. To check the model, set
 `TLA2TOOLS` to `tla2tools.jar` 1.7.4 and run `test_budget.Model`; without it those two tests are skipped, which
 is not a pass. The tests refuse a jar whose sha256 is not the pin in `SOURCES.md`. CI installs that jar
 and sets `REQUIRE_TLC=1`, which turns a missing jar into a failure.
@@ -134,7 +136,7 @@ The model covers the order of these steps only. It is no proof that access is cl
 - an answer that was delivered earlier, and copies made of it;
 - how long an answer takes, which may tell a caller something about the size of the permitted graphs or about
   whether an answer was kept;
-- several hosts: the lock needs one POSIX host whose file system supports flock;
+- several hosts: the lock needs one computer whose file system supports locks;
 - what a permitted graph itself says about a closed one. A passage that repeats six words of a closed source, or
   its id, title or path, is refused, and that refusal can tell a caller that something is closed. Search and query
   do not compare texts.

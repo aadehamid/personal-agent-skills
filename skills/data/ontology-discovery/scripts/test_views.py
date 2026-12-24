@@ -25,11 +25,11 @@ Invoice approval: a manager accepts that an invoice may be paid.
 Credit approval: a lender accepts the risk of a new loan.
 Finance: the department that keeps the accounts.
 Lending: the department that grants loans.
-Purchase to pay: the steps from an order to its payment.
+Procure to pay: the steps from an order to its payment.
 Loan origination: the steps from an application to a loan.
 Finance approves every invoice.
 Lending approves every loan.
-An invoice is approved in purchase to pay.
+An invoice is approved in procure to pay.
 A loan is approved in loan origination.
 An invoice under ten dollars is paid without approval.
 """
@@ -68,12 +68,12 @@ class Project(tt.Project):
             "views": "ontology-views/1", "id": "V1", "question": "Where does each approval belong?",
             "item": [item("invoice-approval", "Invoice approval", 2), item("credit-approval", "Credit approval", 3),
                      item("finance", "Finance", 4), item("lending", "Lending", 5),
-                     item("purchase-to-pay", "Purchase to pay", 6), item("origination", "Loan origination", 7)],
+                     item("procure-to-pay", "Procure to pay", 6), item("origination", "Loan origination", 7)],
             "view": [{"id": "by-department", "label": "Department", "criterion": "Who does the work?", "strict": True},
                      {"id": "by-process", "label": "Process", "criterion": "When is it done?", "strict": True}],
             "place": [place("invoice-approval", "by-department", "finance", 8),
                       place("credit-approval", "by-department", "lending", 9),
-                      place("invoice-approval", "by-process", "purchase-to-pay", 10, "is a step of"),
+                      place("invoice-approval", "by-process", "procure-to-pay", 10, "is a step of"),
                       place("credit-approval", "by-process", "origination", 11, "is a step of")],
             "use": [{"id": "route", "statement": "Send each invoice to the people who approve it.",
                      "needs": ["invoice-approval"], "views": ["by-department"]},
@@ -149,11 +149,11 @@ class OneItemInTwoViews(Base):
         self.assertEqual([i["id"] for i in report["items"]].count("invoice-approval"), 1)
         places = self.entry(report, "invoice-approval")["places"]
         self.assertEqual([(p["view"], p["path"], p["standing"]) for p in places],
-                         [("by-department", ["finance"], "stands"), ("by-process", ["purchase-to-pay"], "stands")])
+                         [("by-department", ["finance"], "stands"), ("by-process", ["procure-to-pay"], "stands")])
         self.assertEqual(places[0]["parents"][0]["relation"], "is done by")
         self.assertEqual(places[0]["parents"][0]["basis"][0]["original_wording"], LINES[7])
         self.assertIn("Department: Finance", out)
-        self.assertIn("Process: Purchase to pay", out)
+        self.assertIn("Process: Procure to pay", out)
 
     def test_a_path_goes_up_to_the_top(self):
         p = Project(self)
@@ -402,7 +402,7 @@ class LeftOut(Base):
         _, out, report = Project(self).check()
         self.assertEqual({i["id"]: i["not_in"] for i in report["items"]}, {
             "invoice-approval": [], "credit-approval": [], "finance": ["by-process"], "lending": ["by-process"],
-            "purchase-to-pay": ["by-department"], "origination": ["by-department"]})
+            "procure-to-pay": ["by-department"], "origination": ["by-department"]})
         self.assertIn("not in Process", out)
 
     def test_an_omission_names_an_item_and_a_view_or_neither(self):

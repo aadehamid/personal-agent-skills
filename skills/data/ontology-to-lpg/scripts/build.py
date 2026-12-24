@@ -67,6 +67,7 @@ BUILTIN = (str(OWL), str(RDFS))
 def parse(paths):
     g = Graph()
     for path in paths:
+        os.stat(path)     # rdflib takes a name without a file for an address, and fetches it
         g.parse(path, format="nt" if path.endswith(".nt") else "turtle")
     return g
 
@@ -205,8 +206,12 @@ def cypher(cfg, data, shapes, *, inline=False):
 
 def relative(path, root):
     """A path as the manifest records it: relative to root, with forward slashes, so the manifest
-    does not change when the whole tree moves or the command runs from another folder."""
-    return os.path.relpath(os.path.abspath(path), os.path.abspath(root)).replace(os.sep, "/")
+    does not change when the whole tree moves or the command runs from another folder. A file on another
+    Windows drive has no such path, so its whole path is recorded."""
+    path, root = os.path.abspath(path), os.path.abspath(root)
+    if os.path.splitdrive(path)[0].lower() == os.path.splitdrive(root)[0].lower():
+        path = os.path.relpath(path, root)
+    return path.replace(os.sep, "/")
 
 
 def manifest(cfg, data_paths, shape_paths, loadable_path, inferred_path, root="."):

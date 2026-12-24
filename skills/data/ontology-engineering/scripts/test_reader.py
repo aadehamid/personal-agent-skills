@@ -26,6 +26,7 @@ import urllib.parse
 from rdflib import Dataset, URIRef
 from rdflib.plugins.stores.sparqlstore import SPARQLStore
 
+import portable
 import reader
 from test_budget import TLC_SHA256
 
@@ -779,7 +780,7 @@ class Answers(Case):
         self.assertEqual(status, 200)
         (note,) = (self.dir / "intake").iterdir()
         kept = json.loads(note.read_text(encoding="utf-8"))
-        self.assertEqual((note.stem, note.stat().st_mode & 0o777), (json.loads(body)["received"], 0o600))
+        self.assertEqual((note.stem, portable.private(note)), (json.loads(body)["received"], True))
         self.assertEqual((kept["from"], kept["purpose"], kept["change"]), ("waiter", "buy", "Delete b:rye"))
         self.assertEqual(files(), before)
         for bad in ({"change": ""}, {"more": "x"}, {"reason": 5}):
@@ -835,9 +836,26 @@ class Files(Case):
         self.assertEqual(self.ask("agent", "query", query=SELECT)[0], 403)
 
     def test_the_state_folder_is_private(self):
-        self.assertEqual({p.stat().st_mode & 0o077 for p in (self.state, *self.state.iterdir())}, {0})
-        self.state.chmod(0o755)
+        self.assertEqual({portable.private(p) for p in (self.state, *self.state.iterdir())}, {True})
+        if portable.WINDOWS:
+            subprocess.run(["icacls", str(self.state), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True)
+        else:
+            self.state.chmod(0o755)
         self.refused("open to its owner only")
+
+    def test_what_is_made_in_a_shared_folder_is_private(self):
+        """The first apply makes the state folder, and token makes a secret, in a folder that others can read."""
+        shared = self.dir / "shared"
+        shared.mkdir()
+        if portable.WINDOWS:
+            subprocess.run(["icacls", str(shared), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True)
+        reader.apply(self.dir / "access.toml", shared / "state")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(reader.main(["token", "--out", str(shared / "secret")]), 0)
+        self.assertEqual({portable.private(p) for p in (shared / "secret", shared / "state", *(shared / "state").iterdir())}, {True})
+        (shared / "file").write_text("", encoding="utf-8", newline="\n")
+        with self.assertRaises(FileExistsError):
+            reader.apply(self.dir / "access.toml", shared / "file")
 
     def test_the_commands_in_processes_of_their_own(self):
         def run(*args):
@@ -846,7 +864,7 @@ class Files(Case):
         SECRETS["agent"], old = (self.dir / "agent.secret").read_text(encoding="utf-8"), SECRETS["agent"]
         self.addCleanup(SECRETS.update, agent=old)
         self.assertEqual(made.stdout, f'token_sha256 = "{sha(SECRETS["agent"])}"\n')
-        self.assertEqual((self.dir / "agent.secret").stat().st_mode & 0o777, 0o600)
+        self.assertTrue(portable.private(self.dir / "agent.secret"))
         self.assertEqual(run("token", "--out", self.dir / "agent.secret").returncode, 2)
         self.assertEqual(run("serve", "--state", self.dir / "never").returncode, 2)
         self.revision = 2

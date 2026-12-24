@@ -1,0 +1,50 @@
+# The data skills have to run on Windows. scripts/check_windows.sh takes the test commands from scripts/check.sh.
+# They have to run without administrator rights and on Python 3.11, and the runner's own account is an administrator.
+# So the job makes an ordinary account and runs everything there, from a copy that this account may change.
+# About 25 minutes, so it runs only when something changes that it tests.
+name: windows
+
+on:
+  push:
+    branches: [main]
+    paths: ["skills/data/**", "scripts/check.sh", "scripts/check_windows.sh", ".github/workflows/windows.yml", ".gitattributes"]
+  pull_request:
+    paths: ["skills/data/**", "scripts/check.sh", "scripts/check_windows.sh", ".github/workflows/windows.yml", ".gitattributes"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v10.0.1
+      - name: Tests of the data skills, without administrator rights
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $word = ConvertTo-SecureString "$([guid]::NewGuid())aA1!" -AsPlainText -Force
+          New-LocalUser -Name plain -Password $word | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member plain
+          New-Item -ItemType Directory C:\plain, C:\plain\bin, C:\plain\home, C:\plain\tmp | Out-Null
+          Copy-Item -Recurse -Force "$env:GITHUB_WORKSPACE" C:\plain\repo
+          Copy-Item (Get-Command uv).Source C:\plain\bin
+          icacls C:\plain /inheritance:r /grant "plain:(OI)(CI)F" "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" /Q | Out-Null
+          @'
+          export HOME=/c/plain/home USERPROFILE='C:\plain\home' TMP='C:\plain\tmp' TEMP='C:\plain\tmp' TMPDIR='C:\plain\tmp'
+          export APPDATA='C:\plain\home' LOCALAPPDATA='C:\plain\home' UV_CACHE_DIR='C:\plain\home\uv' UV_PYTHON=3.11
+          export UV_PYTHON_INSTALL_DIR='C:\plain\home\python' PATH="/c/plain/bin:$PATH"
+          if whoami //groups | grep -q S-1-5-32-544; then echo "this account is an administrator"; exit 1; fi
+          whoami
+          git config --global --add safe.directory '*'
+          cd /c/plain/repo && exec ./scripts/check_windows.sh
+          '@ -replace "`r", "" | Set-Content -NoNewline C:\plain\run.sh
+          $who = New-Object pscredential "$env:COMPUTERNAME\plain", $word
+          $run = Start-Process -FilePath "C:\Program Files\Git\bin\bash.exe" -ArgumentList "/c/plain/run.sh" -Credential $who `
+            -WorkingDirectory C:\plain -RedirectStandardOutput C:\plain\out.txt -RedirectStandardError C:\plain\err.txt -PassThru
+          $null = $run.Handle   # without it, the exit code is lost
+          $run.WaitForExit()
+          Get-Content C:\plain\out.txt, C:\plain\err.txt
+          exit $run.ExitCode
