@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The tests of the data skills, on Windows. It takes each test command from check.sh, so a unittest that is added there
-# for a folder of a data skill runs here too, and so do the tests scripts/test_lpg_* and scripts/test_printed_*. Everything else in check.sh
-# (formal checks, containers, shell scripts) runs on Linux only.
+# for a folder of a data skill runs here too, and so do the tests scripts/test_lpg_*, scripts/test_printed_* and
+# scripts/test_hook_chain.py. Everything else in check.sh (formal checks, containers, shell scripts) runs on Linux only.
 #
 # Usage: scripts/check_windows.sh [--shard K/N]
 #

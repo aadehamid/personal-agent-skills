@@ -116,7 +116,7 @@ class RealSteps(unittest.TestCase):
         text = (SCRIPTS / "check_windows.sh").read_text(encoding="utf-8")
         pattern = re.search(r"commands=\$\(grep -E '([^']+)' scripts/check\.sh", text)[1]
         taken = [line for line in CHECK.read_text(encoding="utf-8").splitlines() if re.search(pattern, line)]
-        self.assertEqual([line for line in taken if "hook" in line],
+        self.assertEqual([line for line in taken if "scripts/test_hook_chain.py" in line],
                          ["uv run --no-project python3 scripts/test_hook_chain.py -q"])
 
 

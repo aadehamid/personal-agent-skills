@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pre-push gate. Git runs this before every push; a non-zero exit cancels it.
+# Pre-push gate. Git starts Entire's hook, scripts/hooks/pre-push, and that hook runs this file before a
+# push; a non-zero exit cancels the push. The README says when that hook leaves this file out.
 #
 # Install only under the conditions and command in the root AGENTS.md.
 #

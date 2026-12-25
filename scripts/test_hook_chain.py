@@ -57,9 +57,10 @@ class Fixture(unittest.TestCase):
         shutil.copytree(HOOKS, self.repo / "scripts" / "hooks")
         self.check_script(0)
 
-    def check_script(self, status):
+    def check_script(self, status, before=""):
         check = self.repo / "scripts" / "check.sh"
-        check.write_text(f"#!/usr/bin/env bash\necho CHECKS RAN\nexit {status}\n", encoding="utf-8", newline="\n")
+        check.write_text(f"#!/usr/bin/env bash\necho CHECKS RAN\n{before}exit {status}\n", encoding="utf-8",
+                         newline="\n")
         check.chmod(0o755)
 
     def with_entire(self, status=0):
@@ -178,15 +179,30 @@ class StartedByGit(Fixture):
                 self.assertNotIn("CHECKS RAN", p.stdout + p.stderr)
                 self.assertEqual(self.branches(), [])
 
-    def test_a_push_started_from_inside_entires_hook_skips_the_gate(self):
-        """Entire's hook leaves the gate out when ENTIRE_CHAINING_PRE_PUSH is already set: its guard against
-        running the chain twice. This repository cannot change that file (the README says why), so the test
-        records the exception. If it fails, Entire changed the guard: correct the documents that name it."""
+    def test_only_a_value_in_entires_guard_leaves_the_gate_out(self):
+        """Entire's hook starts the gate when ENTIRE_CHAINING_PRE_PUSH is unset or empty, and leaves it out,
+        without a word, for any other value. This repository cannot change that file (the README says why),
+        so the test records the rule. The README section on Entire states it."""
         self.check_script(7)
-        p = self.push("HEAD:refs/heads/inside", ENTIRE_CHAINING_PRE_PUSH="1")
-        self.assertEqual(p.returncode, 0, p)
-        self.assertNotIn("CHECKS RAN", p.stdout + p.stderr)
-        self.assertEqual(self.branches(), ["refs/heads/inside"])
+        for value in ("", "0", "1"):
+            with self.subTest(value=value):
+                p = self.push(f"HEAD:refs/heads/value{value}", ENTIRE_CHAINING_PRE_PUSH=value)
+                self.assertEqual(p.returncode == 0, bool(value), p)
+                self.assertEqual("CHECKS RAN" in p.stdout + p.stderr, not value, p)
+        self.assertEqual(self.branches(), ["refs/heads/value0", "refs/heads/value1"])
+
+    def test_a_push_made_by_the_gate_is_not_checked_again(self):
+        """The hook sets its guard to 1 for the gate. So the gate runs once, and a push that it makes goes through."""
+        # Without the guard the gate would push from inside itself without end, so a second run stops at once.
+        nested = 'echo "GUARD ${ENTIRE_CHAINING_PRE_PUSH:-unset}"\n' \
+                 'if [ -e "$ONCE" ]; then exit 9; fi\n: > "$ONCE"\n' \
+                 'git -c core.hooksPath=scripts/hooks push "$REMOTE" HEAD:refs/heads/nested\n'
+        self.check_script(7, before=nested)
+        p = self.push("HEAD:refs/heads/outer", REMOTE=str(self.remote), ONCE=str(self.root / "once"))
+        output = p.stdout + p.stderr
+        self.assertNotEqual(p.returncode, 0, p)
+        self.assertEqual((output.count("CHECKS RAN"), output.count("GUARD 1"), output.count("GUARD")), (1, 1, 1), p)
+        self.assertEqual(self.branches(), ["refs/heads/nested"])
 
 
 class Tracked(unittest.TestCase):
