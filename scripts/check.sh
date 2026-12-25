@@ -260,6 +260,12 @@ step_per_line "every command that a data skill prints starts its script" <<'SH'
 uv run --no-project python3 scripts/test_printed_commands.py -q
 SH
 
+# Entire's pre-push hook runs before this repository's gate (scripts/hooks/pre-push.pre-entire). The
+# Windows check takes this line too: Git for Windows starts the same hooks.
+step "git hooks, with Entire and without it" <<'SH'
+uv run --no-project python3 scripts/test_hook_chain.py -q
+SH
+
 step_per_line "ontology-to-lpg skill scripts" <<'SH'
 (cd skills/data/ontology-to-lpg/scripts && uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python3 -m unittest -q test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection test_replay test_measure)
 uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python3 scripts/test_lpg_output_privacy.py -q

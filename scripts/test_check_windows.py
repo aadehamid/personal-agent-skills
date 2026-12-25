@@ -93,6 +93,7 @@ class CheckWindows(unittest.TestCase):
         lines = ["(cd skills/data/a && python3 -m unittest -q test_x)\n",
                  "uv run --no-project python3 scripts/test_printed_commands.py -q\n",
                  "uv run --no-project --with rdflib python3 scripts/test_lpg_output_privacy.py -q\n",
+                 "uv run --no-project python3 scripts/test_hook_chain.py -q\n",
                  "uv run --no-project python3 scripts/test_other.py\n",
                  "  (cd skills/data/a && python3 -m unittest -q indented)\n"]
         p = self.check(lines)
@@ -100,7 +101,8 @@ class CheckWindows(unittest.TestCase):
         self.assertIn("\npython -m unittest -q test_x\n", p.stdout)
         self.assertIn("\nuv run --no-project python scripts/test_printed_commands.py -q\n", p.stdout)
         self.assertIn("\nuv run --no-project --with rdflib python scripts/test_lpg_output_privacy.py -q\n", p.stdout)
-        self.assertEqual(p.stdout.splitlines()[-1], "3 of 3 test commands passed.")
+        self.assertIn("\nuv run --no-project python scripts/test_hook_chain.py -q\n", p.stdout)
+        self.assertEqual(p.stdout.splitlines()[-1], "4 of 4 test commands passed.")
 
     def test_commands_run_at_the_same_time(self):
         """Each command waits for the other's file, so both pass only when they run at once."""

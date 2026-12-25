@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Tests for scripts/hooks/pre-push: a push that only deletes remote refs skips the checks; any other
-push, and a run with no ref lines (`git hook run pre-push`), runs scripts/check.sh and keeps its status."""
+"""Tests for this repository's pre-push gate, scripts/hooks/pre-push.pre-entire: a push that only deletes
+remote refs skips the checks; any other push, and a run with no ref lines (`git hook run pre-push`), runs
+scripts/check.sh and keeps its status. Git starts scripts/hooks/pre-push, which Entire wrote and which runs
+this gate; scripts/test_hook_chain.py tests the two together."""
 import os
 from pathlib import Path
 import shutil
@@ -10,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "pre-push")
+HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "pre-push.pre-entire")
 ZERO = "0" * 40
 SHA = "1" * 40
 

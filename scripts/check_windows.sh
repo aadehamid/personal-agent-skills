@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The tests of the data skills, on Windows. It takes each test command from check.sh, so a unittest that is added there
-# for a folder of a data skill runs here too, and so do the tests scripts/test_lpg_* and scripts/test_printed_*. Everything else in check.sh
-# (formal checks, containers, shell scripts) runs on Linux only.
+# for a folder of a data skill runs here too, and so do the tests scripts/test_lpg_*, scripts/test_printed_* and
+# scripts/test_hook_chain.py. Everything else in check.sh (formal checks, containers, shell scripts) runs on Linux only.
 #
 # Usage: scripts/check_windows.sh [--shard K/N]
 #
@@ -27,7 +27,7 @@ fi
 jobs="${CHECK_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
 case "$jobs" in ""|*[!0-9]*|0) echo "CHECK_JOBS must be a whole number above 0, not '$jobs'." >&2; exit 2 ;; esac
 
-commands=$(grep -E '^\(cd skills/data/[^ ]+ && .*-m unittest |^uv run .* scripts/test_(lpg_|printed_)' scripts/check.sh | sed -E 's/python3 (-m unittest|scripts)/python \1/')
+commands=$(grep -E '^\(cd skills/data/[^ ]+ && .*-m unittest |^uv run .* scripts/test_(lpg_|printed_|hook_chain)' scripts/check.sh | sed -E 's/python3 (-m unittest|scripts)/python \1/')
 
 # One call of uv alone, before the others start side by side: on a machine without this Python, it is the call that
 # installs it. It also says which Python the tests run on.

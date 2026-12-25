@@ -113,13 +113,59 @@ that proves things within a time limit the same way.
 The data skills have to run on Windows. The CI job `windows` runs
 `scripts/check_windows.sh` when a change touches one of them. The script takes
 the test commands of the data skills from `scripts/check.sh`, so add a test
-there and it runs on Windows too. In Git Bash on a Windows computer, run it
+there and it runs on Windows too. It takes the test of the git hooks as well. In Git Bash on a Windows computer, run it
 from the repository root. It needs uv.
 
 The script runs the commands side by side, one per core, and prints each
 command's output when all of them have ended. `CHECK_JOBS=1` runs one at a
 time. CI runs it on two machines: `--shard 1/2` on one and `--shard 2/2` on
 the other.
+
+## Capture agent sessions with Entire
+
+[Entire](https://github.com/entireio/cli) records an agent's session and links
+it to the commit that the session produced. This repository is set up for it.
+The owner set the goal. The design is the agent's and is Proposed until the
+owner confirms it. Both are in
+[the record of 25 December 2026](docs/decisions/2026-12-25-entire.md).
+
+| Tracked path | What it is |
+|---|---|
+| `scripts/hooks/pre-push` | Entire's hook, which Git starts. It calls Entire, where Entire is installed, and then starts the gate. |
+| `scripts/hooks/pre-push.pre-entire` | This repository's gate. It runs `scripts/check.sh`. |
+| `scripts/hooks/commit-msg`, `post-commit`, `post-rewrite`, `prepare-commit-msg` | Entire's hooks. They link a commit to its session and never stop a commit. |
+| `.entire/settings.json` | Entire's settings for this repository. |
+| `.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`, `.agents/hooks.json`, `.pi/extensions/entire/index.ts` | What tells Entire about a session of Claude Code, Codex, Cursor, Antigravity and Pi. |
+
+To use it, [install Entire](https://docs.entire.com) and set the hooks path as
+[AGENTS.md](AGENTS.md) says. `entire status` then prints `Enabled`. After a
+commit, `entire checkpoint list` shows the session, and
+`entire checkpoint explain <id>` shows its prompt and tool calls.
+
+- **Change the gate only in `pre-push.pre-entire`.** Entire replaces a hook
+  that carries its marker, `# Entire CLI hooks`, whole and without a copy.
+- **Leave Entire's files as Entire wrote them.** When a new version of Entire
+  changes one, commit the changed file through a pull request.
+- **Transcripts stay on your machine.** `push_sessions` is false, because this
+  repository is public. A commit still carries an `Entire-Checkpoint` trailer,
+  which holds an ID.
+- **Codex asks first.** It runs these hooks in a folder only after you approve
+  them there with `/hooks`. Until then Entire records no Codex transcript.
+- **Kimi is not set up.** Entire has no hooks for it.
+- **Entire's hook decides whether the gate starts.** It leaves the gate out in
+  two cases, and says nothing about the gate in either:
+  `ENTIRE_CHAINING_PRE_PUSH` already has a value where the push starts, or
+  `pre-push.pre-entire` is missing or not executable. The hook sets that
+  variable to 1 before it starts the gate, so a push that the gate itself makes
+  is not checked again. When the `entire` command fails, the hook stops the
+  push before the gate. CI runs `scripts/check.sh` on every pull request.
+
+`scripts/test_hook_chain.py` holds the pair together. It starts each hook with
+a stand-in for `entire` and with none, and it makes real pushes to a repository
+of its own, so that Git starts the hook. It is a step of `scripts/check.sh` and
+of the Windows check. What Entire's files do on a machine without Entire is in
+the way-of-working skill, in the "Entire" part of
+[its tools reference](skills/engineering/way-of-working/references/tools.md).
 
 ## Check CrossHair coverage
 

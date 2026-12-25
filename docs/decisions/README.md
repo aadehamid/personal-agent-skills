@@ -56,5 +56,6 @@ skipped question as agreement is recorded here.
 | 2026-12-23 | [Teaching how an ontology was made, from its own decisions and evidence](2026-12-23-teaching-guide.md) | Decided |
 | 2026-12-24 | [Quoting a Word, PowerPoint, email or PDF file itself](2026-12-24-document-evidence.md) | Decided |
 | 2026-12-24 | [Two open models point at possible exceptions](2026-12-24-exception-finder.md) | Decided |
+| 2026-12-25 | [Entire must work with the way of working](2026-12-25-entire.md) | Decided for the goal; the agent's design is Proposed |
 
 Existing skills' source and change notes remain where their READMEs identify them.
