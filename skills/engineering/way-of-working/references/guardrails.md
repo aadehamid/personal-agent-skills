@@ -1,6 +1,6 @@
 # Guardrails
 
-Read this when a project lacks a shared tool, a check script, CI or a review standards file, when you are about to write a one-off script to count or classify something, when changing pure-Python parsing, boundary, or validation contracts, or when creating or maintaining formal verification for high-risk invariants.
+Read this when a project lacks a shared tool, a check script, CI, a list of its gates or a review standards file, when adding, changing or skipping a gate, when you are about to write a one-off script to count or classify something, when changing pure-Python parsing, boundary, or validation contracts, or when creating or maintaining formal verification for high-risk invariants.
 
 ## A project with nothing yet
 
@@ -11,7 +11,7 @@ Start at the first step you do not find, not at step 1. A repository that alread
 1. **`AGENTS.md`.** The project's working rules and pointers. Keep it short: it points at other files rather than restating them. Start from the session-start list in `SKILL.md`, keep what applies, drop what does not, and add what this project needs. Every project's `AGENTS.md` carries two standing rules so all agents working in the repo behave the same, regardless of which agent they are:
    - **Writing.** Before writing anything a person will read, load the `clear-writing` skill and follow it — every reply, status update, email, doc, README, commit and PR description, post, and any text the user asks to edit. It applies to subagents too.
    - **Working on a repository.** Before changing anything, load the `way-of-working` skill and follow it — how decisions get recorded, the pull request every change goes through, the checks before each push, the independent review before a PR opens, watching an open PR until it merges, and the retro that improves the standard.
-2. **`scripts/check.sh`, CI and the pre-push hook.** One script running every mechanical gate, called by both CI and the hook, so a local run and a CI run cannot differ. The sections below have the detail and the conditions for installing the hook. **The hook's install line goes into the `AGENTS.md` you wrote at step 1** — the project's own file, so a fresh clone of that project can wire the hook. It never goes into this skill: the install line names one project's path, and every other repository loads this skill.
+2. **`scripts/check.sh`, CI and the pre-push hook.** One script running every mechanical gate, called by both CI and the hook, so that the two run the same checks. Name it in the project's list of gates ("Name the gates" below), with any difference between the two. The sections below have the detail and the conditions for installing the hook. **The hook's install line goes into the `AGENTS.md` you wrote at step 1** — the project's own file, so a fresh clone of that project can wire the hook. It never goes into this skill: the install line names one project's path, and every other repository loads this skill.
 3. **The shared tool** for the figures the project's documents quote, with its tests.
 4. **A review standards file.** Near-empty at first. It grows from findings a reviewer actually made, each with the incident that taught it. An incident is a claim about the past, so read the commit or run the command that shows it before writing it. A first draft of one such file named the wrong evidence three times — a figures tool faulted for a record its count comparison did not read, a guard faulted for a blind spot its own status line already covered, a repair faulted for losing blob ids it had never stored — and each was rewritten only after the history was read. The commits stay in that project's own file; the rule here is what to do before writing one.
 5. **Decision records.** A folder with an index, and agreement with the owner on how a skipped question is read (`references/deciding.md`).
@@ -63,6 +63,26 @@ Before writing any script to count or classify, check whether the shared tool al
 - **Leave a folder alone while its check script runs.** The check reads the tree it checks, so an edit during the run either fails it ("the checks changed the working tree") or passes a check that never saw the edit, and the run is thrown away. A written rule did not hold: on one night run an agent edited a worktree during its check five times. For Claude Code, wire `scripts/guard-check-running.py` as a `PreToolUse` hook on `Edit|Write|MultiEdit|NotebookEdit` in `~/.claude/settings.json`, with the command `python3 ~/.agents/skills/way-of-working/scripts/guard-check-running.py`. It finds a running check by the script file a `bash`, `sh`, `zsh` or `dash` process holds open, so it sees the check whatever flags or path started it (not under another shell, such as `ksh` or `fish`), and refuses an edit inside that check's repository. It does not see shell edits (`sed -i`, a redirect, `git commit`). Before one of those, run the guard with `--list`, which prints each running check's process and repository, and wait. A `ps` or `pgrep` search for the name also matches any shell whose command text only mentions it.
 - **Give each CI job a time limit of about twice its longest recent run.** When a job is cancelled at its limit, raise the limit to that level in one step, and find out why the job got slower. On one project the limits rose in small steps (check 45, 75, 120, 180 minutes; stores 120, 180, 300) while the test suite grew from 26 to 61 minutes, and each step cost another cancelled run of 45 minutes to three hours. A cancelled job reports no failure, so read which step it was in before you call it slow: every finished step may have passed.
 - Pin CI actions to tags that exist (check with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`).
+
+## Name the gates
+
+A gate is a check whose failure stops something: a push, a merge or a release. Each project keeps **one list of its gates**, and the project's own stronger rules stay in force. Use what is there: a small project can meet all of this with a short table beside its check script. The rule asks for no tool, language, agent or CI service.
+
+1. **List every gate once.** Point at the script or workflow that runs it instead of copying its steps. Give each gate:
+   - an ID, and the requirement it protects;
+   - its class: local, CI, release, conditional, scheduled, qualification by an engineer or domain expert, external integration, or advisory. Use only the classes that apply;
+   - the command or workflow, and where it runs;
+   - what a failure stops, and what enforces that. Say so when only a person or an agent does;
+   - where it applies: the condition, what it needs installed, who must authorize it, and the evidence it leaves.
+2. **Start every mandatory mechanical gate from a hook, CI or a release workflow.** An agent's memory is not enough.
+3. **Explain each difference between a local run and a CI run** in the list, and have it approved the way the project approves a change. Report a local pass as a local pass. It proves nothing about CI, integration or release.
+4. **Count a pass only for the revision and dependencies it ran on.** A missing prerequisite, a skipped or unfinished check, a timeout, old evidence and an unclear result are each reported as what they are, never as a pass.
+5. **Write down each exception**: its scope, reason, approver and the date or event for a new look. It excuses the run. The requirement still stands, and a release still needs its own approval.
+6. **Compare the list with the hooks and workflows by script**, where that is practical, as a step of the check. It reports a gate that is missing, unlisted, weakened, skipped or bypassed. Prove it: weaken a copy in each of those ways and expect a report. Such a script reads what is written, so it does not show that a gate ran.
+
+A gate run stays inside what the owner approved for installs, credentials, telemetry, outside access and spending. Evidence follows [verification-evidence.md](verification-evidence.md), and formal checks follow [formal-verification.md](formal-verification.md). A project takes a formal tool because its own risk calls for it, not because another project uses one.
+
+Adopting this in another repository is a change to that repository, with its owner's approval.
 
 ## Symbolic checks for pure Python (CrossHair)
 

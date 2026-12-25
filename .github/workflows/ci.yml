@@ -1,5 +1,5 @@
 # The gates live in scripts/check.sh, not here, so CI and a local pre-push hook
-# run the same things. Add a gate there.
+# have the same steps. Add a check there. scripts/gates.yaml says where they differ.
 name: ci
 
 on:

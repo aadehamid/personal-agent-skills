@@ -116,6 +116,11 @@ target K and every second target after it, so that two CI machines share the
 work. Each part reads both inventories whole before it checks anything.
 Without `--part`, the script checks every target.
 
+`scripts/gates.yaml` lists the gates of this repository: what each one
+protects, where it runs, what it stops, and where a local run differs from CI.
+`scripts/test_gates.py` compares the list with the hook and the workflows, so
+change them together. GitHub itself does not hold back a merge here.
+
 ## Check on Windows
 
 The data skills have to run on Windows. The CI job `windows` runs

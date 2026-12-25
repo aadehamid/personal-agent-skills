@@ -4,7 +4,7 @@
 #
 # Install only under the conditions and command in the root AGENTS.md.
 #
-# It runs the same script CI runs, so a push that passes here passes there.
+# It runs the same script CI runs. scripts/gates.yaml says where a local run and a CI run differ.
 # A push that only deletes remote refs sends no commits, so it skips the checks. Git gives
 # one line per ref, "<local ref> <local sha> <remote ref> <remote sha>", and a delete's
 # local sha is all zeros. No lines at all (`git hook run pre-push`) runs the checks.

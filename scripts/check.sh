@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The repository's checks, in one place. CI runs this script; the pre-push hook
-# runs it. Add a gate here, not in ci.yml and not in the hook, so a local run
-# and a CI run always run the same things.
+# runs it. Add a check here, not in ci.yml and not in the hook, so a local run
+# and a CI run have the same steps. scripts/gates.yaml says where they differ.
 #
 # Usage: scripts/check.sh [--jobs N] [--shard K/N] [--list]
 #
@@ -189,6 +189,7 @@ suites=(
   scripts/test_repitch.py
   scripts/test_skill_run_commands.py
   scripts/test_check_windows.py
+  scripts/test_gates.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py
   skills/engineering/way-of-working/scripts/test_rex_review.py
   skills/engineering/way-of-working/scripts/test_hc_review.py

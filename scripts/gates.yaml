@@ -1,0 +1,47 @@
+# The gates of this repository: what each one is for, where it runs and what it stops.
+# scripts/test_gates.py compares this file with the hook and the workflows, so change them together.
+# The check steps themselves are listed by `scripts/check.sh --list`, not here.
+#
+# class is one of: local, ci, release, conditional, scheduled, qualification, integration, advisory.
+# A gate can have more than one.
+
+gates:
+  - id: check
+    class: [local, ci]
+    protects: Every rule of this repository that a script can check.
+    command: scripts/check.sh
+    hook: scripts/hooks/pre-push.pre-entire
+    workflow: ci.yml
+    result: check
+    runs_on: {push: [main], pull_request: always}
+    stops: Locally, a push. In CI, the reviewer waits for this result before a merge.
+    # A local pass is no proof of a pass in CI. Each key is a variable that ci.yml sets with `env`.
+    differs_in_ci:
+      REQUIRE_TLC: A missing TLC jar is a failure in CI. A local run without the jar skips the model checks.
+    may_skip:
+      - The Docker Compose checks, on a machine without Docker. The run then prints "skip".
+
+  - id: windows
+    class: [conditional]
+    protects: The data skills run on Windows, without administrator rights and on Python 3.11.
+    command: scripts/check_windows.sh
+    workflow: windows.yml
+    result: windows
+    runs_on: {push: [main], pull_request: paths}
+    applies: When a change touches a path that the workflow lists. No run on a pull request means not checked, not passed.
+    stops: The reviewer waits for this result before a merge.
+
+  - id: install
+    class: [conditional, release]
+    protects: The packaged skills install, upgrade and uninstall on a new macOS and a new Linux machine.
+    command: scripts/rehearse_install.py
+    workflow: install.yml
+    result: install
+    runs_on: {pull_request: paths, workflow_dispatch: always}
+    applies: When the packaging changes, and by hand before a release.
+    stops: The reviewer waits for this result before a merge. Before a release, a person starts it and reads the result.
+
+# What no setting enforces today. Read on 2026-12-25 with
+# `gh api repos/aadehamid/personal-agent-skills/branches/main/protection`, which answered "Branch not protected".
+not_enforced:
+  - GitHub does not require any of these results before a merge. The reviewer's instructions do.

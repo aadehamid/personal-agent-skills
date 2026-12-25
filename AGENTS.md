@@ -13,7 +13,7 @@ depends on an owner's decision.
 
 Every change goes through the review and pull-request process in
 `way-of-working`. Run `scripts/check.sh` before each push. CI calls the same
-script. Before installing the tracked pre-push hook, follow the conditions in
+script. `scripts/gates.yaml` lists every gate and where the two runs differ. Before installing the tracked pre-push hook, follow the conditions in
 `skills/engineering/way-of-working/references/guardrails.md`. When those
 conditions permit installation, run `git config core.hooksPath scripts/hooks`.
 Git starts `scripts/hooks/pre-push`, which Entire wrote. The gate is
