@@ -25,6 +25,13 @@ def clean_env(**more):
     return {"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1", **more}
 
 
+def default_sigint():
+    # Give the run under test the default for SIGINT, however these tests were started. A script ignores
+    # SIGINT in what it starts with `&`, an ignored signal is inherited, and bash cannot give it its default
+    # back. Without this, the whole check failed when it was started in the background.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
 def listed(*args):
     p = subprocess.run(["bash", str(CHECK), "--list", *args], capture_output=True, encoding="utf-8",
                        env=clean_env(), cwd=SCRIPTS.parent)
@@ -127,7 +134,7 @@ class Runs(unittest.TestCase):
         path.write_text(text[:start] + steps + text[end:], encoding="utf-8")
         # The run has a line waiting on standard input, which no step may read.
         return subprocess.run(["bash", "scripts/check.sh", *args], cwd=self.root, capture_output=True,
-                              input="a line that is not for the steps\n",
+                              input="a line that is not for the steps\n", preexec_fn=default_sigint,
                               encoding="utf-8", env=clean_env(OUT=str(self.out), **env), timeout=120)
 
     def ran(self):
