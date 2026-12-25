@@ -142,6 +142,8 @@ FAKE = textwrap.dedent(r'''
                 above = ["  429 You've reached your 5-hour usage limit"]
             top_border = max(i for i, l in enumerate(screen) if l.strip().startswith("\u256d"))
             print("\n".join(screen[:top_border] + above + screen[top_border:])); sys.exit(0)
+        if phase == "unsent" and "codexpasted" in s:
+            print(open(os.path.join(os.environ["FAKE_FIXTURES"], "codex-pasted-prompt.txt")).read()); sys.exit(0)
         if phase == "unsent":
             print(editor("Read AGENTS.md and the repository's review standards file")); sys.exit(0)
         if phase == "working" and not reported:
@@ -384,6 +386,12 @@ class HcReview(unittest.TestCase):
         r, calls = self.run_case("unsent,unreported", kind="cursor")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("keys", calls)
+
+    def test_a_prompt_codex_shows_as_pasted_content_gets_an_enter(self):
+        # fixtures/codex-pasted-prompt.txt, seen in Rex on 2026-12-25; the same reading of Codex's input line.
+        r, calls = self.run_case("unsent,codexpasted,unreported")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(calls.count("keys"), 1)
 
     def test_a_prompt_that_stays_unsent_stops_after_three_enters(self):
         r, calls = self.run_case("unsent,neverenter,unreported", kind="cursor")

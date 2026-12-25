@@ -349,8 +349,8 @@ if kind == "kimi" and asked_at is not None and choice_at is not None and asked_a
 inputs = [box_text] if box_text is not None else [m.group("text") for m in (re.match(editor, l) for l in lines[-12:]) if m]
 # A prompt longer than Kimi'"'"'s box scrolls inside it: the top border reads "↑ 13 more" and the first
 # visible line is the middle of the prompt (2026-10-25, three times), so the prompt'"'"'s own last
-# sentence marks it too.
-held = any(t.startswith(("Read AGENTS.md", "Write your final review report", "[Pasted text")) for t in inputs) or (
+# sentence marks it too. Codex 0.180.0 shows a long prompt as "[Pasted Content 1755 chars]" (2026-12-25).
+held = any(t.startswith(("Read AGENTS.md", "Write your final review report", "[Pasted text", "[Pasted Content ")) for t in inputs) or (
     kind == "kimi" and scrolled and box_text is not None and box_text.endswith("Then reply with that path."))
 # Codex: its idle placeholder text was not checked live (its hook-review prompt stood in the
 # way on 2026-10-24), so any input line not holding the prompt counts as ready.
