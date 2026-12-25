@@ -39,8 +39,12 @@ STATUS_WORDS = ("partial", "stub", "skeleton", "populated", "note", "editorial",
 # or the word in capitals ("> STUB created at bootstrap"). "> Note this is true" is a
 # quotation like any other and gets checked.
 _STATUS = re.compile(rf"^(?:(?i:{'|'.join(STATUS_WORDS)})\s*[.:]|(?:{'|'.join(w.upper() for w in STATUS_WORDS)})\b)")
-_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+# What follows the text of a link or an image. First as CommonMark writes it: a target, then perhaps a
+# title, and a title in quotes can hold ")". So no part of a title is left behind as text. Any other
+# "(...)" after the text is read as before, up to its first ")".
+_TARGET = rf"(?:\(\s*{V._DEST}{V._TITLE}\s*\)|\([^)]*\))"
+_IMAGE = re.compile(r"!\[[^\]]*\]" + _TARGET)
+_LINK = re.compile(r"\[([^\]]*)\]" + _TARGET)
 # Only real HTML tags are markup. `vector<int>` or `List<String>` in a source is text.
 _HTML_TAGS = ("a|abbr|article|aside|audio|b|blockquote|br|caption|center|cite|code|col|colgroup|dd|del|"
               "details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hr|i|iframe|img|ins|"

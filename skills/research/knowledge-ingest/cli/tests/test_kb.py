@@ -1397,3 +1397,21 @@ def test_link_text_after_an_unclosed_code_tag_is_evidence(vault):
     src = _src(vault, "linktext.md", '<code>Run [docs](url "Secret token")')
     p = page(vault, "Wiki/summaries/linktext.md", '"Run docs"', sources=[src])
     assert_quote_results(p, ("Run docs", "verified"))
+
+
+# --- second review round of 6f1d3c2 (2026-12-25): a link title that holds ")" ---
+
+@pytest.mark.parametrize("source", [
+    'See [alpha](url "note (one) words") now.', 'See alpha ![pic](a.png "note (one) words") now.',
+    "See [alpha](url 'note (one) words') now.", '<code>See [alpha](url "note (one) words")',
+])
+def test_no_part_of_a_link_title_is_evidence(vault, source):
+    src = _src(vault, "title.md", source)
+    p = page(vault, "Wiki/summaries/title.md", '"alpha words"', sources=[src])
+    assert_quote_results(p, ("alpha words", "missing"))
+
+
+def test_a_link_target_with_brackets_leaves_nothing_behind(vault):
+    src = _src(vault, "target.md", "The [paper](https://example.org/wiki/Foo_(bar)) shows growth.")
+    p = page(vault, "Wiki/summaries/target.md", '"The paper shows growth."', sources=[src])
+    assert_quote_results(p, ("The paper shows growth.", "verified"))
