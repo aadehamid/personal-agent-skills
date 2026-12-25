@@ -42,11 +42,15 @@ each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reaso
   - In a source, a `<code>` without its closing tag holds text as written to the next blank
     line, and a `<pre>` to the end. Links and images after it are still links and images.
     On a page such a tag opens nothing, so it can exempt no quotation.
+  - A link in a closed `<code>` is text as written too, with its address and title.
+  - What a closed `<details>` holds counts, because a reader can open it.
   - A name that HTML does not have is text: `vector<int>`.
 - **`kb quotes` pairing quote marks:** they pair inside one paragraph, heading or list item.
   A blockquote is one quotation, wherever it starts, with the lines that continue it
   without `>`. Quote marks and `...` in code mean nothing, and code inside a quotation
   stays in it as written. A quotation in a comment or in a tag's attribute is not checked.
+  One exception: a comment inside an HTML element that runs over a blank line is checked,
+  because a forgotten `-->` would exempt the rest of the page.
 - **`kb quotes` on text nested too deep:** the CommonMark parser drops what is nested deeper
   than about 50 lists or 100 blockquotes. The command then fails and names the file.
 - **Hidden HTML:** an element is hidden by its own attribute: `hidden`, `aria-hidden="true"`,

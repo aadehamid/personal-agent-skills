@@ -11,9 +11,10 @@ reader sees (`seen`), how it is written (`written`, with links, images and tags 
 Where this differs from a rendered page, on purpose:
 
 - `<pre>` and `<code>` hold text as written: `<code>__init__</code>` keeps its underscores, where
-  CommonMark shows a bold "init" (the owner, 2026-12-25). Tags and character references inside them are
-  still HTML. In a source, a `<code>` that nothing closes holds text as written up to the next blank line.
+  CommonMark shows a bold "init" (the owner, 2026-12-25). A link or an image in a closed one is
+  characters too, with its address and title. Tags and character references inside them are still HTML. In a source, a `<code>` that nothing closes holds text as written up to the next blank line.
 - A tag with a name that HTML does not have, like the `<int>` in `vector<int>`, is text.
+- What a closed `<details>` holds counts, because a reader can open it.
 - The marker of a heading, a list item, a block quote or a line across the page stays in a source, so
   that no quotation runs over it from the text before.
 - In a source, two things that CommonMark shows as text are hidden, because other renderers hide what
@@ -372,7 +373,7 @@ class _Reader:
         return Piece("" if self.hidden else _gap(tag), "", line, "markup")
 
     def _text(self, seen: str, written: str, line: int, kind="text") -> Piece:
-        if self.in_comment and "-->" in seen:
+        if self.in_comment and kind == "text" and "-->" in seen:  # in code, "-->" ends no comment
             self.in_comment = False
             seen = seen.split("-->", 1)[1]
         return Piece("" if self.hidden else seen, written, line, kind)

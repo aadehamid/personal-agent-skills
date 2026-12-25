@@ -30,7 +30,8 @@ So:
 - `&quot;` on a page is a quote mark, because a reader sees one.
 - An asterisk inside a word is emphasis where CommonMark says so: `x*y*z` reads as "xyz".
 - On a page, a `<pre>` without its closing tag exempts no quotation. Before, it exempted the rest of the page.
-- A quotation inside an HTML comment or a tag's attribute on a page is not checked, because a reader does not see it. Before, some were.
+- A quotation inside an HTML comment or a tag's attribute on a page is not checked, because a reader does not see it. Before, some were. A comment inside an HTML element that runs over a blank line is still checked, because a forgotten `-->` would exempt the rest of the page.
+- What a closed `<details>` holds counts as evidence, because a reader can open it.
 - A page or a source nested too deep for the parser is a failure that names the file.
 
 ## Consequences

@@ -1499,6 +1499,8 @@ SECRET = "Secret token"
     "<div>\n<!--\n\nSecret token\n\n-->\n</div>",
     "<div>\n<!-- one\n\n- Secret token\n\ntwo -->\n</div>",
     "<div>\n<!--\n\n<p>one</p>\n\nSecret token\n\n-->\n</div>",
+    "<div>\n<!--\n\n`-->` Secret token\n-->\n</div>",
+    "<div>\n<!--\n\n```mermaid\nA --> B\nSecret token\n```\n\nSecret token\n\n-->\n</div>",
     "<div hidden>\n<!--\n\n</div>\n\n-->\n\nSecret token\n\n</div>",
     "<span hidden>one <!-- two\n\nthree </span>\n\n--> Secret token</span>",
 ])
@@ -1529,6 +1531,17 @@ def test_a_quotation_that_a_reader_sees_is_checked(body):
 ])
 def test_a_quotation_that_no_reader_sees_is_not_checked(body):
     assert quotes.extract(body) == ([], [])
+
+
+def test_a_comment_over_a_blank_line_on_a_page_exempts_no_quotation():
+    """One forgotten "-->" would exempt the rest of the page."""
+    found, problems = quotes.extract('<div>\n<!--\n\n"invented claim"\n\n</div>')
+    assert not problems and [q.text for q in found] == ["invented claim"]
+
+
+def test_a_link_in_html_code_is_text_as_written_and_a_closed_details_can_be_opened():
+    assert quotes.visible('<code>[alpha](url "beta")</code>') == '[alpha](url "beta")'
+    assert quotes.visible("<details>\n<summary>alpha</summary>\nbeta\n</details>") == "alpha beta"
 
 
 def test_dots_inside_code_split_no_quotation(vault):
