@@ -14,6 +14,10 @@
 #
 # A step is one command or one block below. Every step must be able to run beside every other one:
 # it makes its own temporary folders and writes nothing into the repository.
+#
+# A step declared with step_alone proves things within a time limit, so it needs a core that nothing
+# else uses. On a machine with fewer than two cores for each step that runs at the same time, it runs
+# before the others, with nothing beside it. CHECK_CORES replaces the number of cores the machine reports.
 set -euo pipefail
 
 jobs="${CHECK_JOBS:-}"
@@ -31,8 +35,12 @@ while [ "$#" -gt 0 ]; do
     *) usage ;;
   esac
 done
+cores="${CHECK_CORES:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
+case "$cores" in
+  ""|*[!0-9]*|0) echo "check.sh: CHECK_CORES takes a whole number above 0, not '$cores'." >&2; exit 2 ;;
+esac
 if [ -z "$jobs" ]; then
-  jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+  jobs="$cores"
   [ "$jobs" -le 8 ] || jobs=8
 fi
 case "$jobs" in
@@ -92,9 +100,15 @@ tree_state() {
 # each, at the left margin.
 step_names=()
 step_bodies=()
+runs_alone=()
 step() {
   step_names+=("$1")
   step_bodies+=("$(cat)")
+  runs_alone+=(0)
+}
+step_alone() {
+  step "$1"
+  runs_alone[$((${#runs_alone[@]} - 1))]=1
 }
 step_per_line() {
   local line number=0
@@ -103,6 +117,7 @@ step_per_line() {
     number=$((number + 1))
     step_names+=("$1 #$number")
     step_bodies+=("$line")
+    runs_alone+=(0)
   done
 }
 
@@ -122,11 +137,14 @@ step "knowledge-ingest CLI" <<'SH'
 (cd skills/research/knowledge-ingest/cli && uv run pytest -q -p no:cacheprovider)
 SH
 
-step "CrossHair contracts" <<'SH'
+# CrossHair gives each condition 10 seconds by the clock (CHECK_ARGS in contract_report.py). On a CI machine
+# with 4 cores and 4 steps running, a condition that holds ran out of time: "Not confirmed" (shard 3 of run
+# 51694894761). So the two steps that run CrossHair are step_alone.
+step_alone "CrossHair contracts" <<'SH'
 uv run --no-project python scripts/check_contracts.py
 SH
 
-step "ontology-validation readiness proof and its guards" <<'SH'
+step_alone "ontology-validation readiness proof and its guards" <<'SH'
 (cd skills/data/ontology-validation/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project \
   --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py)
 SH
@@ -336,6 +354,7 @@ show_step() {
 failed=()
 skipped=()
 times=""
+alone_note=""
 started=$SECONDS
 
 if [ "$jobs" -eq 1 ]; then
@@ -352,19 +371,17 @@ if [ "$jobs" -eq 1 ]; then
     [ "$status" -eq 0 ] || failed+=("${step_names[$index]}")
   done
 else
-  # Each running step writes its output to a file, and its exit status to another when it ends. The
-  # loop below starts a waiting step whenever a place is free, and prints a step's output whole when
-  # the step ends: on standard output if it passed, on standard error if it failed. After a failure
-  # it starts no further step and waits for the running ones.
+  # run_side_by_side CAPACITY STEP...: each running step writes its output to a file, and its exit status
+  # to another when it ends. The loop starts a waiting step whenever a place is free, and prints a step's
+  # output whole when the step ends: on standard output if it passed, on standard error if it failed.
+  # After a failure it starts no further step and waits for the running ones.
   work="$(mktemp -d "${TMPDIR:-/tmp}/check.XXXXXX")"
   slot_pid=()
   slot_step=()
   slot_start=()
-  slot=0
-  while [ "$slot" -lt "$jobs" ]; do slot_pid[$slot]=""; slot_step[$slot]=""; slot=$((slot + 1)); done
   stop_steps() {
     local pid
-    for pid in "${slot_pid[@]}"; do
+    for pid in ${slot_pid[@]+"${slot_pid[@]}"}; do
       # Every step is a process group of its own (set -m below), so this reaches the programs it started.
       # If the group is not there, end the step's shell alone.
       [ -z "$pid" ] || kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
@@ -374,64 +391,79 @@ else
   trap stop_steps EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  next=0
-  active=0
-  while :; do
+  run_side_by_side() {
+    local capacity="$1" slot index status seconds next=0 active=0
+    shift
+    local waiting=("$@")
     slot=0
-    while [ "$slot" -lt "$jobs" ]; do
-      index="${slot_step[$slot]}"
-      if [ -n "${slot_pid[$slot]}" ] && [ ! -f "$work/$index.status" ] && ! kill -0 "${slot_pid[$slot]}" 2>/dev/null; then
-        # The step's shell is gone. It writes its status before it ends, so look once more. If there
-        # is still none, something killed the shell or it could not write: the step has not passed.
-        [ -f "$work/$index.status" ] || echo unknown >"$work/$index.status"
-      fi
-      if [ -n "${slot_pid[$slot]}" ] && [ -f "$work/$index.status" ]; then
-        wait "${slot_pid[$slot]}" 2>/dev/null || true
-        status="$(cat "$work/$index.status")"
-        seconds=$((SECONDS - slot_start[slot]))
-        times="$times$seconds ${step_names[$index]}"$'\n'
-        if [ "$status" = 0 ]; then
-          { echo; show_step "$index"; cat "$work/$index.log"; echo "-- passed in ${seconds}s: ${step_names[$index]}"; }
-        else
-          failed+=("${step_names[$index]}")
-          { echo; show_step "$index"; cat "$work/$index.log"
-            echo "-- FAILED with status $status after ${seconds}s: ${step_names[$index]}"; } >&2
+    while [ "$slot" -lt "$capacity" ]; do slot_pid[$slot]=""; slot_step[$slot]=""; slot=$((slot + 1)); done
+    while :; do
+      slot=0
+      while [ "$slot" -lt "$capacity" ]; do
+        index="${slot_step[$slot]}"
+        if [ -n "${slot_pid[$slot]}" ] && [ ! -f "$work/$index.status" ] && ! kill -0 "${slot_pid[$slot]}" 2>/dev/null; then
+          # The step's shell is gone. It writes its status before it ends, so look once more. If there
+          # is still none, something killed the shell or it could not write: the step has not passed.
+          [ -f "$work/$index.status" ] || echo unknown >"$work/$index.status"
         fi
-        slot_pid[$slot]=""
-        active=$((active - 1))
-      fi
-      if [ -z "${slot_pid[$slot]}" ] && [ "${#failed[@]}" -eq 0 ] && [ "$next" -lt "${#selected[@]}" ]; then
-        index="${selected[$next]}"
-        next=$((next + 1))
-        # set -m gives the step a process group of its own, and leaves SIGINT at its default in it: a
-        # background step without job control would ignore SIGINT, and so would every test it runs.
-        # The step's shell has no standard error of its own, because bash on macOS now and then prints
-        # "child setpgid: Operation not permitted" there as it starts, and the step runs all the same.
-        # A step's own output goes to its log. A shell that cannot write its status counts as failed.
-        set -m
-        { (
-          # No job control inside the step: what it starts stays in the step's process group.
+        if [ -n "${slot_pid[$slot]}" ] && [ -f "$work/$index.status" ]; then
+          wait "${slot_pid[$slot]}" 2>/dev/null || true
+          status="$(cat "$work/$index.status")"
+          seconds=$((SECONDS - slot_start[slot]))
+          times="$times$seconds ${step_names[$index]}"$'\n'
+          if [ "$status" = 0 ]; then
+            { echo; show_step "$index"; cat "$work/$index.log"; echo "-- passed in ${seconds}s: ${step_names[$index]}"; }
+          else
+            failed+=("${step_names[$index]}")
+            { echo; show_step "$index"; cat "$work/$index.log"
+              echo "-- FAILED with status $status after ${seconds}s: ${step_names[$index]}"; } >&2
+          fi
+          slot_pid[$slot]=""
+          active=$((active - 1))
+        fi
+        if [ -z "${slot_pid[$slot]}" ] && [ "${#failed[@]}" -eq 0 ] && [ "$next" -lt "${#waiting[@]}" ]; then
+          index="${waiting[$next]}"
+          next=$((next + 1))
+          # set -m gives the step a process group of its own, and leaves SIGINT at its default in it: a
+          # background step without job control would ignore SIGINT, and so would every test it runs.
+          # The step's shell has no standard error of its own, because bash on macOS now and then prints
+          # "child setpgid: Operation not permitted" there as it starts, and the step runs all the same.
+          # A step's own output goes to its log. A shell that cannot write its status counts as failed.
+          set -m
+          { (
+            # No job control inside the step: what it starts stays in the step's process group.
+            set +m
+            set +e
+            run_step "$index" >"$work/$index.log" 2>&1
+            echo "$?" >"$work/$index.status.part"
+            mv "$work/$index.status.part" "$work/$index.status"
+          ) & } 2>/dev/null
+          slot_pid[$slot]=$!
           set +m
-          set +e
-          run_step "$index" >"$work/$index.log" 2>&1
-          echo "$?" >"$work/$index.status.part"
-          mv "$work/$index.status.part" "$work/$index.status"
-        ) & } 2>/dev/null
-        slot_pid[$slot]=$!
-        set +m
-        slot_step[$slot]="$index"
-        slot_start[$slot]=$SECONDS
-        active=$((active + 1))
-      fi
-      slot=$((slot + 1))
+          slot_step[$slot]="$index"
+          slot_start[$slot]=$SECONDS
+          active=$((active + 1))
+        fi
+        slot=$((slot + 1))
+      done
+      [ "$active" -gt 0 ] || break
+      sleep 0.2
     done
-    [ "$active" -gt 0 ] || break
-    sleep 0.2
+    while [ "$next" -lt "${#waiting[@]}" ]; do
+      skipped+=("${step_names[${waiting[$next]}]}")
+      next=$((next + 1))
+    done
+  }
+  # A step_alone step needs a core that nothing else uses. With fewer than two cores for each step that
+  # runs at the same time, the machine cannot promise that, so these steps go first, one at a time.
+  first=()
+  rest=()
+  for index in ${selected[@]+"${selected[@]}"}; do
+    if [ "${runs_alone[$index]}" -eq 1 ] && [ $((jobs * 2)) -gt "$cores" ]; then first+=("$index"); else rest+=("$index"); fi
   done
-  while [ "$next" -lt "${#selected[@]}" ]; do
-    skipped+=("${step_names[${selected[$next]}]}")
-    next=$((next + 1))
-  done
+  run_side_by_side 1 ${first[@]+"${first[@]}"}
+  run_side_by_side "$jobs" ${rest[@]+"${rest[@]}"}
+  [ "${#first[@]}" -eq 0 ] || alone_note=", after ${#first[@]} that ran alone"
   trap - EXIT INT TERM
   rm -rf "$work"
 fi
@@ -439,7 +471,7 @@ fi
 echo
 echo "== the slowest steps, in seconds =="
 printf '%s' "$times" | sort -rn | head -8 | sed 's/^/  /'
-echo "  ${#selected[@]} steps took $((SECONDS - started))s, with up to $jobs at a time."
+echo "  ${#selected[@]} steps took $((SECONDS - started))s, with up to $jobs at a time$alone_note."
 
 if [ "${#failed[@]}" -gt 0 ]; then
   echo >&2

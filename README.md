@@ -97,6 +97,13 @@ the slowest steps and their seconds.
 A step must be able to run beside every other step. It makes its own
 temporary folders and writes nothing into the repository.
 
+The two steps that run CrossHair are declared with `step_alone`. CrossHair
+gives each condition 10 seconds by the clock, so these steps need a core that
+nothing else uses. On a machine with fewer than two cores for each step that
+runs at the same time, they run first, one at a time. A CI machine has 4
+cores and runs 4 steps at a time, so they run alone there. Declare a new step
+that proves things within a time limit the same way.
+
 ## Check on Windows
 
 The data skills have to run on Windows. The CI job `windows` runs

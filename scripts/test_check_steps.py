@@ -4,6 +4,7 @@
 The first class reads the real list of steps. The others run a copy of check.sh whose steps are replaced by small
 ones, so what they exercise is the script's own code for running steps and for reporting them."""
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -49,6 +50,22 @@ class RealSteps(unittest.TestCase):
             with self.subTest(args=args):
                 p = subprocess.run(["bash", str(CHECK), *args], capture_output=True, encoding="utf-8",
                                    env=clean_env(), cwd=SCRIPTS.parent)
+                self.assertEqual(p.returncode, 2, p)
+                self.assertEqual(p.stdout, "")
+
+    def test_every_step_that_runs_crosshair_is_a_step_alone(self):
+        """CrossHair gives a condition 10 seconds by the clock, so its steps must not share a small machine."""
+        text = CHECK.read_text(encoding="utf-8")
+        blocks = re.findall(r"^(step|step_alone|step_per_line) [^\n]*<<'SH'\n(.*?)^SH$", text, re.S | re.M)
+        self.assertGreater(len(blocks), 10)
+        proving = [kind for kind, body in blocks if re.search(r"crosshair|check_contracts\.py", body)]
+        self.assertEqual(proving, ["step_alone", "step_alone"])
+
+    def test_a_number_of_cores_that_makes_no_sense_is_refused(self):
+        for cores in ("0", "many", "-2"):
+            with self.subTest(cores=cores):
+                p = subprocess.run(["bash", str(CHECK), "--list"], capture_output=True, encoding="utf-8",
+                                   env=clean_env(CHECK_CORES=cores), cwd=SCRIPTS.parent)
                 self.assertEqual(p.returncode, 2, p)
                 self.assertEqual(p.stdout, "")
 
@@ -204,6 +221,52 @@ class Runs(unittest.TestCase):
                 p = self.check(steps, "--jobs", jobs)
                 self.assertEqual(p.returncode, 0, p)
                 self.assertIn("SIGINT default\n", p.stdout)
+
+    # Three steps leave a file while they run. The step alone fails if it sees one of their files.
+    OTHER = "step 'other-{n}' <<'SH'\ntouch \"$OUT/running-{n}\"\nsleep 0.5\nmv \"$OUT/running-{n}\" \"$OUT/done-{n}\"\nSH\n"
+    ALONE = ("step_alone 'alone' <<'SH'\nfor _ in $(seq 10); do\n"
+             "  if ls \"$OUT\" | grep -q .; then echo not-alone; exit 1; fi\n  sleep 0.1\ndone\nSH\n")
+    WITH_ALONE = OTHER.format(n=1) + OTHER.format(n=2) + ALONE + OTHER.format(n=3)
+
+    def test_on_a_small_machine_a_step_alone_runs_first_with_nothing_beside_it(self):
+        for cores in ("4", "7"):
+            with self.subTest(cores=cores):
+                for path in self.out.iterdir():
+                    path.unlink()
+                p = self.check(self.WITH_ALONE, "--jobs", "4", CHECK_CORES=cores)
+                self.assertEqual(p.returncode, 0, p)
+                self.assertEqual(self.ran(), ["done-1", "done-2", "done-3"])
+                self.assertLess(p.stdout.index("== alone =="), p.stdout.index("== other-1 =="))
+                self.assertIn("4 steps took", p.stdout)
+                self.assertIn("with up to 4 at a time, after 1 that ran alone.\n", p.stdout)
+
+    def test_with_two_cores_for_each_step_a_step_alone_runs_beside_the_others(self):
+        p = self.check(self.WITH_ALONE, "--jobs", "4", CHECK_CORES="8")
+        self.assertEqual(p.returncode, 1, p)
+        self.assertIn("not-alone\n", p.stderr)
+        self.assertNotIn("that ran alone", p.stdout)
+
+    def test_the_number_of_cores_gives_the_number_of_steps_at_a_time(self):
+        for cores, jobs in (("3", "3"), ("24", "8")):
+            with self.subTest(cores=cores):
+                p = self.check("step 'one' <<'SH'\ntrue\nSH\n", CHECK_CORES=cores)
+                self.assertEqual(p.returncode, 0, p)
+                self.assertIn(f"with up to {jobs} at a time.\n", p.stdout)
+
+    def test_a_failed_step_alone_starts_no_other_step(self):
+        steps = ("step 'other' <<'SH'\ntouch \"$OUT/other\"\nSH\n"
+                 "step_alone 'alone' <<'SH'\nexit 1\nSH\n")
+        p = self.check(steps, "--jobs", "4", CHECK_CORES="4")
+        self.assertEqual(p.returncode, 1, p)
+        self.assertEqual(self.ran(), [])
+        self.assertEqual(p.stderr.splitlines()[-2:], ["FAIL: alone", "not run after the failure: other"])
+
+    def test_one_at_a_time_runs_a_step_alone_in_its_place_in_the_file(self):
+        steps = ("step 'other' <<'SH'\ntouch \"$OUT/other\"\nSH\n"
+                 "step_alone 'alone' <<'SH'\n[ -e \"$OUT/other\" ]\nSH\n")
+        p = self.check(steps, "--jobs", "1", CHECK_CORES="1")
+        self.assertEqual(p.returncode, 0, p)
+        self.assertLess(p.stdout.index("== other =="), p.stdout.index("== alone =="))
 
     def test_a_shard_runs_its_own_steps_only(self):
         p = self.check(self.SIX, "--shard", "2/3", "--jobs", "2")
