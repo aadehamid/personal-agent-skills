@@ -44,11 +44,14 @@ each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reaso
 - **`kb quotes` reading HTML tags:** a tag is read as HTML writes it. A quoted attribute
   value can hold `>` and a line end. A tag name inside a comment or an attribute value
   is text, and `<code-example>` is not `<code>`. `<code>` inside `<code>` is one element.
-  A tag after a backslash, `\<code>`, is text. In a source, a tag without its closing tag
-  still holds code: `<pre>` to the end, `<code>` to the end of its paragraph. On a page
-  such a tag opens nothing, so it can hide no quotation.
+  A tag after a backslash, `\<code>`, is text. Two backslashes are one backslash, and the
+  tag after them is a tag. In a source, a tag without its closing tag still holds code:
+  `<pre>` to the end, `<code>` to the end of its paragraph. After such a `<code>`,
+  underscores and asterisks are characters, and a link or an image is still one. On a
+  page such a tag opens nothing, so it can hide no quotation.
 - **Hidden HTML:** an element is hidden by its own attribute: `hidden`, `aria-hidden="true"`,
-  a style with `display:none` or `visibility:hidden`, or a class with the word `hidden`.
+  a style with `display:none` or `visibility:hidden`, or a class with the word `hidden`
+  (`hidden`, `is-hidden`, `hidden_note`; not `unhidden`).
   A value counts with or without quotes. `title="hidden example"` and
   `aria-hidden="false"` hide nothing. A tag with a quote left open keeps the wider
   reading, where the word `hidden` anywhere in it hides it.

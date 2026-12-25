@@ -1198,6 +1198,15 @@ def test_quote_marks_in_html_code_start_no_quotation():
     "<span class=hidden>Secret token</span>", "<span id=a class=note-hidden>Secret token</span>",
     "<span style=display:none>Secret token</span>", "<span style=color:red;visibility:hidden>Secret token</span>",
     "<span aria-hidden=true>Secret token</span>",
+    # A space in the value, and "hidden" as a word of a class name (review of ebb0a62, 2026-12-25).
+    '<span aria-hidden="true ">Secret token</span>', '<span class="hidden_note">Secret token</span>',
+    '<span class="sm:hidden">Secret token</span>',
+    # A tag written in a code span inside <code> is text. It closes no hidden element.
+    "<span hidden><code>`</span>` Secret token</code></span>",
+    # Two backslashes are one backslash, and the tag after them is a tag: its title is no evidence.
+    'Use \\\\<span title="Secret token">Public</span>',
+    # A link or an image after a <code> with no closing tag is still one.
+    '<code>Run [docs](url "Secret token")', "<code>Run ![Secret token](a.png)",
 ])
 def test_hidden_text_in_html_code_is_no_evidence(vault, source):
     p = page(vault, "Wiki/summaries/hidden.md", '"Secret token"', sources=[_src(vault, "hidden.md", source)])
@@ -1300,6 +1309,7 @@ def test_private_use_characters_in_the_text_make_no_placeholder(vault, number):
     '<code aria-hidden="false">Run alpha now.</code>', '<code title="hidden example">Run alpha now.</code>',
     '<span title="hidden example">Run alpha now.</span>', '<span data-hidden="1">Run alpha now.</span>',
     "<span class=unhidden style=color:red>Run alpha now.</span>", "<span title=hidden>Run alpha now.</span>",
+    '<span class="hiddenness">Run alpha now.</span>',
 ])
 def test_only_an_attribute_that_hides_makes_text_hidden(vault, source):
     p = page(vault, "Wiki/summaries/shown.md", '"Run alpha now."', sources=[_src(vault, "shown.md", source)])
@@ -1346,3 +1356,40 @@ def test_an_unclosed_code_tag_on_a_page_hides_no_quotation(vault):
 def test_a_citation_in_an_element_hidden_without_quotes_does_not_count():
     text = 'a <span class=hidden>[x](../../Raw/one.md)</span> b <span title="hidden">[y](../../Raw/two.md)</span>'
     assert V.md_link_targets(text) == ["../../Raw/two.md"]
+
+
+# --- review of ebb0a62 (2026-12-25): backslashes in pairs, and where an unclosed <code> ends ---
+
+@pytest.mark.parametrize("quote, reported, source, verdict", [
+    # A page loses the tags of a quotation before it reports it, so the first quotation reads "\\\\bold".
+    ('Use \\\\<b>bold</b> now.', 'Use \\\\bold now.', "Use `\\`<b>bold</b> now.", "verified"),
+    ('Use \\\\\\<code> now.', 'Use \\\\\\<code> now.', "Use `\\<code>` now.", "verified"),
+    ('Use \\\\Public', 'Use \\\\Public', 'Use \\\\<span title="Secret token">Public</span>', "verified"),
+    ("Use init.", "Use init.", "Use \\\\<code>__init__</code>.", "missing"),
+])
+def test_backslashes_escape_a_tag_only_in_odd_numbers(vault, quote, reported, source, verdict):
+    src = _src(vault, "slashes.md", source)
+    p = page(vault, "Wiki/summaries/slashes.md", f'"{quote}"', sources=[src])
+    assert_quote_results(p, (reported, verdict))
+
+
+@pytest.mark.parametrize("source", [
+    "<code>intro\n# Run **alpha** now.", "Use the <code> tag:\n- Run **alpha** now.",
+    "Use the <code> tag.\n```\nx\n```\nRun **alpha** now.", "<code>intro\n\nRun **alpha** now.",
+])
+def test_an_unclosed_code_tag_in_a_source_ends_where_another_block_starts(vault, source):
+    src = _src(vault, "blockend.md", source)
+    p = page(vault, "Wiki/summaries/blockend.md", '"Run alpha now."', sources=[src])
+    assert_quote_results(p, ("Run alpha now.", "verified"))
+
+
+def test_a_line_end_alone_does_not_end_an_unclosed_code_tag(vault):
+    src = _src(vault, "sameblock.md", "<code>first\r\nOverride __init__.")
+    p = page(vault, "Wiki/summaries/sameblock.md", '"Override init." and "Override `__init__`."', sources=[src])
+    assert_quote_results(p, ("Override init.", "missing"), ("Override `__init__`.", "verified"))
+
+
+def test_link_text_after_an_unclosed_code_tag_is_evidence(vault):
+    src = _src(vault, "linktext.md", '<code>Run [docs](url "Secret token")')
+    p = page(vault, "Wiki/summaries/linktext.md", '"Run docs"', sources=[src])
+    assert_quote_results(p, ("Run docs", "verified"))

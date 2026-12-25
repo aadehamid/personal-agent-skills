@@ -169,9 +169,11 @@ _HIDING_STYLE = r"(?:display\s*:\s*none|visibility\s*:\s*hidden)"
 # The attributes that hide an element: `hidden`, `aria-hidden` set to true, a style that hides, and a
 # class with the word "hidden". A value counts with double quotes, single quotes or none.
 _BARE = r"""[^\s"'=<>`]"""  # a character of a value written without quotes
-_HIDING = (rf"""hidden(?:{_VALUE})?(?=[\s/>])|aria-hidden\s*=\s*(?:"true"|'true'|true)(?=[\s/>])"""
+# "hidden" as a word in a class name: `hidden`, `is-hidden`, `sm:hidden`, `hidden_note`. Not `unhidden`.
+_WORD_HIDDEN = r"(?<![a-zA-Z])hidden(?![a-zA-Z])"
+_HIDING = (rf"""hidden(?:{_VALUE})?(?=[\s/>])|aria-hidden\s*=\s*(?:"\s*true\s*"|'\s*true\s*'|true)(?=[\s/>])"""
            rf"""|style\s*=\s*(?:"[^"]*?{_HIDING_STYLE}[^"]*"|'[^']*?{_HIDING_STYLE}[^']*'|{_BARE}*?{_HIDING_STYLE}{_BARE}*)"""
-           rf"""|class\s*=\s*(?:"[^"]*\bhidden\b[^"]*"|'[^']*\bhidden\b[^']*'|{_BARE}*\bhidden\b{_BARE}*)""")
+           rf"""|class\s*=\s*(?:"[^"]*{_WORD_HIDDEN}[^"]*"|'[^']*{_WORD_HIDDEN}[^']*'|{_BARE}*{_WORD_HIDDEN}{_BARE}*)""")
 _HIDDEN_OPEN = re.compile(
     r"<(script|style|template|noscript)\b[^>]*>"
     # A tag that is written well: one of its own attributes hides it. So `title="x > y" hidden` hides,
