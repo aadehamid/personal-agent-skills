@@ -230,9 +230,10 @@ def visible(text: str, *, fragment=False) -> str:
             open_code = last == closed and t[opener + 1:opener + 4].lower() != "pre"
             for start, end in _code_text(t, first, last):
                 kept.append(t[pos:start])
-                held = placeholder.sub(lambda inner: written[int(inner.group(1))], t[start:end])
-                if open_code:
+                held = t[start:end]
+                if open_code:  # before the code spans go back, so that a link written in one stays text
                     held = _LINK.sub(lambda m: m.group(1), _IMAGE.sub("", held))
+                held = placeholder.sub(lambda inner: written[int(inner.group(1))], held)
                 kept.append(protect(held) if held.strip() else held)
                 pos = end
         return "".join(kept) + t[pos:]

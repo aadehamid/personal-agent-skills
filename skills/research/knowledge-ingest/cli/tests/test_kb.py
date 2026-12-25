@@ -1389,6 +1389,10 @@ def test_a_line_end_alone_does_not_end_an_unclosed_code_tag(vault):
     assert_quote_results(p, ("Override init.", "missing"), ("Override `__init__`.", "verified"))
 
 
+def test_a_link_written_in_a_code_span_after_an_unclosed_code_tag_stays_text():
+    assert quotes.visible("Run <code>`[docs](url)` now.") == "Run `[docs](url)` now."
+
+
 def test_link_text_after_an_unclosed_code_tag_is_evidence(vault):
     src = _src(vault, "linktext.md", '<code>Run [docs](url "Secret token")')
     p = page(vault, "Wiki/summaries/linktext.md", '"Run docs"', sources=[src])
