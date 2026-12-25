@@ -142,6 +142,8 @@ FAKE = textwrap.dedent(r'''
                 above = ["  429 You've reached your 5-hour usage limit"]
             top_border = max(i for i, l in enumerate(screen) if l.strip().startswith("\u256d"))
             print("\n".join(screen[:top_border] + above + screen[top_border:])); sys.exit(0)
+        if phase == "unsent" and "sentabove" in s:
+            print("  \u203a [Pasted Content 1755 chars]\n\n  Done\n\n" + editor()); sys.exit(0)
         if phase == "unsent" and "codexpasted" in s:
             print(open(os.path.join(os.environ["FAKE_FIXTURES"], "codex-pasted-prompt.txt")).read()); sys.exit(0)
         if phase == "unsent":
@@ -392,6 +394,12 @@ class HcReview(unittest.TestCase):
         r, calls = self.run_case("unsent,codexpasted,unreported")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(calls.count("keys"), 1)
+
+    def test_a_sent_message_above_codexs_empty_input_line_gets_no_enter(self):
+        # The input line is empty, so the script asks once for the report and presses no key.
+        r, calls = self.run_case("unsent,sentabove,neverenter,unreported")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("keys", calls)
 
     def test_a_prompt_that_stays_unsent_stops_after_three_enters(self):
         r, calls = self.run_case("unsent,neverenter,unreported", kind="cursor")

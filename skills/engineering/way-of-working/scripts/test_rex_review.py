@@ -157,6 +157,8 @@ FAKE = textwrap.dedent(r'''
             print(fixture("kimi-scrolled-prompt.txt")); sys.exit(0)
         if phase == "sent" and "codexpasted" in s:
             print(fixture("codex-pasted-prompt.txt")); sys.exit(0)
+        if phase == "sent" and "sentabove" in s:
+            print("  \u203a %s\n\n  Done\n\n" % os.environ["FAKE_ABOVE"] + editor()); sys.exit(0)
         if phase == "sent" and "suffixother" in s:
             print(editor("Do something unrelated. Then reply with that path.")); sys.exit(0)
         if phase == "startq":
@@ -522,6 +524,14 @@ class RexReview(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("Held the Enter", r.stderr)
         self.assertEqual(len(self.keys()), 1)
+
+    def test_a_sent_message_above_codexs_empty_input_line_gets_no_enter(self):
+        # Codex round 1 on this change: a message in the history starts with the input line's own sign.
+        for text in ("[Pasted Content 1755 chars]", "Read AGENTS.md and the review standards"):
+            with self.subTest(text=text):
+                r, _ = self.run_case("sentabove,neverenter", env_extra={"FAKE_ABOVE": text})
+                self.assertEqual(r.returncode, 1)
+                self.assertEqual(len(self.keys()), 0)
 
     def test_a_reused_codex_pane_holding_pasted_content_gets_no_prompt(self):
         # Someone's unsent paste is on the input line: the script must not type into it or send it.
