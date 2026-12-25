@@ -8,8 +8,16 @@ on:
   pull_request:
 
 jobs:
-  check:
+  shard:
+    name: shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # check.sh --shard K/N takes every Nth step, so these machines together run each step once.
+        # To change the number of machines, change this list only.
+        shard: [1, 2, 3, 4]
     env:
       # The TLC model checks in check.sh fail instead of skipping when the jar is missing.
       REQUIRE_TLC: "1"
@@ -31,4 +39,14 @@ jobs:
           curl -fsSL --retry 3 -o "$jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
           echo "TLA2TOOLS=$jar" >> "$GITHUB_ENV"
       - name: Checks
-        run: ./scripts/check.sh
+        run: ./scripts/check.sh --shard "${{ matrix.shard }}/${{ strategy.job-total }}"
+
+  check:
+    # The one result to wait for, whatever the number of shards.
+    if: always()
+    needs: shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        run: test "${{ needs.shard.result }}" = success

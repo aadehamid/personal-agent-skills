@@ -3,8 +3,61 @@
 # runs it. Add a gate here, not in ci.yml and not in the hook, so a local run
 # and a CI run always run the same things.
 #
-# Usage: scripts/check.sh
+# Usage: scripts/check.sh [--jobs N] [--shard K/N] [--list]
+#
+#   --jobs N     Run up to N steps at the same time. The default is CHECK_JOBS, or one step per core, at
+#                most 8. With 1, the steps run one after another in the order of this file, with their
+#                output as it comes, and the first failure ends the run.
+#   --shard K/N  Run step K and every Nth step after it. The N shards together run every step once, so
+#                CI can give each shard its own machine. The default is every step. A shard that has
+#                no step ends with exit 2: a run that checks nothing must not pass.
+#   --list       Print the numbered steps this run would take, and stop.
+#
+# A step is one command or one block below. Every step must be able to run beside every other one:
+# it makes its own temporary folders and writes nothing into the repository.
+#
+# A step declared with step_alone proves things within a time limit, so it needs a core that nothing
+# else uses. On a machine with fewer than two cores for each step that runs at the same time, it runs
+# before the others, with nothing beside it. CHECK_CORES replaces the number of cores the machine reports.
 set -euo pipefail
+
+jobs="${CHECK_JOBS:-}"
+shard=""
+list=0
+usage() {
+  echo "Usage: scripts/check.sh [--jobs N] [--shard K/N] [--list]" >&2
+  exit 2
+}
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --jobs) [ "$#" -ge 2 ] || usage; jobs="$2"; shift 2 ;;
+    --shard) [ "$#" -ge 2 ] || usage; shard="$2"; shift 2 ;;
+    --list) list=1; shift ;;
+    *) usage ;;
+  esac
+done
+cores="${CHECK_CORES:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
+case "$cores" in
+  ""|*[!0-9]*|0) echo "check.sh: CHECK_CORES takes a whole number above 0, not '$cores'." >&2; exit 2 ;;
+esac
+if [ -z "$jobs" ]; then
+  jobs="$cores"
+  [ "$jobs" -le 8 ] || jobs=8
+fi
+case "$jobs" in
+  ""|*[!0-9]*|0) echo "check.sh: --jobs takes a whole number above 0, not '$jobs'." >&2; exit 2 ;;
+esac
+shard_index=1
+shard_total=1
+if [ -n "$shard" ]; then
+  shard_index="${shard%%/*}"
+  shard_total="${shard#*/}"
+  case "$shard_index$shard_total" in ""|*[!0-9]*) shard_index=0; shard_total=0 ;; esac
+  if [ "$shard" != "$shard_index/$shard_total" ] || [ "$shard_index" -lt 1 ] || [ "$shard_index" -gt "$shard_total" ]; then
+    echo "check.sh: --shard takes K/N with K from 1 to N, not '$shard'." >&2
+    exit 2
+  fi
+fi
 
 cd "$(git rev-parse --show-toplevel)"
 
@@ -39,31 +92,68 @@ tree_state() {
   python3 scripts/tree-state.py
 }
 
-before="$(tree_state)"
+# The steps. `step NAME` takes its whole text as one step. `step_per_line NAME` makes one step of every
+# line that is neither blank nor a comment, so each such line is a complete command. Nothing runs here:
+# the steps run further down, after the first snapshot of the tree.
+#
+# scripts/check_windows.sh reads this file for the test commands of the data skills. It takes the lines
+# that start with `(cd skills/data/` or `uv run` at the left margin, so keep those commands on one line
+# each, at the left margin.
+step_names=()
+step_bodies=()
+runs_alone=()
+step() {
+  step_names+=("$1")
+  step_bodies+=("$(cat)")
+  runs_alone+=(0)
+}
+step_alone() {
+  step "$1"
+  runs_alone[$((${#runs_alone[@]} - 1))]=1
+}
+step_per_line() {
+  local line number=0
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) continue ;; esac
+    number=$((number + 1))
+    step_names+=("$1 #$number")
+    step_bodies+=("$line")
+    runs_alone+=(0)
+  done
+}
 
 # Bytecode and the pytest cache are switched off so asking the question writes
 # as little as possible into the repository. `uv` may still create .venv inside
 # the CLI package; that path is ignored and outside the guard's scope.
 export PYTHONDONTWRITEBYTECODE=1
 
-echo "== knowledge-ingest CLI =="
-(cd skills/research/knowledge-ingest/cli && uv run pytest -q -p no:cacheprovider)
-
 # The no-project checks use tomllib. Keep an explicit interpreter request
 # (for example, a CI matrix) and give older hosts a compatible default.
+uv_python_from_caller="${UV_PYTHON:-}"
 export UV_PYTHON="${UV_PYTHON:->=3.11}"
 
-echo "== CrossHair contracts =="
+step "knowledge-ingest CLI" <<'SH'
+# This project names its own Python, so the default for the no-project checks does not apply to it.
+[ -n "$uv_python_from_caller" ] || unset UV_PYTHON
+(cd skills/research/knowledge-ingest/cli && uv run pytest -q -p no:cacheprovider)
+SH
+
+# CrossHair gives each condition 10 seconds by the clock (CHECK_ARGS in contract_report.py). On a CI machine
+# with 4 cores and 4 steps running, a condition that holds ran out of time: "Not confirmed" (shard 3 of run
+# 51694894761). So the two steps that run CrossHair are step_alone.
+step_alone "CrossHair contracts" <<'SH'
 uv run --no-project python scripts/check_contracts.py
-echo "== ontology-validation readiness proof and its guards =="
+SH
+
+step_alone "ontology-validation readiness proof and its guards" <<'SH'
 (cd skills/data/ontology-validation/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project \
   --with crosshair-tool==0.0.118 --with z3-solver==5.5.0.0 --with rdflib python verify_guards.py)
-echo
-echo "== project-discovery validate =="
-(cd skills/planning/project-discovery/scripts && python3 -m unittest test_validate test_subject_case)
+SH
 
-echo
-echo "== check guard and way-of-working scripts =="
+step_per_line "project-discovery validate" <<'SH'
+(cd skills/planning/project-discovery/scripts && python3 -m unittest test_validate test_subject_case)
+SH
+
 # These suites spend their time starting processes (each case runs a script against stub programs), so they run
 # in parallel: one worker per core, at most 8. Every case makes its own temporary folders, so order does not
 # matter. Keep it so when adding a case. To run one file alone, use its documented dependencies.
@@ -72,6 +162,7 @@ suites=(
   scripts/test_shared_request.py
   scripts/test_text_files.py
   scripts/test_pre_push_hook.py
+  scripts/test_check_steps.py
   scripts/test_check_contracts.py
   scripts/test_link_skills.py
   scripts/test_update_pstack.py
@@ -87,6 +178,7 @@ suites=(
   scripts/test_verification_evidence.py
   scripts/test_repitch.py
   scripts/test_skill_run_commands.py
+  scripts/test_check_windows.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py
   skills/engineering/way-of-working/scripts/test_rex_review.py
   skills/engineering/way-of-working/scripts/test_hc_review.py
@@ -107,26 +199,29 @@ run_pytest() {
     --with markdown-it-py==4.4.0 --with pyyaml==6.0.5 --with jsonschema==4.26.0 python -m pytest \
     -c /dev/null --rootdir . -q -p no:cacheprovider "$@"
 }
+step "check guard and way-of-working scripts" <<'SH'
 # pytest fails only when all the files together hold no test. unittest failed each such file, so ask per file.
 collected="$(run_pytest --collect-only "${suites[@]}")" || { printf '%s\n' "$collected" >&2; exit 1; }
 for suite in "${suites[@]}"; do
   grep -q "^$suite::" <<<"$collected" || { echo "FAIL: $suite has no tests." >&2; exit 1; }
 done
 run_pytest -n auto --maxprocesses=8 "${suites[@]}"
+SH
 
-echo
-echo "== ontology skill scripts =="
+step_per_line "ontology skill scripts" <<'SH'
 (cd skills/data/ontology/scripts && uv run --no-project --with rdflib --with pyyaml --with pyshacl python3 -m unittest discover -q -p "test_*.py")
 (cd skills/data/ontology && uv run --no-project --with pyyaml python3 scripts/check_sssom.py templates/mappings.sssom.tsv)
 # The two tabular engines need different rdflib versions, so each runs in its own environment.
 (cd skills/data/ontology/scripts && TABULAR_ENGINE=morph-kgc uv run --no-project --with morph-kgc==2.10.0 --with rdflib python3 -m unittest -q test_tabular)
 (cd skills/data/ontology/scripts && TABULAR_ENGINE=maplib uv run --no-project --with maplib==0.20.26 --with polars --with rdflib python3 -m unittest -q test_tabular)
+SH
 
-echo
-echo "== ontology-engineering skill scripts =="
+step_per_line "ontology-engineering skill scripts" <<'SH'
 (cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_portable test_resume test_route test_budget test_compare_routes)
 (cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with rdflib --with owlrl python -m unittest -q test_reader)
-echo "== ontology-discovery skill scripts =="
+SH
+
+step_per_line "ontology-discovery skill scripts" <<'SH'
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_trace_claim test_check_request test_extract test_workbook test_reconcile test_reuse test_terms test_views test_qualifiers test_score test_documents test_find_exceptions)
 # Documents again with the optional pypdf and spaCy: quotes from a PDF, and extraction from a Word file.
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_PYPDF=1 REQUIRE_SPACY=1 uv run --no-project --with pypdf==7.4.2 --with spacy==3.8.21 python -m unittest -q test_documents)
@@ -144,25 +239,27 @@ echo "== ontology-discovery skill scripts =="
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_OPENPYXL=1 uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python -m unittest -q test_workbook)
 # Reconciliation uses both.
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_OPENPYXL=1 REQUIRE_SPACY=1 uv run --no-project --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 --with spacy==3.8.21 python -m unittest -q test_reconcile)
-echo "== ontology-validation skill scripts =="
+SH
+
+step_per_line "ontology-validation skill scripts" <<'SH'
 (cd skills/data/ontology-validation/scripts && uv run --no-project --with rdflib python -m unittest -q test_check_answer test_answer_set test_readiness test_check_request test_demo)
 (cd skills/data/ontology-validation/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_SPACY=1 uv run --no-project --with rdflib --with spacy==3.8.21 python -m unittest -q test_receipts)
+SH
 
-echo
-echo "== ontology-change skill scripts =="
+step_per_line "ontology-change skill scripts" <<'SH'
 (cd skills/data/ontology-change/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with rdflib --with pyshacl --with pyoxigraph python -m unittest -q test_impact test_assurance test_rollout)
+SH
 
-echo
-echo "== ontology-lifecycle skill scripts =="
+step_per_line "ontology-lifecycle skill scripts" <<'SH'
 (cd skills/data/ontology-lifecycle/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_RDFLIB=1 REQUIRE_SPACY=1 uv run --no-project --with rdflib --with spacy==3.8.21 python -m unittest -q test_watch)
 (cd skills/data/ontology-lifecycle/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_STORE=1 uv run --no-project --with rdflib --with pyshacl --with pyoxigraph python -m unittest -q test_closing test_retire test_rehearsal)
+SH
 
-echo
-echo "== every command that a data skill prints starts its script =="
+step_per_line "every command that a data skill prints starts its script" <<'SH'
 uv run --no-project python3 scripts/test_printed_commands.py -q
+SH
 
-echo
-echo "== ontology-to-lpg skill scripts =="
+step_per_line "ontology-to-lpg skill scripts" <<'SH'
 (cd skills/data/ontology-to-lpg/scripts && uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python3 -m unittest -q test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection test_replay test_measure)
 uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python3 scripts/test_lpg_output_privacy.py -q
 (cd skills/data/ontology-to-lpg/docker && uv run --no-project --with rdflib python3 -m unittest -q test_managed_projection)
@@ -170,18 +267,24 @@ uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling=
 # load_verify.Timed wraps every statement in neo4j.Query, and the fakes must read that as the driver does.
 (cd skills/data/ontology-to-lpg/scripts && uv run --no-project --with rdflib --with pyshacl --with neo4j --with mcp-neo4j-data-modeling==0.8.2 python3 -m unittest -q test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection test_replay test_measure)
 uv run --no-project --with rdflib --with pyshacl --with neo4j --with mcp-neo4j-data-modeling==0.8.2 python3 scripts/test_lpg_output_privacy.py -q
+SH
+
+step "ontology-to-lpg docker/compose.yaml" <<'SH'
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   (cd skills/data/ontology-to-lpg/docker && LPG_RUN=/tmp/lpg-run NEO4J_PASSWORD=check \
     docker compose --profile neo4j --profile fuseki config -q) && echo "  ok  ontology-to-lpg docker/compose.yaml parses"
 else
   echo "  skip  docker compose not available; the pin tests above still read compose.yaml"
 fi
+SH
 
-echo
-echo "== ontology-visualization skill scripts and fixtures =="
+step_per_line "ontology-visualization skill scripts" <<'SH'
 (cd skills/data/ontology-visualization/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with rdflib --with owlrl --with markdown-it-py==4.4.0 python -m unittest -q test_claim_view test_guide)
+SH
+
 # The evaluation tasks build viewers from these Turtle files, so each must parse and hold triples. The skill's
 # README lists the fixtures in its file table; a listed fixture that is missing fails, so a deleted file is caught.
+step "ontology-visualization fixtures" <<'SH'
 (cd skills/data/ontology-visualization/evals/fixtures/v1 && uv run --no-project --with rdflib python3 - <<'PY'
 import pathlib
 import re
@@ -201,24 +304,188 @@ for path in sorted(pathlib.Path(".").glob("*.ttl")):
     print(f"  ok  {path} ({triples} triples)")
 PY
 )
+SH
 
-echo
-echo "== rdf-store skill scripts =="
+step_per_line "rdf-store skill scripts" <<'SH'
 (cd skills/data/rdf-store/scripts && uv run --no-project --with pyoxigraph python3 -m unittest -q test_rdf_store)
 (cd skills/data/rdf-store/scripts && uv run --no-project --with pyoxigraph --with rdflib python3 -m unittest -q test_deliver)
 (cd skills/data/rdf-store/docker && python3 -m unittest -q test_fuseki_image)
+SH
+
+step "rdf-store docker/compose.yaml" <<'SH'
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   (cd skills/data/rdf-store/docker && docker compose config -q) && echo "  ok  rdf-store docker/compose.yaml parses"
 else
   echo "  skip  docker compose not available"
 fi
+SH
 
-echo
-echo "== shell syntax =="
+step "shell syntax" <<'SH'
 while IFS= read -r script; do
   bash -n "$script"
   echo "  ok  $script"
 done < <(git ls-files 'scripts/*.sh' 'scripts/hooks/*' 'skills/*/*/scripts/*.sh' 'skills/*/*/templates/*.sh')
+SH
+
+# The steps of this run: all of them, or one shard. Shard K of N takes step K, then every Nth after it.
+selected=()
+index=0
+while [ "$index" -lt "${#step_names[@]}" ]; do
+  if [ $((index % shard_total)) -eq $((shard_index - 1)) ]; then selected+=("$index"); fi
+  index=$((index + 1))
+done
+# A run that checks nothing must not pass: a shard past the last step, or a script with no step.
+if [ "${#selected[@]}" -eq 0 ]; then
+  echo "check.sh: shard $shard_index of $shard_total has no step to run: there are ${#step_names[@]} steps." >&2
+  exit 2
+fi
+if [ "$list" -eq 1 ]; then
+  for index in ${selected[@]+"${selected[@]}"}; do
+    printf '%3d  %s\n' "$((index + 1))" "${step_names[$index]}"
+  done
+  exit 0
+fi
+
+before="$(tree_state)"
+
+# One step, in a shell of its own, so a failed command ends that step and nothing else.
+run_step() {
+  ( set -e; eval "${step_bodies[$1]}" ) </dev/null
+}
+# A one-line step shows its command, because its name alone does not say which command it is.
+show_step() {
+  echo "== ${step_names[$1]} =="
+  case "${step_bodies[$1]}" in *$'\n'*) ;; *) echo "\$ ${step_bodies[$1]}" ;; esac
+}
+
+failed=()
+skipped=()
+times=""
+alone_note=""
+started=$SECONDS
+
+if [ "$jobs" -eq 1 ]; then
+  for index in ${selected[@]+"${selected[@]}"}; do
+    if [ "${#failed[@]}" -gt 0 ]; then skipped+=("${step_names[$index]}"); continue; fi
+    echo
+    show_step "$index"
+    step_started=$SECONDS
+    set +e
+    run_step "$index"
+    status=$?
+    set -e
+    times="$times$((SECONDS - step_started)) ${step_names[$index]}"$'\n'
+    [ "$status" -eq 0 ] || failed+=("${step_names[$index]}")
+  done
+else
+  # run_side_by_side CAPACITY STEP...: each running step writes its output to a file, and its exit status
+  # to another when it ends. The loop starts a waiting step whenever a place is free, and prints a step's
+  # output whole when the step ends: on standard output if it passed, on standard error if it failed.
+  # After a failure it starts no further step and waits for the running ones.
+  work="$(mktemp -d "${TMPDIR:-/tmp}/check.XXXXXX")"
+  slot_pid=()
+  slot_step=()
+  slot_start=()
+  stop_steps() {
+    local pid
+    for pid in ${slot_pid[@]+"${slot_pid[@]}"}; do
+      # Every step is a process group of its own (set -m below), so this reaches the programs it started.
+      # If the group is not there, end the step's shell alone.
+      [ -z "$pid" ] || kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    done
+    rm -rf "$work"
+  }
+  trap stop_steps EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  run_side_by_side() {
+    local capacity="$1" slot index status seconds next=0 active=0
+    shift
+    local waiting=("$@")
+    slot=0
+    while [ "$slot" -lt "$capacity" ]; do slot_pid[$slot]=""; slot_step[$slot]=""; slot=$((slot + 1)); done
+    while :; do
+      slot=0
+      while [ "$slot" -lt "$capacity" ]; do
+        index="${slot_step[$slot]}"
+        if [ -n "${slot_pid[$slot]}" ] && [ ! -f "$work/$index.status" ] && ! kill -0 "${slot_pid[$slot]}" 2>/dev/null; then
+          # The step's shell is gone. It writes its status before it ends, so look once more. If there
+          # is still none, something killed the shell or it could not write: the step has not passed.
+          [ -f "$work/$index.status" ] || echo unknown >"$work/$index.status"
+        fi
+        if [ -n "${slot_pid[$slot]}" ] && [ -f "$work/$index.status" ]; then
+          wait "${slot_pid[$slot]}" 2>/dev/null || true
+          status="$(cat "$work/$index.status")"
+          seconds=$((SECONDS - slot_start[slot]))
+          times="$times$seconds ${step_names[$index]}"$'\n'
+          if [ "$status" = 0 ]; then
+            { echo; show_step "$index"; cat "$work/$index.log"; echo "-- passed in ${seconds}s: ${step_names[$index]}"; }
+          else
+            failed+=("${step_names[$index]}")
+            { echo; show_step "$index"; cat "$work/$index.log"
+              echo "-- FAILED with status $status after ${seconds}s: ${step_names[$index]}"; } >&2
+          fi
+          slot_pid[$slot]=""
+          active=$((active - 1))
+        fi
+        if [ -z "${slot_pid[$slot]}" ] && [ "${#failed[@]}" -eq 0 ] && [ "$next" -lt "${#waiting[@]}" ]; then
+          index="${waiting[$next]}"
+          next=$((next + 1))
+          # set -m gives the step a process group of its own, and leaves SIGINT at its default in it: a
+          # background step without job control would ignore SIGINT, and so would every test it runs.
+          # The step's shell has no standard error of its own, because bash on macOS now and then prints
+          # "child setpgid: Operation not permitted" there as it starts, and the step runs all the same.
+          # A step's own output goes to its log. A shell that cannot write its status counts as failed.
+          set -m
+          { (
+            # No job control inside the step: what it starts stays in the step's process group.
+            set +m
+            set +e
+            run_step "$index" >"$work/$index.log" 2>&1
+            echo "$?" >"$work/$index.status.part"
+            mv "$work/$index.status.part" "$work/$index.status"
+          ) & } 2>/dev/null
+          slot_pid[$slot]=$!
+          set +m
+          slot_step[$slot]="$index"
+          slot_start[$slot]=$SECONDS
+          active=$((active + 1))
+        fi
+        slot=$((slot + 1))
+      done
+      [ "$active" -gt 0 ] || break
+      sleep 0.2
+    done
+    while [ "$next" -lt "${#waiting[@]}" ]; do
+      skipped+=("${step_names[${waiting[$next]}]}")
+      next=$((next + 1))
+    done
+  }
+  # A step_alone step needs a core that nothing else uses. With fewer than two cores for each step that
+  # runs at the same time, the machine cannot promise that, so these steps go first, one at a time.
+  first=()
+  rest=()
+  for index in ${selected[@]+"${selected[@]}"}; do
+    if [ "${runs_alone[$index]}" -eq 1 ] && [ $((jobs * 2)) -gt "$cores" ]; then first+=("$index"); else rest+=("$index"); fi
+  done
+  run_side_by_side 1 ${first[@]+"${first[@]}"}
+  run_side_by_side "$jobs" ${rest[@]+"${rest[@]}"}
+  [ "${#first[@]}" -eq 0 ] || alone_note=", after ${#first[@]} that ran alone"
+  trap - EXIT INT TERM
+  rm -rf "$work"
+fi
+
+echo
+echo "== the slowest steps, in seconds =="
+printf '%s' "$times" | sort -rn | head -8 | sed 's/^/  /'
+echo "  ${#selected[@]} steps took $((SECONDS - started))s, with up to $jobs at a time$alone_note."
+
+if [ "${#failed[@]}" -gt 0 ]; then
+  echo >&2
+  for name in "${failed[@]}"; do echo "FAIL: $name" >&2; done
+  for name in ${skipped[@]+"${skipped[@]}"}; do echo "not run after the failure: $name" >&2; done
+  exit 1
+fi
 
 if [ "$(git config --get core.bare || true)" = "true" ]; then
   echo >&2
@@ -236,4 +503,8 @@ if [ "$before" != "$after" ]; then
 fi
 
 echo
-echo "All checks passed."
+if [ "$shard_total" -gt 1 ]; then
+  echo "All checks passed. This was shard $shard_index of $shard_total: the $shard_total shards together are the whole check."
+else
+  echo "All checks passed."
+fi

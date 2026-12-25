@@ -80,6 +80,31 @@ workspaces/       eval run outputs (not tracked)
 
 Category names are short and lowercase: `writing`, `coding`, `data`, `engineering`, `ops`, `research`. Add a new one when no existing category fits.
 
+## Run the checks
+
+`scripts/check.sh` runs every check of this repository. The pre-push hook and
+CI call it. It runs its steps side by side, one per core and at most 8 at a
+time. It prints each step's output whole when the step ends, and it ends with
+the slowest steps and their seconds.
+
+- `scripts/check.sh --jobs 1`, or `CHECK_JOBS=1`, runs one step at a time in
+  the order of the file, with the output as it comes. Use it to follow one
+  failing step.
+- `scripts/check.sh --shard 2/4` runs step 2 and every fourth step after it.
+  The four shards together run every step once. A shard that has no step
+  ends with exit 2, because a run that checks nothing must not pass.
+- `scripts/check.sh --list` prints the numbered steps and runs nothing.
+
+A step must be able to run beside every other step. It makes its own
+temporary folders and writes nothing into the repository.
+
+The two steps that run CrossHair are declared with `step_alone`. CrossHair
+gives each condition 10 seconds by the clock, so these steps need a core that
+nothing else uses. On a machine with fewer than two cores for each step that
+runs at the same time, they run first, one at a time. A CI machine has 4
+cores and runs 4 steps at a time, so they run alone there. Declare a new step
+that proves things within a time limit the same way.
+
 ## Check on Windows
 
 The data skills have to run on Windows. The CI job `windows` runs
@@ -87,6 +112,11 @@ The data skills have to run on Windows. The CI job `windows` runs
 the test commands of the data skills from `scripts/check.sh`, so add a test
 there and it runs on Windows too. In Git Bash on a Windows computer, run it
 from the repository root. It needs uv.
+
+The script runs the commands side by side, one per core, and prints each
+command's output when all of them have ended. `CHECK_JOBS=1` runs one at a
+time. CI runs it on two machines: `--shard 1/2` on one and `--shard 2/2` on
+the other.
 
 ## Check CrossHair coverage
 
