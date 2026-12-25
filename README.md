@@ -157,12 +157,12 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
 - **Transcripts stay on your machine.** `push_sessions` is false, because this
   repository is public. The commit of a recorded session still carries an
   `Entire-Checkpoint` trailer, which holds an ID.
-- **Approve the Codex hooks once.** Start `codex` in the main checkout and
-  approve them with `/hooks`. That also covers its worktrees. Until then
-  `codex` on a screen stops at "Hooks need review", which holds up the review
-  scripts that start it. `codex exec` does not stop, but without the approval
-  Entire records it only when Codex trusts the project and the run has
-  `--dangerously-bypass-hook-trust`.
+- **Trust the project in Codex, and approve its hooks once.** Start `codex` in
+  the main checkout and approve them with `/hooks`. That also covers its
+  worktrees. Entire records no Codex session in a project that Codex does not
+  trust. Until the approval, `codex` on a screen stops at "Hooks need review",
+  which holds up the review scripts that start it. `codex exec` does not stop,
+  but Entire records it only if the run has `--dangerously-bypass-hook-trust`.
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:
