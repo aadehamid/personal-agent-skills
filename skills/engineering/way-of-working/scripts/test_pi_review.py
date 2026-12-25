@@ -88,6 +88,8 @@ FAKE_REX = textwrap.dedent(r'''
         sys.exit(1)
     if sys.argv[1:2] == ["split"]:
         print(json.dumps({"block_ids": ["block:pi-log"]}))
+    if sys.argv[1:2] == ["whoami"]:
+        print(json.dumps({"session_id": "session:t", "block_id": "block:me"}))
 ''').lstrip()
 
 # The fake herdr runs the same fake Pi when it is prompted, and records each call.
@@ -195,6 +197,8 @@ class PiReview(unittest.TestCase):
         env = self.git_env()
         if rex:
             env.update(REX_SESSION="session:t", REX_BLOCK="block:me")
+            if rex == "blockonly":
+                del env["REX_SESSION"]
             if rex == "fail":
                 env["FAKE_REX"] = "fail"
         if polls:
@@ -225,6 +229,12 @@ class PiReview(unittest.TestCase):
         self.assertEqual(calls[0][:5], ["split", "-s", "session:t", "-b", "block:me"])
         self.assertIn("--focus=false", calls[0])
         self.assertEqual(calls[-1], ["block", "close", "-s", "session:t", "block:pi-log"])
+
+    def test_in_rex_a_pane_with_only_rex_block_shows_the_log_too(self):
+        r = self.run_case("ready", "--role", "independent", "--head", self.head, rex="blockonly")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        split = next(c for c in self.rex_calls() if c[0] == "split")
+        self.assertEqual(split[split.index("-s") + 1], "session:t")
 
     def test_in_rex_a_failed_review_leaves_the_pane_open(self):
         r = self.run_case("nothing", "--role", "independent", "--head", self.head, rex="yes")

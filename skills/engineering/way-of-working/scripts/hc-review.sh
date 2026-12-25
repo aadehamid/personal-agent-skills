@@ -3,7 +3,7 @@
 #
 # Usage: hc-review.sh --branch <branch> --verify "<claims to verify>" [--kind codex|kimi|cursor] [--model <model>] [--attach <path>]...
 #   herdr-review.sh hands off to this script in an hc terminal (HC_TERMINAL_ID set, neither
-#   HERDR_WORKSPACE_ID nor REX_SESSION set) or with --host hc, so the commands the docs name stay
+#   HERDR_WORKSPACE_ID nor a Rex session) or with --host hc, so the commands the docs name stay
 #   the same. Reviewers, models, flags and prompt are herdr-review.sh's; test_hc_review.py runs both
 #   scripts and compares what each launches and sends. hc is herdr-core's CLI, not Herdr TUI's
 #   `herdr`: the two run separate servers and share no terminals (herdr.dev FAQ, 2026-10-29).

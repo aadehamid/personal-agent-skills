@@ -64,7 +64,7 @@ fi
 next_reviewer() {
   local quoted branch
   quoted=$(printf '%q' "${verify:-the change does what its commit messages say}")
-  if [ -n "${HERDR_WORKSPACE_ID:-}${REX_SESSION:-}${HC_TERMINAL_ID:-}" ] && branch=$(git symbolic-ref --quiet --short HEAD); then
+  if [ -n "${HERDR_WORKSPACE_ID:-}${HC_TERMINAL_ID:-}$(bash "$here/rex-session.sh")" ] && branch=$(git symbolic-ref --quiet --short HEAD); then
     echo "$(printf '%q' "$here/herdr-review.sh") --kind kimi --branch $(printf '%q' "$branch") --verify $quoted$attach_args"
   else
     echo "$(printf '%q' "$here/pi-review.sh") --role independent --head $head${since:+ --since $since} --verify $quoted$attach_args"

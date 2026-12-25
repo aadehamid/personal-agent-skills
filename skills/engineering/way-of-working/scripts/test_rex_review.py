@@ -42,6 +42,11 @@ FAKE = textwrap.dedent(r'''
     with open(path("calls"), "a") as f: f.write(cmd + "\n")
     with open(path("argv"), "a") as f: f.write(json.dumps(args) + "\n")
     def out(obj): print(json.dumps(obj)); sys.exit(0)
+    if args[0] == "whoami":
+        if "whoamifail" in s: print("rex: connection refused", file=sys.stderr); sys.exit(1)
+        if "whoamibad" in s: print("garbage"); sys.exit(0)
+        found = {"session_id": "session:s", "block_id": "block:other" if "whoamiother" in s else "block:me"}
+        out({"rex_version": "1.0.1", **({} if "whoaminone" in s else found)})
     def fail(): print("rex: connection refused", file=sys.stderr); sys.exit(1)
     label = os.environ["FAKE_LABEL"]
     reused = any(x.startswith("reuse") for x in s)
@@ -752,10 +757,28 @@ class RexReview(unittest.TestCase):
     # Arguments, the hand-off and the private copy.
 
     def test_outside_rex_it_stops_with_the_reason(self):
-        r, calls = self.run_case("ok", env_extra={"REX_SESSION": ""})
+        r, calls = self.run_case("ok", env_extra={"REX_SESSION": "", "REX_BLOCK": ""})
         self.assertEqual(r.returncode, 1)
         self.assertEqual(calls, [])
         self.assertEqual(r.stdout.splitlines()[-2], "No review: checking for a Rex pane failed; the error is above.")
+
+    def test_a_pane_with_only_rex_block_finds_its_session(self):
+        # Rex 1.0.1 on 2026-12-25: the agent's pane had REX_BLOCK and no REX_SESSION. Both entry points.
+        for script in (SCRIPT, HERDR_SCRIPT):
+            with self.subTest(os.path.basename(script)):
+                r, _ = self.run_case("ok", script=script, env_extra={"REX_SESSION": ""})
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(r.stdout, "REVIEW FINDINGS\n")
+                sends = [a for a in self.argv if a[0] == "send"]
+                self.assertEqual([a[a.index("-s") + 1] for a in sends], ["session:s"])
+
+    def test_no_session_is_taken_unless_rex_names_this_block(self):
+        for answer in ("whoamiother", "whoaminone", "whoamibad", "whoamifail"):
+            with self.subTest(answer):
+                r, calls = self.run_case(answer, env_extra={"REX_SESSION": ""})
+                self.assertEqual(r.returncode, 1)
+                self.assertEqual(len(calls), 1, calls)
+                self.assertEqual(r.stdout.splitlines()[-2], "No review: checking for a Rex pane failed; the error is above.")
 
     def test_an_option_without_a_value_is_a_bad_argument(self):
         # Finding 17, in both entry points.

@@ -2,7 +2,7 @@
 # Run the independent review in a Rex pane, wait for it, and print its report.
 #
 # Usage: rex-review.sh --branch <branch> --verify "<claims to verify>" [--kind codex|kimi|cursor] [--model <model>] [--attach <path>]...
-#   herdr-review.sh hands off to this script inside Rex (REX_SESSION set, HERDR_WORKSPACE_ID
+#   herdr-review.sh hands off to this script inside Rex (rex-session.sh names a session, HERDR_WORKSPACE_ID
 #   unset) or with --host rex, so the commands the docs name stay the same. Reviewers, models,
 #   flags and prompt are herdr-review.sh's; test_rex_review.py runs both scripts and compares
 #   what each launches and sends. The two stay separate files because each runs from a private
@@ -108,8 +108,9 @@ on_exit() {
 }
 trap on_exit EXIT
 trap 'exit 1' TERM INT HUP
-if [ -z "${REX_SESSION:-}" ]; then
-  echo "REX_SESSION is not set: this runs only inside a Rex pane." >&2
+REX_SESSION=$(bash "$(dirname "$self")/rex-session.sh")
+if [ -z "$REX_SESSION" ]; then
+  echo "No Rex session found for this terminal: this runs only inside a Rex pane." >&2
   step="checking for a Rex pane" next_on_failure="run it from a Rex pane: $rerun"
   exit 1
 fi
