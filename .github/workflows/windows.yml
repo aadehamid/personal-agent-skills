@@ -1,7 +1,7 @@
 # The data skills have to run on Windows. scripts/check_windows.sh takes the test commands from scripts/check.sh.
 # They have to run without administrator rights and on Python 3.11, and the runner's own account is an administrator.
 # So the job makes an ordinary account and runs everything there, from a copy that this account may change.
-# About 25 minutes, so it runs only when something changes that it tests.
+# About 8 minutes on two machines. It runs only when something changes that it tests.
 name: windows
 
 on:
