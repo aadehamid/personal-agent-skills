@@ -8,9 +8,9 @@
 #   --jobs N     Run up to N steps at the same time. The default is CHECK_JOBS, or one step per core, at
 #                most 8. With 1, the steps run one after another in the order of this file, with their
 #                output as it comes, and the first failure ends the run.
-#   --shard K/N  Run step K and every Nth step after it. The N shards together run every step once, so
-#                CI can give each shard its own machine. The default is every step. A shard that has
-#                no step ends with exit 2: a run that checks nothing must not pass.
+#   --shard K/N  Run shard K of N. The N shards together run every step once, and they take about the
+#                same time, so CI can give each shard its own machine. The default is every step. A
+#                shard that has no step ends with exit 2: a run that checks nothing must not pass.
 #   --list       Print the numbered steps this run would take, and stop.
 #
 # A step is one command or one block below. Every step must be able to run beside every other one:
@@ -102,6 +102,7 @@ tree_state() {
 step_names=()
 step_bodies=()
 runs_alone=()
+step_seconds=""
 step() {
   step_names+=("$1")
   step_bodies+=("$(cat)")
@@ -327,11 +328,85 @@ while IFS= read -r script; do
 done < <(git ls-files 'scripts/*.sh' 'scripts/hooks/*' 'skills/*/*/scripts/*.sh' 'skills/*/*/templates/*.sh')
 SH
 
-# The steps of this run: all of them, or one shard. Shard K of N takes step K, then every Nth after it.
+# The seconds that the slow steps took in CI, 4 at a time on 4 cores (run 51698293960). --shard uses
+# them to give every shard about the same work. A step that is not listed counts as 5 seconds. The
+# numbers need not be exact: a wrong one makes the shards uneven, and every step still runs once.
+# After a step gets slow, or a slow step is added, put its seconds here.
+step_seconds="
+177 ontology-discovery skill scripts #1
+166 check guard and way-of-working scripts
+161 ontology-lifecycle skill scripts #1
+140 CrossHair contracts
+132 ontology-lifecycle skill scripts #2
+126 ontology-discovery skill scripts #7
+123 ontology-discovery skill scripts #9
+90 ontology-discovery skill scripts #4
+86 ontology-change skill scripts #1
+71 ontology skill scripts #1
+64 ontology skill scripts #3
+58 ontology-discovery skill scripts #8
+54 ontology-validation readiness proof and its guards
+44 ontology-validation skill scripts #2
+43 ontology-validation skill scripts #1
+30 ontology-engineering skill scripts #1
+27 ontology-visualization skill scripts #1
+25 rdf-store skill scripts #2
+23 ontology-engineering skill scripts #2
+22 ontology-to-lpg skill scripts #1
+21 ontology-discovery skill scripts #3
+18 ontology-to-lpg skill scripts #4
+16 ontology-discovery skill scripts #5
+15 rdf-store skill scripts #1
+13 ontology-discovery skill scripts #2
+"
+
+# The steps of this run: all of them, or one shard. To make the shards, take the steps slowest first, and
+# give each one to the shard that has the least seconds so far. Every step goes to one shard, so the N
+# shards together run every step once. A step_alone step counts double: on a CI machine nothing runs
+# beside it. Without seconds, shard K has step K and every Nth step after it. Every step counts for at
+# least 1 second, so with no more shards than steps, every shard gets a step.
+step_weight=()
+index=0
+while [ "$index" -lt "${#step_names[@]}" ]; do
+  step_weight[$index]=5
+  index=$((index + 1))
+done
+while read -r seconds name; do
+  [ -n "$seconds" ] || continue
+  index=0
+  while [ "$index" -lt "${#step_names[@]}" ] && [ "${step_names[$index]}" != "$name" ]; do index=$((index + 1)); done
+  case "$seconds" in *[!0-9]*|0) index="${#step_names[@]}" ;; esac
+  if [ "$index" -eq "${#step_names[@]}" ]; then
+    echo "check.sh: step_seconds needs whole seconds above 0 and the name of a step, not '$seconds $name'." >&2
+    exit 2
+  fi
+  step_weight[$index]="$seconds"
+done <<< "$step_seconds"
+shard_of=()
+shard_load=()
+index=0
+while [ "$index" -lt "$shard_total" ]; do shard_load[$index]=0; index=$((index + 1)); done
+while read -r weight index; do
+  [ -n "$weight" ] || continue
+  least=0
+  this=1
+  while [ "$this" -lt "$shard_total" ]; do
+    [ "${shard_load[$this]}" -ge "${shard_load[$least]}" ] || least="$this"
+    this=$((this + 1))
+  done
+  shard_of[$index]="$least"
+  shard_load[$least]=$((shard_load[least] + weight))
+done <<< "$(
+  index=0
+  while [ "$index" -lt "${#step_names[@]}" ]; do
+    echo "$((step_weight[index] * (1 + runs_alone[index]))) $index"
+    index=$((index + 1))
+  done | LC_ALL=C sort -k1,1nr -k2,2n
+)"
 selected=()
 index=0
 while [ "$index" -lt "${#step_names[@]}" ]; do
-  if [ $((index % shard_total)) -eq $((shard_index - 1)) ]; then selected+=("$index"); fi
+  if [ "${shard_of[$index]}" -eq $((shard_index - 1)) ]; then selected+=("$index"); fi
   index=$((index + 1))
 done
 # A run that checks nothing must not pass: a shard past the last step, or a script with no step.

@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # check.sh --shard K/N takes every Nth step, so these machines together run each step once.
+        # check.sh --shard K/N runs shard K of N, so these machines together run each step once.
         # To change the number of machines, change this list only.
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       # The TLC model checks in check.sh fail instead of skipping when the jar is missing.
       REQUIRE_TLC: "1"
