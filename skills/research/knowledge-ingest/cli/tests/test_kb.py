@@ -1184,6 +1184,14 @@ def test_quote_marks_in_html_code_start_no_quotation():
     "<pre>Run <!-- Secret token --> alpha now.</pre>",
     "<pre>Run <span hidden> Secret token </span> alpha now.</pre>",
     '<code title="x > Secret token ">Public</code>',
+    # After round two of the review: ">" in a title before `hidden`, and hidden text between backticks.
+    '<code title="x > y" hidden>Secret token</code>',
+    '<pre>Run <span title="x > y" hidden>Secret token</span> now.</pre>',
+    "<pre>`<span hidden> Secret token </span>`</pre>", "<pre>`<!-- Secret token -->`</pre>",
+    '<span hidden="">Secret token</span>', "<DIV HIDDEN>Secret token</DIV>",
+    '<span class="note hidden">Secret token</span>', "<span aria-hidden='true'>Secret token</span>",
+    # A tag with a quote left open keeps the wider reading, so its text stays hidden.
+    '<span hidden class="x>Secret token</span>',
 ])
 def test_hidden_text_in_html_code_is_no_evidence(vault, source):
     p = page(vault, "Wiki/summaries/hidden.md", '"Secret token"', sources=[_src(vault, "hidden.md", source)])
@@ -1278,3 +1286,37 @@ def test_private_use_characters_in_the_text_make_no_placeholder(vault, number):
     src = _src(vault, "plain.md", "Use abc abc now.")
     p = page(vault, "Wiki/summaries/plain.md", f'"Use <code>abc</code> {marks} now."', sources=[src])
     assert_quote_results(p, (f"Use <code>abc</code> {marks.replace('<b></b>', '')} now.", "missing"))
+
+
+# --- second review round of the tag reader (5e3f43e, 2026-12-25) ---
+
+@pytest.mark.parametrize("source", [
+    '<code aria-hidden="false">Run alpha now.</code>', '<code title="hidden example">Run alpha now.</code>',
+    '<span title="hidden example">Run alpha now.</span>', '<span data-hidden="1">Run alpha now.</span>',
+])
+def test_only_an_attribute_that_hides_makes_text_hidden(vault, source):
+    p = page(vault, "Wiki/summaries/shown.md", '"Run alpha now."', sources=[_src(vault, "shown.md", source)])
+    assert_quote_results(p, ("Run alpha now.", "verified"))
+
+
+def test_backticks_inside_pre_protect_no_tag(vault):
+    src = _src(vault, "ticks.md", "<pre>Run `<span>alpha</span>` now.</pre>")
+    written = '"Run <code>`alpha`</code> now."'
+    p = page(vault, "Wiki/summaries/ticks.md", written, sources=[src])
+    assert_quote_results(p, (written[1:-1], "verified"))
+    # Outside <pre> and <code>, a code span still shows a tag as text.
+    src = _src(vault, "span.md", "Write `<span hidden>x y z</span>` to hide it.")
+    written = '"`<span hidden>x y z</span>`"'
+    p = page(vault, "Wiki/summaries/span.md", written, sources=[src])
+    assert_quote_results(p, (written[1:-1], "verified"))
+
+
+def test_a_tag_after_a_backslash_is_text(vault):
+    written = '"Use \\<code> now."'
+    for n, (source, verdict) in enumerate((("Use `<code>` now.", "verified"), ("Use \\<code> now.", "verified"),
+                                           ("Use \\ now.", "missing"))):
+        p = page(vault, f"Wiki/summaries/escaped{n}.md", written, sources=[_src(vault, f"escaped{n}.md", source)])
+        assert_quote_results(p, (written[1:-1], verdict))
+    src = _src(vault, "both.md", "Use `<b>` and bold now.")
+    p = page(vault, "Wiki/summaries/both.md", '"Use \\<b> and <b>bold</b> now."', sources=[src])
+    assert_quote_results(p, ("Use \\<b> and bold now.", "verified"))

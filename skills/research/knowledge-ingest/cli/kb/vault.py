@@ -162,10 +162,24 @@ def bundle_problems(vault: Path) -> list[str]:
 
 _COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 _STRIKE = re.compile(r"~~(?=\S)((?:(?!~~).)+?)(?<=\S)~~", re.S)
+# One attribute as HTML writes it: a name, or a name with a value. A quoted value can hold ">".
+_VALUE = r"""\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)"""
+_ATTRIBUTE = rf"""\s+[^\s"'<>/=]+(?:{_VALUE})?"""
+_HIDING_STYLE = r"(?:display\s*:\s*none|visibility\s*:\s*hidden)"
+# The attributes that hide an element: `hidden`, `aria-hidden` set to true, a style that hides, and a
+# class with the word "hidden".
+_HIDING = (rf"""hidden(?:{_VALUE})?(?=[\s/>])|aria-hidden\s*=\s*(?:"true"|'true'|true)(?=[\s/>])"""
+           rf"""|style\s*=\s*(?:"[^"]*?{_HIDING_STYLE}[^"]*"|'[^']*?{_HIDING_STYLE}[^']*')"""
+           r"""|class\s*=\s*(?:"[^"]*\bhidden\b[^"]*"|'[^']*\bhidden\b[^']*')""")
 _HIDDEN_OPEN = re.compile(
     r"<(script|style|template|noscript)\b[^>]*>"
-    r"|<([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*\b(?:hidden|aria-hidden=[\"']true[\"']"
-    r"|style=[\"'][^\"']*(?:display\s*:\s*none|visibility\s*:\s*hidden)[^\"']*[\"'])[^>]*>", re.I)
+    # A tag that is written well: one of its own attributes hides it. So `title="x > y" hidden` hides,
+    # and `title="hidden example"` and `aria-hidden="false"` do not.
+    rf"|<([a-zA-Z][a-zA-Z0-9-]*)(?:{_ATTRIBUTE})*?\s+(?:{_HIDING})(?:{_ATTRIBUTE})*\s*/?>"
+    # A tag that is not written well, such as one with a quote left open: the wider reading, so that
+    # its text stays hidden.
+    rf"|<(?![a-zA-Z][a-zA-Z0-9-]*(?:{_ATTRIBUTE})*\s*/?>)([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*\b(?:hidden|aria-hidden=[\"']true[\"']"
+    rf"|style=[\"'][^\"']*{_HIDING_STYLE}[^\"']*[\"'])[^>]*>", re.I)
 
 
 MARKDOWN = MarkdownIt("commonmark").disable("inline")
@@ -230,7 +244,7 @@ def strip_hidden_html(text: str) -> str:
         m = _HIDDEN_OPEN.search(text)
         if not m:
             return text
-        tag = (m.group(1) or m.group(2)).lower()
+        tag = (m.group(1) or m.group(2) or m.group(3)).lower()
         depth, pos = 1, m.end()
         tok = re.compile(rf"<(/?){re.escape(tag)}\b[^>]*?(/?)>", re.I)
         end = len(text)

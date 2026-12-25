@@ -49,13 +49,15 @@ _HTML_TAGS = ("a|abbr|article|aside|audio|b|blockquote|br|caption|center|cite|co
 # The rest of a tag after its name, as HTML writes a tag: a quoted attribute value can hold ">", "<" and
 # a line end, so `title="a > b"` ends no tag.
 _TAG_REST = r"""(?:[^<>"']|"[^"]*"|'[^']*')*>"""
-_TAG = re.compile(rf"</?(?:{_HTML_TAGS})\b{_TAG_REST}", re.I)
+# A "<" after a backslash is a character (`\<code>` shows the tag's name), so it starts no tag here.
+# \ue000 stands where visible() has read such a backslash (see _PROTECT).
+_TAG = re.compile(rf"(?<![\\\ue000])</?(?:{_HTML_TAGS})\b{_TAG_REST}", re.I)
 # The start of a comment, or a tag with its whole name. Reading these in order finds the real tags: a tag
 # name inside a comment or inside another tag's attribute value is text, and `<code-example>` is no `<code>`.
 _HTML_PIECE = re.compile(rf"<!--|<(/?)([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]){_TAG_REST}")
 _AUTOLINK = re.compile(r"<((?:https?|mailto):[^>\s]+)>")
 _PROTECT = "\ue000"  # private-use marker: keeps an escaped character away from emphasis parsing
-_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|~>])")
+_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|~<>])")
 # \ue000 marks an escaped character (see _PROTECT): it can never open or close emphasis.
 # Do not let an unmatched opener pair with the end of a later span.
 _STRONG = re.compile(r"(?<!\ue000)(\*{2,3})(?=\S)([^*\n]+?)(?<=[^\s\ue000])\1")
@@ -192,9 +194,17 @@ def visible(text: str, *, fragment=False) -> str:
         written.append(literal if raw is None else raw)
         return f"{marker}{len(literals) - 1}{marker}"
 
+    def code_spans_back(t):
+        """Backticks inside <pre> and <code> are characters. A code span found there goes back as written
+        before hidden text is removed, so that nothing hidden stays protected inside it."""
+        kept, pos = [], 0
+        for _, first, last, _ in _code_elements(t, open_pre=True):
+            kept += [t[pos:first], placeholder.sub(lambda inner: written[int(inner.group(1))], t[first:last])]
+            pos = last
+        return "".join(kept) + t[pos:]
+
     def html_code(t):
-        """Protect the text that <pre> and <code> hold. Backticks there are characters, so a code span
-        found there goes back as written."""
+        """Protect the text that <pre> and <code> hold."""
         kept, pos = [], 0
         for _, first, last, _ in _code_elements(t, open_pre=True):
             for start, end in _code_text(t, first, last):
@@ -211,7 +221,7 @@ def visible(text: str, *, fragment=False) -> str:
         elif kind != "fence":
             parts.append(protect(line))
     # Comments and hidden elements go first, so that nothing hidden inside <pre> or <code> is protected.
-    t = V.strip_hidden_html(re.sub(r"<!--.*?(?:-->|\Z)", "", "".join(parts), flags=re.S))
+    t = V.strip_hidden_html(re.sub(r"<!--.*?(?:-->|\Z)", "", code_spans_back("".join(parts)), flags=re.S))
     t = _ESCAPE.sub(lambda m: _PROTECT + m.group(1), html_code(t))
     t = _IMAGE.sub("", t)
     t = _LINK.sub(lambda m: m.group(1), t)

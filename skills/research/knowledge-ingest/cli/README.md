@@ -44,6 +44,13 @@ each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reaso
 - **`kb quotes` reading HTML tags:** a tag is read as HTML writes it. A quoted attribute
   value can hold `>` and a line end. A tag name inside a comment or an attribute value
   is text, and `<code-example>` is not `<code>`. `<code>` inside `<code>` is one element.
+  A tag after a backslash, `\<code>`, is text.
+- **Hidden HTML:** an element is hidden by its own attribute: `hidden`, `aria-hidden="true"`,
+  a style with `display:none` or `visibility:hidden`, or a class with the word `hidden`.
+  `title="hidden example"` and `aria-hidden="false"` hide nothing. A tag with a quote
+  left open keeps the wider reading, where the word `hidden` anywhere in it hides it.
+  Citations and source markers inside a hidden element do not count either: they use
+  the same rule.
 - **Parsing:** frontmatter is parsed with PyYAML. Invalid YAML or invalid UTF-8 is a
   failure. Relative bundle paths use the vault root when configured. See
   [Config reference](../README.md#config-reference) for path precedence.
