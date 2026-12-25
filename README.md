@@ -155,10 +155,13 @@ commit, `entire checkpoint list` shows the session, and
 - **Leave Entire's files as Entire wrote them.** When a new version of Entire
   changes one, commit the changed file through a pull request.
 - **Transcripts stay on your machine.** `push_sessions` is false, because this
-  repository is public. A commit still carries an `Entire-Checkpoint` trailer,
-  which holds an ID.
-- **Codex asks first.** It runs these hooks in a folder only after you approve
-  them there with `/hooks`. Until then Entire records no Codex transcript.
+  repository is public. The commit of a recorded session still carries an
+  `Entire-Checkpoint` trailer, which holds an ID.
+- **Approve the Codex hooks once.** Start `codex` in the main checkout and
+  approve them with `/hooks`. That also covers its worktrees. Until then
+  `codex` on a screen stops at "Hooks need review", which holds up the review
+  scripts that start it. `codex exec` does not stop, and Entire records it only
+  with `--dangerously-bypass-hook-trust`.
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:
