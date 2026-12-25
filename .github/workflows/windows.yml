@@ -1,7 +1,7 @@
 # The data skills have to run on Windows. scripts/check_windows.sh takes the test commands from scripts/check.sh.
 # They have to run without administrator rights and on Python 3.11, and the runner's own account is an administrator.
 # So the job makes an ordinary account and runs everything there, from a copy that this account may change.
-# About 25 minutes, so it runs only when something changes that it tests.
+# About 8 minutes on two machines. It runs only when something changes that it tests.
 name: windows
 
 on:
@@ -15,9 +15,17 @@ permissions:
   contents: read
 
 jobs:
-  windows:
+  shard:
+    name: shard ${{ matrix.shard }}
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # check_windows.sh --shard K/N takes every Nth command, so these machines together run each command once.
+        shard: [1, 2]
+    env:
+      SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v10.0.1
@@ -42,8 +50,8 @@ jobs:
           case "$groups" in *S-1-5-32-544*) echo "this account is an administrator"; exit 1;; esac
           echo "$(/c/Windows/System32/whoami.exe) is not an administrator"
           git config --global --add safe.directory '*'
-          cd /c/plain/repo && exec ./scripts/check_windows.sh
-          '@ -replace "`r", "" | Set-Content -NoNewline C:\plain\run.sh
+          cd /c/plain/repo && exec ./scripts/check_windows.sh --shard @SHARD@
+          '@ -replace "`r", "" -replace "@SHARD@", $env:SHARD | Set-Content -NoNewline C:\plain\run.sh
           $who = New-Object pscredential "$env:COMPUTERNAME\plain", $word
           $run = Start-Process -FilePath "C:\Program Files\Git\bin\bash.exe" -ArgumentList "/c/plain/run.sh" -Credential $who `
             -WorkingDirectory C:\plain -RedirectStandardOutput C:\plain\out.txt -RedirectStandardError C:\plain\err.txt -PassThru
@@ -51,3 +59,13 @@ jobs:
           $run.WaitForExit()
           Get-Content C:\plain\out.txt, C:\plain\err.txt
           exit $run.ExitCode
+
+  windows:
+    # The one result to wait for, whatever the number of shards.
+    if: always()
+    needs: shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        run: test "${{ needs.shard.result }}" = success

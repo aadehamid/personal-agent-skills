@@ -112,6 +112,11 @@ the test commands of the data skills from `scripts/check.sh`, so add a test
 there and it runs on Windows too. In Git Bash on a Windows computer, run it
 from the repository root. It needs uv.
 
+The script runs the commands side by side, one per core, and prints each
+command's output when all of them have ended. `CHECK_JOBS=1` runs one at a
+time. CI runs it on two machines: `--shard 1/2` on one and `--shard 2/2` on
+the other.
+
 ## Check CrossHair coverage
 
 From the repository root, run
