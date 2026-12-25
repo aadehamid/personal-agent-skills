@@ -560,6 +560,7 @@ class WithRelate(Base):
             with self.subTest(sig.name):
                 shutil.rmtree(self.db, ignore_errors=True)
                 proc = subprocess.Popen([BASH, MEMORY, "init"], env=env, start_new_session=True,
+                                        preexec_fn=self._default_signals,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 time.sleep(1.5)
                 self.assertEqual(len(builds()), 1, "the build folder should exist mid-build")
@@ -578,6 +579,14 @@ class WithRelate(Base):
                 self.assertEqual(p.returncode, 0, p.stderr)
                 self.assertLess(time.monotonic() - start, 10)
                 self.assert_check_passes()
+
+    @staticmethod
+    def _default_signals():
+        # bash cannot trap a signal that was ignored when it started, and an ignored signal is
+        # inherited. A script ignores SIGINT in what it starts with `&`, and nohup ignores SIGHUP.
+        # So give the creator the default again, however these tests were started.
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_DFL)
 
     @staticmethod
     def _group_alive(pgid):
