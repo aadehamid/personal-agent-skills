@@ -71,7 +71,7 @@ When a step cannot be done — no permission to change CI, a shared hook setup, 
 5. **Claim only what has landed.** A document states as done only what is merged; anything in an open PR is pending, with its number.
 6. **One source of truth per rule.** A rule lives in one place; other documents point to it. Instruction files hold pointers, not detail. Read `references/documents.md` when writing or restructuring project documents.
 7. **Write for the reader.** Any communication with a person — every reply, status update, email, doc, README, commit and PR description, post, and any text the user asks to edit — follows the clear-writing skill. Documents for agents follow writing-for-agents.
-8. **Improve the standard.** After a session with repeated review rounds, run a retro and put each lesson in exactly one place. Read `references/improving.md`.
+8. **Improve the standard.** After a session with repeated review rounds, run a retro and put each lesson in exactly one place. When the owner corrects how you work, ask once whether it becomes a standing rule. Read `references/improving.md`.
 
 Return to the [verification checkpoint](#verification-checkpoint) before reporting the result.
 
