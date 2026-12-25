@@ -53,6 +53,8 @@ if [ -n "$shard" ]; then
   shard_index="${shard%%/*}"
   shard_total="${shard#*/}"
   case "$shard_index$shard_total" in ""|*[!0-9]*) shard_index=0; shard_total=0 ;; esac
+  # A number with a zero in front is refused: bash would read 010 as 8, and 08 as no number at all.
+  case "$shard_index/$shard_total" in 0?*|*/0?*) shard_index=0; shard_total=0 ;; esac
   if [ "$shard" != "$shard_index/$shard_total" ] || [ "$shard_index" -lt 1 ] || [ "$shard_index" -gt "$shard_total" ]; then
     echo "check.sh: --shard takes K/N with K from 1 to N, not '$shard'." >&2
     exit 2
@@ -142,8 +144,9 @@ SH
 # CrossHair gives each condition 10 seconds by the clock (CHECK_ARGS in contract_report.py). On a CI machine
 # with 4 cores and 4 steps running, a condition that holds ran out of time: "Not confirmed" (shard 3 of run
 # 51694894761). So the steps that run CrossHair are step_alone. The contracts are in two parts, so that
-# two CI machines share them: part K takes target K and every second one after it, and
-# scripts/test_check_contracts.py holds that these two steps are all the parts there are.
+# two CI machines share them: part K takes target K and every second one after it. Each part is the whole
+# body of its step, one line. scripts/test_check_contracts.py holds that, and that the parts here are 1
+# to N of one N, so keep any other command out of these steps.
 step_alone "CrossHair contracts, part 1 of 2" <<'SH'
 uv run --no-project python scripts/check_contracts.py --part 1/2
 SH
@@ -394,9 +397,10 @@ while read -r seconds name; do
   [ -n "$seconds" ] || continue
   index=0
   while [ "$index" -lt "${#step_names[@]}" ] && [ "${step_names[$index]}" != "$name" ]; do index=$((index + 1)); done
-  case "$seconds" in *[!0-9]*|0) index="${#step_names[@]}" ;; esac
+  # No zero in front, which bash would read as an octal number, and at most five digits.
+  case "$seconds" in *[!0-9]*|0*|??????*) index="${#step_names[@]}" ;; esac
   if [ "$index" -eq "${#step_names[@]}" ]; then
-    echo "check.sh: step_seconds needs whole seconds above 0 and the name of a step, not '$seconds $name'." >&2
+    echo "check.sh: step_seconds needs whole seconds from 1 to 99999 and the name of a step, not '$seconds $name'." >&2
     exit 2
   fi
   step_weight[$index]="$seconds"

@@ -76,7 +76,8 @@ class RealSteps(unittest.TestCase):
 
     def test_a_shard_or_a_number_of_jobs_that_makes_no_sense_is_refused(self):
         for args in (["--shard", "0/3"], ["--shard", "4/3"], ["--shard", "1"], ["--shard", "a/b"], ["--shard", "1/0"],
-                     ["--shard", "-1/3"], ["--shard", "1/3/5"], ["--shard"], ["--jobs", "0"], ["--jobs", "two"],
+                     ["--shard", "-1/3"], ["--shard", "1/3/5"], ["--shard", "01/3"], ["--shard", "1/03"],
+                     ["--shard", "08/10"], ["--shard", "010/10"], ["--shard"], ["--jobs", "0"], ["--jobs", "two"],
                      ["--jobs"], ["--everything"]):
             with self.subTest(args=args):
                 p = subprocess.run(["bash", str(CHECK), *args], capture_output=True, encoding="utf-8",
@@ -368,12 +369,12 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.shard(steps, "2/2"), [f"s{n}" for n in range(1, 8)])
 
     def test_seconds_for_a_step_that_does_not_exist_are_refused(self):
-        for table in ("100 e", "soon d", "100", "0 d"):
+        for table in ("100 e", "soon d", "100", "0 d", "08 d", "010 d", "00 d", "100000 d", "9223372036854775808 d"):
             with self.subTest(table=table):
                 p = self.check(self.FOUR + f'step_seconds="\n{table}\n"\n', "--list")
                 self.assertEqual(p.returncode, 2, p)
                 self.assertEqual(p.stdout, "")
-                self.assertIn("step_seconds needs whole seconds above 0 and the name of a step", p.stderr)
+                self.assertIn("step_seconds needs whole seconds from 1 to 99999 and the name of a step", p.stderr)
         self.assertEqual(self.ran(), [])
 
     def test_a_step_that_writes_into_the_checkout_fails_the_run(self):

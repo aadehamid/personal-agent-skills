@@ -162,14 +162,22 @@ class Parts(unittest.TestCase):
             self.run_part(listed, "--part", "6/6")
 
     def test_the_steps_of_the_check_are_all_the_parts_once(self):
-        """Every line of check.sh that runs the contracts names a part, and the parts named are 1 to N of one N."""
+        """In check.sh, each part is the whole body of one step_alone step, the parts are 1 to N of one N in
+        order, and no line outside those steps names the script. A body that does more than start its part
+        fails here: a condition around the command could leave the part out on a CI machine."""
         text = (check_contracts.ROOT / "scripts/check.sh").read_text(encoding="utf-8")
-        runs = re.findall(r"^[^#\n]*\bpython3? scripts/check_contracts\.py\b(.*)$", text, re.M)
-        parts = sorted(check_contracts.chosen(run.split()) for run in runs)
-        self.assertGreater(len(parts), 1)
-        self.assertEqual(parts, [(which, len(parts)) for which in range(1, len(parts) + 1)])
+        step = re.compile(r"^(step|step_alone|step_per_line) [^\n]*<<'SH'\n(.*?)^SH$", re.S | re.M)
+        names = re.compile(r"(?<!test_)check_contracts\.py")
+        bodies = [(kind, body) for kind, body in step.findall(text) if names.search(body)]
+        count = len(bodies)
+        self.assertGreater(count, 1)
+        self.assertEqual(bodies, [("step_alone", f"uv run --no-project python scripts/check_contracts.py --part {k}/{count}\n")
+                                  for k in range(1, count + 1)])
+        outside = [line for line in step.sub("", text).splitlines()
+                   if names.search(line) and not line.lstrip().startswith("#")]
+        self.assertEqual(outside, [])
         targets_in_all = sum(1 for base, path in check_contracts.INVENTORIES for _ in targets(base, path))
-        self.assertGreaterEqual(targets_in_all, len(parts))
+        self.assertGreaterEqual(targets_in_all, count)
 
 
 def declarations(*clauses):

@@ -50,7 +50,8 @@ def check(target):
 def part(listed, which, count):
     """Part `which` of `count`: target `which` and every `count`-th one after it, in inventory order.
 
-    Every target is in one part, so the `count` parts together check each target once.
+    Every entry of the list is in one part, so the `count` parts together check each entry once. A
+    function that two inventories list is two entries.
     """
     if not 1 <= which <= count:
         raise ValueError(f"part {which} of {count} does not exist")
