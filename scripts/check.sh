@@ -366,7 +366,8 @@ else
     local pid
     for pid in "${slot_pid[@]}"; do
       # Every step is a process group of its own (set -m below), so this reaches the programs it started.
-      [ -z "$pid" ] || kill -TERM -- "-$pid" 2>/dev/null || true
+      # If the group is not there, end the step's shell alone.
+      [ -z "$pid" ] || kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
     done
     rm -rf "$work"
   }
@@ -379,6 +380,11 @@ else
     slot=0
     while [ "$slot" -lt "$jobs" ]; do
       index="${slot_step[$slot]}"
+      if [ -n "${slot_pid[$slot]}" ] && [ ! -f "$work/$index.status" ] && ! kill -0 "${slot_pid[$slot]}" 2>/dev/null; then
+        # The step's shell is gone. It writes its status before it ends, so look once more. If there
+        # is still none, something killed the shell or it could not write: the step has not passed.
+        [ -f "$work/$index.status" ] || echo unknown >"$work/$index.status"
+      fi
       if [ -n "${slot_pid[$slot]}" ] && [ -f "$work/$index.status" ]; then
         wait "${slot_pid[$slot]}" 2>/dev/null || true
         status="$(cat "$work/$index.status")"
@@ -397,15 +403,20 @@ else
       if [ -z "${slot_pid[$slot]}" ] && [ "${#failed[@]}" -eq 0 ] && [ "$next" -lt "${#selected[@]}" ]; then
         index="${selected[$next]}"
         next=$((next + 1))
+        # set -m gives the step a process group of its own, and leaves SIGINT at its default in it: a
+        # background step without job control would ignore SIGINT, and so would every test it runs.
+        # The step's shell has no standard error of its own, because bash on macOS now and then prints
+        # "child setpgid: Operation not permitted" there as it starts, and the step runs all the same.
+        # A step's own output goes to its log. A shell that cannot write its status counts as failed.
         set -m
-        (
+        { (
           # No job control inside the step: what it starts stays in the step's process group.
           set +m
           set +e
           run_step "$index" >"$work/$index.log" 2>&1
           echo "$?" >"$work/$index.status.part"
           mv "$work/$index.status.part" "$work/$index.status"
-        ) &
+        ) & } 2>/dev/null
         slot_pid[$slot]=$!
         set +m
         slot_step[$slot]="$index"

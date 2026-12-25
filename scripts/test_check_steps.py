@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -84,7 +85,9 @@ class Runs(unittest.TestCase):
         self.assertLess(start, end)
         path = self.root / "scripts" / "check.sh"
         path.write_text(text[:start] + steps + text[end:], encoding="utf-8")
+        # The run has a line waiting on standard input, which no step may read.
         return subprocess.run(["bash", "scripts/check.sh", *args], cwd=self.root, capture_output=True,
+                              input="a line that is not for the steps\n",
                               encoding="utf-8", env=clean_env(OUT=str(self.out), **env), timeout=120)
 
     def ran(self):
@@ -179,6 +182,28 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.ran(), ["slow"])
         self.assertIn("-- passed in", p.stdout)
         self.assertEqual(p.stderr.splitlines()[-2:], ["FAIL: bad", "not run after the failure: late"])
+
+    def test_a_step_whose_shell_is_killed_has_not_passed(self):
+        """The step kills the shell that would write its status. The run must end, and it must fail."""
+        steps = ("step 'killed' <<'SH'\nsh -c 'kill -9 \"$(ps -o ppid= -p \"$PPID\" | tr -d \" \")\"'\nsleep 3\nSH\n"
+                 "step 'other' <<'SH'\ntouch \"$OUT/other\"\nSH\n")
+        p = self.check(steps, "--jobs", "2")
+        self.assertEqual(p.returncode, 1, p)
+        self.assertIn("-- FAILED with status unknown after", p.stderr)
+        self.assertIn("FAIL: killed\n", p.stderr)
+        self.assertNotIn("All checks passed.", p.stdout + p.stderr)
+
+    def test_a_step_keeps_the_default_for_ctrl_c(self):
+        """A test that sends SIGINT to a program it starts needs the default. A background step without
+        job control would ignore SIGINT, and so would everything it starts."""
+        probe = ("import signal; "
+                 "print('SIGINT', 'ignored' if signal.getsignal(signal.SIGINT) == signal.SIG_IGN else 'default')")
+        steps = f"step 'probe' <<'SH'\n{sys.executable} -c \"{probe}\"\nSH\n"
+        for jobs in ("1", "2"):
+            with self.subTest(jobs=jobs):
+                p = self.check(steps, "--jobs", jobs)
+                self.assertEqual(p.returncode, 0, p)
+                self.assertIn("SIGINT default\n", p.stdout)
 
     def test_a_shard_runs_its_own_steps_only(self):
         p = self.check(self.SIX, "--shard", "2/3", "--jobs", "2")
