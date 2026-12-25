@@ -111,6 +111,14 @@ class RealSteps(unittest.TestCase):
                 self.assertTrue(command.endswith(")"), "the command continues on another line")
                 self.assertEqual(command.count("("), command.count(")"))
 
+    def test_the_windows_check_takes_the_test_of_the_git_hooks_once(self):
+        """The pattern of check_windows.sh, used on check.sh as it is. An indented line would leave the test out."""
+        text = (SCRIPTS / "check_windows.sh").read_text(encoding="utf-8")
+        pattern = re.search(r"commands=\$\(grep -E '([^']+)' scripts/check\.sh", text)[1]
+        taken = [line for line in CHECK.read_text(encoding="utf-8").splitlines() if re.search(pattern, line)]
+        self.assertEqual([line for line in taken if "hook" in line],
+                         ["uv run --no-project python3 scripts/test_hook_chain.py -q"])
+
 
 class Runs(unittest.TestCase):
     """check.sh with small steps in place of its own. Each step writes outside the checkout, into $OUT."""

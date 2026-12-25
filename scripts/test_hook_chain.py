@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Tests for the git hooks in scripts/hooks as Git runs them, with Entire and without it.
+"""Tests for the git hooks in scripts/hooks, with Entire and without it.
 
 Entire wrote scripts/hooks/pre-push and the four hooks beside it. Its pre-push hook calls Entire, when
 Entire is installed, and then runs scripts/hooks/pre-push.pre-entire, which is this repository's gate.
 The gate still has to decide the push: these tests run the hooks in a repository of their own, with a
-check script that only says that it ran, and with a stand-in for the `entire` command."""
+check script that only says that it ran, and with a stand-in for the `entire` command. Hooks starts
+each hook with sh and chooses what the hook reads. StartedByGit makes real pushes, so Git starts the
+hook."""
 import os
 from pathlib import Path
 import shutil
@@ -34,7 +36,9 @@ def path_without_entire():
                            if folder and not any(shutil.which(name, path=folder) for name in ("entire", "entire.exe")))
 
 
-class Hooks(unittest.TestCase):
+class Fixture(unittest.TestCase):
+    """A repository with a copy of the hooks, and a check script that only says that it ran."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -67,6 +71,8 @@ class Hooks(unittest.TestCase):
         self.env["PATH"] = str(folder) + os.pathsep + path_without_entire()
         self.env["ENTIRE_STATUS"] = str(status)
 
+
+class Hooks(Fixture):
     def hook(self, name, *args, stdin=""):
         return subprocess.run([shutil.which("sh"), str(self.repo / "scripts" / "hooks" / name), *args], input=stdin,
                               cwd=self.repo, env=self.env, capture_output=True, encoding="utf-8")
@@ -123,6 +129,64 @@ class Hooks(unittest.TestCase):
                         self.assertEqual(called, "")
                     else:
                         self.assertTrue(called.startswith(f"hooks git {name}"), called)
+
+
+class StartedByGit(Fixture):
+    """Real pushes to a repository next door. Git reads the hook's first line and its mode, and writes the refs."""
+
+    def setUp(self):
+        super().setUp()
+        self.remote = self.root / "remote.git"
+        self.git("init", "-q", "--bare", str(self.remote), cwd=self.root)
+        # The commit is made without these hooks: only the push is under test.
+        self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=.git/none",
+                 "commit", "-q", "--allow-empty", "-m", "one")
+
+    def git(self, *args, cwd=None, **more):
+        p = subprocess.run(["git", *args], cwd=cwd or self.repo, env={**self.env, **more},
+                           capture_output=True, encoding="utf-8")
+        return p
+
+    def push(self, *refs, **more):
+        return self.git("-c", "core.hooksPath=scripts/hooks", "push", str(self.remote), *refs, **more)
+
+    def branches(self):
+        return self.git("for-each-ref", "--format=%(refname)", cwd=self.remote).stdout.split()
+
+    def test_git_starts_the_hook_and_the_gate_decides_the_push(self):
+        for entire in (False, True):
+            if entire:
+                self.with_entire()
+            with self.subTest(entire=entire):
+                self.check_script(7)
+                p = self.push("HEAD:refs/heads/held")
+                self.assertNotEqual(p.returncode, 0, p)
+                self.assertIn("CHECKS RAN", p.stdout + p.stderr)
+                self.assertEqual(self.branches(), [])
+                self.check_script(0)
+                p = self.push("HEAD:refs/heads/a", "HEAD:refs/heads/b")
+                self.assertEqual(p.returncode, 0, p)
+                self.assertIn("CHECKS RAN", p.stdout + p.stderr)
+                self.assertEqual("ENTIRE RAN" in p.stdout + p.stderr, entire, p)
+                self.assertEqual(self.branches(), ["refs/heads/a", "refs/heads/b"])
+                self.check_script(7)
+                p = self.push(":refs/heads/a", "HEAD:refs/heads/c")
+                self.assertNotEqual(p.returncode, 0, p)
+                self.assertEqual(self.branches(), ["refs/heads/a", "refs/heads/b"])
+                p = self.push(":refs/heads/a", ":refs/heads/b")
+                self.assertEqual(p.returncode, 0, p)
+                self.assertNotIn("CHECKS RAN", p.stdout + p.stderr)
+                self.assertEqual(self.branches(), [])
+
+    def test_a_push_started_from_inside_entires_hook_skips_the_gate(self):
+        """Entire's hook leaves the gate out when ENTIRE_CHAINING_PRE_PUSH is already set: its guard against
+        running the chain twice. This repository cannot change that file (the README says why), so the test
+        records the exception. If it fails, Entire changed the guard: correct the documents that name it."""
+        self.check_script(7)
+        p = self.push("HEAD:refs/heads/inside", ENTIRE_CHAINING_PRE_PUSH="1")
+        self.assertEqual(p.returncode, 0, p)
+        self.assertNotIn("CHECKS RAN", p.stdout + p.stderr)
+        self.assertEqual(self.branches(), ["refs/heads/inside"])
 
 
 class Tracked(unittest.TestCase):

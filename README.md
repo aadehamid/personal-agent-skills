@@ -125,13 +125,13 @@ the other.
 
 [Entire](https://github.com/entireio/cli) records an agent's session and links
 it to the commit that the session produced. This repository is set up for it,
-by [the decision of 25 December 2026](docs/decisions/2026-12-25-entire.md). A
-machine without Entire works as before: every hook first looks for the `entire`
-command.
+by [the decision of 25 December 2026](docs/decisions/2026-12-25-entire.md).
+Every hook first looks for the `entire` command, and the gate runs with Entire
+or without it.
 
 | Tracked path | What it is |
 |---|---|
-| `scripts/hooks/pre-push` | Entire's hook, which Git starts. It calls Entire and then runs the gate. |
+| `scripts/hooks/pre-push` | Entire's hook, which Git starts. It calls Entire and then runs the gate, with the one exception below. |
 | `scripts/hooks/pre-push.pre-entire` | This repository's gate. It runs `scripts/check.sh`. |
 | `scripts/hooks/commit-msg`, `post-commit`, `post-rewrite`, `prepare-commit-msg` | Entire's hooks. They link a commit to its session and never stop a commit. |
 | `.entire/settings.json` | Entire's settings for this repository. |
@@ -152,9 +152,24 @@ commit, `entire checkpoint list` shows the session, and
 - **Codex asks first.** It runs these hooks in a folder only after you approve
   them there with `/hooks`. Until then Entire records no Codex transcript.
 - **Kimi is not set up.** Entire has no hooks for it.
+- **One kind of push skips the gate.** Entire's hook leaves the gate out when
+  `ENTIRE_CHAINING_PRE_PUSH` is already set where the push starts. That is its
+  guard against running the gate twice, and it prints nothing. The hook sets
+  the variable before it starts the gate, so a push made from inside the gate
+  is such a push. CI still runs `scripts/check.sh` on every pull request.
 
-`scripts/test_hook_chain.py` runs the hooks as Git does, with a stand-in for
-`entire` and with none. It is a step of `scripts/check.sh` and of the Windows
+On a machine without Entire, three things still show:
+
+- Claude Code shows one notice when a session starts: "Entire CLI is enabled
+  but not installed or not on PATH". Codex does too, where its hooks are
+  approved.
+- `git commit` prints the same notice and goes on.
+- Pi puts `export GIT_TERMINAL_PROMPT=0` before every shell command it runs.
+  Git then fails where it would have asked for a password.
+
+`scripts/test_hook_chain.py` starts the hooks with a stand-in for `entire` and
+with none. It also makes real pushes to a repository beside the test's own, so
+that Git starts the hook. It is a step of `scripts/check.sh` and of the Windows
 check.
 
 ## Check CrossHair coverage

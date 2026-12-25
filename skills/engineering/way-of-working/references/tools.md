@@ -74,8 +74,8 @@ no-mistakes runs the fast path (`fast-path.md`): a local gate remote and a backg
 Entire (entire.io) records agent sessions and links each to its commit. A repository uses it when it tracks `.entire/settings.json`. The hook rule is in `guardrails.md`, "A session recorder that installs git hooks".
 
 - **CLI.** Install from `https://docs.entire.com`. Verify with `entire version`, then `entire status` and `entire doctor` from the repository. Checked on CLI 0.14.1, 2026-12-25.
-- **What records a session.** A hook file in each agent's project settings: `.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`, `.agents/hooks.json` (Antigravity) and `.pi/extensions/entire/index.ts`. Each one does nothing where the `entire` command is missing. Kimi has none.
-- **Codex needs an approval per folder.** Codex runs a project's hooks only after a person approves them there with `/hooks`, and each worktree is a new folder. Unapproved, Codex works as before and Entire records no transcript: `entire doctor` then prints `Codex hook trust: REVIEW NEEDED`. Leave that approval to the owner.
+- **What records a session.** A hook file in each agent's project settings: `.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`, `.agents/hooks.json` (Antigravity) and `.pi/extensions/entire/index.ts`. Each one first looks for the `entire` command. Where it is missing, the session-start hook of Claude Code and of Codex returns one notice, `git commit` prints the same notice, and the Pi extension still puts `export GIT_TERMINAL_PROMPT=0` before every shell command Pi runs. Kimi has none.
+- **Codex needs an approval per folder.** Codex runs a project's hooks only after a person approves them there with `/hooks`, and each worktree is a new folder. Unapproved, Codex still works and Entire records no transcript: `entire doctor` then prints `Codex hook trust: REVIEW NEEDED`. Leave that approval to the owner.
 - **What it adds to a prompt.** Its hook tells the agent that Entire is on and asks for one `echo "Entire-Session-Intent: ..."` call per session. A reviewer sees the same text.
 
 ## Verification tools

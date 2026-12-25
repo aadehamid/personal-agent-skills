@@ -14,12 +14,6 @@ The owner's words are exact; words about other subjects in the same message are 
 
 > so what chnages do we need to make to be able to use Entire?
 
-## 25 December 2026, on the brief for the night
-
-The agent had shown a brief for an unattended run and asked: "Do you approve this brief for tonight: get pull request 188 merged, then open and merge a low-risk CI Win pull request that splits the CrossHair step?"
-
-> yes, I approve the brief for tonight
-
 ## 25 December 2026, the goal for Entire
 
 > Goal set: until done. Entire must be able to work easily with no conflict with my way if working so that i can take advantange of what entire has to offer and still able to use my tools
