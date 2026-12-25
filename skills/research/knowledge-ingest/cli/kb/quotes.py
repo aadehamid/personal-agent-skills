@@ -24,6 +24,7 @@ need the independent review.
 from __future__ import annotations
 
 import re
+from itertools import islice
 from markdown_it.rules_inline.backticks import backtick
 from markdown_it.rules_inline.state_inline import StateInline
 from dataclasses import dataclass
@@ -45,7 +46,13 @@ _HTML_TAGS = ("a|abbr|article|aside|audio|b|blockquote|br|caption|center|cite|co
               "details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hr|i|iframe|img|ins|"
               "kbd|li|main|mark|nav|ol|p|picture|pre|q|s|samp|section|small|source|span|strong|sub|"
               "summary|sup|svg|table|tbody|td|tfoot|th|thead|tr|u|ul|var|video")
-_TAG = re.compile(rf"</?(?:{_HTML_TAGS})\b[^<>\n]*/?>", re.I)
+# The rest of a tag after its name, as HTML writes a tag: a quoted attribute value can hold ">", "<" and
+# a line end, so `title="a > b"` ends no tag.
+_TAG_REST = r"""(?:[^<>"']|"[^"]*"|'[^']*')*>"""
+_TAG = re.compile(rf"</?(?:{_HTML_TAGS})\b{_TAG_REST}", re.I)
+# The start of a comment, or a tag with its whole name. Reading these in order finds the real tags: a tag
+# name inside a comment or inside another tag's attribute value is text, and `<code-example>` is no `<code>`.
+_HTML_PIECE = re.compile(rf"<!--|<(/?)([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]){_TAG_REST}")
 _AUTOLINK = re.compile(r"<((?:https?|mailto):[^>\s]+)>")
 _PROTECT = "\ue000"  # private-use marker: keeps an escaped character away from emphasis parsing
 _ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|~>])")
@@ -56,11 +63,8 @@ _STRONG_UNDERSCORE = re.compile(r"(?<![\w\ue000])__(?=\S)((?:(?!__).)+?)(?<=[^\s
 _EM = re.compile(r"(?<![\w*\ue000])([*_])(?=\S)((?:(?!\1).)+?)(?<=[^\s\ue000])\1(?![\w*])")
 _ELLIPSIS = re.compile(r"\s*(?:\[\.\.\.\]|\[…\]|\.\.\.|…)\s*")
 _FOLD = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-"})
-# An HTML block of these kinds holds literal text up to its closing tag (CommonMark, HTML blocks, start condition 1).
-_LITERAL_HTML = re.compile(r"<(pre|script|style|textarea)\b[^>]*>.*?(?:</\1\s*>|\Z)", re.I | re.S)
-# What <pre> and <code> hold is literal text for a reader: no emphasis, link or quote mark in it is markup.
-# An unclosed <pre> runs to the end, as its HTML block does. An unclosed <code> is left alone.
-_HTML_CODE = re.compile(r"<(pre|code)\b[^>]*>(.*?)</\1\s*>|<pre\b[^>]*>(.*)\Z", re.I | re.S)
+# In an HTML block, these hold literal text up to the first closing tag (CommonMark, HTML blocks, start condition 1).
+_LITERAL_HTML = ("pre", "script", "style", "textarea")
 MIN_WORD_CHARS = 3  # per fragment: fewer word characters cannot be verified meaningfully
 # A token may only open after one of these (or start/whitespace) and close before one of
 # these (or end/whitespace), so a quotation can never start or end inside a token.
@@ -91,19 +95,95 @@ def _inline(line, replace):
     return "".join(parts) + line[start:]
 
 
+def _markers(text: str, count: int) -> list[str]:
+    """Private-use characters that the text does not hold. A placeholder made of them cannot be written
+    in the text, and no removal of markup can put one together."""
+    held = set(text)
+    free = list(islice((chr(c) for c in range(0xE001, 0xF900) if chr(c) not in held), count))
+    if len(free) < count:
+        raise ValueError("the text holds every private-use character, so no placeholder is free")
+    return free
+
+
+def _tags(text: str, pos: int = 0, last_comment_end: int | None = None):
+    """(start, end, closes, name) for each HTML tag from `pos` on, in order. A closed comment holds no
+    tag, a quoted attribute value holds none, and a "<" after a backslash starts none.
+    `last_comment_end` is `text.rfind("-->")`, for a caller that starts here more than once."""
+    if last_comment_end is None:
+        last_comment_end = text.rfind("-->")
+    while m := _HTML_PIECE.search(text, pos):
+        first = m.start()
+        while first and text[first - 1] == "\\":
+            first -= 1
+        if (m.start() - first) % 2:
+            pos = m.start() + 1
+        elif m.group(2):
+            pos = m.end()
+            yield m.start(), m.end(), bool(m.group(1)), m.group(2).lower()
+        else:  # A comment runs to its "-->". Without one, "<!--" is text and the tags after it count.
+            pos = text.find("-->", m.end()) + 3 if m.end() <= last_comment_end else m.end()
+
+
+def _literal_elements(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each `<pre>`, `<script>`, `<style>` and `<textarea>` in an HTML block, with what it
+    holds. It ends at the first closing tag of its name, whatever comes before that, or at the end."""
+    found, pos, last = [], 0, text.rfind("-->")
+    while opener := next((tag for tag in _tags(text, pos, last) if not tag[2] and tag[3] in _LITERAL_HTML), None):
+        start, end, _, name = opener
+        closing = re.compile(rf"</{name}\s*>", re.I).search(text, end)
+        pos = closing.end() if closing else len(text)
+        found.append((start, pos))
+    return found
+
+
+def _code_elements(text: str, *, open_pre: bool) -> list[tuple[int, int, int, int]]:
+    """(start, start of what it holds, end of that, end) of each outermost `<pre>` and `<code>` element.
+
+    What these hold is literal text for a reader: no emphasis, link or quote mark in it is markup. Tags
+    pair as HTML pairs them, so `<code>a <code>b</code> c</code>` is one element. An unclosed `<code>`
+    opens nothing. With `open_pre`, an unclosed `<pre>` runs to the end, as its HTML block does. That
+    suits evidence, where literal text is the stricter reading. On a page it would hide the quotations
+    after it, so there an unclosed `<pre>` opens nothing either."""
+    tags = [tag for tag in _tags(text) if tag[3] in ("pre", "code")]
+    waiting, closer = {"pre": [], "code": []}, {}
+    for index, (_, _, closes, name) in enumerate(tags):
+        if not closes:
+            waiting[name].append(index)
+        elif waiting[name]:
+            closer[waiting[name].pop()] = index
+    found, pos = [], 0
+    for index, (start, end, closes, name) in enumerate(tags):
+        if closes or start < pos:
+            continue
+        if index in closer:
+            close_start, pos = tags[closer[index]][:2]
+            found.append((start, end, close_start, pos))
+        elif name == "pre" and open_pre:
+            pos = len(text)
+            found.append((start, end, pos, pos))
+    return found
+
+
+def _code_text(text: str, first: int, last: int):
+    """(start, end) of each run of text that a `<pre>` or `<code>` element holds between `first` and
+    `last`. The tags inside the element are markup, as in `<pre><code>` and in highlighted code."""
+    for tag in _TAG.finditer(text, first, last):
+        yield first, tag.start()
+        first = tag.end()
+    yield first, last
+
+
 def visible(text: str, *, fragment=False) -> str:
     """Markdown/HTML reduced to the text a reader sees. Literal characters are kept.
 
     Escaped characters are protected before emphasis is parsed, so `\\*danger\\*`
     stays "*danger*". Hidden HTML (comments, script/style, `hidden` elements) is
-    dropped with its content; autolinks keep their URL. What `<pre>` and `<code>`
-    hold stays as written, like a code span: `__init__` there keeps its underscores.
+    dropped with its content; autolinks keep their URL. The text that `<pre>` and
+    `<code>` hold stays as written, like a code span: `__init__` there keeps its
+    underscores. A tag inside them is markup, and hidden text inside them is hidden.
     """
-    # Hide literal code while stripping HTML and emphasis. Use a marker
-    # absent from the input so user text cannot stand in for a code span.
-    marker = "\ue001"
-    while marker in text:
-        marker += "\ue001"
+    # Hide literal code while stripping HTML and emphasis.
+    marker, = _markers(text, 1)
     literals, written = [], []
     placeholder = re.compile(marker + r"([0-9]+)" + marker)
 
@@ -112,10 +192,17 @@ def visible(text: str, *, fragment=False) -> str:
         written.append(literal if raw is None else raw)
         return f"{marker}{len(literals) - 1}{marker}"
 
-    def html_code(m):
-        # Backticks inside HTML code are characters, so a code span found there goes back as written.
-        held = m.group(2) if m.group(3) is None else m.group(3)
-        return protect(placeholder.sub(lambda inner: written[int(inner.group(1))], held))
+    def html_code(t):
+        """Protect the text that <pre> and <code> hold. Backticks there are characters, so a code span
+        found there goes back as written."""
+        kept, pos = [], 0
+        for _, first, last, _ in _code_elements(t, open_pre=True):
+            for start, end in _code_text(t, first, last):
+                kept.append(t[pos:start])
+                held = placeholder.sub(lambda inner: written[int(inner.group(1))], t[start:end])
+                kept.append(protect(held) if held.strip() else held)
+                pos = end
+        return "".join(kept) + t[pos:]
 
     parts = []
     for kind, line in ([("prose", text)] if fragment else V.markdown_chunks(text)):
@@ -123,9 +210,9 @@ def visible(text: str, *, fragment=False) -> str:
             parts.append(_inline(line, protect))
         elif kind != "fence":
             parts.append(protect(line))
-    t = _HTML_CODE.sub(html_code, "".join(parts))
-    t = _ESCAPE.sub(lambda m: _PROTECT + m.group(1), t)
-    t = V.strip_hidden_html(re.sub(r"<!--.*?(?:-->|\Z)", "", t, flags=re.S))
+    # Comments and hidden elements go first, so that nothing hidden inside <pre> or <code> is protected.
+    t = V.strip_hidden_html(re.sub(r"<!--.*?(?:-->|\Z)", "", "".join(parts), flags=re.S))
+    t = _ESCAPE.sub(lambda m: _PROTECT + m.group(1), html_code(t))
     t = _IMAGE.sub("", t)
     t = _LINK.sub(lambda m: m.group(1), t)
     t = _AUTOLINK.sub(lambda m: m.group(1), t)
@@ -225,23 +312,36 @@ def _blocks(body: str):
 
 def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
     """Quotations in a page body, plus failures for blocks whose quote marks do not pair."""
-    # Two private-use markers that the body does not hold. `marker` stands where a code span was. `gone`
+    # Two private-use characters that the body does not hold. `marker` stands where code was. `gone`
     # stands for one line end that removed text held: it counts as a line and is no character of a
     # quotation, so text on both sides of a removed link target or code span stays joined as written.
-    marker, gone = "\ue001", "\ue002"
-    while marker in body:
-        marker += "\ue001"
-    while gone in body:
-        gone += "\ue002"
+    marker, gone = _markers(body, 2)
     literals = []
     placeholder = re.compile(marker + r"([0-9]+)" + marker)
 
-    def aside(code, raw):
+    def lines(text):
+        return text.count("\n") + text.count(gone)
+
+    def aside(code, raw, before=0):
         """Code is set aside while the quote marks are paired and the markup is removed, then put back as
         written: quote marks in code open no quotation, and code inside a quotation stays in it. Code is
-        a code span, or `<pre>` or `<code>` with what it holds."""
+        a code span, or `<pre>` or `<code>` with what it holds. `before` of its line ends come before
+        its first text, so the placeholder stands on the line of that text."""
         literals.append(raw)
-        return f"{marker}{len(literals) - 1}{marker}" + gone * (raw.count("\n") + raw.count(gone))
+        return gone * before + f"{marker}{len(literals) - 1}{marker}" + gone * (lines(raw) - before)
+
+    def html_code(text):
+        """Set each <pre> and <code> element aside. One that holds no text leaves only its line ends."""
+        kept, pos = [], 0
+        for start, first, last, end in _code_elements(text, open_pre=False):
+            raw = text[start:end]
+            # Where its first text starts: a line end or `gone` is no text, and nor is a tag inside it.
+            shown = next((at + m.start() for at, to in _code_text(text, first, last)
+                          if (m := re.search(r"\S", text[at:to].replace(gone, " ")))), None)
+            kept.append(text[pos:start])
+            kept.append(gone * lines(raw) if shown is None else aside(None, raw, lines(text[start:shown])))
+            pos = end
+        return "".join(kept) + text[pos:]
 
     def text_of(span: str) -> str:
         while placeholder.search(span):  # HTML code can hold a code span that was set aside before it
@@ -253,19 +353,20 @@ def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
         """Substitute, and keep count of the line ends that the removed text held."""
         def swap(m):
             new = m.expand(replacement)
-            return new + gone * (m.group(0).count("\n") - new.count("\n"))
+            return new + gone * (lines(m.group(0)) - lines(new))
         return pattern.sub(swap, text)
 
     def plain(text, html):
         """The text with code set aside and tags removed. In an HTML block, what <pre>, <script>,
         <style> and <textarea> hold is literal, so it goes; text after the closing tag stays."""
         if html:
-            text = lines_kept(_LITERAL_HTML, "", text)
-        text = _HTML_CODE.sub(lambda m: aside(None, m.group(0)), _inline(text, aside))
-        return _TAG.sub("", _AUTOLINK.sub(lambda m: m.group(1), text))
+            for start, end in reversed(_literal_elements(text)):
+                text = text[:start] + gone * lines(text[start:end]) + text[end:]
+        text = html_code(_inline(text, aside))
+        return lines_kept(_TAG, "", _AUTOLINK.sub(lambda m: m.group(1), text))
 
     def lines_before(text, index):
-        return text.count("\n", 0, index) + text.count(gone, 0, index)
+        return lines(text[:index])
 
     quotes, problems = [], []
     for kind, parts in _blocks(body):
@@ -276,7 +377,7 @@ def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
             if whole and not _STATUS.match(re.sub(r"^[*_\s]+", "", whole)):
                 # The line of the first text in the blockquote, which code or an empty line can precede.
                 line, text = next((line, text) for line, text in texts if text_of(text))
-                shown = re.search(r"\S", text.replace(gone, " " * len(gone)))
+                shown = re.search(r"\S", text.replace(gone, " "))
                 quotes.append(Quote(whole, line + lines_before(text, shown.start()), "blockquote"))
             continue
         line, text = texts[0]

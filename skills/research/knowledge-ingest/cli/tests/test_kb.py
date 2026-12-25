@@ -1140,7 +1140,9 @@ def test_a_blockquote_reports_the_line_of_its_first_text():
 # --- text in HTML code is literal, in a source and on a page (hold on e24021e, 2026-12-25) ---
 
 HTML_CODE = ["<pre>\n{}\n</pre>", "<pre>{}</pre>", "<code>{}</code>", "Read this: <code>{}</code> first.",
-             '<pre class="x">\n{}\n</pre>\n\nMore text.', "<PRE>\n{}\n</PRE>", "<pre>\n{}"]
+             '<pre class="x">\n{}\n</pre>\n\nMore text.', "<PRE>\n{}\n</PRE>", "<pre>\n{}",
+             "<pre><code>{}</code></pre>", '<pre>\n<code class="language-python">{}</code>\n</pre>',
+             '<code title="a > b">{}</code>', '<code class="x\ny">{}</code>', "<code>a <code>b</code> {}</code>"]
 
 
 @pytest.mark.parametrize("form", HTML_CODE)
@@ -1172,3 +1174,107 @@ def test_quote_marks_in_html_code_start_no_quotation():
         found, problems = quotes.extract(page_text)
         assert not problems, page_text
         assert [(q.text, q.line) for q in found] == expected, page_text
+
+
+# --- tags are read as HTML writes them (independent review of 8b5351b, 2026-12-25) ---
+
+@pytest.mark.parametrize("source", [
+    "<code hidden>Secret token</code>", "<pre hidden>Secret token</pre>",
+    '<code style="display:none">Secret token</code>', '<code aria-hidden="true">Secret token</code>',
+    "<pre>Run <!-- Secret token --> alpha now.</pre>",
+    "<pre>Run <span hidden> Secret token </span> alpha now.</pre>",
+    '<code title="x > Secret token ">Public</code>',
+])
+def test_hidden_text_in_html_code_is_no_evidence(vault, source):
+    p = page(vault, "Wiki/summaries/hidden.md", '"Secret token"', sources=[_src(vault, "hidden.md", source)])
+    assert_quote_results(p, ("Secret token", "missing"))
+
+
+@pytest.mark.parametrize("source", [
+    "<pre><code>Run alpha now.</code></pre>", '<pre><code class="language-python">Run alpha now.</code></pre>',
+    '<pre>Run <span class="name">alpha</span> now.</pre>', "<code><pre>Run alpha now.</pre></code>",
+    '<code title="a > b">Run alpha now.</code>', '<code class="x\ny">Run alpha now.</code>',
+    "<pre>Run <span hidden>secret</span>alpha now.</pre>",
+])
+def test_a_tag_inside_html_code_is_markup_and_no_evidence(vault, source):
+    src = _src(vault, "tags.md", source)
+    for n, (written, verdict) in enumerate((('"Run alpha now."', "verified"),
+                                            ('"Run <code>alpha</code> now."', "verified"),
+                                            # This page shows the tag as text. The source has no such text.
+                                            ('"`<code>Run alpha now.</code>`"', "missing"))):
+        p = page(vault, f"Wiki/summaries/tags{n}.md", written, sources=[src])
+        assert_quote_results(p, (written[1:-1], verdict))
+
+
+@pytest.mark.parametrize("written", [
+    'Literal \\<code> "invented claim" then <code>sample</code>.',
+    '<!-- <code> --> "invented claim" <code>sample</code>',
+    'Use <code-example> "invented claim" </code-example> and <code>sample</code>.',
+    '<div>\n<!-- <code> -->\n"invented claim"\n<code>sample</code>\n</div>',
+    'See <span title="<code>"> "invented claim" </span> and <code>sample</code>.',
+    '[ref](url "<code>") "invented claim" and <code>sample</code>.',
+    '![alt](url "<code>") "invented claim" and <code>sample</code>.',
+    '[ref](url "<pre>") "invented claim".',
+    'See <pre>sample and "invented claim".',
+    '<div>\n<!-- <pre> -->\n"invented claim"\n</div>',
+    '<div>\n<pre-x>\n"invented claim"\n</div>',
+    '<div>\n<span title="<script>">\n"invented claim"\n</div>',
+])
+def test_text_that_only_names_a_code_tag_hides_no_quotation(vault, written):
+    p = page(vault, "Wiki/summaries/named.md", written, sources=[_src(vault, "real.md", "real words")])
+    assert_quote_results(p, ("invented claim", "missing"))
+
+
+def test_a_custom_element_is_not_html_code(vault):
+    src = _src(vault, "custom.md", "<code-block>Run **alpha** now.</code-block>")
+    p = page(vault, "Wiki/summaries/custom.md", '"Run alpha now."', sources=[src])
+    assert_quote_results(p, ("Run alpha now.", "verified"))
+
+
+def test_a_quoted_attribute_value_can_hold_a_greater_than_sign(vault):
+    src = _src(vault, "attr.md", "Use alpha now.")
+    written = '"Use <code title="a > b">alpha</code> now."'
+    p = page(vault, "Wiki/summaries/attr.md", written, sources=[src])
+    assert_quote_results(p, (written[1:-1], "verified"))
+    # The text that the old pattern left of that tag is no evidence.
+    leftover = page(vault, "Wiki/summaries/leftover.md", written, sources=[_src(vault, "leftover.md", 'Use b">alpha now.')])
+    assert_quote_results(leftover, (written[1:-1], "missing"))
+
+
+def test_nested_html_code_is_one_element(vault):
+    src = _src(vault, "nest.md", "Use foo bar baz now.")
+    written = '"Use <code>foo <code>bar</code> baz</code> now."'
+    p = page(vault, "Wiki/summaries/nest.md", written, sources=[src])
+    assert_quote_results(p, (written[1:-1], "verified"))
+    # Quote marks inside the outer element open no quotation, after the inner closing tag too.
+    written = '"Use <code>foo <code>bar</code> "invented claim"</code> now."'
+    found, problems = quotes.extract(written)
+    assert not problems and [(q.text, q.line) for q in found] == [(written[1:-1], 1)]
+
+
+def test_a_line_end_inside_removed_markup_still_counts():
+    for page_text, expected in (
+        ('[ref](url "<code>long\nurl</code>") "real words"', [("real words", 2)]),
+        ('[ref](url "<code>long\nurl</code>")\n"real words"', [("real words", 3)]),
+        ('"real <span\n class="x">words</span>" then\n"other words"', [("real words", 1), ("other words", 3)]),
+        # A blockquote reports the line of its first text, which an opening tag or an empty element can precede.
+        ("> <code>\n> real words</code>", [("<code> real words</code>", 2)]),
+        ("> <code></code>\n> real words", [("real words", 2)]),
+        ("> <code>\n> sample\n> </code>\n> real words", [("<code> sample </code> real words", 2)]),
+        ('"<code></code>"', []),
+    ):
+        found, problems = quotes.extract(page_text)
+        assert not problems, page_text
+        assert [(q.text, q.line) for q in found] == expected, page_text
+
+
+@pytest.mark.parametrize("number", ["0", "1"])
+def test_private_use_characters_in_the_text_make_no_placeholder(vault, number):
+    """Removing the two tags joins the characters around them. That text must stand in for no code."""
+    marks = "\ue001<b></b>\ue001" + number + "\ue001<b></b>\ue001"
+    src = _src(vault, "marks.md", f"Use <code>abc</code> {marks} now.")
+    p = page(vault, "Wiki/summaries/marks.md", '"Use <code>abc</code> abc now."', sources=[src])
+    assert_quote_results(p, ("Use <code>abc</code> abc now.", "missing"))
+    src = _src(vault, "plain.md", "Use abc abc now.")
+    p = page(vault, "Wiki/summaries/plain.md", f'"Use <code>abc</code> {marks} now."', sources=[src])
+    assert_quote_results(p, (f"Use <code>abc</code> {marks.replace('<b></b>', '')} now.", "missing"))

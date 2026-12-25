@@ -36,9 +36,14 @@ each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reaso
   each blockquote. A blockquote is one quotation, wherever it starts: in a list item too,
   and with the lines that continue it without `>`. Quote marks pair inside one
   paragraph, heading or list item. Code is literal, in a source and on a page: a code
-  span, a code block, and what `<pre>` and `<code>` hold. Quote marks in code start no
-  quotation, and code inside a quotation stays in it as written. `__init__` in code
-  keeps its underscores, so a quotation that drops them is MISSING.
+  span, a code block, and the text that `<pre>` and `<code>` hold. Quote marks in code
+  start no quotation, and code inside a quotation stays in it as written. `__init__` in
+  code keeps its underscores, so a quotation that drops them is MISSING. Inside `<pre>`
+  and `<code>`, a tag is still markup and hidden text is still hidden, so
+  `<pre><code>` and highlighted code give their text only.
+- **`kb quotes` reading HTML tags:** a tag is read as HTML writes it. A quoted attribute
+  value can hold `>` and a line end. A tag name inside a comment or an attribute value
+  is text, and `<code-example>` is not `<code>`. `<code>` inside `<code>` is one element.
 - **Parsing:** frontmatter is parsed with PyYAML. Invalid YAML or invalid UTF-8 is a
   failure. Relative bundle paths use the vault root when configured. See
   [Config reference](../README.md#config-reference) for path precedence.
