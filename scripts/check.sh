@@ -9,7 +9,8 @@
 #                most 8. With 1, the steps run one after another in the order of this file, with their
 #                output as it comes, and the first failure ends the run.
 #   --shard K/N  Run step K and every Nth step after it. The N shards together run every step once, so
-#                CI can give each shard its own machine. The default is every step.
+#                CI can give each shard its own machine. The default is every step. A shard that has
+#                no step ends with exit 2: a run that checks nothing must not pass.
 #   --list       Print the numbered steps this run would take, and stop.
 #
 # A step is one command or one block below. Every step must be able to run beside every other one:
@@ -333,6 +334,11 @@ while [ "$index" -lt "${#step_names[@]}" ]; do
   if [ $((index % shard_total)) -eq $((shard_index - 1)) ]; then selected+=("$index"); fi
   index=$((index + 1))
 done
+# A run that checks nothing must not pass: a shard past the last step, or a script with no step.
+if [ "${#selected[@]}" -eq 0 ]; then
+  echo "check.sh: shard $shard_index of $shard_total has no step to run: there are ${#step_names[@]} steps." >&2
+  exit 2
+fi
 if [ "$list" -eq 1 ]; then
   for index in ${selected[@]+"${selected[@]}"}; do
     printf '%3d  %s\n' "$((index + 1))" "${step_names[$index]}"

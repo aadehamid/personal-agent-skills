@@ -91,7 +91,8 @@ the slowest steps and their seconds.
   the order of the file, with the output as it comes. Use it to follow one
   failing step.
 - `scripts/check.sh --shard 2/4` runs step 2 and every fourth step after it.
-  The four shards together run every step once.
+  The four shards together run every step once. A shard that has no step
+  ends with exit 2, because a run that checks nothing must not pass.
 - `scripts/check.sh --list` prints the numbered steps and runs nothing.
 
 A step must be able to run beside every other step. It makes its own

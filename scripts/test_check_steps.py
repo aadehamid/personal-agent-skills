@@ -42,6 +42,18 @@ class RealSteps(unittest.TestCase):
                 parts = [listed("--shard", f"{k}/{count}") for k in range(1, count + 1)]
                 together = sorted((step for part in parts for step in part), key=lambda step: int(step[0]))
                 self.assertEqual(together, whole)
+                self.assertTrue(all(parts), "every shard has a step")
+
+    def test_more_shards_than_steps_leave_no_shard_that_passes_with_nothing(self):
+        steps = len(listed())
+        for which in (f"{steps + 1}/{steps + 1}", f"{steps + 1}/100", "100/100"):
+            for more in ([], ["--list"]):
+                with self.subTest(shard=which, more=more):
+                    p = subprocess.run(["bash", str(CHECK), "--shard", which, *more], capture_output=True,
+                                       encoding="utf-8", env=clean_env(), cwd=SCRIPTS.parent)
+                    self.assertEqual(p.returncode, 2, p)
+                    self.assertEqual(p.stdout, "")
+                    self.assertIn(f"has no step to run: there are {steps} steps.", p.stderr)
 
     def test_a_shard_or_a_number_of_jobs_that_makes_no_sense_is_refused(self):
         for args in (["--shard", "0/3"], ["--shard", "4/3"], ["--shard", "1"], ["--shard", "a/b"], ["--shard", "1/0"],
@@ -273,9 +285,22 @@ class Runs(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p)
         self.assertEqual(self.ran(), ["2", "5"])
         self.assertIn("All checks passed. This was shard 2 of 3", p.stdout.splitlines()[-1])
-        p = self.check(self.SIX, "--shard", "7/7")
-        self.assertEqual(p.returncode, 0, p)
-        self.assertEqual(self.ran(), ["2", "5"])
+
+    def test_a_shard_with_no_step_does_not_pass(self):
+        """Six steps and seven shards: the seventh has nothing to run, and a run that checks nothing must fail."""
+        for args in (["--shard", "7/7"], ["--shard", "7/7", "--jobs", "1"], ["--shard", "7/7", "--list"],
+                     ["--shard", "100/100"]):
+            with self.subTest(args=args):
+                p = self.check(self.SIX, *args)
+                self.assertEqual(p.returncode, 2, p)
+                self.assertEqual(p.stdout, "")
+                self.assertIn("shard", p.stderr)
+                self.assertIn("has no step to run: there are 6 steps.", p.stderr)
+                self.assertEqual(self.ran(), [])
+        p = self.check("", "--jobs", "2")
+        self.assertEqual(p.returncode, 2, p)
+        self.assertIn("has no step to run: there are 0 steps.", p.stderr)
+        self.assertNotIn("All checks passed.", p.stdout)
 
     def test_a_step_that_writes_into_the_checkout_fails_the_run(self):
         steps = "step 'quiet' <<'SH'\ntrue\nSH\nstep 'writes' <<'SH'\necho x > written-by-a-check\nSH\n"
