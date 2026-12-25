@@ -62,10 +62,11 @@ class CheckScriptGuards(unittest.TestCase):
 
 
 class SymbolicGate(unittest.TestCase):
-    """Run the gate until the second target. The uv stub records both calls outside the reports."""
+    """Run the gate until the second target. It is the one target of the second inventory, and the gate's
+    second part checks it. The uv stub records the calls outside the reports."""
 
     grade = "skills/writing/clear-writing/evals/grade.py"
-    resume = "skills/data/ontology-engineering/scripts/test_resume.py"
+    resume = "skills/data/ontology-validation/scripts/test_resume.py"
     lib = "skills/data/ontology-validation/scripts/contract_report.py"
     source = '''def shorter_reply(words: int) -> bool:
     """Small rule.
@@ -78,9 +79,8 @@ class SymbolicGate(unittest.TestCase):
     manifest = f"""['{grade}']
 shorter_reply = ['(words: int) -> bool', 'pre: words >= 0', 'post: __return__ == (words > 0)',
                  'post: __return__ or words == 0']
-['{resume}']
-stale_up_to_three = ['(n: int) -> bool', 'post: __return__']
 """
+    second_manifest = "['test_resume.py']\nstale_up_to_three = ['(n: int) -> bool', 'post: __return__']\n"
 
     @classmethod
     def setUpClass(cls):
@@ -107,15 +107,16 @@ stale_up_to_three = ['(n: int) -> bool', 'post: __return__']
         self.path.write_text(self.source)
         (root / self.resume).write_text('def stale_up_to_three(n: int) -> bool:\n    """post: __return__"""\n    return True\n')
         self.baseline.write_text(self.manifest)
+        (root / self.resume).with_name("readiness-contracts.toml").write_text(self.second_manifest)
         subprocess.run(["git", "init", "-q", root], check=True, env=hook_env())
         stub = root / "uv"
         stub.write_text("""#!/bin/sh
 case "$*" in
   "run pytest "*) echo START >> "$TRACE"; exit 0 ;;
-  "run --no-project python scripts/check_contracts.py")
+  "run --no-project python scripts/check_contracts.py --part "[12]/2)
     [ "$UV_PYTHON" = ">=3.11" ] || exit 98
     echo DRIVER >> "$TRACE"
-    exec "$DRIVER_PYTHON" scripts/check_contracts.py ;;
+    exec "$DRIVER_PYTHON" scripts/check_contracts.py --part "$6" ;;
   *" crosshair check "*" --report_all grade.shorter_reply")
     echo FIRST >> "$TRACE"
     printf '%s' "$REPORT"
@@ -135,7 +136,8 @@ esac
     def check_gate(self, report, calls, code=0, warning=""):
         self.trace.write_text("")
         env = hook_env()
-        # One step at a time: the gate is the second step, and the calls below are counted in order.
+        # One step at a time: the gate's two parts are the second and third steps, and the calls below are
+        # counted in order. A part that fails starts no later step.
         env.update(DRIVER_PYTHON=self.python, CHECK_JOBS="1",
                    PATH=str(self.root) + os.pathsep + env["PATH"], REPORT=report,
                    WARNING=warning, CODE=str(code), TRACE=str(self.trace))
@@ -179,9 +181,9 @@ esac
                 error = self.check_gate(stream, ["FIRST"], code, warning)
                 reason = "counterexample" if name == "counterexample" else "unclear"
                 self.assertIn(f"({reason}):", error)
-        self.check_gate(ok, ["FIRST", "NEXT"])
-        self.check_gate(b + a, ["FIRST", "NEXT"])
-        self.check_gate(ok.replace("\n", "\r\n"), ["FIRST", "NEXT"])
+        self.check_gate(ok, ["FIRST", "DRIVER", "NEXT"])
+        self.check_gate(b + a, ["FIRST", "DRIVER", "NEXT"])
+        self.check_gate(ok.replace("\n", "\r\n"), ["FIRST", "DRIVER", "NEXT"])
 
     def test_changed_contract_requires_a_reviewed_update(self):
         a, b = self.line(4), self.line(5)
@@ -195,21 +197,21 @@ esac
                 self.check_gate(a + b if "or words" in change else a, [])
         self.path.write_text(self.source.replace("or words == 0", "or words < 1"))
         self.baseline.write_text(self.manifest.replace("or words == 0", "or words < 1"))
-        self.check_gate(a + b, ["FIRST", "NEXT"])
+        self.check_gate(a + b, ["FIRST", "DRIVER", "NEXT"])
         self.baseline.write_text(self.manifest)
         self.path.write_text(self.source)
-        self.check_gate(a + b, ["FIRST", "NEXT"])
+        self.check_gate(a + b, ["FIRST", "DRIVER", "NEXT"])
 
     def test_relocation_and_spacing_use_the_current_lines(self):
         self.path.write_text("\n\n" + self.source.replace("words > 0", "words>0"))
         self.check_gate(self.line(4) + self.line(5), ["FIRST"])
-        self.check_gate(self.line(6) + self.line(7), ["FIRST", "NEXT"])
+        self.check_gate(self.line(6) + self.line(7), ["FIRST", "DRIVER", "NEXT"])
 
     def test_inherited_shell_startup_cannot_run_in_the_fixture(self):
         startup = self.root / "startup"
         startup.write_text('echo STARTUP >> "$TRACE"\nPATH=/usr/bin:/bin\n')
         with patch.dict(os.environ, {"BASH_ENV": str(startup), "ENV": str(startup), "UV_PYTHON": "invalid"}):
-            self.check_gate(self.line(4) + self.line(5), ["FIRST", "NEXT"])
+            self.check_gate(self.line(4) + self.line(5), ["FIRST", "DRIVER", "NEXT"])
 
 
 class PrePushHook(unittest.TestCase):

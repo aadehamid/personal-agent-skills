@@ -47,19 +47,44 @@ def check(target):
         raise ValueError(f"{target.name} exited {code} ({state}): {stderr or detail}")
 
 
-def main():
-    count = posts = 0
-    for root, manifest in INVENTORIES:
-        for target in targets(root, manifest):
-            print(f"Checking {target.name} ({len(target.posts)} postconditions)", flush=True)
-            check(target)
-            count += 1
-            posts += len(target.posts)
-    print(f"CrossHair confirmed {posts} postconditions on {count} targets.")
+def part(listed, which, count):
+    """Part `which` of `count`: target `which` and every `count`-th one after it, in inventory order.
+
+    Every target is in one part, so the `count` parts together check each target once.
+    """
+    if not 1 <= which <= count:
+        raise ValueError(f"part {which} of {count} does not exist")
+    mine = listed[which - 1::count]
+    if not mine:
+        raise ValueError(f"part {which} of {count} has no target: there are {len(listed)} targets")
+    return mine
+
+
+def chosen(args):
+    """(which, count) from the arguments: nothing for every target, or --part K/N."""
+    if not args:
+        return 1, 1
+    numbers = args[1].split("/") if len(args) == 2 and args[0] == "--part" else []
+    if len(numbers) != 2 or not all(n.isascii() and n.isdigit() for n in numbers):
+        raise ValueError("usage: check_contracts.py [--part K/N]")
+    return int(numbers[0]), int(numbers[1])
+
+
+def main(args):
+    which, count = chosen(args)
+    # Every part reads both inventories whole, so a contract that changed stops each of them.
+    listed = [target for root, manifest in INVENTORIES for target in targets(root, manifest)]
+    mine = part(listed, which, count)
+    for target in mine:
+        print(f"Checking {target.name} ({len(target.posts)} postconditions)", flush=True)
+        check(target)
+    posts = sum(len(target.posts) for target in mine)
+    of = "" if count == 1 else f", part {which} of {count} of {len(listed)} targets"
+    print(f"CrossHair confirmed {posts} postconditions on {len(mine)} targets{of}.")
 
 
 if __name__ == "__main__":
     try:
-        main()
+        main(sys.argv[1:])
     except (ValueError, SyntaxError, OSError, subprocess.TimeoutExpired) as error:
         sys.exit(f"CrossHair check failed: {error}")
