@@ -30,7 +30,8 @@ Install and verify it once per machine:
 ## Rex
 
 Rex (Superlogical, beta) is the second host for the independent review. Inside a Rex
-pane (`REX_SESSION` set) and outside Herdr, `herdr-review.sh` hands off to
+pane (`scripts/rex-session.sh` prints a session; Rex 1.0.1 may set only
+`REX_BLOCK`) and outside Herdr, `herdr-review.sh` hands off to
 `rex-review.sh` (`before-push.md`, "In Rex").
 
 - **App and CLI.** The macOS app is open to beta testers

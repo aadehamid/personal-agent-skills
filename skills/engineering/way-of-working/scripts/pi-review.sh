@@ -19,7 +19,7 @@
 # out a commit there changes the files under your feet. Inside a Herdr pane
 # (HERDR_WORKSPACE_ID set), Pi runs interactively in its own tab, pi-<role>-<repo>, so
 # the owner can watch it; the script closes the tab when Pi has answered. Elsewhere Pi
-# runs headless; inside a Rex pane (REX_SESSION and REX_BLOCK set, not in Herdr) a split
+# runs headless; inside a Rex pane (rex-session.sh names a session, not in Herdr) a split
 # beside it, pi-<role>-<repo>, shows Pi's log as it runs, without taking focus, and closes
 # when the review passes. A failed run leaves it open to read. If rex cannot open it, the
 # review runs headless all the same.
@@ -208,7 +208,8 @@ else
   # Inside Rex, a pane beside this agent's shows Pi's log while it runs (the owner's choice,
   # 2026-10-28: a visible pane, closed when the review ends). It never decides the result.
   watch=""
-  if [ -n "${REX_SESSION:-}" ] && [ -n "${REX_BLOCK:-}" ] && command -v rex > /dev/null 2>&1; then
+  [ -n "${REX_SESSION:-}" ] || REX_SESSION=$(bash "$(dirname "$0")/rex-session.sh") || REX_SESSION=""
+  if [ -n "$REX_SESSION" ] && [ -n "${REX_BLOCK:-}" ] && command -v rex > /dev/null 2>&1; then
     : >> "$clone.log"
     if created=$(rex split -s "$REX_SESSION" -b "$REX_BLOCK" --split=right --focus=false \
                    --label "pi-$role-$(basename "$top")" -c "$clone" --json -- tail -n +1 -F "$clone.log" 2>/dev/null) \

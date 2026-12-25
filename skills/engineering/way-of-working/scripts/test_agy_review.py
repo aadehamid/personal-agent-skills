@@ -270,6 +270,17 @@ class AgyReview(unittest.TestCase):
                 r = self.review("--head", self.head, out="", extra={var: "x"})
                 self.assertIn("herdr-review.sh --kind kimi --branch topic --verify ", r.stdout.splitlines()[-1])
 
+    def test_next_is_kimi_in_a_pane_with_only_rex_block(self):
+        # Rex 1.0.1 sets REX_BLOCK in a pane; rex-session.sh asks Rex for the session.
+        fake = os.path.join(self.bindir, "rex")
+        with open(fake, "w") as f:
+            f.write('#!/bin/sh\necho \'{"session_id": "session:s", "block_id": "block:me"}\'\n')
+        os.chmod(fake, 0o755)
+        for block, script in (("block:me", "herdr-review.sh --kind kimi"), ("block:gone", "pi-review.sh")):
+            with self.subTest(block):
+                r = self.review("--head", self.head, out="", extra={"REX_BLOCK": block})
+                self.assertIn(script, r.stdout.splitlines()[-1])
+
     def outside_file(self):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)

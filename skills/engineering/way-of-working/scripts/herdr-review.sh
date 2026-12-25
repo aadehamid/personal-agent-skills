@@ -11,7 +11,7 @@
 #   --attach hands the reviewer an outside file or folder as a copy (review-evidence.sh); repeat
 #   it for each. The copy is removed after the report, and kept when the review may still run.
 #   Run from the repository under review, inside a Herdr TUI pane (HERDR_WORKSPACE_ID set).
-#   Inside Rex instead (REX_SESSION set, HERDR_WORKSPACE_ID unset), or with --host rex, it
+#   Inside Rex instead (rex-session.sh names a session, HERDR_WORKSPACE_ID unset), or with --host rex, it
 #   hands the same arguments to rex-review.sh beside it. In an hc terminal of the Herdr app
 #   (HC_TERMINAL_ID set, neither of the others), or with --host hc, it hands them to
 #   hc-review.sh. --host herdr keeps it here.
@@ -96,6 +96,10 @@ esac
 # terminal; --host picks one.
 if [ -z "$host" ]; then
   host=herdr
+  if [ -z "${HERDR_WORKSPACE_ID:-}" ]; then
+    [ -n "${REX_SESSION:-}" ] || REX_SESSION=$(bash "$(dirname "$self")/rex-session.sh") || REX_SESSION=""
+    export REX_SESSION
+  fi
   if [ -z "${HERDR_WORKSPACE_ID:-}" ] && [ -n "${REX_SESSION:-}" ]; then host=rex
   elif [ -z "${HERDR_WORKSPACE_ID:-}" ] && [ -n "${HC_TERMINAL_ID:-}" ]; then host=hc; fi
 fi
