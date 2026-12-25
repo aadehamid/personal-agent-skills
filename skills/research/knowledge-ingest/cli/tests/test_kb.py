@@ -1533,6 +1533,30 @@ def test_a_quotation_that_no_reader_sees_is_not_checked(body):
     assert quotes.extract(body) == ([], [])
 
 
+@pytest.mark.parametrize("body", [
+    '"<code>alpha <span hidden>beta</span> words</code>"',
+    '"alpha <span hidden>beta</span> words"',
+    '"alpha <span hidden><code>beta</code></span> words"',
+    '<div>\n"alpha <span hidden>beta</span> words"\n</div>',
+    '<div>\n"<code>alpha <span hidden>beta</span> words</code>"\n</div>',
+    '> alpha <span style="display:none">beta</span> words',
+])
+def test_a_hidden_word_is_no_part_of_a_quotation_on_a_page(vault, body):
+    for source, verdict in (("alpha beta words", "missing"), ("alpha words", "verified")):
+        src = _src(vault, "hid.md", source)
+        r = quotes.run(page(vault, "Wiki/summaries/hid.md", body, sources=[src]), None, [])
+        assert [row["verdict"] for row in r.data["quotes"]] == [verdict]
+
+
+@pytest.mark.parametrize("body", [
+    '<span hidden>"invented claim"</span>', '<div hidden>\n\n"invented claim"\n\n</div>',
+    '<div hidden>\n"invented claim"\n</div>', '<div hidden>\n\n> invented claim\n\n</div>',
+])
+def test_a_quotation_that_is_hidden_as_a_whole_is_still_checked(body):
+    found, problems = quotes.extract(body)
+    assert not problems and [q.fragments for q in found] == [["invented claim"]]
+
+
 def test_a_comment_over_a_blank_line_on_a_page_exempts_no_quotation():
     """One forgotten "-->" would exempt the rest of the page."""
     found, problems = quotes.extract('<div>\n<!--\n\n"invented claim"\n\n</div>')

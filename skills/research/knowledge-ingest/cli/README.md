@@ -48,9 +48,11 @@ each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reaso
 - **`kb quotes` pairing quote marks:** they pair inside one paragraph, heading or list item.
   A blockquote is one quotation, wherever it starts, with the lines that continue it
   without `>`. Quote marks and `...` in code mean nothing, and code inside a quotation
-  stays in it as written. A quotation in a comment or in a tag's attribute is not checked.
-  One exception: a comment inside an HTML element that runs over a blank line is checked,
-  because a forgotten `-->` would exempt the rest of the page.
+  stays in it as written.
+- **`kb quotes` and what a page hides:** a hidden word inside a quotation is no part of it. A
+  quotation that is hidden as a whole is still checked. A quotation in a comment or in a
+  tag's attribute is not, with one exception: a comment inside an HTML element that runs
+  over a blank line is checked, because a forgotten `-->` would exempt the rest of the page.
 - **`kb quotes` on text nested too deep:** the CommonMark parser drops what is nested deeper
   than about 50 lists or 100 blockquotes. The command then fails and names the file.
 - **Hidden HTML:** an element is hidden by its own attribute: `hidden`, `aria-hidden="true"`,

@@ -68,6 +68,7 @@ class Piece:
     written: str
     line: int
     kind: str = "text"
+    hidden: bool = False  # on a page only: a source gives no hidden text
 
 
 # ---------------------------------------------------------------- HTML
@@ -404,7 +405,7 @@ class _Reader:
         for index, part in enumerate(parts):
             if index <= skip:
                 continue
-            at = line + bisect_right(starts, part.at) - 1
+            at, before = line + bisect_right(starts, part.at) - 1, len(pieces)
             if index in literals:
                 skip = literals[index]
             elif index in elements:
@@ -414,7 +415,12 @@ class _Reader:
                 pieces += _decoded(part.raw, at)  # a tag without an end can hide no quotation
             else:
                 pieces.append(self._markup(part, at))
+            self._mark_hidden(pieces[before:])
         return pieces
+
+    def _mark_hidden(self, pieces: list[Piece]):
+        for piece in pieces:
+            piece.hidden = self.hiding > 0
 
     def _html_piece(self, part: _Html, line: int) -> Piece:
         if part.kind == "text":
@@ -422,15 +428,17 @@ class _Reader:
         return self._markup(part, line)
 
     def _element(self, parts: list[_Html], line: int) -> Piece:
-        """A closed `<pre>` or `<code>` on a page: one piece, as written, on the line of its first text."""
-        written, seen, first = "", "", None
+        """A closed `<pre>` or `<code>` on a page: one piece, as written, on the line of its first text.
+        `seen` leaves out what is hidden inside it."""
+        written, seen, first, outside = "", "", None, self.hiding
         for part in parts:
             if part.kind == "text" or (part.kind != "gone" and not _is_markup(part)):
                 if first is None and part.raw.strip():
                     first = written.count("\n") + part.raw[:len(part.raw) - len(part.raw.lstrip())].count("\n")
-                seen += html.unescape(part.raw)
+                seen += html.unescape(part.raw) if self.hiding == outside else ""
             else:
-                seen += _gap(part)
+                self._tag(part)
+                seen += _gap(part) if self.hiding == outside else ""
             written += part.raw
         return Piece(seen, written, line + (first or 0), "code") if first is not None else Piece("", "", line, "markup")
 
@@ -450,10 +458,12 @@ class _Reader:
             else:  # Text that was waiting: it starts where the piece before it ends, and shows itself.
                 start, end = pos, pos + len(child.content)
             at = line + bisect_right(starts, start) - 1
+            before = len(pieces)
             if autolink:
                 pieces.append(self._text(child.content, child.content, at, "code"))
             else:
                 pieces += self._inline_piece(child, text[start:end], at)
+            self._mark_hidden(pieces[before:])
             pos = end
         return pieces
 

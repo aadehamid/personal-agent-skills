@@ -126,7 +126,10 @@ def _quote(pieces: list[Piece], line: int, kind: str) -> Quote | None:
 
 
 def _fragments(pieces: list[Piece]) -> list[str]:
-    """The seen text between one "..." and the next. A "..." in code is code, and splits nothing."""
+    """The seen text between one "..." and the next. A "..." in code is code, and splits nothing.
+    A hidden word is no part of it. A quotation that is hidden as a whole is still checked."""
+    if any(piece.seen.strip() and not piece.hidden for piece in pieces):
+        pieces = [piece for piece in pieces if not piece.hidden]
     text, owner = _signs(pieces)
     fragments, start = [], 0
     for end, following in [m.span() for m in _ELLIPSIS.finditer(text)] + [(len(text), len(text))]:
