@@ -95,9 +95,9 @@ the slowest steps and their seconds.
   `step_seconds` in the script lists the seconds of the slow steps, and the
   script gives each step to the shard that needs the least time with it. For
   the steps that run side by side, it estimates half the sum of their
-  seconds. That is an estimate: in two CI runs, the machines with twelve and
-  thirteen steps got through 2.2 to 2.7 of those seconds in a second. A very
-  slow step can get a machine to itself. When a step gets slow, add it to
+  seconds. That is an estimate: in two CI runs, shards 5 and 6 ran twelve and
+  thirteen steps side by side and got through 2.2 to 2.7 of those seconds in
+  a second. A very slow step can get a machine to itself. When a step gets slow, add it to
   `step_seconds`, with the least seconds it took in recent runs. A shard that
   has no step ends with exit 2, because a run that checks nothing must not
   pass.

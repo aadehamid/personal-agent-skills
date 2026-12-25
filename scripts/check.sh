@@ -343,10 +343,11 @@ while IFS= read -r script; do
 done < <(git ls-files 'scripts/*.sh' 'scripts/hooks/*' 'skills/*/*/scripts/*.sh' 'skills/*/*/templates/*.sh')
 SH
 
-# The seconds that the slow steps take in CI, on a machine with 4 cores. A step takes longer on a machine
-# with more steps: "ontology-discovery skill scripts #1" took 111 seconds on a machine with six steps and
-# 197 on one with twelve. So each number is the least that the step took in four runs (51709237320,
-# 51749753275, 51752664603 and 51753249063; the two CrossHair parts ran in the last two only). No run
+# The seconds that the slow steps take in CI, on a machine with 4 cores. A step's time changes from run
+# to run: "ontology-discovery skill scripts #1" took 111 seconds in run 51709237320, on a machine with
+# six steps, and 197 in runs 51752664603 and 51753249063, on a machine with twelve. So each number is the
+# least that the step took in four runs (those three and 51749753275; the two CrossHair parts ran in the
+# last two only). No run
 # measured a step with every core free, so these are the best numbers the runs give, and no more.
 # --shard uses them to give every shard about the same time. A step that is not listed counts as 5 seconds. The
 # numbers need not be exact: a wrong one makes the shards uneven, and every step still runs once.
@@ -382,14 +383,14 @@ step_seconds="
 # run every step once. To make the shards, take the steps slowest first, a step_alone step as if it took
 # twice its seconds, and give each one to the shard that needs the least time with it.
 #
-# The time a shard needs is an estimate for a CI machine, which has 4 cores and runs 4 steps at a time.
+# The time a shard needs is an estimate for a CI machine, which has 4 cores and runs up to 4 steps at a time.
 # Such a machine runs its step_alone steps one after another with nothing beside them, and then its
 # other steps side by side. So the estimate is the seconds of the step_alone steps, plus the longest of
 # the other steps, or half of the sum of those, rounded up, if that is more. (With two steps at a time
 # on 4 cores, a step_alone step runs beside another step. The estimate adds its seconds all the same.)
-# The half comes from runs 51752664603 and 51753249063: the two machines with twelve and thirteen
-# steps took 166 to 197 seconds for steps whose least seconds in the four runs sum to 438 and 446, which
-# is 2.2 to 2.7 of those seconds in a second.
+# The half comes from shards 5 and 6 of runs 51752664603 and 51753249063. Those machines had twelve and
+# thirteen steps and none that ran alone. They took 166 to 197 seconds for steps whose least seconds in
+# the four runs sum to 438 and 446, which is 2.2 to 2.7 of those seconds in a second.
 #
 # Between shards that need the same time, the step goes to the one with the least seconds in all.
 # Without seconds and without step_alone steps, shard K has step K and every Nth step after it. For any
