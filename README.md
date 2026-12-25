@@ -147,18 +147,21 @@ owner confirms it. Both are in
 
 To use it, [install Entire](https://docs.entire.com) and set the hooks path as
 [AGENTS.md](AGENTS.md) says. `entire status` then prints `Enabled`. After a
-commit, `entire checkpoint list` shows the session, and
-`entire checkpoint explain <id>` shows its prompt and tool calls.
+commit from a session that Entire recorded, `entire checkpoint list` shows the
+session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
 
 - **Change the gate only in `pre-push.pre-entire`.** Entire replaces a hook
   that carries its marker, `# Entire CLI hooks`, whole and without a copy.
 - **Leave Entire's files as Entire wrote them.** When a new version of Entire
   changes one, commit the changed file through a pull request.
 - **Transcripts stay on your machine.** `push_sessions` is false, because this
-  repository is public. A commit still carries an `Entire-Checkpoint` trailer,
-  which holds an ID.
-- **Codex asks first.** It runs these hooks in a folder only after you approve
-  them there with `/hooks`. Until then Entire records no Codex transcript.
+  repository is public. The commit of a recorded session still carries an
+  `Entire-Checkpoint` trailer, which holds an ID.
+- **Approve the Codex hooks once.** Start `codex` in the main checkout and
+  approve them with `/hooks`. That also covers its worktrees. Until then
+  `codex` on a screen stops at "Hooks need review", which holds up the review
+  scripts that start it. `codex exec` does not stop. Entire records it when
+  Codex trusts the project and the run has `--dangerously-bypass-hook-trust`.
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:
