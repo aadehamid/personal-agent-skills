@@ -208,7 +208,7 @@ else
   # Inside Rex, a pane beside this agent's shows Pi's log while it runs (the owner's choice,
   # 2026-10-28: a visible pane, closed when the review ends). It never decides the result.
   watch=""
-  REX_SESSION=$(bash "$(dirname "$0")/rex-session.sh")
+  [ -n "${REX_SESSION:-}" ] || REX_SESSION=$(bash "$(dirname "$0")/rex-session.sh") || REX_SESSION=""
   if [ -n "$REX_SESSION" ] && [ -n "${REX_BLOCK:-}" ] && command -v rex > /dev/null 2>&1; then
     : >> "$clone.log"
     if created=$(rex split -s "$REX_SESSION" -b "$REX_BLOCK" --split=right --focus=false \

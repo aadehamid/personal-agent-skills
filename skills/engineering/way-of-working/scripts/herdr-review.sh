@@ -96,7 +96,10 @@ esac
 # terminal; --host picks one.
 if [ -z "$host" ]; then
   host=herdr
-  if [ -z "${HERDR_WORKSPACE_ID:-}" ]; then REX_SESSION=$(bash "$(dirname "$self")/rex-session.sh"); export REX_SESSION; fi
+  if [ -z "${HERDR_WORKSPACE_ID:-}" ]; then
+    [ -n "${REX_SESSION:-}" ] || REX_SESSION=$(bash "$(dirname "$self")/rex-session.sh") || REX_SESSION=""
+    export REX_SESSION
+  fi
   if [ -z "${HERDR_WORKSPACE_ID:-}" ] && [ -n "${REX_SESSION:-}" ]; then host=rex
   elif [ -z "${HERDR_WORKSPACE_ID:-}" ] && [ -n "${HC_TERMINAL_ID:-}" ]; then host=hc; fi
 fi

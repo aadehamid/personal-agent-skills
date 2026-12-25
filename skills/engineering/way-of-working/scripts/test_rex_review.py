@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -46,7 +47,9 @@ FAKE = textwrap.dedent(r'''
         if "whoamifail" in s: print("rex: connection refused", file=sys.stderr); sys.exit(1)
         if "whoamibad" in s: print("garbage"); sys.exit(0)
         found = {"session_id": "session:s", "block_id": "block:other" if "whoamiother" in s else "block:me"}
-        out({"rex_version": "1.0.1", **({} if "whoaminone" in s else found)})
+        print(json.dumps({"rex_version": "1.0.1", **({} if "whoaminone" in s else found)}), flush=True)
+        if "whoamislow" in s: import time; time.sleep(60)
+        sys.exit(1 if "whoamihalf" in s else 0)
     def fail(): print("rex: connection refused", file=sys.stderr); sys.exit(1)
     label = os.environ["FAKE_LABEL"]
     reused = any(x.startswith("reuse") for x in s)
@@ -772,10 +775,22 @@ class RexReview(unittest.TestCase):
                 sends = [a for a in self.argv if a[0] == "send"]
                 self.assertEqual([a[a.index("-s") + 1] for a in sends], ["session:s"])
 
+    def test_a_missing_lookup_script_does_not_end_a_review_in_a_named_session(self):
+        # A checkout can remove the sibling while a review runs from its private copy (Codex round 1).
+        folder = tempfile.mkdtemp()
+        script = shutil.copy(SCRIPT, folder)
+        r, _ = self.run_case("ok", script=script)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r, _ = self.run_case("ok", script=script, env_extra={"REX_SESSION": ""})
+        self.assertEqual(r.stdout.splitlines()[-2], "No review: checking for a Rex pane failed; the error is above.")
+
     def test_no_session_is_taken_unless_rex_names_this_block(self):
-        for answer in ("whoamiother", "whoaminone", "whoamibad", "whoamifail"):
+        # whoamihalf prints a good answer and then fails; whoamislow prints one and never ends (Codex round 1).
+        for answer in ("whoamiother", "whoaminone", "whoamibad", "whoamifail", "whoamihalf", "whoamislow"):
             with self.subTest(answer):
-                r, calls = self.run_case(answer, env_extra={"REX_SESSION": ""})
+                began = time.monotonic()
+                r, calls = self.run_case(answer, env_extra={"REX_SESSION": "", "REX_SESSION_WAIT": "2"})
+                self.assertLess(time.monotonic() - began, 30)
                 self.assertEqual(r.returncode, 1)
                 self.assertEqual(len(calls), 1, calls)
                 self.assertEqual(r.stdout.splitlines()[-2], "No review: checking for a Rex pane failed; the error is above.")

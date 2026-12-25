@@ -108,7 +108,7 @@ on_exit() {
 }
 trap on_exit EXIT
 trap 'exit 1' TERM INT HUP
-REX_SESSION=$(bash "$(dirname "$self")/rex-session.sh")
+[ -n "${REX_SESSION:-}" ] || REX_SESSION=$(bash "$(dirname "$self")/rex-session.sh") || REX_SESSION=""
 if [ -z "$REX_SESSION" ]; then
   echo "No Rex session found for this terminal: this runs only inside a Rex pane." >&2
   step="checking for a Rex pane" next_on_failure="run it from a Rex pane: $rerun"
