@@ -81,9 +81,9 @@ Entire (entire.io) records agent sessions and links each to its commit. A reposi
 - **Pi needs a trusted folder.** Its `~/.pi/agent/trust.json` lists the folders it trusts, and one entry covers the folders inside it. Where Pi does not trust the folder, a run without a screen needs `--approve` (`pi --approve -p`) for Entire to record the session.
 - **A refused stop can leave a commit without its link.** When a stop hook, such as a goal, refuses a stop and Claude Code goes on working, Entire can keep the session as idle until the next prompt. A commit made then gets no `Entire-Checkpoint` trailer. A `git commit -m` in the middle of a rebase loses one too, so finish a conflict with `git add` and `git rebase --continue`. Checked on CLI 0.14.1, 2026-12-25. Only link a commit that is not pushed. The command rewrites it and the commits after it, so do this before the review and the push:
   1. Print the commits of the branch, newest first, each with its ID: `git log --format='%h %s %(trailers:key=Entire-Checkpoint,valueonly)' origin/main..`.
-  2. Show the owner the commits without an ID, and ask whether to rewrite them. On a terminal the next command also asks before it acts. Without one it needs `--force`, and without `--force` it prints what it would do.
+  2. Show the owner each commit without an ID that an agent session made, and ask whether to rewrite it. A merge commit needs none. The command of step 3 has `--force`, which skips Entire's own question, so the owner's answer comes first. Without `--force` it prints what it would do, and on a terminal it then asks.
   3. With the owner's agreement, take the newest of them first, so that the older hashes stay valid: `entire session attach <session-id> --agent claude-code --commit <hash> --force`, with the session that made the commit.
-  4. Print the list again. Every commit has an ID, and the check and the review run on the new hashes.
+  4. Print the list again. Each commit you attached now has an ID. Run the check and the review on the new hashes.
 
   Leave a pushed commit as it is. Entire keeps a link to one in a checkpoint and not in the commit, and where `push_sessions` is on, it uploads the transcript at once.
 - **What it adds to a prompt.** Its hook tells the agent that Entire is on and asks for one `echo "Entire-Session-Intent: ..."` call per session. A reviewer sees the same text.
