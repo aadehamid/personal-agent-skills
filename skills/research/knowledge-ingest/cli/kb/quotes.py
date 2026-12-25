@@ -73,6 +73,7 @@ _STRONG_UNDERSCORE = re.compile(r"(?<![\w\ue000])__(?=\S)((?:(?!__).)+?)(?<=[^\s
 _EM = re.compile(r"(?<![\w*\ue000])([*_])(?=\S)((?:(?!\1).)+?)(?<=[^\s\ue000])\1(?![\w*])")
 _ELLIPSIS = re.compile(r"\s*(?:\[\.\.\.\]|\[…\]|\.\.\.|…)\s*")
 _FOLD = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-"})
+_BLANK_LINE = re.compile(r"\n[ \t]*(?:\r?\n|\r)|\r[ \t]*\r")
 # In an HTML block, these hold literal text up to the first closing tag (CommonMark, HTML blocks, start condition 1).
 _LITERAL_HTML = ("pre", "script", "style", "textarea")
 MIN_WORD_CHARS = 3  # per fragment: fewer word characters cannot be verified meaningfully
@@ -151,19 +152,19 @@ def _literal_elements(text: str) -> list[tuple[int, int]]:
     return found
 
 
-def _code_elements(text: str, *, unclosed: bool, stop: str = "") -> list[tuple[int, int, int, int]]:
-    """(start, start of what it holds, end of that, end) of each outermost `<pre>` and `<code>` element.
+def _code_elements(text: str, *, unclosed: bool, names=("pre", "code")) -> list[tuple[int, int, int, int]]:
+    """(start, start of what it holds, end of that, end) of each outermost `<pre>` and `<code>` element,
+    or of each outermost element with one of `names`.
 
     What these hold is literal text for a reader: no emphasis, link or quote mark in it is markup. Tags
     pair as HTML pairs them, so `<code>a <code>b</code> c</code>` is one element.
 
     With `unclosed`, an element without its closing tag still holds code: `<pre>` to the end, as its
-    HTML block does, and `<code>` to the end of its paragraph, where HTML closes it. The caller marks
-    that end with `stop`; without the mark it is the end of the text. The last two numbers of such an
-    element are the same. That suits evidence, where literal text is the stricter
+    HTML block does, and `<code>` to the next blank line, where its paragraph ends at the latest. The
+    last two numbers of such an element are the same. That suits evidence, where literal text is the stricter
     reading. On a page it would hide the quotations after the tag, so there an unclosed tag opens
     nothing."""
-    tags = [tag for tag in _tags(text) if tag[3] in ("pre", "code")]
+    tags = [tag for tag in _tags(text) if tag[3] in names]
     waiting, closer = {"pre": [], "code": []}, {}
     for index, (_, _, closes, name) in enumerate(tags):
         if not closes:
@@ -178,8 +179,8 @@ def _code_elements(text: str, *, unclosed: bool, stop: str = "") -> list[tuple[i
             close_start, pos = tags[closer[index]][:2]
             found.append((start, end, close_start, pos))
         elif unclosed:
-            paragraph_end = text.find(stop, end) if stop and name == "code" else -1
-            pos = paragraph_end if paragraph_end >= 0 else len(text)
+            blank_line = _BLANK_LINE.search(text, end) if name == "code" else None
+            pos = blank_line.start() if blank_line else len(text)
             found.append((start, end, pos, pos))
     return found
 
@@ -204,7 +205,7 @@ def visible(text: str, *, fragment=False) -> str:
     underscores. A tag inside them is markup, and hidden text inside them is hidden.
     """
     # Hide literal code while stripping HTML and emphasis.
-    marker, stop = _markers(text, 2)  # `stop` ends each block, so that an unclosed <code> ends with its own
+    marker, = _markers(text, 1)
     literals, written = [], []
     placeholder = re.compile(marker + r"([0-9]+)" + marker)
 
@@ -216,28 +217,33 @@ def visible(text: str, *, fragment=False) -> str:
     def code_spans_back(t):
         """Backticks inside <pre> are characters, so a tag between them is a tag. A code span found there
         goes back as written before hidden text is removed, so that nothing hidden stays protected
-        inside it. Inside <code> alone a code span stays one: a tag written in it is text and closes
-        no hidden element."""
+        inside it. That holds for a <pre> inside <code> too. Inside <code> alone a code span stays
+        one: a tag written in it is text and closes no hidden element."""
         kept, pos = [], 0
-        for start, first, last, _ in _code_elements(t, unclosed=True, stop=stop):
-            if t[start + 1:start + 4].lower() == "pre":
-                kept += [t[pos:first], placeholder.sub(lambda inner: written[int(inner.group(1))], t[first:last])]
+        for _, first, last, _ in _code_elements(t, unclosed=True, names=("pre",)):
+            kept += [t[pos:first], placeholder.sub(lambda inner: written[int(inner.group(1))], t[first:last])]
+            pos = last
+        return "".join(kept) + t[pos:]
+
+    def code_links(t):
+        """After a <code> with no closing tag, underscores and asterisks are characters, and a link or
+        an image is still one: its target, its title and its alt text are not shown, so they are no
+        evidence. This runs while each code span is set aside, so a link written in one stays. What a
+        closed <code> or a <pre> holds is text as written."""
+        kept, pos = [], 0
+        for opener, first, last, end in _code_elements(t, unclosed=True):
+            if last == end and t[opener + 1:opener + 4].lower() != "pre":
+                kept += [t[pos:first], _LINK.sub(lambda m: m.group(1), _IMAGE.sub("", t[first:last]))]
                 pos = last
         return "".join(kept) + t[pos:]
 
     def html_code(t):
         """Protect the text that <pre> and <code> hold."""
         kept, pos = [], 0
-        for opener, first, last, closed in _code_elements(t, unclosed=True, stop=stop):
-            # A <code> with no closing tag is read as code for its underscores and asterisks only. A link
-            # or an image in it is still one, so its target, its title and its alt text are no evidence.
-            open_code = last == closed and t[opener + 1:opener + 4].lower() != "pre"
+        for _, first, last, _ in _code_elements(t, unclosed=True):
             for start, end in _code_text(t, first, last):
                 kept.append(t[pos:start])
-                held = t[start:end]
-                if open_code:  # before the code spans go back, so that a link written in one stays text
-                    held = _LINK.sub(lambda m: m.group(1), _IMAGE.sub("", held))
-                held = placeholder.sub(lambda inner: written[int(inner.group(1))], held)
+                held = placeholder.sub(lambda inner: written[int(inner.group(1))], t[start:end])
                 kept.append(protect(held) if held.strip() else held)
                 pos = end
         return "".join(kept) + t[pos:]
@@ -248,10 +254,9 @@ def visible(text: str, *, fragment=False) -> str:
             parts.append(_inline(line, protect))
         elif kind != "fence":
             parts.append(protect(line))
-        parts.append(stop)
     # Comments and hidden elements go first, so that nothing hidden inside <pre> or <code> is protected.
     t = V.strip_hidden_html(re.sub(r"<!--.*?(?:-->|\Z)", "", code_spans_back("".join(parts)), flags=re.S))
-    t = _ESCAPE.sub(lambda m: _PROTECT + m.group(1), html_code(t))
+    t = _ESCAPE.sub(lambda m: _PROTECT + m.group(1), html_code(code_links(t)))
     t = _IMAGE.sub("", t)
     t = _LINK.sub(lambda m: m.group(1), t)
     t = _AUTOLINK.sub(lambda m: m.group(1), t)
@@ -263,7 +268,7 @@ def visible(text: str, *, fragment=False) -> str:
     t = t.replace(_PROTECT, "")
     if literals:
         t = placeholder.sub(lambda m: literals[int(m.group(1))], t)
-    return re.sub(r"\s+", " ", t.replace(stop, "")).strip()
+    return re.sub(r"\s+", " ", t).strip()
 
 
 def _fold(t: str) -> str:

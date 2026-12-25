@@ -46,9 +46,10 @@ each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reaso
   is text, and `<code-example>` is not `<code>`. `<code>` inside `<code>` is one element.
   A tag after a backslash, `\<code>`, is text. Two backslashes are one backslash, and the
   tag after them is a tag. In a source, a tag without its closing tag still holds code:
-  `<pre>` to the end, `<code>` to the end of its paragraph. After such a `<code>`,
-  underscores and asterisks are characters, and a link or an image is still one. On a
-  page such a tag opens nothing, so it can hide no quotation.
+  `<pre>` to the end, `<code>` to the next blank line. After such a `<code>`,
+  underscores and asterisks are characters, and a link or an image is still one, so its
+  target, its title and its alt text are no evidence. On a page such a tag opens
+  nothing, so it can hide no quotation.
 - **Hidden HTML:** an element is hidden by its own attribute: `hidden`, `aria-hidden="true"`,
   a style with `display:none` or `visibility:hidden`, or a class with the word `hidden`
   (`hidden`, `is-hidden`, `hidden_note`; not `unhidden`).

@@ -1373,14 +1373,12 @@ def test_backslashes_escape_a_tag_only_in_odd_numbers(vault, quote, reported, so
     assert_quote_results(p, (reported, verdict))
 
 
-@pytest.mark.parametrize("source", [
-    "<code>intro\n# Run **alpha** now.", "Use the <code> tag:\n- Run **alpha** now.",
-    "Use the <code> tag.\n```\nx\n```\nRun **alpha** now.", "<code>intro\n\nRun **alpha** now.",
-])
-def test_an_unclosed_code_tag_in_a_source_ends_where_another_block_starts(vault, source):
-    src = _src(vault, "blockend.md", source)
-    p = page(vault, "Wiki/summaries/blockend.md", '"Run alpha now."', sources=[src])
-    assert_quote_results(p, ("Run alpha now.", "verified"))
+def test_an_unclosed_code_tag_in_a_source_runs_to_the_next_blank_line(vault):
+    # The stricter reading: a heading or a list straight after the tag is still read as code. Ending the
+    # code at each block put a mark inside tags that run over a line end (fallback review, 2026-12-25).
+    src = _src(vault, "blockend.md", "<code>intro\n# Run **alpha** now.\n\nThen **beta** words.")
+    p = page(vault, "Wiki/summaries/blockend.md", '"Run alpha now." and "Then beta words."', sources=[src])
+    assert_quote_results(p, ("Run alpha now.", "missing"), ("Then beta words.", "verified"))
 
 
 def test_a_line_end_alone_does_not_end_an_unclosed_code_tag(vault):
@@ -1415,3 +1413,40 @@ def test_a_link_target_with_brackets_leaves_nothing_behind(vault):
     src = _src(vault, "target.md", "The [paper](https://example.org/wiki/Foo_(bar)) shows growth.")
     p = page(vault, "Wiki/summaries/target.md", '"The paper shows growth."', sources=[src])
     assert_quote_results(p, ("The paper shows growth.", "verified"))
+
+
+# --- fallback review of 9e639a7 (2026-12-25): tags over a line end, <pre> inside <code>, links in <code> ---
+
+@pytest.mark.parametrize("source", [
+    "<div\nhidden>\nSecret token\n</div>", '<div>\n<span\naria-hidden="true">Secret token</span>\n</div>',
+    '<div>\n<span\nclass="hidden">Secret token</span>\n</div>',
+    '<div>\n<span style="display:\nnone">Secret token</span>\n</div>',
+    # Backticks inside a <pre> are characters, also when the <pre> is inside <code>.
+    "<code>\n<pre>`<span hidden>Secret token</span>`</pre>\n</code>",
+    "<div>\n<code><pre>`<span hidden>Secret token</span>`</pre></code>\n</div>",
+    # A link or an image after a <code> with no closing tag is still one, with a tag in its text too.
+    '<code>Run [<b>docs</b>](url "Secret token")', "<code>Run ![<b>Secret token</b>](a.png)",
+    # A tag that is not written well, with "hidden" as a word of a class name.
+    '<span class="note_hidden" data-x="unclosed> Secret token</span>', '<span title="x"class="note_hidden">Secret token</span>',
+])
+def test_text_that_a_reader_cannot_see_is_no_evidence(vault, source):
+    src = _src(vault, "unseen.md", source)
+    p = page(vault, "Wiki/summaries/unseen.md", '"Secret token"', sources=[src])
+    assert_quote_results(p, ("Secret token", "missing"))
+
+
+@pytest.mark.parametrize("source", ["<code>\nOverride __init__.", "<div>\n<code>first\nOverride __init__.\n</div>"])
+def test_a_code_tag_alone_on_its_line_still_holds_code(vault, source):
+    src = _src(vault, "alone.md", source)
+    p = page(vault, "Wiki/summaries/alone.md", '"Override init." and "Override `__init__`."', sources=[src])
+    assert_quote_results(p, ("Override init.", "missing"), ("Override `__init__`.", "verified"))
+
+
+def test_a_citation_in_a_badly_written_hidden_tag_does_not_count():
+    assert V.md_link_targets('<span title="x"class="note_hidden">[x](../../Raw/foo.md)</span>') == []
+
+
+def test_a_closed_code_element_holds_text_as_written(vault):
+    src = _src(vault, "closedcode.md", "call <code>a[0](1)</code> here")
+    p = page(vault, "Wiki/summaries/closedcode.md", '"call `a[0](1)` here"', sources=[src])
+    assert_quote_results(p, ("call `a[0](1)` here", "verified"))

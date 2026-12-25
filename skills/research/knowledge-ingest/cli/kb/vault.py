@@ -171,6 +171,7 @@ _HIDING_STYLE = r"(?:display\s*:\s*none|visibility\s*:\s*hidden)"
 _BARE = r"""[^\s"'=<>`]"""  # a character of a value written without quotes
 # "hidden" as a word in a class name: `hidden`, `is-hidden`, `sm:hidden`, `hidden_note`. Not `unhidden`.
 _WORD_HIDDEN = r"(?<![a-zA-Z])hidden(?![a-zA-Z])"
+_STARTS_HIDDEN = r"(?<![a-zA-Z])hidden"  # the wider reading for a tag that is not written well
 _HIDING = (rf"""hidden(?:{_VALUE})?(?=[\s/>])|aria-hidden\s*=\s*(?:"\s*true\s*"|'\s*true\s*'|true)(?=[\s/>])"""
            rf"""|style\s*=\s*(?:"[^"]*?{_HIDING_STYLE}[^"]*"|'[^']*?{_HIDING_STYLE}[^']*'|{_BARE}*?{_HIDING_STYLE}{_BARE}*)"""
            rf"""|class\s*=\s*(?:"[^"]*{_WORD_HIDDEN}[^"]*"|'[^']*{_WORD_HIDDEN}[^']*'|{_BARE}*{_WORD_HIDDEN}{_BARE}*)""")
@@ -181,8 +182,8 @@ _HIDDEN_OPEN = re.compile(
     rf"|<([a-zA-Z][a-zA-Z0-9-]*)(?:{_ATTRIBUTE})*?\s+(?:{_HIDING})(?:{_ATTRIBUTE})*\s*/?>"
     # A tag that is not written well, such as one with a quote left open: the wider reading, so that
     # its text stays hidden.
-    rf"|<(?![a-zA-Z][a-zA-Z0-9-]*(?:{_ATTRIBUTE})*\s*/?>)([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*\b(?:hidden|aria-hidden=[\"']true[\"']"
-    rf"|style=[\"'][^\"']*{_HIDING_STYLE}[^\"']*[\"'])[^>]*>", re.I)
+    rf"|<(?![a-zA-Z][a-zA-Z0-9-]*(?:{_ATTRIBUTE})*\s*/?>)([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*(?:{_STARTS_HIDDEN}|\baria-hidden=[\"']true[\"']"
+    rf"|\bstyle=[\"'][^\"']*{_HIDING_STYLE}[^\"']*[\"'])[^>]*>", re.I)
 
 
 MARKDOWN = MarkdownIt("commonmark").disable("inline")
