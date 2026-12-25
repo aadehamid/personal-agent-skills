@@ -116,39 +116,55 @@ def qpage(vault: Path, body: str) -> Path:
     return page(vault, "Wiki/summaries/p.md", body, sources=["../../Raw/src.md"])
 
 
+def assert_quote_results(p, *expected):
+    """Pin the extracted text and verdict together, not just the total count."""
+    r = quotes.run(p, None, [])
+    assert [(row["quote"], row["verdict"]) for row in r.data["quotes"]] == list(expected)
+    reasons = {"drift": "DRIFT", "missing": "MISSING from permitted sources", "short": "too short to verify"}
+    errors = [(text, reasons[verdict]) for text, verdict in expected if verdict != "verified"]
+    assert r.exit_code == int(bool(errors))
+    assert len(r.failures) == len(errors)
+    for failure, (text, reason) in zip(r.failures, errors):
+        assert text in failure and reason in failure
+    for verdict in ("verified", "missing", "drift", "short", "ignored"):
+        assert r.data["counts"][verdict] == sum(v == verdict for _, v in expected)
+
+
+def assert_missing_quotes(p, *expected):
+    assert_quote_results(p, *((text, "missing") for text in expected))
+
+
 def test_quotes_curly_apostrophe_drift(vault):
     p = qpage(vault, 'They say "There\'s no single best model".')
-    assert quotes.run(p, None, []).data["counts"]["drift"] == 1
+    assert_quote_results(p, ("There's no single best model", "drift"))
 
 
 def test_quotes_exact_curly_passes(vault):
     p = qpage(vault, "They say “There’s no single best model, as every problem has different needs.”")
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 1
+    assert_quote_results(p, ("There’s no single best model, as every problem has different needs.", "verified"))
 
 
 def test_quotes_changed_terminal_punctuation_is_drift_not_verified(vault):
     # Codex review: the source continues "model, as ..."; a period is a change.
     p = qpage(vault, "They say “There’s no single best model.”")
-    assert quotes.run(p, None, []).data["counts"]["drift"] == 1
+    assert_quote_results(p, ("There’s no single best model.", "drift"))
 
 
 def test_quotes_case_drift(vault):
     p = qpage(vault, 'HTML is "One of the most popular" formats.')
-    assert quotes.run(p, None, []).data["counts"]["drift"] == 1
+    assert_quote_results(p, ("One of the most popular", "drift"))
 
 
 def test_quotes_link_and_bold_markup_stripped_both_sides(vault):
     p = qpage(vault, 'Used to train "72 models on the Hub". And "The main challenge lies here".')
-    c = quotes.run(p, None, []).data["counts"]
-    assert c["verified"] == 2 and c["missing"] == 0
+    assert_quote_results(p, ("72 models on the Hub", "verified"), ("The main challenge lies here", "verified"))
 
 
 def test_quotes_short_quote_does_not_shift_pairing(vault):
     # A minimum-length filter skipped "brittle" and paired its closing mark
     # with the next opening one, producing 16 false misses.
     p = qpage(vault, 'It was "brittle", and an invented "open models always win".')
-    c = quotes.run(p, None, []).data["counts"]
-    assert c == {"verified": 1, "drift": 0, "missing": 1, "short": 0, "ignored": 0}
+    assert_quote_results(p, ("brittle", "verified"), ("open models always win", "missing"))
 
 
 def test_quotes_unbalanced_paragraph_fails_closed(vault):
@@ -159,28 +175,29 @@ def test_quotes_unbalanced_paragraph_fails_closed(vault):
 
 def test_quotes_unclosed_curly_fails_closed(vault):
     p = qpage(vault, "Claim: “invented guarantee")
-    assert quotes.run(p, None, []).exit_code == 1
+    r = quotes.run(p, None, [])
+    assert r.exit_code == 1 and any("curly quote marks in this paragraph are unpaired" in f for f in r.failures)
 
 
 def test_quotes_blockquote_checked_status_callout_skipped(vault):
     p = qpage(vault, "> Partial. One source so far.\n\ntext\n\n> Older OCR was brittle.")
-    r = quotes.run(p, None, [])
-    assert r.data["counts"]["verified"] == 1 and len(r.data["quotes"]) == 1
+    assert_quote_results(p, ("Older OCR was brittle.", "verified"))
 
 
 def test_quotes_ellipsis_fragments_checked_separately(vault):
     p = qpage(vault, '"There’s no single best model ... every problem has different needs"')
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 1
+    assert_quote_results(p, ("There’s no single best model ... every problem has different needs", "verified"))
 
 
 def test_quotes_code_spans_ignored(vault):
     p = qpage(vault, 'Run `kb --name "not a quote"` now.')
-    assert quotes.run(p, None, []).data["quotes"] == []
+    assert_quote_results(p)
 
 
 def test_quotes_no_sources_is_a_failure(vault):
-    p = page(vault, "Wiki/summaries/n.md", '"anything"')
-    assert quotes.run(p, None, []).exit_code == 1
+    p = page(vault, "Wiki/summaries/n.md", "No quotations here.")
+    r = quotes.run(p, None, [])
+    assert r.exit_code == 1 and any("no permitted sources" in f for f in r.failures)
 
 
 # -------------------------------------------------------- wiki_refs / check
@@ -356,39 +373,38 @@ def test_config_discovery_walks_up(tmp_path, vault, monkeypatch):
 def test_quotes_no_substring_inside_a_word(vault):
     write(vault / "Raw" / "w.md", "---\nurl: u\n---\nWe concatenate. Counting is software dependents.\n")
     p = page(vault, "Wiki/summaries/w.md", 'A "cat" and "is software dependent".', sources=["../../Raw/w.md"])
-    c = quotes.run(p, None, []).data["counts"]
-    assert c["verified"] == 0 and c["missing"] == 2
+    assert_missing_quotes(p, "cat", "is software dependent")
 
 
 def test_quotes_ellipsis_fragments_must_be_in_order(vault):
     write(vault / "Raw" / "o.md", "---\nurl: u\n---\nomega came first, then much later alpha.\n")
     p = page(vault, "Wiki/summaries/o.md", '"alpha ... omega"', sources=["../../Raw/o.md"])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "alpha ... omega")
 
 
 def test_quotes_never_span_two_sources(vault):
     write(vault / "Raw" / "a.md", "---\nurl: u\n---\nthe very last\n")
     write(vault / "Raw" / "b.md", "---\nurl: v\n---\nfirst of all\n")
     p = page(vault, "Wiki/summaries/ab.md", '"last first of"', sources=["../../Raw/a.md", "../../Raw/b.md"])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "last first of")
 
 
 def test_quotes_literal_underscore_and_asterisk_are_kept(vault):
+    assert quotes.visible("set foo_bar to x*y now") == "set foo_bar to x*y now"
     write(vault / "Raw" / "u.md", "---\nurl: u\n---\nset foo_bar to x*y now\n")
     p = page(vault, "Wiki/summaries/u.md", '"set foobar to" and "x y now"', sources=["../../Raw/u.md"])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "set foobar to", "x y now")
 
 
 def test_quotes_source_frontmatter_and_html_are_not_evidence(vault):
     write(vault / "Raw" / "h.md", '---\nurl: u\ntitle: Invented Guarantee\n---\n<img alt="Hidden promise here"> body\n')
     p = page(vault, "Wiki/summaries/h.md", '"Invented Guarantee" and "Hidden promise here"', sources=["../../Raw/h.md"])
-    assert quotes.run(p, None, []).data["counts"]["missing"] == 2
+    assert_missing_quotes(p, "Invented Guarantee", "Hidden promise here")
 
 
 def test_quotes_indented_blockquote_checked_and_status_word_exact(vault):
     p = qpage(vault, "text\n\n   > invented guarantee here\n\nmore\n\n> Noteworthy invented line")
-    c = quotes.run(p, None, []).data["counts"]
-    assert c["missing"] == 2
+    assert_missing_quotes(p, "invented guarantee here", "Noteworthy invented line")
 
 
 def test_mention_regex_rejects_backup_suffix_but_allows_sentence_period():
@@ -521,52 +537,51 @@ def _src(vault, name, body):
 
 
 def test_quotes_punctuation_ending_fragment_needs_boundary(vault):
-    src = _src(vault, "c.md", "This uses C++17 templates and foo-bar values.")
+    src = _src(vault, "c.md", "This uses C++17 templates and values foo-bar.")
     p = page(vault, "Wiki/summaries/c.md", '"uses C++" and "values foo-"', sources=[src])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "uses C++", "values foo-")
 
 
 def test_quotes_tiny_ellipsis_fragments_fail(vault):
-    src = _src(vault, "t.md", "a bc d")
-    p = page(vault, "Wiki/summaries/t.md", '"a ... bc"', sources=[src])
-    r = quotes.run(p, None, [])
-    assert r.exit_code == 1 and r.data["counts"]["short"] == 1
+    src = _src(vault, "t.md", "a bc def")
+    p = page(vault, "Wiki/summaries/t.md", '"a ... bc" and "bc ... def"', sources=[src])
+    assert_quote_results(p, ("a ... bc", "short"), ("bc ... def", "short"))
 
 
 def test_quotes_short_quote_fails_not_warns(vault):
-    src = _src(vault, "s.md", "x*y")
+    src = _src(vault, "s.md", "xy")
     p = page(vault, "Wiki/summaries/s.md", '"xy"', sources=[src])
-    assert quotes.run(p, None, []).exit_code == 1
+    assert_quote_results(p, ("xy", "short"))
 
 
 def test_quotes_escaped_emphasis_stays_literal(vault):
+    assert quotes.visible(r"beware \*danger\* here") == "beware *danger* here"
     src = _src(vault, "e.md", r"beware \*danger\* here")
     p = page(vault, "Wiki/summaries/e.md", '"beware danger here"', sources=[src])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "beware danger here")
 
 
 def test_quotes_autolinks_keep_their_url(vault):
+    assert quotes.visible("alpha <https://source.example> omega") == "alpha https://source.example omega"
     src = _src(vault, "l.md", "alpha <https://source.example> omega")
     p = page(vault, "Wiki/summaries/l.md", '"alpha <https://invented.example> omega"', sources=[src])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 0
+    assert_missing_quotes(p, "alpha https://invented.example omega")
 
 
 def test_quotes_hidden_html_is_not_evidence(vault):
     src = _src(vault, "x.md", "<script>Invented Guarantee</script> <span hidden>Secret claim here</span> <!-- Comment claim -->")
     p = page(vault, "Wiki/summaries/x.md", '"Invented Guarantee", "Secret claim here", "Comment claim"', sources=[src])
-    assert quotes.run(p, None, []).data["counts"]["missing"] == 3
+    assert_missing_quotes(p, "Invented Guarantee", "Secret claim here", "Comment claim")
 
 
 def test_quotes_note_sentence_blockquote_is_checked(vault):
     p = qpage(vault, "> Note this guarantee is real\n\ntext\n\n> **Note:** a status callout")
-    rows = quotes.run(p, None, []).data["quotes"]
-    assert len(rows) == 1 and rows[0]["verdict"] == "missing"
+    assert_missing_quotes(p, "Note this guarantee is real")
 
 
 def test_quotes_inch_mark_is_not_a_quote_mark(vault):
     p = qpage(vault, 'The 5" screen is standard, and older OCR was "brittle".')
-    r = quotes.run(p, None, [])
-    assert r.exit_code == 0 and r.data["counts"]["verified"] == 1
+    assert_quote_results(p, ("brittle", "verified"))
 
 
 def test_wiki_refs_flow_list_respects_quoted_commas():
@@ -631,42 +646,72 @@ def test_check_ingest_wrapper_forwards_validator(tmp_path, vault):
 def test_quotes_token_boundaries_on_punctuation(vault):
     src = _src(vault, "p.md", r"It uses C++ templates. Beware \*danger\* here.")
     p = page(vault, "Wiki/summaries/p.md", '"uses C+", "danger", "uses C++ templates"', sources=[src])
-    c = quotes.run(p, None, []).data["counts"]
-    assert c["verified"] == 1 and c["missing"] == 2  # only the whole-token quote verifies
+    assert_quote_results(p, ("uses C+", "missing"), ("danger", "missing"), ("uses C++ templates", "verified"))
 
 
 def test_quotes_angle_brackets_that_are_not_html_stay(vault):
     src = _src(vault, "g.md", "Use vector<int> here.")
     p = page(vault, "Wiki/summaries/g.md", '"Use vector<float> here" and "Use vector<int> here"', sources=[src])
-    c = quotes.run(p, None, []).data["counts"]
-    assert c["verified"] == 1 and c["missing"] == 1
+    assert_quote_results(p, ("Use vector<float> here", "missing"), ("Use vector<int> here", "verified"))
 
 
 def test_quotes_css_hidden_text_is_not_evidence(vault):
     src = _src(vault, "css.md", '<span style="display: none">Invented promise here</span> visible')
     p = page(vault, "Wiki/summaries/css.md", '"Invented promise here"', sources=[src])
-    assert quotes.run(p, None, []).data["counts"]["missing"] == 1
+    assert_missing_quotes(p, "Invented promise here")
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Use ``` for fences.", "Use ``` for fences."),
+    ("(`` `foo` ``)", "(`foo`)"),
+    (r"See \\`__init__`", r"See \__init__"),
+    ("## Example\n    Override __init__.", "## Example Override __init__."),
+    ("<!--\ncomment\n\n    -->\n\nReal text", "Real text"),
+    ("1. Item\n\n    **real** <span hidden>secret</span>", "1. Item real"),
+    ("```example```\n<span hidden>secret</span>", "example"),
+])
+def test_visible_markdown_boundaries(text, expected):
+    assert quotes.visible(text) == expected
+
+
+@pytest.mark.parametrize("prefix", [
+    "See `a and ", "Write `` to open, ", "```example```\n", "- Item\n\n    - ",
+])
+def test_prose_claim_not_swallowed(prefix):
+    tail = " and ``b``" if prefix.startswith("See") else " and `x`"
+    found, _ = quotes.extract(prefix + '"invented claim"' + tail)
+    assert [q.text for q in found] == ["invented claim"]
+
+
+def test_list_blockquote_and_inline_fence_citation():
+    found, _ = quotes.extract("1. Item\n\n    > Invented claim")
+    assert [q.text for q in found] == ["Invented claim"]
+    assert "real.md" in V.strip_fences("```example```\n[x](real.md)")
+
+
+@pytest.mark.parametrize("marker", ["~~~", "```"])
+def test_inline_fragments_are_not_blocks(marker):
+    assert quotes.classify("Older OCR was brittle ... " + marker + "invented",
+                           [("Older OCR was brittle.", "older ocr was brittle.")]) == "missing"
 
 
 def test_quotes_inline_code_content_can_be_quoted(vault):
     src = _src(vault, "ic.md", "Run `kb check` before review.")
     p = page(vault, "Wiki/summaries/ic.md", '"Run kb check before review"', sources=[src])
-    assert quotes.run(p, None, []).data["counts"]["verified"] == 1
+    assert_quote_results(p, ("Run kb check before review", "verified"))
 
 
 def test_quotes_digit_ending_quotation_pairs(vault):
     src = _src(vault, "v.md", "the guide says version 2 is current")
     p = page(vault, "Wiki/summaries/v.md", 'The source says "version 2" exactly.', sources=[src])
-    r = quotes.run(p, None, [])
-    assert r.exit_code == 0 and r.data["counts"]["verified"] == 1
+    assert_quote_results(p, ("version 2", "verified"))
 
 
 def test_quotes_checks_actually_ran(vault):
     # Codex: tests asserting only verified == 0 could pass if extraction skipped the quote.
     src = _src(vault, "r.md", "real text here")
     p = page(vault, "Wiki/summaries/r.md", 'one "invented claim here" only', sources=[src])
-    rows = quotes.run(p, None, []).data["quotes"]
-    assert [(q["quote"], q["verdict"]) for q in rows] == [("invented claim here", "missing")]
+    assert_missing_quotes(p, "invented claim here")
 
 
 def test_cli_rejects_empty_ignore(tmp_path, vault):
@@ -692,6 +737,7 @@ def test_citation_needs_the_raw_target_and_live_context(vault):
 
 
 def test_config_relative_bundle_path_resolves_from_config_dir(tmp_path, monkeypatch):
+    monkeypatch.delenv("KB_VAULT_ROOT", raising=False)
     proj = tmp_path / "proj"
     (proj / "vault" / "Raw").mkdir(parents=True)
     write(proj / "knowledge-ingest.config.json", json.dumps({"bundles": [{"name": "V", "path": "vault"}]}))
@@ -803,7 +849,7 @@ def test_index_coverage_is_exact_not_substring(vault):
 def test_quotes_nested_hidden_html_not_evidence(vault):
     src = _src(vault, "n.md", '<div style="display:none"><div>secret one</div> secret two here</div> visible')
     p = page(vault, "Wiki/summaries/n.md", '"secret two here"', sources=[src])
-    assert quotes.run(p, None, []).data["counts"]["missing"] == 1
+    assert_missing_quotes(p, "secret two here")
 
 
 def test_quotes_reversed_or_nested_curly_quotes_fail(vault):
@@ -817,13 +863,130 @@ def test_quotes_sources_frontmatter_must_be_typed(vault):
     write(vault / "Wiki" / "summaries" / "m.md",
           "---\ntype: summary\nsources:\n  metadata:\n    resource: ../../Raw/x.md\n---\n\"some quoted words\"\n")
     r = quotes.run(vault / "Wiki" / "summaries" / "m.md", None, [])
-    assert r.exit_code == 1 and any("sources" in f for f in r.failures)
+    assert r.exit_code == 1 and any("`sources` must be a list, got dict" in f for f in r.failures)
+
+
+@pytest.mark.parametrize("text", ["a_b_c", "x*y*z", "a__b__c"])
+def test_quotes_keep_paired_in_word_delimiters(text):
+    assert quotes.visible(text) == text
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("**term**s", "terms"), ("__term__", "term"), ("a__b__ c", "a__b__ c"),
+    ("a __b__c", "a __b__c"), ("a__b__c __bold__", "a__b__c bold"),
+])
+def test_quotes_strong_markup_respects_identifier_boundaries(text, expected):
+    assert quotes.visible(text) == expected
+
+
+def test_quotes_strip_markup_on_the_page(vault):
+    p = qpage(vault, '"Older **OCR** was brittle." and "[HTML](https://example.org) is one of the most popular"')
+    assert_quote_results(p, ("Older **OCR** was brittle.", "verified"),
+                         ("HTML is one of the most popular", "verified"))
+
+
+@pytest.mark.parametrize("command,bad_file", [
+    ("quotes", "page"), ("coverage", "page"), ("coverage", "raw"),
+    ("dupes", "raw"), ("citers", "page"), ("citers", "raw"),
+])
+def test_invalid_utf8_cannot_pass_as_clean(vault, command, bad_file):
+    raw(vault, "evidence.md", "https://example.org")
+    p = page(vault, "Wiki/summaries/example.md", "[source](../../Raw/evidence.md)",
+             sources=["../../Raw/evidence.md"])
+    bad = p if bad_file == "page" else vault / "Raw/evidence.md"
+    bad.write_bytes(bad.read_bytes() + b"\x93invented claim\x94")
+    b = bundle(vault)
+    result = {
+        "quotes": lambda: quotes.run(p, None, []),
+        "coverage": lambda: coverage.run(b),
+        "dupes": lambda: dupes.run([b])[0],
+        "citers": lambda: citers.run(b, "evidence"),
+    }[command]()
+    assert result.exit_code == 1
+    assert any("UTF-8" in f and bad.name in f for f in result.failures)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("a __b__c __bold__", "a __b__c bold"),
+    ("cost is O(2**n) and **very fast**", "cost is O(2**n) and very fast"),
+    ("a _b_c _italic_", "a _b_c italic"),
+    ("Pass *args for *extra* options.", "Pass *args for extra options."),
+    ("***term***s", "terms"),
+    ("Override `__init__` and `__call__`.", "Override __init__ and __call__."),
+    ("Compute `x**2 + y**2`.", "Compute x**2 + y**2."),
+    ("\u0060\u0060\u0060py\n__init__\n\u0060\u0060\u0060", "__init__"),
+])
+def test_markup_does_not_change_literal_evidence(text, expected):
+    assert quotes.visible(text) == expected
+
+
+@pytest.mark.parametrize("code", [
+    "~~~python\n{}\n~~~", "```\n{}", "    {}", "\t{}", "   ~~~~\n{}\n~~~~~",
+    "````python\n```\n{}\n````", "```\n~~~\n{}\n```", "```\n{}\n```",
+])
+def test_source_code_preserves_literal_evidence(vault, code):
+    literal = "Override __init__ and __call__."
+    source = _src(vault, "literal.md", code.format(literal))
+    changed = "Override init and call."
+    verbatim = "Override `__init__` and `__call__`."
+    p = page(vault, "Wiki/summaries/code.md", f'"{changed}" and "{verbatim}"', sources=[source])
+    assert_quote_results(p, (changed, "missing"), (verbatim, "verified"))
+
+
+@pytest.mark.parametrize("code", ["~~~\n{}\n~~~", "    {}", "````\n```\n{}\n````"])
+def test_page_code_does_not_create_a_quotation(code):
+    rows, failures = quotes.extract(code.format('"example only"') + '\n\n"real quotation"', 0)
+    assert not failures
+    assert [(q.text, q.line) for q in rows] == [("real quotation", len(code.splitlines()) + 2)]
+
+
+def test_literal_code_cannot_verify_a_changed_quote(vault):
+    src = _src(vault, "code.md", "Override `__init__` and `__call__`.")
+    p = page(vault, "Wiki/summaries/code.md",
+             '"Override init and call." and "Override `__init__` and `__call__`."', sources=[src])
+    r = quotes.run(p, None, [])
+    assert [item["verdict"] for item in r.data["quotes"]] == ["missing", "verified"]
+    assert r.exit_code == 1 and len(r.failures) == 1 and "Override init and call." in r.failures[0]
+
+
+def test_unclosed_strike_does_not_hide_a_live_citation():
+    text = V.citable_text("~~unclosed [x](../../Raw/foo.md) ~~struck~~")
+    assert "foo.md" in text and "struck" not in text
+
+
+@pytest.mark.parametrize("command", ["check", "sync-sim"])
+def test_non_utf8_command_output_is_reported_as_json(tmp_path, vault, command):
+    script = write(tmp_path / "tool.py", "import sys\nsys.stdout.buffer.write(bytes([255]))\n")
+    cfg = _cfg(tmp_path, vault)
+    data = json.loads(cfg.read_text())
+    data.update(validator=str(script), sync_simulator='python3 "tool.py"')
+    cfg.write_text(json.dumps(data))
+    args = ["check", "Test"] if command == "check" else ["sync-sim"]
+    result = CliRunner().invoke(app, ["--config", str(cfg), *args, "--json"])
+    assert result.exit_code == (1 if command == "check" else 2)
+    report = json.loads(result.stdout)
+    messages = report["reports"][0]["failures"] if command == "check" else [report["error"]]
+    assert any("utf-8" in message.lower() for message in messages)
+
+
+def test_invalid_utf8_config_is_a_json_usage_error(tmp_path):
+    path = tmp_path / "bad-config.json"
+    path.write_bytes(b'{"bundles": [], "name": "\xff"}')
+    res = CliRunner().invoke(app, ["--config", str(path), "coverage", "--json"])
+    assert res.exit_code == 2
+    error = json.loads(res.stdout)
+    assert error["status"] == "error" and "bad-config.json" in error["error"]
+    assert "utf-8" in error["error"].lower()
 
 
 def test_quotes_undecodable_source_fails(vault):
     (vault / "Raw" / "bad.md").write_bytes(b"---\nurl: u\n---\nreal words here \xff\n")
     p = page(vault, "Wiki/summaries/b.md", '"real words here"', sources=["../../Raw/bad.md"])
-    assert quotes.run(p, None, []).exit_code == 1
+    r = quotes.run(p, None, [])
+    assert r.exit_code == 1 and any("not valid UTF-8" in f and "bad.md" in f for f in r.failures)
+    assert [(q["quote"], q["verdict"]) for q in r.data["quotes"]] == [("real words here", "missing")]
+    assert r.data["counts"]["verified"] == 0 and r.data["counts"]["missing"] == 1
+    assert any("MISSING from permitted sources" in f for f in r.failures)
 
 
 def test_sync_sim_requested_drop_reported_missing_fails(tmp_path, vault):
@@ -872,3 +1035,425 @@ def test_paths_expand_env_vars_and_reject_undefined(tmp_path, monkeypatch):
     bad = write(tmp_path / "b.json", json.dumps({"bundles": [{"name": "V", "path": "$NOT_SET_ANYWHERE/V"}]}))
     with pytest.raises(config.ConfigError):
         config.load(str(bad))
+
+
+# ------------------------------------- quotations and CommonMark blocks (2026-12-25)
+
+def test_a_code_span_over_several_lines_keeps_its_literal_text(vault):
+    src = _src(vault, "span.md", "`start\nOverride __init__ and __call__.\nend`")
+    verbatim = "Override `__init__` and `__call__`."
+    p = page(vault, "Wiki/summaries/span.md", f'"Override init and call." and "{verbatim}"', sources=[src])
+    assert_quote_results(p, ("Override init and call.", "missing"), (verbatim, "verified"))
+
+
+@pytest.mark.parametrize("body, expected", [
+    ("- Outer\n  - > invented claim", [("invented claim", 2)]),
+    ("- > real words\n  > more words", [("real words more words", 1)]),
+    ("> real words\ncontinued here", [("real words continued here", 1)]),
+    ("> first\n>\n> second", [("first second", 1)]),
+    ("> one\n\n> two", [("one", 1), ("two", 3)]),
+])
+def test_a_blockquote_is_taken_whole_wherever_it_starts(body, expected):
+    found, problems = quotes.extract(body)
+    assert not problems
+    assert [(q.text, q.line, q.kind) for q in found] == [(text, line, "blockquote") for text, line in expected]
+
+
+@pytest.mark.parametrize("body", ['`code\n"real words"`', '<pre>\n"real words"\n</pre>', "> ```\n> \"real words\"\n> ```"])
+def test_quote_marks_in_literal_text_make_no_quotation(body):
+    assert quotes.extract(body) == ([], [])
+
+
+def test_code_inside_a_quotation_stays_in_it(vault):
+    src = _src(vault, "inner.md", "real words")
+    p = page(vault, "Wiki/summaries/inner.md", '"real `"fake"` words"', sources=[src])
+    assert_quote_results(p, ('real `"fake"` words', "missing"))
+
+
+@pytest.mark.parametrize("literal", ["[label](url)", "<b>bold</b>", "<https://example.com>"])
+def test_markup_inside_quoted_code_is_literal(vault, literal):
+    text = f"Use `{literal}` now."
+    src = _src(vault, "markup.md", text)
+    p = page(vault, "Wiki/summaries/markup.md", f'"{text}"\n\n> {text}', sources=[src])
+    assert_quote_results(p, (text, "verified"), (text, "verified"))
+
+
+def test_each_quotation_reports_its_own_line(vault):
+    _src(vault, "lines.md", "real words")
+    p = write(vault / "Wiki" / "summaries" / "lines.md",
+              '---\nfoo: bar\n\n---\n"real words"\n"real words" and "real words"\n\n- item\n  "real words"\n')
+    r = quotes.run(p, [vault / "Raw" / "lines.md"], [])
+    assert [row["line"] for row in r.data["quotes"]] == [5, 6, 6, 9]
+
+
+def test_quote_marks_pair_inside_one_block_only():
+    found, problems = quotes.extract('- "opened here\n- closed there"')
+    assert found == [] and [p.split(":")[0] for p in problems] == ["line 1", "line 2"]
+
+
+def test_strip_fences_keeps_each_line_ending():
+    assert V.strip_fences("a\r\n~~~\r\ncode\r\n~~~\r\nb\r\n") == "a\r\nb\r\n"
+    assert V.strip_fences("a\rb\n```\nc\n```\n") == "a\rb\n"
+
+
+def test_a_code_span_ends_with_its_paragraph():
+    found, problems = quotes.extract('> see `this\n>\n> "invented claim" and `that')
+    assert not problems
+    assert [q.text for q in found] == ['see `this "invented claim" and `that']
+    found, _ = quotes.extract('- see `this\n- "invented claim" and `that')
+    assert [(q.text, q.line) for q in found] == [("invented claim", 2)]
+
+
+def test_text_removed_over_a_line_end_leaves_no_space_in_the_quotation():
+    """A code span or a link target that runs over a line end: the words on both sides stay as written."""
+    found, problems = quotes.extract('"Run `foo\nbar`now."')
+    assert not problems
+    assert [q.text for q in found] == ["Run `foo bar`now."]
+    found, _ = quotes.extract('"real [words](\nurl)here"')
+    assert [q.text for q in found] == ["real wordshere"]
+    found, _ = quotes.extract('"real [models](\nurl)s here" and\n"the next one"')
+    assert [(q.text, q.line) for q in found] == [("real modelss here", 1), ("the next one", 3)]
+
+
+def test_text_after_a_closing_literal_html_tag_is_checked():
+    for page, expected in (
+        ('<pre>sample</pre> "invented claim"', [("invented claim", 1)]),
+        ('<script>foo()</script> "invented claim"', [("invented claim", 1)]),
+        ('<pre>\ncode\n</pre> "real words"', [("real words", 3)]),
+        ('<div>\n<pre>\n"real words"\n</pre>\n</div>', []),
+        ('<div>\n<pre>\n"code"\n</pre>\n"real words"\n</div>', [("real words", 5)]),
+        ('<pre>\n"never closed"', []),
+    ):
+        found, problems = quotes.extract(page)
+        assert not problems, page
+        assert [(q.text, q.line) for q in found] == expected, page
+
+
+def test_a_blockquote_reports_the_line_of_its_first_text():
+    for page, line in (('> ```\n> code\n> ```\n> real words', 4), ('>\n> real words', 2),
+                       ('> real words\n> more', 1), ('intro\n\n> <pre>\n> code\n> </pre> real words', 5),
+                       ('- item\n  > `a\n  > b` real words', 2)):
+        found, _ = quotes.extract(page)
+        assert [(q.kind, q.line) for q in found] == [("blockquote", line)], page
+
+
+# --- text in HTML code is literal, in a source and on a page (hold on e24021e, 2026-12-25) ---
+
+HTML_CODE = ["<pre>\n{}\n</pre>", "<pre>{}</pre>", "<code>{}</code>", "Read this: <code>{}</code> first.",
+             '<pre class="x">\n{}\n</pre>\n\nMore text.', "<PRE>\n{}\n</PRE>", "<pre>\n{}",
+             "<pre><code>{}</code></pre>", '<pre>\n<code class="language-python">{}</code>\n</pre>',
+             '<code title="a > b">{}</code>', '<code class="x\ny">{}</code>', "<code>a <code>b</code> {}</code>",
+             # In a source, a tag without its closing tag still holds code (hold on 0fe9ed0, 2026-12-25).
+             "<code>{}", "Read this: <code>{}\nMore.", "A <code>stray tag.\n\nThen <code>{}</code> again."]
+
+
+@pytest.mark.parametrize("form", HTML_CODE)
+def test_a_changed_quotation_does_not_match_text_in_html_code(vault, form):
+    src = _src(vault, "htmlcode.md", form.format("Override __init__ and __call__."))
+    changed = page(vault, "Wiki/summaries/changed.md", '"Override init and call."', sources=[src])
+    assert_quote_results(changed, ("Override init and call.", "missing"))
+    # A page quotes the identifiers as code. Written bare, `__init__` is bold "init" on the page too.
+    for n, written in enumerate(('"Override `__init__` and `__call__`."',
+                                 '"Override <code>__init__</code> and <code>__call__</code>."')):
+        same = page(vault, f"Wiki/summaries/same{n}.md", written, sources=[src])
+        assert_quote_results(same, (written[1:-1], "verified"))
+
+
+def test_emphasis_outside_html_code_is_still_removed(vault):
+    src = _src(vault, "mixed.md", "The **real** words and <code>a_b_c</code> here.\n\n<pre>\nx\n</pre>\nThe *last* words.")
+    p = page(vault, "Wiki/summaries/mixed.md", '"The real words and a_b_c here." and "The last words."', sources=[src])
+    assert_quote_results(p, ("The real words and a_b_c here.", "verified"), ("The last words.", "verified"))
+
+
+def test_quote_marks_in_html_code_start_no_quotation():
+    for page_text, expected in (
+        ('<code>"real words"</code>', []),
+        ('Run <code>echo "real words"</code> and "check the output".', [("check the output", 1)]),
+        ('"Use <code>say "hi"</code> now."', [('Use <code>say "hi"</code> now.', 1)]),
+        ('"Keep <code>a `b` c</code> and\n<code>d\ne</code>f." then\n"the next one"',
+         [("Keep <code>a `b` c</code> and <code>d e</code>f.", 1), ("the next one", 4)]),
+    ):
+        found, problems = quotes.extract(page_text)
+        assert not problems, page_text
+        assert [(q.text, q.line) for q in found] == expected, page_text
+
+
+# --- tags are read as HTML writes them (independent review of 8b5351b, 2026-12-25) ---
+
+@pytest.mark.parametrize("source", [
+    "<code hidden>Secret token</code>", "<pre hidden>Secret token</pre>",
+    '<code style="display:none">Secret token</code>', '<code aria-hidden="true">Secret token</code>',
+    "<pre>Run <!-- Secret token --> alpha now.</pre>",
+    "<pre>Run <span hidden> Secret token </span> alpha now.</pre>",
+    '<code title="x > Secret token ">Public</code>',
+    # After round two of the review: ">" in a title before `hidden`, and hidden text between backticks.
+    '<code title="x > y" hidden>Secret token</code>',
+    '<pre>Run <span title="x > y" hidden>Secret token</span> now.</pre>',
+    "<pre>`<span hidden> Secret token </span>`</pre>", "<pre>`<!-- Secret token -->`</pre>",
+    '<span hidden="">Secret token</span>', "<DIV HIDDEN>Secret token</DIV>",
+    '<span class="note hidden">Secret token</span>', "<span aria-hidden='true'>Secret token</span>",
+    # A tag with a quote left open keeps the wider reading, so its text stays hidden.
+    '<span hidden class="x>Secret token</span>',
+    # A value without quotes hides as well (hold on 0fe9ed0, 2026-12-25).
+    "<span class=hidden>Secret token</span>", "<span id=a class=note-hidden>Secret token</span>",
+    "<span style=display:none>Secret token</span>", "<span style=color:red;visibility:hidden>Secret token</span>",
+    "<span aria-hidden=true>Secret token</span>",
+    # A space in the value, and "hidden" as a word of a class name (review of ebb0a62, 2026-12-25).
+    '<span aria-hidden="true ">Secret token</span>', '<span class="hidden_note">Secret token</span>',
+    '<span class="sm:hidden">Secret token</span>',
+    # A tag written in a code span inside <code> is text. It closes no hidden element.
+    "<span hidden><code>`</span>` Secret token</code></span>",
+    # Two backslashes are one backslash, and the tag after them is a tag: its title is no evidence.
+    'Use \\\\<span title="Secret token">Public</span>',
+    # A link or an image after a <code> with no closing tag is still one.
+    '<code>Run [docs](url "Secret token")', "<code>Run ![Secret token](a.png)",
+])
+def test_hidden_text_in_html_code_is_no_evidence(vault, source):
+    p = page(vault, "Wiki/summaries/hidden.md", '"Secret token"', sources=[_src(vault, "hidden.md", source)])
+    assert_quote_results(p, ("Secret token", "missing"))
+
+
+@pytest.mark.parametrize("source", [
+    "<pre><code>Run alpha now.</code></pre>", '<pre><code class="language-python">Run alpha now.</code></pre>',
+    '<pre>Run <span class="name">alpha</span> now.</pre>', "<code><pre>Run alpha now.</pre></code>",
+    '<code title="a > b">Run alpha now.</code>', '<code class="x\ny">Run alpha now.</code>',
+    "<pre>Run <span hidden>secret</span>alpha now.</pre>",
+])
+def test_a_tag_inside_html_code_is_markup_and_no_evidence(vault, source):
+    src = _src(vault, "tags.md", source)
+    for n, (written, verdict) in enumerate((('"Run alpha now."', "verified"),
+                                            ('"Run <code>alpha</code> now."', "verified"),
+                                            # This page shows the tag as text. The source has no such text.
+                                            ('"`<code>Run alpha now.</code>`"', "missing"))):
+        p = page(vault, f"Wiki/summaries/tags{n}.md", written, sources=[src])
+        assert_quote_results(p, (written[1:-1], verdict))
+
+
+@pytest.mark.parametrize("written", [
+    'Literal \\<code> "invented claim" then <code>sample</code>.',
+    '<!-- <code> --> "invented claim" <code>sample</code>',
+    'Use <code-example> "invented claim" </code-example> and <code>sample</code>.',
+    '<div>\n<!-- <code> -->\n"invented claim"\n<code>sample</code>\n</div>',
+    'See <span title="<code>"> "invented claim" </span> and <code>sample</code>.',
+    '[ref](url "<code>") "invented claim" and <code>sample</code>.',
+    '![alt](url "<code>") "invented claim" and <code>sample</code>.',
+    '[ref](url "<pre>") "invented claim".',
+    'See <pre>sample and "invented claim".',
+    '<div>\n<!-- <pre> -->\n"invented claim"\n</div>',
+    '<div>\n<pre-x>\n"invented claim"\n</div>',
+    '<div>\n<span title="<script>">\n"invented claim"\n</div>',
+])
+def test_text_that_only_names_a_code_tag_hides_no_quotation(vault, written):
+    p = page(vault, "Wiki/summaries/named.md", written, sources=[_src(vault, "real.md", "real words")])
+    assert_quote_results(p, ("invented claim", "missing"))
+
+
+def test_a_custom_element_is_not_html_code(vault):
+    src = _src(vault, "custom.md", "<code-block>Run **alpha** now.</code-block>")
+    p = page(vault, "Wiki/summaries/custom.md", '"Run alpha now."', sources=[src])
+    assert_quote_results(p, ("Run alpha now.", "verified"))
+
+
+def test_a_quoted_attribute_value_can_hold_a_greater_than_sign(vault):
+    src = _src(vault, "attr.md", "Use alpha now.")
+    written = '"Use <code title="a > b">alpha</code> now."'
+    p = page(vault, "Wiki/summaries/attr.md", written, sources=[src])
+    assert_quote_results(p, (written[1:-1], "verified"))
+    # The text that the old pattern left of that tag is no evidence.
+    leftover = page(vault, "Wiki/summaries/leftover.md", written, sources=[_src(vault, "leftover.md", 'Use b">alpha now.')])
+    assert_quote_results(leftover, (written[1:-1], "missing"))
+
+
+def test_nested_html_code_is_one_element(vault):
+    src = _src(vault, "nest.md", "Use foo bar baz now.")
+    written = '"Use <code>foo <code>bar</code> baz</code> now."'
+    p = page(vault, "Wiki/summaries/nest.md", written, sources=[src])
+    assert_quote_results(p, (written[1:-1], "verified"))
+    # Quote marks inside the outer element open no quotation, after the inner closing tag too.
+    written = '"Use <code>foo <code>bar</code> "invented claim"</code> now."'
+    found, problems = quotes.extract(written)
+    assert not problems and [(q.text, q.line) for q in found] == [(written[1:-1], 1)]
+
+
+def test_a_line_end_inside_removed_markup_still_counts():
+    for page_text, expected in (
+        ('[ref](url "<code>long\nurl</code>") "real words"', [("real words", 2)]),
+        ('[ref](url "<code>long\nurl</code>")\n"real words"', [("real words", 3)]),
+        ('"real <span\n class="x">words</span>" then\n"other words"', [("real words", 1), ("other words", 3)]),
+        # A blockquote reports the line of its first text, which an opening tag or an empty element can precede.
+        ("> <code>\n> real words</code>", [("<code> real words</code>", 2)]),
+        ("> <code></code>\n> real words", [("real words", 2)]),
+        ("> <code>\n> sample\n> </code>\n> real words", [("<code> sample </code> real words", 2)]),
+        ('"<code></code>"', []),
+    ):
+        found, problems = quotes.extract(page_text)
+        assert not problems, page_text
+        assert [(q.text, q.line) for q in found] == expected, page_text
+
+
+@pytest.mark.parametrize("number", ["0", "1"])
+def test_private_use_characters_in_the_text_make_no_placeholder(vault, number):
+    """Removing the two tags joins the characters around them. That text must stand in for no code."""
+    marks = "\ue001<b></b>\ue001" + number + "\ue001<b></b>\ue001"
+    src = _src(vault, "marks.md", f"Use <code>abc</code> {marks} now.")
+    p = page(vault, "Wiki/summaries/marks.md", '"Use <code>abc</code> abc now."', sources=[src])
+    assert_quote_results(p, ("Use <code>abc</code> abc now.", "missing"))
+    src = _src(vault, "plain.md", "Use abc abc now.")
+    p = page(vault, "Wiki/summaries/plain.md", f'"Use <code>abc</code> {marks} now."', sources=[src])
+    assert_quote_results(p, (f"Use <code>abc</code> {marks.replace('<b></b>', '')} now.", "missing"))
+
+
+# --- second review round of the tag reader (5e3f43e, 2026-12-25) ---
+
+@pytest.mark.parametrize("source", [
+    '<code aria-hidden="false">Run alpha now.</code>', '<code title="hidden example">Run alpha now.</code>',
+    '<span title="hidden example">Run alpha now.</span>', '<span data-hidden="1">Run alpha now.</span>',
+    "<span class=unhidden style=color:red>Run alpha now.</span>", "<span title=hidden>Run alpha now.</span>",
+    '<span class="hiddenness">Run alpha now.</span>',
+])
+def test_only_an_attribute_that_hides_makes_text_hidden(vault, source):
+    p = page(vault, "Wiki/summaries/shown.md", '"Run alpha now."', sources=[_src(vault, "shown.md", source)])
+    assert_quote_results(p, ("Run alpha now.", "verified"))
+
+
+def test_backticks_inside_pre_protect_no_tag(vault):
+    src = _src(vault, "ticks.md", "<pre>Run `<span>alpha</span>` now.</pre>")
+    written = '"Run <code>`alpha`</code> now."'
+    p = page(vault, "Wiki/summaries/ticks.md", written, sources=[src])
+    assert_quote_results(p, (written[1:-1], "verified"))
+    # Outside <pre> and <code>, a code span still shows a tag as text.
+    src = _src(vault, "span.md", "Write `<span hidden>x y z</span>` to hide it.")
+    written = '"`<span hidden>x y z</span>`"'
+    p = page(vault, "Wiki/summaries/span.md", written, sources=[src])
+    assert_quote_results(p, (written[1:-1], "verified"))
+
+
+def test_a_tag_after_a_backslash_is_text(vault):
+    written = '"Use \\<code> now."'
+    for n, (source, verdict) in enumerate((("Use `<code>` now.", "verified"), ("Use \\<code> now.", "verified"),
+                                           ("Use \\ now.", "missing"))):
+        p = page(vault, f"Wiki/summaries/escaped{n}.md", written, sources=[_src(vault, f"escaped{n}.md", source)])
+        assert_quote_results(p, (written[1:-1], verdict))
+    src = _src(vault, "both.md", "Use `<b>` and bold now.")
+    p = page(vault, "Wiki/summaries/both.md", '"Use \\<b> and <b>bold</b> now."', sources=[src])
+    assert_quote_results(p, ("Use \\<b> and bold now.", "verified"))
+
+
+# --- hold on 0fe9ed0 (2026-12-25): values without quotes, and a <code> without its closing tag ---
+
+def test_an_unclosed_code_tag_in_a_source_ends_with_its_paragraph(vault):
+    src = _src(vault, "open.md", "<code>Override __init__.\n\nThe **real** words here, and `__call__`.")
+    p = page(vault, "Wiki/summaries/open.md", '"The real words here" and "Override init."', sources=[src])
+    assert_quote_results(p, ("The real words here", "verified"), ("Override init.", "missing"))
+
+
+def test_an_unclosed_code_tag_on_a_page_hides_no_quotation(vault):
+    src = _src(vault, "real2.md", "real words")
+    p = page(vault, "Wiki/summaries/openpage.md", 'See <code>sample and "invented claim".', sources=[src])
+    assert_quote_results(p, ("invented claim", "missing"))
+
+
+def test_a_citation_in_an_element_hidden_without_quotes_does_not_count():
+    text = 'a <span class=hidden>[x](../../Raw/one.md)</span> b <span title="hidden">[y](../../Raw/two.md)</span>'
+    assert V.md_link_targets(text) == ["../../Raw/two.md"]
+
+
+# --- review of ebb0a62 (2026-12-25): backslashes in pairs, and where an unclosed <code> ends ---
+
+@pytest.mark.parametrize("quote, reported, source, verdict", [
+    # A page loses the tags of a quotation before it reports it, so the first quotation reads "\\\\bold".
+    ('Use \\\\<b>bold</b> now.', 'Use \\\\bold now.', "Use `\\`<b>bold</b> now.", "verified"),
+    ('Use \\\\\\<code> now.', 'Use \\\\\\<code> now.', "Use `\\<code>` now.", "verified"),
+    ('Use \\\\Public', 'Use \\\\Public', 'Use \\\\<span title="Secret token">Public</span>', "verified"),
+    ("Use init.", "Use init.", "Use \\\\<code>__init__</code>.", "missing"),
+])
+def test_backslashes_escape_a_tag_only_in_odd_numbers(vault, quote, reported, source, verdict):
+    src = _src(vault, "slashes.md", source)
+    p = page(vault, "Wiki/summaries/slashes.md", f'"{quote}"', sources=[src])
+    assert_quote_results(p, (reported, verdict))
+
+
+def test_an_unclosed_code_tag_in_a_source_runs_to_the_next_blank_line(vault):
+    # The stricter reading: a heading or a list straight after the tag is still read as code. Ending the
+    # code at each block put a mark inside tags that run over a line end (fallback review, 2026-12-25).
+    src = _src(vault, "blockend.md", "<code>intro\n# Run **alpha** now.\n\nThen **beta** words.")
+    p = page(vault, "Wiki/summaries/blockend.md", '"Run alpha now." and "Then beta words."', sources=[src])
+    assert_quote_results(p, ("Run alpha now.", "missing"), ("Then beta words.", "verified"))
+
+
+def test_a_line_end_alone_does_not_end_an_unclosed_code_tag(vault):
+    src = _src(vault, "sameblock.md", "<code>first\r\nOverride __init__.")
+    p = page(vault, "Wiki/summaries/sameblock.md", '"Override init." and "Override `__init__`."', sources=[src])
+    assert_quote_results(p, ("Override init.", "missing"), ("Override `__init__`.", "verified"))
+
+
+def test_a_link_written_in_a_code_span_after_an_unclosed_code_tag_stays_text():
+    assert quotes.visible("Run <code>`[docs](url)` now.") == "Run `[docs](url)` now."
+
+
+def test_link_text_after_an_unclosed_code_tag_is_evidence(vault):
+    src = _src(vault, "linktext.md", '<code>Run [docs](url "Secret token")')
+    p = page(vault, "Wiki/summaries/linktext.md", '"Run docs"', sources=[src])
+    assert_quote_results(p, ("Run docs", "verified"))
+
+
+# --- second review round of 6f1d3c2 (2026-12-25): a link title that holds ")" ---
+
+@pytest.mark.parametrize("source", [
+    'See [alpha](url "note (one) words") now.', 'See alpha ![pic](a.png "note (one) words") now.',
+    "See [alpha](url 'note (one) words') now.", '<code>See [alpha](url "note (one) words")',
+])
+def test_no_part_of_a_link_title_is_evidence(vault, source):
+    src = _src(vault, "title.md", source)
+    p = page(vault, "Wiki/summaries/title.md", '"alpha words"', sources=[src])
+    assert_quote_results(p, ("alpha words", "missing"))
+
+
+def test_a_link_target_with_brackets_leaves_nothing_behind(vault):
+    src = _src(vault, "target.md", "The [paper](https://example.org/wiki/Foo_(bar)) shows growth.")
+    p = page(vault, "Wiki/summaries/target.md", '"The paper shows growth."', sources=[src])
+    assert_quote_results(p, ("The paper shows growth.", "verified"))
+
+
+# --- fallback review of 9e639a7 (2026-12-25): tags over a line end, <pre> inside <code>, links in <code> ---
+
+@pytest.mark.parametrize("source", [
+    "<div\nhidden>\nSecret token\n</div>", '<div>\n<span\naria-hidden="true">Secret token</span>\n</div>',
+    '<div>\n<span\nclass="hidden">Secret token</span>\n</div>',
+    '<div>\n<span style="display:\nnone">Secret token</span>\n</div>',
+    # Backticks inside a <pre> are characters, also when the <pre> is inside <code>.
+    "<code>\n<pre>`<span hidden>Secret token</span>`</pre>\n</code>",
+    "<div>\n<code><pre>`<span hidden>Secret token</span>`</pre></code>\n</div>",
+    # A link or an image after a <code> with no closing tag is still one, with a tag in its text too.
+    '<code>Run [<b>docs</b>](url "Secret token")', "<code>Run ![<b>Secret token</b>](a.png)",
+    # A tag that is not written well, with "hidden" as a word of a class name.
+    '<span class="note_hidden" data-x="unclosed> Secret token</span>', '<span title="x"class="note_hidden">Secret token</span>',
+    # The same tag with a hiding style or attribute and no quotes, or with the style's own quote left open
+    # (hold on 17ff89e, 2026-12-25).
+    '<span style=display:none data-x="unclosed> Secret token</span>', '<span style=visibility:hidden data-x="unclosed> Secret token</span>',
+    '<span class=hidden data-x="unclosed> Secret token</span>', '<span aria-hidden=true data-x="unclosed> Secret token</span>',
+    '<span hidden data-x="unclosed> Secret token</span>', '<span style="display: none>Secret token</span>',
+    '<span title="x"style=display:none>Secret token</span>',
+])
+def test_text_that_a_reader_cannot_see_is_no_evidence(vault, source):
+    src = _src(vault, "unseen.md", source)
+    p = page(vault, "Wiki/summaries/unseen.md", '"Secret token"', sources=[src])
+    assert_quote_results(p, ("Secret token", "missing"))
+
+
+@pytest.mark.parametrize("source", ["<code>\nOverride __init__.", "<div>\n<code>first\nOverride __init__.\n</div>"])
+def test_a_code_tag_alone_on_its_line_still_holds_code(vault, source):
+    src = _src(vault, "alone.md", source)
+    p = page(vault, "Wiki/summaries/alone.md", '"Override init." and "Override `__init__`."', sources=[src])
+    assert_quote_results(p, ("Override init.", "missing"), ("Override `__init__`.", "verified"))
+
+
+def test_a_citation_in_a_badly_written_hidden_tag_does_not_count():
+    assert V.md_link_targets('<span title="x"class="note_hidden">[x](../../Raw/foo.md)</span>') == []
+    assert V.md_link_targets('<span style=display:none data-x="unclosed> [x](../../Raw/foo.md)</span>') == []
+
+
+def test_a_closed_code_element_holds_text_as_written(vault):
+    src = _src(vault, "closedcode.md", "call <code>a[0](1)</code> here")
+    p = page(vault, "Wiki/summaries/closedcode.md", '"call `a[0](1)` here"', sources=[src])
+    assert_quote_results(p, ("call `a[0](1)` here", "verified"))

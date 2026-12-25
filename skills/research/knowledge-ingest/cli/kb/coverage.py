@@ -23,7 +23,13 @@ def run(b: Bundle) -> Report:
     if problems:
         return r
     raws = V.raw_files(b.path)
-    cited = set().union(*(V.cited_raw_files(b.path, p) for p in V.pages(b.path))) if raws else set()
+    pages = V.pages(b.path)
+    for path in pages + raws:
+        if V.undecodable(path):
+            r.fail(f"not valid UTF-8: {path.relative_to(b.path)}")
+    if r.failures:
+        return r
+    cited = set().union(*(V.cited_raw_files(b.path, p) for p in pages)) if raws else set()
     uncited, accepted = [], []
     for raw in raws:
         if raw.name in cited:

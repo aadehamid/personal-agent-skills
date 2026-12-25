@@ -7,6 +7,7 @@ import urllib.parse
 from pathlib import Path
 
 import yaml
+from markdown_it import MarkdownIt
 
 # Exact vault-relative paths that mention files without citing them: the catalog,
 # the log, and the generated lint report. Matched by full path, not basename, so a
@@ -39,16 +40,26 @@ def undecodable(path: Path) -> bool:
         return True
 
 
+def _frontmatter_end(lines: list[str]) -> int | None:
+    """Index of the line that closes the frontmatter block, or None when the file has no such block."""
+    if not lines or lines[0].strip() != "---":
+        return None
+    return next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+
+
 def split_frontmatter(text: str) -> tuple[str | None, str]:
     """(frontmatter, body), or (None, text) when the file has no frontmatter block."""
     lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return None, text
-    try:
-        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
-    except StopIteration:
+    end = _frontmatter_end(lines)
+    if end is None:
         return None, text
     return "\n".join(lines[1:end]), "\n".join(lines[end + 1:])
+
+
+def body_line_offset(text: str) -> int:
+    """The number of lines before the body that `split_frontmatter` returns: line 1 of the body is this + 1."""
+    end = _frontmatter_end(text.splitlines())
+    return 0 if end is None else end + 1
 
 
 def frontmatter(path: Path) -> tuple[str | None, str]:
@@ -150,29 +161,86 @@ def bundle_problems(vault: Path) -> list[str]:
 # ---------------------------------------------------------------- markdown text
 
 _COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
-_STRIKE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~", re.S)
-_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_STRIKE = re.compile(r"~~(?=\S)((?:(?!~~).)+?)(?<=\S)~~", re.S)
+# One attribute as HTML writes it: a name, or a name with a value. A quoted value can hold ">".
+_VALUE = r"""\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)"""
+_ATTRIBUTE = rf"""\s+[^\s"'<>/=]+(?:{_VALUE})?"""
+_HIDING_STYLE = r"(?:display\s*:\s*none|visibility\s*:\s*hidden)"
+# The attributes that hide an element: `hidden`, `aria-hidden` set to true, a style that hides, and a
+# class with the word "hidden". A value counts with double quotes, single quotes or none.
+_BARE = r"""[^\s"'=<>`]"""  # a character of a value written without quotes
+# "hidden" as a word in a class name: `hidden`, `is-hidden`, `sm:hidden`, `hidden_note`. Not `unhidden`.
+_WORD_HIDDEN = r"(?<![a-zA-Z])hidden(?![a-zA-Z])"
+_STARTS_HIDDEN = r"(?<![a-zA-Z])hidden"  # the wider reading for a tag that is not written well
+_HIDING = (rf"""hidden(?:{_VALUE})?(?=[\s/>])|aria-hidden\s*=\s*(?:"\s*true\s*"|'\s*true\s*'|true)(?=[\s/>])"""
+           rf"""|style\s*=\s*(?:"[^"]*?{_HIDING_STYLE}[^"]*"|'[^']*?{_HIDING_STYLE}[^']*'|{_BARE}*?{_HIDING_STYLE}{_BARE}*)"""
+           rf"""|class\s*=\s*(?:"[^"]*{_WORD_HIDDEN}[^"]*"|'[^']*{_WORD_HIDDEN}[^']*'|{_BARE}*{_WORD_HIDDEN}{_BARE}*)""")
 _HIDDEN_OPEN = re.compile(
     r"<(script|style|template|noscript)\b[^>]*>"
-    r"|<([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*\b(?:hidden|aria-hidden=[\"']true[\"']"
-    r"|style=[\"'][^\"']*(?:display\s*:\s*none|visibility\s*:\s*hidden)[^\"']*[\"'])[^>]*>", re.I)
+    # A tag that is written well: one of its own attributes hides it. So `title="x > y" hidden` hides,
+    # and `title="hidden example"` and `aria-hidden="false"` do not.
+    rf"|<([a-zA-Z][a-zA-Z0-9-]*)(?:{_ATTRIBUTE})*?\s+(?:{_HIDING})(?:{_ATTRIBUTE})*\s*/?>"
+    # A tag that is not written well, such as one with a quote left open: the wider reading, so that
+    # its text stays hidden. The word "hidden" or a hiding style anywhere in it hides it, with quotes,
+    # without them, or with a quote left open.
+    # "visibility:hidden" has the word "hidden", so one look for the word and one for "display:none" do.
+    # Two separate looks run faster than one with a choice in it, on a text with thousands of open tags.
+    rf"|<(?![a-zA-Z][a-zA-Z0-9-]*(?:{_ATTRIBUTE})*\s*/?>)([a-zA-Z][a-zA-Z0-9-]*)\b"
+    rf"(?:(?=[^>]*{_STARTS_HIDDEN})|(?=[^>]*display\s*:\s*none))[^>]*>", re.I)
+
+
+MARKDOWN = MarkdownIt("commonmark").disable("inline")
+
+
+def _layout(text: str):
+    """(kinds, lines, paragraphs): each line with its own ending and the kind of block that CommonMark puts
+    it in, and the (first, past-the-last) lines of each paragraph, heading or other run of inline text."""
+    # The parser ends a line at "\n", "\r\n" or a lone "\r". Split the same way and keep each ending.
+    lines = re.split(r"(?<=\n)|(?<=\r)(?!\n)", text)
+    if not lines[-1]:
+        lines.pop()
+    kinds = ["prose"] * len(lines)
+    paragraphs = []
+    for token in MARKDOWN.parse(text):
+        if not token.map:
+            continue
+        start, end = token.map
+        if token.type == "blockquote_open":
+            kinds[start:end] = ["blockquote"] * (end - start)
+        elif token.type == "code_block":
+            kinds[start:end] = ["indented"] * (end - start)
+        elif token.type == "fence":
+            kinds[start:end] = ["fence"] * (end - start)
+            content_lines = token.content.removesuffix("\n").split("\n") if token.content else []
+            for i, content in enumerate(content_lines, start + 1):
+                kinds[i] = "code"
+                lines[i] = content + lines[i][len(lines[i].rstrip("\r\n")):]
+        elif token.type == "inline":
+            paragraphs.append((start, end))
+    return kinds, lines, paragraphs
+
+
+def markdown_lines(text: str):
+    """Classify lines by CommonMark block ranges, keeping citation offsets and each line's own ending."""
+    kinds, lines, _ = _layout(text)
+    yield from zip(kinds, lines)
+
+
+def markdown_chunks(text: str):
+    """Like `markdown_lines`, with the lines of one paragraph joined: a code span can run over several
+    lines of a paragraph, and never past its end. The lines keep their block markers, such as "> " or "- "."""
+    kinds, lines, paragraphs = _layout(text)
+    ends = dict(paragraphs)
+    i = 0
+    while i < len(lines):
+        end = ends.get(i, i + 1)
+        yield kinds[i], "".join(lines[i:end])
+        i = end
 
 
 def strip_fences(text: str) -> str:
-    """Remove fenced code blocks: up to 3 spaces of indent, ``` or ~~~, closed by the same
-    character at least as long. An unclosed fence runs to the end, as in CommonMark."""
-    out, fence = [], None
-    for line in text.splitlines(keepends=True):
-        if fence is None:
-            m = _FENCE_OPEN.match(line)
-            if m:
-                fence = m.group(1)
-                continue
-            out.append(line)
-        else:
-            if re.match(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*$", line):
-                fence = None
-    return "".join(out)
+    """Omit fenced blocks without changing the handling of indented citations."""
+    return "".join(line for kind, line in markdown_lines(text) if kind not in ("code", "fence"))
 
 
 def strip_hidden_html(text: str) -> str:
@@ -183,7 +251,7 @@ def strip_hidden_html(text: str) -> str:
         m = _HIDDEN_OPEN.search(text)
         if not m:
             return text
-        tag = (m.group(1) or m.group(2)).lower()
+        tag = (m.group(1) or m.group(2) or m.group(3)).lower()
         depth, pos = 1, m.end()
         tok = re.compile(rf"<(/?){re.escape(tag)}\b[^>]*?(/?)>", re.I)
         end = len(text)
