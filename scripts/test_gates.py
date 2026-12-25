@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""scripts/gates.yaml says which gates this repository has. These tests compare it with the hook and the workflows.
+"""scripts/gates.yaml lists the gates of this repository. These tests keep the list and the files that start the
+gates together.
 
-`problems` returns what differs. The first test expects nothing for this repository. Every other test weakens a copy
-in one way and expects that to be reported, so the comparison is known to see it."""
+The list holds a fingerprint of each hook and workflow, so every change to one is reported, also a harmless one: a
+script cannot tell a weaker gate from an equal one, and a person reading the entry can. What the fingerprint does not
+see is a change inside the script that a gate runs, or a gate that never ran."""
+import hashlib
 from pathlib import Path
-import re
 import shutil
 import tempfile
 import unittest
@@ -12,168 +14,107 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-WORKFLOWS = ".github/workflows"
 CLASSES = {"local", "ci", "release", "conditional", "scheduled", "qualification", "integration", "advisory"}
-NEEDED = {"id", "class", "protects", "command", "stops"}
-ALLOWED = NEEDED | {"hook", "workflow", "result", "runs_on", "applies", "differs_in_ci", "may_skip"}
+NEEDED = {"id", "class", "protects", "run", "applies", "evidence", "stops"}
+ALLOWED = NEEDED | {"files", "needs", "differs", "not_started_when"}
+STARTED_BY_A_FILE = {"local", "ci", "release", "conditional", "scheduled"}
 
 
-def read(path):
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
-
-
-def triggers(workflow):
-    """The events that start a workflow, in the form of `runs_on`: always, paths, or the branches of a push."""
-    on = workflow.get("on", workflow.get(True))  # YAML 1.1 reads a bare `on` as true
-    if isinstance(on, str):
-        on = [on]
-    if isinstance(on, list):
-        on = {event: None for event in on}
-    found = {}
-    for event, how in on.items():
-        how = how or {}
-        if event == "push":
-            found[event] = how.get("branches", "every branch")
-        elif set(how) & {"paths", "paths-ignore"}:
-            found[event] = "paths"
-        else:
-            found[event] = "always" if not how else sorted(how)
-    return found
-
-
-def lines_that_run(text):
-    lines = (line.strip() for line in str(text).splitlines())  # YAML reads `run: true` as a boolean
-    return [line for line in lines if line and not line.startswith("#")]
-
-
-def names(command, text):
-    """Whether a line of a script starts the command, and nothing on that line can hide its result."""
-    start = r"(cd \S+ && )?(exec )?(python3 (-\w+ )*)?(\./)?"
-    return any(re.fullmatch(rf"{start}{re.escape(command)}( [^|;&]*)?", line) for line in lines_that_run(text))
-
-
-def workflow_problems(gate, workflow):
-    where, jobs = gate["workflow"], workflow["jobs"]
-    if triggers(workflow) != gate.get("runs_on"):
-        yield f"{where} starts on {triggers(workflow)}, and gates.yaml says {gate.get('runs_on')}"
-    result = jobs.get(gate.get("result"))
-    if result is None:
-        yield f"{where} has no job {gate.get('result')}, which gates.yaml names as the result"
-        return
-    running = {name: job for name, job in jobs.items()
-               if any(names(gate["command"], step.get("run", "")) for step in job.get("steps", []))}
-    if not running:
-        yield f"{where} does not run {gate['command']}"
-    for name, job in jobs.items():
-        if "continue-on-error" in job:
-            yield f"{where}: job {name} can fail without failing the run"
-        if name in running and "if" in job:
-            yield f"{where}: job {name} runs {gate['command']} only under a condition"
-        for step in job.get("steps", []):
-            if "continue-on-error" in step:
-                yield f"{where}: a step of job {name} can fail without failing the job"
-            if "if" in step and names(gate["command"], step.get("run", "")):
-                yield f"{where}: job {name} runs {gate['command']} only under a condition"
-    for name in running:
-        if name == gate["result"]:
-            continue
-        needs = result.get("needs", [])
-        asked = f'test "${{{{ needs.{name}.result }}}}" = success'
-        if name not in ([needs] if isinstance(needs, str) else needs) or result.get("if") != "always()" \
-                or not any(asked in lines_that_run(step.get("run", "")) for step in result.get("steps", [])):
-            yield f"{where}: job {gate['result']} does not fail when job {name} did not succeed"
-    if "ci" in gate["class"]:
-        declared = set(gate.get("differs_in_ci", {}))
-        used = {key for part in [workflow, *jobs.values(), *(s for j in jobs.values() for s in j.get("steps", []))]
-                for key in part.get("env", {})}
-        if used != declared:
-            yield f"{where} sets {sorted(used)}, and gates.yaml explains {sorted(declared)}"
+def starters(root):
+    """Every file here that can start a gate: the workflows, and the pre-push hook with its gate."""
+    found = [*root.glob(".github/workflows/*.yml"), *root.glob(".github/workflows/*.yaml"), *root.glob("scripts/hooks/pre-push*")]
+    return {path.relative_to(root).as_posix() for path in found}
 
 
 def problems(root):
-    gates = read(root / "scripts" / "gates.yaml")["gates"]
+    gates = yaml.safe_load((root / "scripts" / "gates.yaml").read_text(encoding="utf-8"))["gates"]
     ids = [gate.get("id") for gate in gates]
-    found = [f"gate {name} is listed twice" for name in {i for i in ids if ids.count(i) > 1}]
+    found = [f"gate {name} is listed twice" for name in sorted({str(i) for i in ids if ids.count(i) > 1})]
+    listed = set()
     for gate in gates:
-        name = gate.get("id")
-        if NEEDED - set(gate) or set(gate) - ALLOWED:
-            found.append(f"gate {name}: missing {sorted(NEEDED - set(gate))}, unknown {sorted(set(gate) - ALLOWED)}")
-            continue
-        if not gate["class"] or set(gate["class"]) - CLASSES:
-            found.append(f"gate {name}: the class is {gate['class']}")
-        if "conditional" in gate["class"] and not gate.get("applies"):
-            found.append(f"gate {name} is conditional and does not say when it applies")
-        if not (root / gate["command"]).is_file():
-            found.append(f"gate {name}: {gate['command']} does not exist")
-        if "local" in gate["class"]:
-            hook = root / gate.get("hook", "no hook named")
-            last = lines_that_run(hook.read_text(encoding="utf-8"))[-1:] if hook.is_file() else []
-            if last != [f'exec "$(git rev-parse --show-toplevel)/{gate["command"]}"']:
-                found.append(f"gate {name}: the hook does not end by running {gate['command']}")
-        if "workflow" in gate:
-            path = root / WORKFLOWS / gate["workflow"]
-            found += workflow_problems(gate, read(path)) if path.is_file() else [f"{gate['workflow']} does not exist"]
-        elif {"ci", "release"} & set(gate["class"]):
-            found.append(f"gate {name} names no workflow")
-    listed = {gate.get("workflow") for gate in gates}
-    here = {path.name for pattern in ("*.yml", "*.yaml") for path in (root / WORKFLOWS).glob(pattern)}
-    return found + [f"{name} is in no gate of gates.yaml" for name in sorted(here - listed)]
+        name, classes, files = gate.get("id"), set(gate.get("class") or []), gate.get("files") or {}
+        empty = sorted(key for key in NEEDED if not gate.get(key))
+        if empty or set(gate) - ALLOWED:
+            found.append(f"gate {name}: empty or missing {empty}, unknown {sorted(set(gate) - ALLOWED)}")
+        if classes - CLASSES:
+            found.append(f"gate {name}: unknown class {sorted(classes - CLASSES)}")
+        if classes & STARTED_BY_A_FILE and not files:
+            found.append(f"gate {name} names no file that starts it")
+        if not (root / str(gate.get("run"))).is_file():
+            found.append(f"gate {name}: {gate.get('run')} does not exist")
+        for file, recorded in files.items():
+            listed.add(file)
+            if not (root / file).is_file():
+                found.append(f"gate {name}: {file} does not exist")
+                continue
+            now = hashlib.sha256((root / file).read_bytes()).hexdigest()
+            if now != recorded:
+                found.append(f"{file} changed. Read gate {name} in scripts/gates.yaml again, correct it, then record {now}")
+    return found + [f"{file} is in no gate of scripts/gates.yaml" for file in sorted(starters(root) - listed)]
 
 
 class Gates(unittest.TestCase):
+    maxDiff = None
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "copy"
-        shutil.copytree(ROOT / WORKFLOWS, self.root / WORKFLOWS)
-        for name in ("gates.yaml", "check.sh", "check_windows.sh", "rehearse_install.py", "hooks/pre-push.pre-entire"):
-            (self.root / "scripts" / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / "scripts" / name, self.root / "scripts" / name)
+        gates = yaml.safe_load((ROOT / "scripts" / "gates.yaml").read_text(encoding="utf-8"))["gates"]
+        for name in {"scripts/gates.yaml", *starters(ROOT), *(gate["run"] for gate in gates)}:
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, self.root / name)
 
-    def change(self, name, old, new):
+    def after(self, name, old, new):
+        """What is reported when one text in one file of the copy is replaced. The file is put back."""
         path = self.root / name
         text = path.read_text(encoding="utf-8")
         self.assertIn(old, text)
-        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+        path.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+        found = "\n".join(problems(self.root))
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return found
 
-    def test_the_list_matches_the_hook_and_the_workflows(self):
+    def test_the_list_matches_the_repository(self):
         self.assertEqual(problems(ROOT), [])
-        self.assertEqual(problems(self.root), [], "the copy that the other tests weaken")
+        self.assertEqual(problems(self.root), [], "the copy that the other tests change")
 
-    def test_every_way_to_weaken_a_gate_is_reported(self):
-        ci, windows, hook = f"{WORKFLOWS}/ci.yml", f"{WORKFLOWS}/windows.yml", "scripts/hooks/pre-push.pre-entire"
-        run = '        run: ./scripts/check.sh --shard "${{ matrix.shard }}/${{ strategy.job-total }}"'
-        cases = {
-            "the hook runs nothing": (hook, 'exec "$(git rev-parse', '# exec "$(git rev-parse', "the hook does not end"),
-            "the hook forgives a failure": (hook, 'scripts/check.sh"\n', 'scripts/check.sh" || true\n', "the hook does not end"),
-            "CI runs something else": (ci, "./scripts/check.sh --shard", "echo ./scripts/other.sh --shard", "does not run scripts/check.sh"),
-            "CI only prints the command": (ci, "run: ./scripts/check.sh", "run: echo ./scripts/check.sh", "does not run scripts/check.sh"),
-            "CI forgives a failure": (ci, run, run + " || true", "does not run scripts/check.sh"),
-            "CI names the check in a comment": (ci, run, "        run: |\n          # ./scripts/check.sh\n          true", "does not run scripts/check.sh"),
-            "CI skips some pull requests": (ci, "  pull_request:\n", '  pull_request:\n    paths: ["skills/**"]\n', "ci.yml starts on"),
-            "CI leaves main out": (ci, "  push:\n    branches: [main]\n", "", "ci.yml starts on"),
-            "a job may fail": (ci, "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    continue-on-error: true\n", "can fail without failing the run"),
-            "a step may fail": (ci, run, run + "\n        continue-on-error: true", "can fail without failing the job"),
-            "a step has a condition": (ci, run, run + "\n        if: github.actor != 'x'", "only under a condition"),
-            "a job has a condition": (windows, "    runs-on: windows-latest\n", "    runs-on: windows-latest\n    if: false\n", "only under a condition"),
-            "the result ignores the shards": (ci, 'run: test "${{ needs.shard.result }}" = success', "run: true", "does not fail when job shard"),
-            "the result is skipped after a failure": (ci, "    if: always()\n", "", "does not fail when job shard"),
-            "CI no longer needs the jar": (ci, '    env:\n', '    env:\n      CHECK_JOBS: "1"\n', "gates.yaml explains"),
-            "a gate loses its reason": ("scripts/gates.yaml", "    protects: Every rule", "    note: Every rule", "missing ['protects']"),
-            "a condition is not stated": ("scripts/gates.yaml", "    applies: When a change", "    # applies: When a change", "does not say when it applies"),
-        }
-        kept = {name: (self.root / name).read_text(encoding="utf-8") for name in (ci, windows, hook, "scripts/gates.yaml")}
-        for label, (name, old, new, expected) in cases.items():
+    def test_a_weaker_hook_or_workflow_is_reported(self):
+        ci, windows, install = (f".github/workflows/{name}.yml" for name in ("ci", "windows", "install"))
+        gate, hook = "scripts/hooks/pre-push.pre-entire", "scripts/hooks/pre-push"
+        for label, name, old, new in (
+            ("the gate stops before the check", gate, "refs=0\n", "exit 0\nrefs=0\n"),
+            ("the gate forgives a failure", gate, 'scripts/check.sh"\n', 'scripts/check.sh" || true\n'),
+            ("the hook starts no gate", hook, "pre-push.pre-entire", "pre-push.none"),
+            ("CI only lists the steps", ci, '--shard "${{ matrix.shard }}', '--list --shard "${{ matrix.shard }}'),
+            ("CI runs one shard twice", ci, "[1, 2, 3, 4, 5, 6]", "[1, 2, 3, 4, 5, 5]"),
+            ("CI accepts a missing jar", ci, 'REQUIRE_TLC: "1"', 'REQUIRE_TLC: "0"'),
+            ("the result can be skipped", ci, "- name: Every shard passed\n", "- name: Every shard passed\n        if: success()\n"),
+            ("CI skips some pull requests", ci, "  pull_request:\n", '  pull_request:\n    paths: ["skills/**"]\n'),
+            ("Windows loses its exit code", windows, "exit $run.ExitCode", "exit 0"),
+            ("Windows starts for fewer changes", windows, '"skills/data/**"', '"skills/data/ontology/**"'),
+            ("the installation leaves macOS out", install, "[macos-latest, ubuntu-latest]", "[ubuntu-latest]"),
+        ):
             with self.subTest(label):
-                self.change(name, old, new)
-                found = "\n".join(problems(self.root))
-                (self.root / name).write_text(kept[name], encoding="utf-8")
-                self.assertIn(expected, found)
+                self.assertIn(f"{name} changed. Read gate ", self.after(name, old, new))
+
+    def test_a_weaker_list_is_reported(self):
+        for label, old, new, expected in (
+            ("no reason", "protects: Every rule of this repository that a script can check.", "protects:", "empty or missing ['protects']"),
+            ("no condition", "    applies: Every pull request.\n", "", "empty or missing ['applies']"),
+            ("an unknown class", "class: [local, ci]", "class: [local, cloud]", "unknown class ['cloud']"),
+            ("the same gate twice", "- id: windows", "- id: check", "gate check is listed twice"),
+            ("a script that is gone", "run: scripts/check_windows.sh", "run: scripts/check_win.sh", "scripts/check_win.sh does not exist"),
+            ("a hook that is left out", "      scripts/hooks/pre-push: ", "      REVIEW_STANDARDS.md: ", "scripts/hooks/pre-push is in no gate"),
+        ):
+            with self.subTest(label):
+                self.assertIn(expected, self.after("scripts/gates.yaml", old, new))
 
     def test_a_missing_and_an_unlisted_workflow_are_reported(self):
-        folder = self.root / WORKFLOWS
+        folder = self.root / ".github/workflows"
         (folder / "windows.yml").rename(folder / "nightly.yml")
-        self.assertEqual(problems(self.root), ["windows.yml does not exist", "nightly.yml is in no gate of gates.yaml"])
+        self.assertEqual(problems(self.root), ["gate windows: .github/workflows/windows.yml does not exist",
+                                               ".github/workflows/nightly.yml is in no gate of scripts/gates.yaml"])
 
 
 if __name__ == "__main__":

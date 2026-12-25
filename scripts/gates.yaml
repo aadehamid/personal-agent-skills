@@ -1,47 +1,66 @@
-# The gates of this repository: what each one is for, where it runs and what it stops.
-# scripts/test_gates.py compares this file with the hook and the workflows, so change them together.
-# The check steps themselves are listed by `scripts/check.sh --list`, not here.
+# The gates of this repository: what each one protects, what starts it and what it stops.
 #
-# class is one of: local, ci, release, conditional, scheduled, qualification, integration, advisory.
-# A gate can have more than one.
+# `files` holds the SHA-256 of each hook and workflow that starts the gate. When one of them changes, the check fails
+# and prints the new value. Read the entry again, correct it if the gate changed, and then put the new value here.
+# The steps of the main check are not repeated here: `scripts/check.sh --list` prints them.
+#
+# class is one or more of: local, ci, release, conditional, scheduled, qualification, integration, advisory.
 
 gates:
   - id: check
     class: [local, ci]
     protects: Every rule of this repository that a script can check.
-    command: scripts/check.sh
-    hook: scripts/hooks/pre-push.pre-entire
-    workflow: ci.yml
-    result: check
-    runs_on: {push: [main], pull_request: always}
-    stops: Locally, a push. In CI, the reviewer waits for this result before a merge.
-    # A local pass is no proof of a pass in CI. Each key is a variable that ci.yml sets with `env`.
-    differs_in_ci:
-      REQUIRE_TLC: A missing TLC jar is a failure in CI. A local run without the jar skips the model checks.
-    may_skip:
-      - The Docker Compose checks, on a machine without Docker. The run then prints "skip".
+    run: scripts/check.sh
+    files:
+      scripts/hooks/pre-push: 6b2fe11113d4e0a3c96de347e9e16e2d8e068efeaefe1f420a389c9b98696800
+      scripts/hooks/pre-push.pre-entire: 3ecfb8f69197c2ecac2917bf09a94b44a748a84c67bdf0d277238136984f0b71
+      .github/workflows/ci.yml: 1be574bd294605a3ed5a7be61f1cae3de78a2d871b0a80e656f317c65ecd819e
+    applies: Every push from a clone that set the hooks path, every pull request, and every push to main.
+    needs: uv and Git. CI also installs Java and the pinned TLC jar.
+    evidence: The output of the push, and the `check` result of the ci run.
+    stops: A push, by the hook. A merge, because the reviewer waits for the CI result.
+    differs:
+      - CI sets REQUIRE_TLC, so a missing TLC jar fails there. A local run without the jar skips the model checks.
+      - CI splits the steps over several machines. Together they run each step once.
+      - The Docker Compose checks print "skip" where Docker Compose is missing.
+    not_started_when:
+      - The push only deletes branches.
+      - ENTIRE_CHAINING_PRE_PUSH has a value where the push starts, or the gate file is missing or not executable. CI still runs.
 
   - id: windows
     class: [conditional]
     protects: The data skills run on Windows, without administrator rights and on Python 3.11.
-    command: scripts/check_windows.sh
-    workflow: windows.yml
-    result: windows
-    runs_on: {push: [main], pull_request: paths}
-    applies: When a change touches a path that the workflow lists. No run on a pull request means not checked, not passed.
-    stops: The reviewer waits for this result before a merge.
+    run: scripts/check_windows.sh
+    files:
+      .github/workflows/windows.yml: 772ad7048a635df64e52e3756ad2100d9ede7d0ba0bf380ab0fbd0b870548523
+    applies: When a change touches a path that the workflow lists. No run means not checked, not passed.
+    needs: uv. The workflow makes an account without administrator rights.
+    evidence: The `windows` result of the run.
+    stops: A merge, because the reviewer waits for the CI result.
 
   - id: install
     class: [conditional, release]
     protects: The packaged skills install, upgrade and uninstall on a new macOS and a new Linux machine.
-    command: scripts/rehearse_install.py
-    workflow: install.yml
-    result: install
-    runs_on: {pull_request: paths, workflow_dispatch: always}
-    applies: When the packaging changes, and by hand before a release.
-    stops: The reviewer waits for this result before a merge. Before a release, a person starts it and reads the result.
+    run: scripts/rehearse_install.py
+    files:
+      .github/workflows/install.yml: 9c644fe73c4c48fa0acd71c56ab4ec69d25109f81956686bc4b4590872efae6b
+    applies: When a change touches a path that the workflow lists, and before a release, when a person starts it.
+    needs: uv, Java, Node, the pinned TLC jar and two public repositories, which the workflow downloads.
+    evidence: The result file that the run uploads for each system.
+    stops: A merge, because the reviewer waits for the CI result. A release, because a person reads the result first.
 
-# What no setting enforces today. Read on 2026-12-25 with
-# `gh api repos/aadehamid/personal-agent-skills/branches/main/protection`, which answered "Branch not protected".
-not_enforced:
-  - GitHub does not require any of these results before a merge. The reviewer's instructions do.
+  - id: independent-review
+    class: [qualification]
+    protects: What no script can check, such as whether a claim follows from its source.
+    run: skills/engineering/way-of-working/references/before-push.md
+    applies: Before a pull request opens, except on the fast path of the way-of-working skill.
+    evidence: The pull request says who reviewed it and what was found.
+    stops: The pull request, by the agent that follows the skill. No script enforces it.
+
+  - id: pull-request-review
+    class: [qualification]
+    protects: Nothing reaches main without a second reading against REVIEW_STANDARDS.md.
+    run: REVIEW_STANDARDS.md
+    applies: Every pull request.
+    evidence: The reviewer's MERGE or HOLD on the pull request, with the commit that it read.
+    stops: A merge, by the reviewer's instructions. GitHub itself requires no result and no review on main.

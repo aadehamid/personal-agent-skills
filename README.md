@@ -118,8 +118,8 @@ Without `--part`, the script checks every target.
 
 `scripts/gates.yaml` lists the gates of this repository: what each one
 protects, where it runs, what it stops, and where a local run differs from CI.
-`scripts/test_gates.py` compares the list with the hook and the workflows, so
-change them together. GitHub itself does not hold back a merge here.
+When a hook or a workflow changes, `scripts/test_gates.py` fails until you read
+its entry again and record the new fingerprint, which the test prints. GitHub itself does not hold back a merge here.
 
 ## Check on Windows
 
