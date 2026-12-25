@@ -1142,7 +1142,9 @@ def test_a_blockquote_reports_the_line_of_its_first_text():
 HTML_CODE = ["<pre>\n{}\n</pre>", "<pre>{}</pre>", "<code>{}</code>", "Read this: <code>{}</code> first.",
              '<pre class="x">\n{}\n</pre>\n\nMore text.', "<PRE>\n{}\n</PRE>", "<pre>\n{}",
              "<pre><code>{}</code></pre>", '<pre>\n<code class="language-python">{}</code>\n</pre>',
-             '<code title="a > b">{}</code>', '<code class="x\ny">{}</code>', "<code>a <code>b</code> {}</code>"]
+             '<code title="a > b">{}</code>', '<code class="x\ny">{}</code>', "<code>a <code>b</code> {}</code>",
+             # In a source, a tag without its closing tag still holds code (hold on 0fe9ed0, 2026-12-25).
+             "<code>{}", "Read this: <code>{}\nMore.", "A <code>stray tag.\n\nThen <code>{}</code> again."]
 
 
 @pytest.mark.parametrize("form", HTML_CODE)
@@ -1192,6 +1194,10 @@ def test_quote_marks_in_html_code_start_no_quotation():
     '<span class="note hidden">Secret token</span>', "<span aria-hidden='true'>Secret token</span>",
     # A tag with a quote left open keeps the wider reading, so its text stays hidden.
     '<span hidden class="x>Secret token</span>',
+    # A value without quotes hides as well (hold on 0fe9ed0, 2026-12-25).
+    "<span class=hidden>Secret token</span>", "<span id=a class=note-hidden>Secret token</span>",
+    "<span style=display:none>Secret token</span>", "<span style=color:red;visibility:hidden>Secret token</span>",
+    "<span aria-hidden=true>Secret token</span>",
 ])
 def test_hidden_text_in_html_code_is_no_evidence(vault, source):
     p = page(vault, "Wiki/summaries/hidden.md", '"Secret token"', sources=[_src(vault, "hidden.md", source)])
@@ -1293,6 +1299,7 @@ def test_private_use_characters_in_the_text_make_no_placeholder(vault, number):
 @pytest.mark.parametrize("source", [
     '<code aria-hidden="false">Run alpha now.</code>', '<code title="hidden example">Run alpha now.</code>',
     '<span title="hidden example">Run alpha now.</span>', '<span data-hidden="1">Run alpha now.</span>',
+    "<span class=unhidden style=color:red>Run alpha now.</span>", "<span title=hidden>Run alpha now.</span>",
 ])
 def test_only_an_attribute_that_hides_makes_text_hidden(vault, source):
     p = page(vault, "Wiki/summaries/shown.md", '"Run alpha now."', sources=[_src(vault, "shown.md", source)])
@@ -1320,3 +1327,22 @@ def test_a_tag_after_a_backslash_is_text(vault):
     src = _src(vault, "both.md", "Use `<b>` and bold now.")
     p = page(vault, "Wiki/summaries/both.md", '"Use \\<b> and <b>bold</b> now."', sources=[src])
     assert_quote_results(p, ("Use \\<b> and bold now.", "verified"))
+
+
+# --- hold on 0fe9ed0 (2026-12-25): values without quotes, and a <code> without its closing tag ---
+
+def test_an_unclosed_code_tag_in_a_source_ends_with_its_paragraph(vault):
+    src = _src(vault, "open.md", "<code>Override __init__.\n\nThe **real** words here, and `__call__`.")
+    p = page(vault, "Wiki/summaries/open.md", '"The real words here" and "Override init."', sources=[src])
+    assert_quote_results(p, ("The real words here", "verified"), ("Override init.", "missing"))
+
+
+def test_an_unclosed_code_tag_on_a_page_hides_no_quotation(vault):
+    src = _src(vault, "real2.md", "real words")
+    p = page(vault, "Wiki/summaries/openpage.md", 'See <code>sample and "invented claim".', sources=[src])
+    assert_quote_results(p, ("invented claim", "missing"))
+
+
+def test_a_citation_in_an_element_hidden_without_quotes_does_not_count():
+    text = 'a <span class=hidden>[x](../../Raw/one.md)</span> b <span title="hidden">[y](../../Raw/two.md)</span>'
+    assert V.md_link_targets(text) == ["../../Raw/two.md"]

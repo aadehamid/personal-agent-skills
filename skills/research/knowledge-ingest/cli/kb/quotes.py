@@ -65,6 +65,7 @@ _STRONG_UNDERSCORE = re.compile(r"(?<![\w\ue000])__(?=\S)((?:(?!__).)+?)(?<=[^\s
 _EM = re.compile(r"(?<![\w*\ue000])([*_])(?=\S)((?:(?!\1).)+?)(?<=[^\s\ue000])\1(?![\w*])")
 _ELLIPSIS = re.compile(r"\s*(?:\[\.\.\.\]|\[…\]|\.\.\.|…)\s*")
 _FOLD = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-"})
+_BLANK_LINE = re.compile(r"\n[ \t]*(?:\r?\n|\r)|\r[ \t]*\r")
 # In an HTML block, these hold literal text up to the first closing tag (CommonMark, HTML blocks, start condition 1).
 _LITERAL_HTML = ("pre", "script", "style", "textarea")
 MIN_WORD_CHARS = 3  # per fragment: fewer word characters cannot be verified meaningfully
@@ -138,14 +139,16 @@ def _literal_elements(text: str) -> list[tuple[int, int]]:
     return found
 
 
-def _code_elements(text: str, *, open_pre: bool) -> list[tuple[int, int, int, int]]:
+def _code_elements(text: str, *, unclosed: bool) -> list[tuple[int, int, int, int]]:
     """(start, start of what it holds, end of that, end) of each outermost `<pre>` and `<code>` element.
 
     What these hold is literal text for a reader: no emphasis, link or quote mark in it is markup. Tags
-    pair as HTML pairs them, so `<code>a <code>b</code> c</code>` is one element. An unclosed `<code>`
-    opens nothing. With `open_pre`, an unclosed `<pre>` runs to the end, as its HTML block does. That
-    suits evidence, where literal text is the stricter reading. On a page it would hide the quotations
-    after it, so there an unclosed `<pre>` opens nothing either."""
+    pair as HTML pairs them, so `<code>a <code>b</code> c</code>` is one element.
+
+    With `unclosed`, an element without its closing tag still holds code: `<pre>` to the end, as its
+    HTML block does, and `<code>` to the end of its paragraph, where HTML closes it. That suits
+    evidence, where literal text is the stricter reading. On a page it would hide the quotations after
+    the tag, so there an unclosed tag opens nothing."""
     tags = [tag for tag in _tags(text) if tag[3] in ("pre", "code")]
     waiting, closer = {"pre": [], "code": []}, {}
     for index, (_, _, closes, name) in enumerate(tags):
@@ -160,8 +163,9 @@ def _code_elements(text: str, *, open_pre: bool) -> list[tuple[int, int, int, in
         if index in closer:
             close_start, pos = tags[closer[index]][:2]
             found.append((start, end, close_start, pos))
-        elif name == "pre" and open_pre:
-            pos = len(text)
+        elif unclosed:
+            paragraph_end = _BLANK_LINE.search(text, end) if name == "code" else None
+            pos = paragraph_end.start() if paragraph_end else len(text)
             found.append((start, end, pos, pos))
     return found
 
@@ -198,7 +202,7 @@ def visible(text: str, *, fragment=False) -> str:
         """Backticks inside <pre> and <code> are characters. A code span found there goes back as written
         before hidden text is removed, so that nothing hidden stays protected inside it."""
         kept, pos = [], 0
-        for _, first, last, _ in _code_elements(t, open_pre=True):
+        for _, first, last, _ in _code_elements(t, unclosed=True):
             kept += [t[pos:first], placeholder.sub(lambda inner: written[int(inner.group(1))], t[first:last])]
             pos = last
         return "".join(kept) + t[pos:]
@@ -206,7 +210,7 @@ def visible(text: str, *, fragment=False) -> str:
     def html_code(t):
         """Protect the text that <pre> and <code> hold."""
         kept, pos = [], 0
-        for _, first, last, _ in _code_elements(t, open_pre=True):
+        for _, first, last, _ in _code_elements(t, unclosed=True):
             for start, end in _code_text(t, first, last):
                 kept.append(t[pos:start])
                 held = placeholder.sub(lambda inner: written[int(inner.group(1))], t[start:end])
@@ -343,7 +347,7 @@ def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
     def html_code(text):
         """Set each <pre> and <code> element aside. One that holds no text leaves only its line ends."""
         kept, pos = [], 0
-        for start, first, last, end in _code_elements(text, open_pre=False):
+        for start, first, last, end in _code_elements(text, unclosed=False):
             raw = text[start:end]
             # Where its first text starts: a line end or `gone` is no text, and nor is a tag inside it.
             shown = next((at + m.start() for at, to in _code_text(text, first, last)
