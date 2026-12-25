@@ -162,7 +162,8 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   worktrees. Entire records no Codex session in a project that Codex does not
   trust. Until the approval, `codex` on a screen stops at "Hooks need review",
   which holds up the review scripts that start it. `codex exec` does not stop,
-  but Entire records it only if the run has `--dangerously-bypass-hook-trust`.
+  but until the approval Entire records it only if the run has
+  `--dangerously-bypass-hook-trust`. After the approval it needs no flag.
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:
