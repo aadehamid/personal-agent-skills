@@ -15,10 +15,10 @@ Read this after a session with repeated review rounds, when the owner corrects h
 
 ## When the owner corrects you
 
-Apply the correction to the work in hand. If it would also hold next time, ask once, before that work goes to review: "Should this be a standing rule?" Put several corrections in one question. A one-off fix, such as a typo or a wrong name, needs no question. While the owner is away, put it in the summary they read next.
+Apply the correction to the work in hand. If it would also hold next time, ask once, before that work goes to review: "Should this be a standing rule?" Put several corrections in one question. A one-off fix, such as a typo or a wrong name, needs no question. While the owner is away, the work goes on and the question waits for the next summary they read.
 
 - **Yes:** give the rule one home by step 2 of the loop, and land it by step 3. A rule for the agent's memory needs no pull request.
-- **No, or no answer:** it holds for this work only. Do not ask about it again.
+- **No, or a reply that leaves the question out:** it holds for this work only. Do not ask about it again.
 
 ## Signals worth a retro
 

@@ -23,8 +23,8 @@ The agent checked each issue on 25 December 2026.
 | [241](https://github.com/aadehamid/personal-agent-skills/issues/241), one rule on consistent gates | Yes. `guardrails.md` still says that a local run and a CI run "cannot differ", and it has no list of gates. | Its own pull request. This repository only. |
 | 243, ask once whether a correction becomes a rule | Yes. No file of the way-of-working skill said it. | The rule is in `improving.md`, "When the owner corrects you". |
 | 245, the rule on flaky tests | Yes. No file of the skill named flaky tests. | The rule is in `guardrails.md`, "One check script, run everywhere". |
-| [108](https://github.com/aadehamid/personal-agent-skills/issues/108), bring three skills up to the release copies | Not as written. It compares copies from November, and those skills have changed here since. No published release of KPI Store 1.2 was found. | Nothing yet. It stays open. |
-| [85](https://github.com/aadehamid/personal-agent-skills/issues/85), a shared library for the review scripts | Ready to close. The branch had conflicts with `main`. | Closed, and the branch is deleted. |
+| [108](https://github.com/aadehamid/personal-agent-skills/issues/108), bring three skills up to the release copies | Not as written. It compares copies from November, and those skills have changed here since. `gh release list -R aadehamid/downstream_oil_and_gas_ontology_release` named no release of KPI Store 1.2. Whether it has shipped is unknown until the owner says so. | Nothing yet. It stays open. |
+| [85](https://github.com/aadehamid/personal-agent-skills/issues/85), a shared library for the review scripts | Ready to close. `git merge-tree --write-tree c2d30257 a0e95c44`, which merges the branch into that day's `main`, reported conflicts. | Closed, and the branch is deleted. |
 
 ## Alternatives considered
 
