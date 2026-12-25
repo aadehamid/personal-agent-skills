@@ -38,14 +38,14 @@ while [ "$#" -gt 0 ]; do
 done
 cores="${CHECK_CORES:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
 case "$cores" in
-  ""|*[!0-9]*|0) echo "check.sh: CHECK_CORES takes a whole number above 0, not '$cores'." >&2; exit 2 ;;
+  ""|*[!0-9]*|0*) echo "check.sh: CHECK_CORES takes a whole number above 0 with no zero in front, not '$cores'." >&2; exit 2 ;;
 esac
 if [ -z "$jobs" ]; then
   jobs="$cores"
   [ "$jobs" -le 8 ] || jobs=8
 fi
 case "$jobs" in
-  ""|*[!0-9]*|0) echo "check.sh: --jobs takes a whole number above 0, not '$jobs'." >&2; exit 2 ;;
+  ""|*[!0-9]*|0*) echo "check.sh: --jobs takes a whole number above 0 with no zero in front, not '$jobs'." >&2; exit 2 ;;
 esac
 shard_index=1
 shard_total=1
@@ -382,9 +382,9 @@ step_seconds="
 # twice its seconds, and give each one to the shard that needs the least time with it. A shard's machine
 # runs its step_alone steps one after another with nothing beside them, and then its other steps side by
 # side on 4 cores. So the time it needs is the seconds of its step_alone steps, plus the longest of its
-# other steps, or a quarter of the sum of those if that is more. Between shards that need the same time,
-# the step goes to the one with the least seconds in all. Without seconds, shard K has step K and every
-# Nth step after it. For any step, an empty shard needs no more time than a shard that has a step, and it
+# other steps, or a quarter of the sum of those, rounded up, if that is more. Between shards that need
+# the same time, the step goes to the one with the least seconds in all. Without seconds and without
+# step_alone steps, shard K has step K and every Nth step after it. For any step, an empty shard needs no more time than a shard that has a step, and it
 # has the least seconds in all. So it gets the step, and with no more shards than steps, every shard gets
 # a step.
 step_weight=()

@@ -78,6 +78,7 @@ class RealSteps(unittest.TestCase):
         for args in (["--shard", "0/3"], ["--shard", "4/3"], ["--shard", "1"], ["--shard", "a/b"], ["--shard", "1/0"],
                      ["--shard", "-1/3"], ["--shard", "1/3/5"], ["--shard", "01/3"], ["--shard", "1/03"],
                      ["--shard", "08/10"], ["--shard", "010/10"], ["--shard"], ["--jobs", "0"], ["--jobs", "two"],
+                     ["--jobs", "00"], ["--jobs", "08"], ["--jobs", "010"],
                      ["--jobs"], ["--everything"]):
             with self.subTest(args=args):
                 p = subprocess.run(["bash", str(CHECK), *args], capture_output=True, encoding="utf-8",
@@ -94,7 +95,7 @@ class RealSteps(unittest.TestCase):
         self.assertEqual(proving, ["step_alone", "step_alone", "step_alone"])
 
     def test_a_number_of_cores_that_makes_no_sense_is_refused(self):
-        for cores in ("0", "many", "-2"):
+        for cores in ("0", "many", "-2", "00", "08", "010"):
             with self.subTest(cores=cores):
                 p = subprocess.run(["bash", str(CHECK), "--list"], capture_output=True, encoding="utf-8",
                                    env=clean_env(CHECK_CORES=cores), cwd=SCRIPTS.parent)
@@ -345,7 +346,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.shard(steps, "2/2"), ["a", "b", "c"])
 
     def test_a_step_alone_adds_its_seconds_and_steps_side_by_side_share_theirs(self):
-        """A step beside others costs its machine nothing while a longer one runs. A step alone always costs."""
+        """A step beside a longer one costs its machine nothing while a core is free. A step alone always costs."""
         steps = ("step_alone 'a' <<'SH'\ntouch \"$OUT/a\"\nSH\n"
                  "step 'b' <<'SH'\ntouch \"$OUT/b\"\nSH\nstep 'c' <<'SH'\ntouch \"$OUT/c\"\nSH\n"
                  'step_seconds="\n10 a\n10 b\n10 c\n"\n')

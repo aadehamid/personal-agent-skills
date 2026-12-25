@@ -136,13 +136,17 @@ class CheckWindows(unittest.TestCase):
 
     def test_arguments_that_make_no_sense_are_refused(self):
         for args in (["--shard"], ["--shard", "0/2"], ["--shard", "3/2"], ["--shard", "1"], ["--shard", "a/2"],
-                     ["--shard", "1/2", "more"], ["--all"], ["1/2"]):
+                     ["--shard", "1/2", "more"], ["--all"], ["1/2"], ["--shard", "01/2"], ["--shard", "1/02"],
+                     ["--shard", "08/10"], ["--shard", "010/10"]):
             with self.subTest(args=args):
                 p = self.check(self.FIVE, *args)
                 self.assertEqual(p.returncode, 2, p)
                 self.assertEqual(self.ran(), [])
-        p = self.check(self.FIVE, CHECK_JOBS="none")
-        self.assertEqual(p.returncode, 2, p)
+        for jobs in ("none", "0", "00", "08", "010"):
+            with self.subTest(jobs=jobs):
+                p = self.check(self.FIVE, CHECK_JOBS=jobs)
+                self.assertEqual(p.returncode, 2, p)
+                self.assertEqual(self.ran(), [])
 
 
 if __name__ == "__main__":

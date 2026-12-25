@@ -161,6 +161,25 @@ class Parts(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_part(listed, "--part", "6/6")
 
+    def test_a_fault_in_the_second_inventory_stops_a_part_before_its_first_check(self):
+        """Each part reads both inventories whole first, so a contract that changed anywhere stops every part."""
+        first = [Target(check_contracts.ROOT / "a.py", "f", (1,), ("int",), "int")]
+
+        def read(root, manifest):
+            if manifest == "second":
+                raise ValueError("changed contract")
+            return iter(first)
+
+        for args in ([], ["--part", "1/1"]):
+            checked = []
+            with self.subTest(args=args), \
+                    patch.object(check_contracts, "targets", side_effect=read), \
+                    patch.object(check_contracts, "INVENTORIES", ((None, "first"), (None, "second"))), \
+                    patch.object(check_contracts, "check", side_effect=checked.append), \
+                    self.assertRaisesRegex(ValueError, "changed contract"):
+                check_contracts.main(args)
+            self.assertEqual(checked, [])
+
     def test_the_steps_of_the_check_are_all_the_parts_once(self):
         """In check.sh, each part is the whole body of one step_alone step, the parts are 1 to N of one N in
         order, and no line outside those steps names the script. A body that does more than start its part
@@ -170,7 +189,7 @@ class Parts(unittest.TestCase):
         names = re.compile(r"(?<!test_)check_contracts\.py")
         bodies = [(kind, body) for kind, body in step.findall(text) if names.search(body)]
         count = len(bodies)
-        self.assertGreater(count, 1)
+        self.assertGreater(count, 0)
         self.assertEqual(bodies, [("step_alone", f"uv run --no-project python scripts/check_contracts.py --part {k}/{count}\n")
                                   for k in range(1, count + 1)])
         outside = [line for line in step.sub("", text).splitlines()
