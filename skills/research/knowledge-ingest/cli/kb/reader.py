@@ -12,7 +12,9 @@ Where this differs from a rendered page, on purpose:
 
 - `<pre>` and `<code>` hold text as written: `<code>__init__</code>` keeps its underscores, where
   CommonMark shows a bold "init" (the owner, 2026-12-25). A link or an image in a closed one is
-  characters too, with its address and title. Tags and character references inside them are still HTML. In a source, a `<code>` that nothing closes holds text as written up to the next blank line.
+  characters too, with its address and title. Tags and character references inside them are still HTML.
+  In a source, one that its paragraph does not close holds text as written up to the next blank line,
+  where CommonMark reads Markdown again.
 - A tag with a name that HTML does not have, like the `<int>` in `vector<int>`, is text.
 - What a closed `<details>` holds counts, because a reader can open it.
 - The marker of a heading, a list item, a block quote or a line across the page stays in a source, so
@@ -325,22 +327,11 @@ class _Reader:
         self.open: list[tuple[str, bool]] = []  # the HTML elements that are open: (name, hides)
         self.hiding = 0  # how many of them hide
         self.in_comment = False
-        self.code_open: list[str] = []  # in a source: `<pre>` and `<code>` that their paragraph does not close
+        self.code_open: list[str] = []  # in a source: `<pre>` and `<code>` that are open
         self.tokens = _MARKDOWN.parse(text, {"source": source})
         if any(token.level >= MAX_NESTING - 1 for token in self.tokens):
             raise TooDeep("block quotes or lists are nested too deep to read all of the text")
         self.lines = re.split(r"\r\n|\n|\r", text)
-        self.closers_left = self._closers()
-
-    def _closers(self) -> dict[str, int]:
-        """How many closing tags `</pre>` and `</code>` the text has outside a closed element."""
-        left = dict.fromkeys(_CODE_TAGS, 0)
-        for token in self.tokens:
-            for part in (_html(token.content) if token.type == "html_block" else
-                         [p for t in token.children or () if t.type == "html_inline" for p in _html(t.content)]):
-                if part.kind == "close" and part.name in left:
-                    left[part.name] += 1
-        return left
 
     # --- the state that HTML tags change, which runs on from block to block
 
@@ -502,15 +493,13 @@ class _Reader:
     def _code_tag(self, tag: _Html):
         if tag.kind == "open":
             self.code_open.append(tag.name)
-        else:
-            self.closers_left[tag.name] -= 1
-            if tag.name in self.code_open:
-                self.code_open.remove(tag.name)
+        elif tag.name in self.code_open:
+            self.code_open.remove(tag.name)
 
     def _between(self, line: int):
-        """At a blank line, a `<code>` that nothing closes later holds no more text."""
+        """At a blank line CommonMark reads Markdown again, whether or not the closing tag comes later."""
         if self.code_open and line and not self.lines[line - 1].strip(" \t>"):
-            self.code_open = [name for name in self.code_open if name == "pre" or self.closers_left[name] > 0]
+            self.code_open = []
 
     # --- the whole text
 
@@ -555,8 +544,6 @@ class _Reader:
         pairs = _pairs(enumerate(parts))
         closed = {*pairs, *pairs.values()}
         for index, part in enumerate(parts):
-            if part.name in _CODE_TAGS and part.kind == "close":
-                self.closers_left[part.name] -= 1
             if part.name in _CODE_TAGS and index not in closed:
                 if part.kind == "open":
                     self.code_open.append(part.name)

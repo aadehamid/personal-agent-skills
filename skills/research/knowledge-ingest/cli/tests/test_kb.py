@@ -1568,6 +1568,20 @@ def test_a_link_in_html_code_is_text_as_written_and_a_closed_details_can_be_open
     assert quotes.visible("<details>\n<summary>alpha</summary>\nbeta\n</details>") == "alpha beta"
 
 
+@pytest.mark.parametrize("source", [
+    "<code>start\n\nOverride __init__. </code>",
+    "alpha <pre>start\n\nOverride __init__. </pre>",
+    "<div>\n<pre>start\n\nOverride __init__.\n\n</pre>\n</div>",
+    "<code>start\n\nOverride __init__.\n\nend</code>\n\n<code>x</code>",
+])
+def test_open_code_ends_at_a_blank_line_even_when_its_closing_tag_comes_later(vault, source):
+    """CommonMark reads Markdown again after the blank line, so a reader sees a bold "init" (hold on aa35967)."""
+    src = _src(vault, "blank.md", source)
+    for quoted, verdict in (("Override init.", "verified"), ("Override `__init__`.", "missing")):
+        p = page(vault, "Wiki/summaries/blank.md", f'"{quoted}"', sources=[src])
+        assert_quote_results(p, (quoted, verdict))
+
+
 def test_dots_inside_code_split_no_quotation(vault):
     """"..." in code is code. Two halves of `foo...bar` with other words between them are no match."""
     for source, verdict in (("Use <code>foo...bar</code> now.", "verified"), ("Use foo extra bar now.", "missing")):

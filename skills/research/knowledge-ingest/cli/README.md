@@ -39,8 +39,8 @@ each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reaso
     ([decision](../../../../docs/decisions/2026-12-25-quote-reader.md)): `__init__` keeps
     its underscores, so a quotation that drops them is MISSING. A tag in them is still a
     tag, and hidden text is still hidden.
-  - In a source, a `<code>` without its closing tag holds text as written to the next blank
-    line, and a `<pre>` to the end. Links and images after it are still links and images.
+  - In a source, a `<code>` or `<pre>` that its paragraph does not close holds text as written
+    to the next blank line. Links and images after it are still links and images.
     On a page such a tag opens nothing, so it can exempt no quotation.
   - A link in a closed `<code>` is text as written too, with its address and title.
   - What a closed `<details>` holds counts, because a reader can open it.
