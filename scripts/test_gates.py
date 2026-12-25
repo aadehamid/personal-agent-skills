@@ -3,9 +3,10 @@
 gates together.
 
 The list holds a fingerprint of each hook and workflow, so every change to one is reported, also a harmless one: a
-script cannot tell a weaker gate from an equal one, and a person reading the entry can. What the fingerprint does not
-see is a change inside the script that a gate runs, or a gate that never ran."""
+script cannot tell a weaker gate from an equal one, and a person reading the entry can. The tests do not see a change
+inside the script that a gate runs, a gate that never ran, or a review that is taken off the list."""
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -47,6 +48,8 @@ def problems(root):
             if not (root / file).is_file():
                 found.append(f"gate {name}: {file} does not exist")
                 continue
+            if file.startswith("scripts/hooks/") and not os.access(root / file, os.X_OK):
+                found.append(f"gate {name}: {file} is not executable, so it is left out without a word")
             now = hashlib.sha256((root / file).read_bytes()).hexdigest()
             if now != recorded:
                 found.append(f"{file} changed. Read gate {name} in scripts/gates.yaml again, correct it, then record {now}")
@@ -97,6 +100,14 @@ class Gates(unittest.TestCase):
         ):
             with self.subTest(label):
                 self.assertIn(f"{name} changed. Read gate ", self.after(name, old, new))
+
+    def test_a_hook_that_cannot_run_is_reported(self):
+        for name in ("pre-push", "pre-push.pre-entire"):
+            with self.subTest(name):
+                path = self.root / "scripts/hooks" / name
+                path.chmod(0o644)
+                self.assertEqual(problems(self.root), [f"gate check: scripts/hooks/{name} is not executable, so it is left out without a word"])
+                path.chmod(0o755)
 
     def test_a_weaker_list_is_reported(self):
         for label, old, new, expected in (
