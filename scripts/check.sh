@@ -343,11 +343,12 @@ while IFS= read -r script; do
 done < <(git ls-files 'scripts/*.sh' 'scripts/hooks/*' 'skills/*/*/scripts/*.sh' 'skills/*/*/templates/*.sh')
 SH
 
-# The seconds that the slow steps take in CI, on a machine with 4 cores. A step takes longer when more
-# steps run beside it: "ontology-discovery skill scripts #1" took 111 seconds beside five steps and 197
-# beside eleven. So each number is the least that the step took in four runs (51709237320, 51749753275,
-# 51752664603 and 51753249063), which is the nearest to its time with free cores. --shard uses them to
-# give every shard about the same time. A step that is not listed counts as 5 seconds. The
+# The seconds that the slow steps take in CI, on a machine with 4 cores. A step takes longer on a machine
+# with more steps: "ontology-discovery skill scripts #1" took 111 seconds on a machine with six steps and
+# 197 on one with twelve. So each number is the least that the step took in four runs (51709237320,
+# 51749753275, 51752664603 and 51753249063; the two CrossHair parts ran in the last two only). No run
+# measured a step with every core free, so these are the best numbers the runs give, and no more.
+# --shard uses them to give every shard about the same time. A step that is not listed counts as 5 seconds. The
 # numbers need not be exact: a wrong one makes the shards uneven, and every step still runs once.
 # After a step gets slow, or a slow step is added, put its seconds here.
 step_seconds="
@@ -379,16 +380,21 @@ step_seconds="
 
 # The steps of this run: all of them, or one shard. Every step goes to one shard, so the N shards together
 # run every step once. To make the shards, take the steps slowest first, a step_alone step as if it took
-# twice its seconds, and give each one to the shard that needs the least time with it. A shard's machine
-# runs its step_alone steps one after another with nothing beside them, and then its other steps side by
-# side. Its 4 cores do the work of about two steps at a time: in the four runs named at step_seconds, a
-# machine with five or more steps got through 1.3 to 2.7 seconds of those numbers in a second. So the
-# time it needs is the seconds of its step_alone steps, plus the longest of its other steps, or half of
-# the sum of those, rounded up, if that is more. Between shards that need
-# the same time, the step goes to the one with the least seconds in all. Without seconds and without
-# step_alone steps, shard K has step K and every Nth step after it. For any step, an empty shard needs no more time than a shard that has a step, and it
-# has the least seconds in all. So it gets the step, and with no more shards than steps, every shard gets
-# a step.
+# twice its seconds, and give each one to the shard that needs the least time with it.
+#
+# The time a shard needs is an estimate for a CI machine, which has 4 cores and runs 4 steps at a time.
+# Such a machine runs its step_alone steps one after another with nothing beside them, and then its
+# other steps side by side. So the estimate is the seconds of the step_alone steps, plus the longest of
+# the other steps, or half of the sum of those, rounded up, if that is more. (With two steps at a time
+# on 4 cores, a step_alone step runs beside another step. The estimate adds its seconds all the same.)
+# The half comes from runs 51752664603 and 51753249063: the two machines with twelve and thirteen
+# steps took 166 to 197 seconds for steps whose least seconds in the four runs sum to 438 and 446, which
+# is 2.2 to 2.7 of those seconds in a second.
+#
+# Between shards that need the same time, the step goes to the one with the least seconds in all.
+# Without seconds and without step_alone steps, shard K has step K and every Nth step after it. For any
+# step, an empty shard needs no more time than a shard that has a step, and it has the least seconds in
+# all. So it gets the step, and with no more shards than steps, every shard gets a step.
 step_weight=()
 index=0
 while [ "$index" -lt "${#step_names[@]}" ]; do
