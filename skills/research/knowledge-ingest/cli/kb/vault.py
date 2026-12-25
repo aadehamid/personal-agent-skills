@@ -226,18 +226,6 @@ def markdown_lines(text: str):
     yield from zip(kinds, lines)
 
 
-def markdown_chunks(text: str):
-    """Like `markdown_lines`, with the lines of one paragraph joined: a code span can run over several
-    lines of a paragraph, and never past its end. The lines keep their block markers, such as "> " or "- "."""
-    kinds, lines, paragraphs = _layout(text)
-    ends = dict(paragraphs)
-    i = 0
-    while i < len(lines):
-        end = ends.get(i, i + 1)
-        yield kinds[i], "".join(lines[i:end])
-        i = end
-
-
 def strip_fences(text: str) -> str:
     """Omit fenced blocks without changing the handling of indented citations."""
     return "".join(line for kind, line in markdown_lines(text) if kind not in ("code", "fence"))

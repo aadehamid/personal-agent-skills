@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import random
+import re
+import time
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
+from markdown_it import MarkdownIt
 from typer.testing import CliRunner
 
 from kb import checks, citers, config, coverage, dupes, quotes
@@ -866,9 +871,13 @@ def test_quotes_sources_frontmatter_must_be_typed(vault):
     assert r.exit_code == 1 and any("`sources` must be a list, got dict" in f for f in r.failures)
 
 
-@pytest.mark.parametrize("text", ["a_b_c", "x*y*z", "a__b__c"])
-def test_quotes_keep_paired_in_word_delimiters(text):
-    assert quotes.visible(text) == text
+@pytest.mark.parametrize("text,expected", [
+    ("a_b_c", "a_b_c"), ("a__b__c", "a__b__c"),
+    # CommonMark reads an asterisk inside a word as emphasis: a reader sees an italic "y".
+    ("x*y*z", "xyz"), ("x*y", "x*y"), ("x * y * z", "x * y * z"),
+])
+def test_quotes_read_in_word_delimiters_as_commonmark_does(text, expected):
+    assert quotes.visible(text) == expected
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -1122,7 +1131,7 @@ def test_text_after_a_closing_literal_html_tag_is_checked():
         ('<pre>\ncode\n</pre> "real words"', [("real words", 3)]),
         ('<div>\n<pre>\n"real words"\n</pre>\n</div>', []),
         ('<div>\n<pre>\n"code"\n</pre>\n"real words"\n</div>', [("real words", 5)]),
-        ('<pre>\n"never closed"', []),
+        ('<pre>\n"never closed"', [("never closed", 2)]),  # without its end, it can exempt no quotation
     ):
         found, problems = quotes.extract(page)
         assert not problems, page
@@ -1457,3 +1466,214 @@ def test_a_closed_code_element_holds_text_as_written(vault):
     src = _src(vault, "closedcode.md", "call <code>a[0](1)</code> here")
     p = page(vault, "Wiki/summaries/closedcode.md", '"call `a[0](1)` here"', sources=[src])
     assert_quote_results(p, ("call `a[0](1)` here", "verified"))
+
+
+# ------------------------------------------- the reader, on the CommonMark and HTML parsers
+
+SECRET = "Secret token"
+
+
+@pytest.mark.parametrize("source", [
+    # A link's address or title, however it is written.
+    'See [alpha](url "note (1)\nSecret token") now.',
+    'See [alpha](url "say \\"hi\\" (1) Secret token") now.',
+    "See [alpha](url 'it\\'s (1) Secret token') now.",
+    "See [alpha](url (note \\) Secret token)) now.",
+    'See [alpha](url\\)x "Secret token") now.',
+    'See [alpha](https://example.org/f(g(x)) "Secret token") now.',
+    # A tag after an escaped image or link, or after a backslash inside HTML.
+    '\\![x](a.png)<span title="Secret token">Public</span>',
+    '\\[](url)<span title="Secret token">Public</span>',
+    '<pre>\\<span title="Secret token">Public</span></pre>',
+    '<div>\n\\<span title="Secret token">Public</span>\n</div>',
+    '<pre>a\\</pre>\n\n[docs](url "Secret token")',
+    # Backticks inside <pre>, and a </code> that comes only later.
+    "<span hidden><pre>`</span>` Secret token</pre></span>",
+    '<code>intro\n\nSee [docs](url "Secret token") and </code>.',
+    # An attribute value is decoded before it is read.
+    '<span style="display:&#x6e;one" aria-hidden="false">Secret token</span>',
+    # Before Python 3.13, html.parser stops at a "&#" without a number.
+    "<div>\n&#\n<span hidden>Secret token</span>\n</div>",
+    "<div>\n&# ; <span hidden>Secret token</span>\n</div>",
+    # CommonMark ends the block of a <div> at a blank line. A browser reads the comment to its end.
+    "<div>\n<!--\n\nSecret token\n\n-->\n</div>",
+    "<div>\n<!-- one\n\n- Secret token\n\ntwo -->\n</div>",
+    "<div>\n<!--\n\n<p>one</p>\n\nSecret token\n\n-->\n</div>",
+    "<div>\n<!--\n\n`-->` Secret token\n-->\n</div>",
+    "<div>\n<!--\n\n```mermaid\nA --> B\nSecret token\n```\n\nSecret token\n\n-->\n</div>",
+    "<div hidden>\n<!--\n\n</div>\n\n-->\n\nSecret token\n\n</div>",
+    "<span hidden>one <!-- two\n\nthree </span>\n\n--> Secret token</span>",
+])
+def test_text_that_no_reader_sees_is_no_evidence(source):
+    assert SECRET not in quotes.visible(source)
+
+
+@pytest.mark.parametrize("body", [
+    '[a](u "note (1)\nx") real words "invented claim" [b](u "note (2)\nend")',
+    '<div>\n<a "invented claim"',
+    '<div>\n&# ;\n"invented claim"\n</div>',
+    "<div>\n&quotinvented claim&quot; yes\n</div>",
+    "They say &quot;invented claim&quot; here.",
+    '<div><pre>\n</div>\n"invented claim"',
+])
+def test_a_quotation_that_a_reader_sees_is_checked(body):
+    found, problems = quotes.extract(body)
+    assert not problems
+    assert ["invented claim"] in [q.fragments for q in found]
+
+
+@pytest.mark.parametrize("body", [
+    '<!-- Write "none given" here. -->',
+    '<!--\nWrite "none given"\n\nhere.\n-->',
+    'Text <!-- "none given" --> here.',
+    '<Tab title="none given">',
+    'See [docs](url "none given") here.',
+])
+def test_a_quotation_that_no_reader_sees_is_not_checked(body):
+    assert quotes.extract(body) == ([], [])
+
+
+@pytest.mark.parametrize("body", [
+    '"<code>alpha <span hidden>beta</span> words</code>"',
+    '"alpha <span hidden>beta</span> words"',
+    '"alpha <span hidden><code>beta</code></span> words"',
+    '<div>\n"alpha <span hidden>beta</span> words"\n</div>',
+    '<div>\n"<code>alpha <span hidden>beta</span> words</code>"\n</div>',
+    '> alpha <span style="display:none">beta</span> words',
+])
+def test_a_hidden_word_is_no_part_of_a_quotation_on_a_page(vault, body):
+    for source, verdict in (("alpha beta words", "missing"), ("alpha words", "verified")):
+        src = _src(vault, "hid.md", source)
+        r = quotes.run(page(vault, "Wiki/summaries/hid.md", body, sources=[src]), None, [])
+        assert [row["verdict"] for row in r.data["quotes"]] == [verdict]
+
+
+@pytest.mark.parametrize("body", [
+    '<span hidden>"invented claim"</span>', '<div hidden>\n\n"invented claim"\n\n</div>',
+    '<div hidden>\n"invented claim"\n</div>', '<div hidden>\n\n> invented claim\n\n</div>',
+])
+def test_a_quotation_that_is_hidden_as_a_whole_is_still_checked(body):
+    found, problems = quotes.extract(body)
+    assert not problems and [q.fragments for q in found] == [["invented claim"]]
+
+
+def test_a_comment_over_a_blank_line_on_a_page_exempts_no_quotation():
+    """One forgotten "-->" would exempt the rest of the page."""
+    found, problems = quotes.extract('<div>\n<!--\n\n"invented claim"\n\n</div>')
+    assert not problems and [q.text for q in found] == ["invented claim"]
+
+
+def test_a_link_in_html_code_is_text_as_written_and_a_closed_details_can_be_opened():
+    assert quotes.visible('<code>[alpha](url "beta")</code>') == '[alpha](url "beta")'
+    assert quotes.visible("<details>\n<summary>alpha</summary>\nbeta\n</details>") == "alpha beta"
+
+
+@pytest.mark.parametrize("source", [
+    "<code>start\n\nOverride __init__. </code>",
+    "alpha <pre>start\n\nOverride __init__. </pre>",
+    "<div>\n<pre>start\n\nOverride __init__.\n\n</pre>\n</div>",
+    "<code>start\n\nOverride __init__.\n\nend</code>\n\n<code>x</code>",
+])
+def test_open_code_ends_at_a_blank_line_even_when_its_closing_tag_comes_later(vault, source):
+    """CommonMark reads Markdown again after the blank line, so a reader sees a bold "init" (hold on aa35967)."""
+    src = _src(vault, "blank.md", source)
+    for quoted, verdict in (("Override init.", "verified"), ("Override `__init__`.", "missing")):
+        p = page(vault, "Wiki/summaries/blank.md", f'"{quoted}"', sources=[src])
+        assert_quote_results(p, (quoted, verdict))
+
+
+def test_dots_inside_code_split_no_quotation(vault):
+    """"..." in code is code. Two halves of `foo...bar` with other words between them are no match."""
+    for source, verdict in (("Use <code>foo...bar</code> now.", "verified"), ("Use foo extra bar now.", "missing")):
+        src = _src(vault, "dots.md", source)
+        p = page(vault, "Wiki/summaries/dots.md", '"Use <code>foo...bar</code> now."', sources=[src])
+        assert_quote_results(p, ("Use <code>foo...bar</code> now.", verdict))
+
+
+def test_text_after_a_comment_that_runs_over_a_blank_line_is_evidence():
+    assert quotes.visible("<div>\n<!-- one\n\ntwo --> alpha words\n</div>\n\nbeta") == "alpha words beta"
+
+
+@pytest.mark.parametrize("code", ["<code>alpha<br>words</code>", "<div>\n<code>alpha<br>words</code>\n</div>"])
+def test_a_break_inside_code_is_a_space_on_a_page_as_in_a_source(vault, code):
+    src = _src(vault, "br.md", code)
+    p = page(vault, "Wiki/summaries/br.md", code.replace("<code>", '"Run <code>').replace("</code>", '</code>"'), sources=[src])
+    assert [q.fragments for q in quotes.extract(V.split_frontmatter(V.read(p))[1])[0]] == [["Run alpha words"]]
+    assert quotes.visible(code) == "alpha words"
+
+
+def test_a_backslash_before_a_run_of_backticks_in_html_code():
+    assert quotes.visible("<code>\\``alpha</code> omega") == "\\``alpha omega"
+
+
+@pytest.mark.parametrize("marker", ["> ", "- "])
+def test_text_nested_too_deep_for_the_parser_is_reported(vault, marker):
+    """The CommonMark parser drops what is nested deeper than its limit, without a word."""
+    deep = marker * 150 + "alpha words"
+    src = _src(vault, "deep.md", deep)
+    r = quotes.run(page(vault, "Wiki/summaries/deep.md", '"alpha words"', sources=[src]), None, [])
+    assert r.exit_code == 1 and any("nested too deep" in f for f in r.failures)
+    src = _src(vault, "flat.md", "alpha words")
+    r = quotes.run(page(vault, "Wiki/summaries/deep.md", deep, sources=[src]), None, [])
+    assert r.exit_code == 1 and any("nested too deep" in f for f in r.failures)
+
+
+def test_many_open_tags_are_read_in_reasonable_time():
+    """The reader before this one took 12 seconds for the first text. This one takes about a second for each."""
+    table = "<table>\n" + "<tr><td>alpha words</td></tr>\n" * 30000 + "</table>"
+    for text in ("<a " * 20000 + ">", "<span> " * 20000, "<code>" * 20000, table):
+        for read in (quotes.visible, quotes.extract):
+            start = time.perf_counter()
+            read(text)
+            assert time.perf_counter() - start < 8, (read.__name__, text[:20])
+
+
+class _RenderedPage(HTMLParser):
+    """The text that a browser shows of the HTML that CommonMark renders: a second reading, by other code."""
+
+    BREAKS = ("p", "div", "li", "ul", "ol", "h1", "h2", "pre", "blockquote", "br", "hr")
+
+    def __init__(self, markdown: str):
+        super().__init__(convert_charrefs=True)
+        self.shown, self.open = [], []
+        self.feed(MarkdownIt("commonmark").render(markdown))
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.BREAKS:
+            self.shown.append(" ")
+        if tag not in ("br", "img", "hr"):
+            self.open.append((tag, "hidden" in dict(attrs)))
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.open) - 1, -1, -1):
+            name = self.open[index][0]
+            if name == tag:
+                del self.open[index:]
+                break
+            if name in self.BREAKS and tag not in self.BREAKS:
+                break
+        if tag in self.BREAKS:
+            self.shown.append(" ")
+
+    def handle_data(self, data):
+        if not any(hidden for _, hidden in self.open):
+            self.shown.append(data)
+
+
+_PIECES = ["alpha", "beta", "gam_ma", "__init__", "a*b", " ", " ", "\n", "\n\n", "*", "**", "_", "__", "`", "``", "\\",
+           "\\*", "[", "](u)", '](u "t (x) y")', "](<u v>)", "![", ")", "(", "&amp;", "&quot;", "&lt;b&gt;", '"', "<b>",
+           "</b>", "<span hidden>zed</span>", "</span>", "<span>", "<!-- c -->", "# ", "> ", "- ", "1. ", "    ", "<br>",
+           '<span title="a > b">', "...", "<div>\n", "\n</div>\n", "<em>", "</em>"]
+# The reader keeps the marker of a heading, a list item, a quote and a line across the page.
+_MARKERS = re.compile(r"(?:^|(?<=\s))(?:#{1,6}|---|[-*+>]|\d+[.)])(?=\s|$)")
+
+
+def test_the_reader_sees_what_the_rendered_page_shows():
+    """4,000 texts put together at random, the same ones in every run."""
+    rnd = random.Random(20261225)
+    for _ in range(4000):
+        text = "".join(rnd.choice(_PIECES) for _ in range(rnd.randint(2, 14)))
+        read, shown = (("".join(_MARKERS.sub(" ", " ".join(t.split())).split()))
+                       for t in (quotes.visible(text), "".join(_RenderedPage(text).shown)))
+        assert read == shown, text

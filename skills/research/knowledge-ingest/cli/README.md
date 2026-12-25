@@ -28,28 +28,33 @@ each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reaso
   `--json`, stdout is always `{"status": "clean"|"fail"|"error", "reports": [...]}`,
   errors included.
 - **`kb quotes` matching:** each source is searched on its own, visible body only (no
-  frontmatter, hidden HTML, comments or image alt text). Only real markdown and real
-  HTML tags are removed, so `vector<int>` stays text. Fragments match on token
+  frontmatter, hidden HTML, comments or image alt text). Fragments match on token
   boundaries, in order, and each needs at least 3 word characters. Changed punctuation
   is DRIFT.
-- **`kb quotes` reading a page:** the CommonMark block parser bounds each paragraph and
-  each blockquote. A blockquote is one quotation, wherever it starts: in a list item too,
-  and with the lines that continue it without `>`. Quote marks pair inside one
-  paragraph, heading or list item. Code is literal, in a source and on a page: a code
-  span, a code block, and the text that `<pre>` and `<code>` hold. Quote marks in code
-  start no quotation, and code inside a quotation stays in it as written. `__init__` in
-  code keeps its underscores, so a quotation that drops them is MISSING. Inside `<pre>`
-  and `<code>`, a tag is still markup and hidden text is still hidden, so
-  `<pre><code>` and highlighted code give their text only.
-- **`kb quotes` reading HTML tags:** a tag is read as HTML writes it. A quoted attribute
-  value can hold `>` and a line end. A tag name inside a comment or an attribute value
-  is text, and `<code-example>` is not `<code>`. `<code>` inside `<code>` is one element.
-  A tag after a backslash, `\<code>`, is text. Two backslashes are one backslash, and the
-  tag after them is a tag. In a source, a tag without its closing tag still holds code:
-  `<pre>` to the end, `<code>` to the next blank line. After such a `<code>`,
-  underscores and asterisks are characters, and a link or an image is still one, so its
-  target, its title and its alt text are no evidence. On a page such a tag opens
-  nothing, so it can hide no quotation.
+- **`kb quotes` reading:** markdown-it-py (CommonMark) finds the blocks, code spans, links,
+  emphasis and tags. Python's `html.parser` reads the tags. So a page and a source read
+  as a browser shows them: `x*y*z` is "xyz", and `&quot;` is a quote mark. `reader.py`
+  lists where it differs from a browser on purpose:
+  - `<code>` and `<pre>` hold **text as written**
+    ([decision](../../../../docs/decisions/2026-12-25-quote-reader.md)): `__init__` keeps
+    its underscores, so a quotation that drops them is MISSING. A tag in them is still a
+    tag, and hidden text is still hidden.
+  - In a source, a `<code>` or `<pre>` that its paragraph does not close holds text as written
+    to the next blank line. Links and images after it are still links and images.
+    On a page such a tag opens nothing, so it can exempt no quotation.
+  - A link in a closed `<code>` is text as written too, with its address and title.
+  - What a closed `<details>` holds counts, because a reader can open it.
+  - A name that HTML does not have is text: `vector<int>`.
+- **`kb quotes` pairing quote marks:** they pair inside one paragraph, heading or list item.
+  A blockquote is one quotation, wherever it starts, with the lines that continue it
+  without `>`. Quote marks and `...` in code mean nothing, and code inside a quotation
+  stays in it as written.
+- **`kb quotes` and what a page hides:** a hidden word inside a quotation is no part of it. A
+  quotation that is hidden as a whole is still checked. A quotation in a comment or in a
+  tag's attribute is not, with one exception: a comment inside an HTML element that runs
+  over a blank line is checked, because a forgotten `-->` would exempt the rest of the page.
+- **`kb quotes` on text nested too deep:** the CommonMark parser drops what is nested deeper
+  than about 50 lists or 100 blockquotes. The command then fails and names the file.
 - **Hidden HTML:** an element is hidden by its own attribute: `hidden`, `aria-hidden="true"`,
   a style with `display:none` or `visibility:hidden`, or a class with the word `hidden`
   (`hidden`, `is-hidden`, `hidden_note`; not `unhidden`).
@@ -72,6 +77,7 @@ each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reaso
 |---|---|
 | `checks.py` | `kb check`: structural Gate A |
 | `quotes.py` | `kb quotes`: quotations verbatim in the page's sources |
+| `reader.py` | What a reader sees of a page or a source, for `kb quotes` |
 | `coverage.py` | `kb coverage`: Raw files no page cites |
 | `dupes.py` | `kb dupes`: same-URL Raw files |
 | `urls.py` | URL identity (`norm()`), shared with `../scripts/url_identity.py` |
