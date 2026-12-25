@@ -57,7 +57,7 @@ _EM = re.compile(r"(?<![\w*\ue000])([*_])(?=\S)((?:(?!\1).)+?)(?<=[^\s\ue000])\1
 _ELLIPSIS = re.compile(r"\s*(?:\[\.\.\.\]|\[…\]|\.\.\.|…)\s*")
 _FOLD = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-"})
 # An HTML block of these kinds holds literal text up to its closing tag (CommonMark, HTML blocks, start condition 1).
-_LITERAL_HTML = re.compile(r" {0,3}<(?:pre|script|style|textarea)(?:[\s>]|$)", re.I)
+_LITERAL_HTML = re.compile(r"<(pre|script|style|textarea)\b[^>]*>.*?(?:</\1\s*>|\Z)", re.I | re.S)
 MIN_WORD_CHARS = 3  # per fragment: fewer word characters cannot be verified meaningfully
 # A token may only open after one of these (or start/whitespace) and close before one of
 # these (or end/whitespace), so a quotation can never start or end inside a token.
@@ -187,65 +187,83 @@ class Quote:
 
 
 def _blocks(body: str):
-    """(kind, first line from 0, texts) for each top-level blockquote and each other run of inline text.
+    """(kind, parts) for each top-level blockquote and each other run of inline text.
 
-    A text is what the parser hands to its inline rules for one paragraph, heading or HTML block: block
-    markers and indentation are gone, and line k of it is line `first + k` of that block. A blockquote
-    has one text for every such run inside it, at any depth, so a list item can open one and a line
-    without ">" can continue it. Fenced and indented code never gets here, and neither does an HTML
-    block that holds literal text."""
-    depth, first, parts = 0, 0, []
+    A part is (first line from 0, text, is HTML block). The text is what the parser hands to its inline
+    rules for one paragraph, heading or HTML block: block markers and indentation are gone, and line k
+    of it is line `first + k` of the page body. A blockquote has one part for every such run inside it,
+    at any depth, so a list item can open one and a line without ">" can continue it. Every other run is
+    a kind "prose" with one part. Fenced and indented code never gets here."""
+    depth, parts = 0, []
     for token in V.MARKDOWN.parse(body):
         if token.type == "blockquote_open":
             if not depth:
-                first, parts = token.map[0], []
+                parts = []
             depth += 1
         elif token.type == "blockquote_close":
             depth -= 1
             if not depth:
-                yield "blockquote", first, parts
-        elif token.type == "inline" or (token.type == "html_block" and not _LITERAL_HTML.match(token.content)):
+                yield "blockquote", parts
+        elif token.type in ("inline", "html_block"):
+            part = (token.map[0], token.content, token.type == "html_block")
             if depth:
-                parts.append(token.content)
+                parts.append(part)
             else:
-                yield "prose", token.map[0], [token.content]
+                yield "prose", [part]
 
 
 def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
     """Quotations in a page body, plus failures for blocks whose quote marks do not pair."""
-    # A code span is set aside while the quote marks are paired and the markup is removed, then put back
-    # as written: quote marks in code open no quotation, and code inside a quotation stays part of it.
-    marker = "\ue001"
+    # Two private-use markers that the body does not hold. `marker` stands where a code span was. `gone`
+    # stands for one line end that removed text held: it counts as a line and is no character of a
+    # quotation, so text on both sides of a removed link target or code span stays joined as written.
+    marker, gone = "\ue001", "\ue002"
     while marker in body:
         marker += "\ue001"
+    while gone in body:
+        gone += "\ue002"
     literals = []
 
     def aside(code, raw):
+        """A code span is set aside while the quote marks are paired and the markup is removed, then put
+        back as written: quote marks in code open no quotation, and code inside a quotation stays in it."""
         literals.append(raw)
-        # The line ends stay, so every later line keeps its number.
-        return f"{marker}{len(literals) - 1}{marker}" + "\n" * raw.count("\n")
+        return f"{marker}{len(literals) - 1}{marker}" + gone * raw.count("\n")
 
     def text_of(span: str) -> str:
-        span = re.sub(marker + r"([0-9]+)" + marker, lambda m: literals[int(m.group(1))], span)
+        span = re.sub(marker + r"([0-9]+)" + marker, lambda m: literals[int(m.group(1))], span.replace(gone, ""))
         return " ".join(line.strip() for line in span.split("\n") if line.strip())
 
     def lines_kept(pattern, replacement, text):
-        """Substitute, and keep the line ends that the removed text held."""
+        """Substitute, and keep count of the line ends that the removed text held."""
         def swap(m):
             new = m.expand(replacement)
-            return new + "\n" * (m.group(0).count("\n") - new.count("\n"))
+            return new + gone * (m.group(0).count("\n") - new.count("\n"))
         return pattern.sub(swap, text)
 
+    def plain(text, html):
+        """The text with code spans set aside and tags removed. In an HTML block, what <pre>, <script>,
+        <style> and <textarea> hold is literal, so it goes; text after the closing tag stays."""
+        if html:
+            text = lines_kept(_LITERAL_HTML, "", text)
+        return _TAG.sub("", _AUTOLINK.sub(lambda m: m.group(1), _inline(text, aside)))
+
+    def lines_before(text, index):
+        return text.count("\n", 0, index) + text.count(gone, 0, index)
+
     quotes, problems = [], []
-    for kind, first, texts in _blocks(body):
-        # A code span ends inside its own paragraph, so each text is scanned alone.
-        text = "\n".join(_TAG.sub("", _AUTOLINK.sub(lambda m: m.group(1), _inline(x, aside))) for x in texts)
-        line = first + 1 + line_offset
+    for kind, parts in _blocks(body):
+        # A code span ends inside its own paragraph, so each part is scanned alone.
+        texts = [(first + 1 + line_offset, plain(text, html)) for first, text, html in parts]
         if kind == "blockquote":
-            whole = text_of(text)
+            whole = text_of("\n".join(text for _, text in texts))
             if whole and not _STATUS.match(re.sub(r"^[*_\s]+", "", whole)):
-                quotes.append(Quote(whole, line, "blockquote"))
+                # The line of the first text in the blockquote, which code or an empty line can precede.
+                line, text = next((line, text) for line, text in texts if text_of(text))
+                shown = re.search(r"\S", text.replace(gone, " " * len(gone)))
+                quotes.append(Quote(whole, line + lines_before(text, shown.start()), "blockquote"))
             continue
+        line, text = texts[0]
         text = lines_kept(_LINK, r"\1", lines_kept(_IMAGE, "", text))
         found = []
         spans, unpaired = _straight_quotes(text)
@@ -261,7 +279,8 @@ def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
         else:
             found += spans
         # Straight quotations first, then curly ones, as before; each with the line it opens on.
-        quotes += [Quote(text_of(text[a:b]), line + text.count("\n", 0, a), "inline") for a, b in found]
+        quotes += [Quote(text_of(text[a:b]), line + lines_before(text, a), "inline")
+                   for a, b in found if text_of(text[a:b])]
     return quotes, problems
 
 

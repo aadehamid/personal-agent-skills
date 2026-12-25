@@ -1102,3 +1102,36 @@ def test_a_code_span_ends_with_its_paragraph():
     assert [q.text for q in found] == ['see `this "invented claim" and `that']
     found, _ = quotes.extract('- see `this\n- "invented claim" and `that')
     assert [(q.text, q.line) for q in found] == [("invented claim", 2)]
+
+
+def test_text_removed_over_a_line_end_leaves_no_space_in_the_quotation():
+    """A code span or a link target that runs over a line end: the words on both sides stay as written."""
+    found, problems = quotes.extract('"Run `foo\nbar`now."')
+    assert not problems
+    assert [q.text for q in found] == ["Run `foo bar`now."]
+    found, _ = quotes.extract('"real [words](\nurl)here"')
+    assert [q.text for q in found] == ["real wordshere"]
+    found, _ = quotes.extract('"real [models](\nurl)s here" and\n"the next one"')
+    assert [(q.text, q.line) for q in found] == [("real modelss here", 1), ("the next one", 3)]
+
+
+def test_text_after_a_closing_literal_html_tag_is_checked():
+    for page, expected in (
+        ('<pre>sample</pre> "invented claim"', [("invented claim", 1)]),
+        ('<script>foo()</script> "invented claim"', [("invented claim", 1)]),
+        ('<pre>\ncode\n</pre> "real words"', [("real words", 3)]),
+        ('<div>\n<pre>\n"real words"\n</pre>\n</div>', []),
+        ('<div>\n<pre>\n"code"\n</pre>\n"real words"\n</div>', [("real words", 5)]),
+        ('<pre>\n"never closed"', []),
+    ):
+        found, problems = quotes.extract(page)
+        assert not problems, page
+        assert [(q.text, q.line) for q in found] == expected, page
+
+
+def test_a_blockquote_reports_the_line_of_its_first_text():
+    for page, line in (('> ```\n> code\n> ```\n> real words', 4), ('>\n> real words', 2),
+                       ('> real words\n> more', 1), ('intro\n\n> <pre>\n> code\n> </pre> real words', 5),
+                       ('- item\n  > `a\n  > b` real words', 2)):
+        found, _ = quotes.extract(page)
+        assert [(q.kind, q.line) for q in found] == [("blockquote", line)], page
