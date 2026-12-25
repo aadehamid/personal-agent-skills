@@ -239,3 +239,11 @@ the versions and commands a project actually uses before applying them.
 - The [Draft 2020-12 validator in jsonschema 4.26.0](https://github.com/python-jsonschema/jsonschema/blob/a7277432b0f7bcd0551f6e589d30457017125df4/jsonschema/validators.py#L812)
   checks the structure of each record. The local checker validates the
   declared obligations, evidence and Git revisions separately.
+
+## 8. Entire and a tracked pre-push hook (2026-12-25)
+
+- [entireio/cli issue 2965](https://github.com/entireio/cli/issues/2965), open on 2026-12-25: "`entire enable` treats a git-tracked `core.hooksPath` shell hook like an untracked script in `.git/hooks`. It copies the project's hook to `<name>.pre-entire` beside it, then replaces the tracked path with Entire's wrapper."
+- Seen on Entire CLI 0.14.1, macOS, 2026-12-25, in a repository made for the test: `entire enable` replaced a tracked `scripts/hooks/pre-push` and left `pre-push.pre-entire` untracked. A hand-written `pre-push` that held the gate, called `entire hooks git pre-push` and carried the line `# Entire CLI hooks` was replaced by the next `entire enable`, and the gate was gone with no copy. With both files tracked, `entire enable`, `entire agent add codex` and `entire configure --force` left `git status --short` empty.
+- Entire's hook, as 0.14.1 writes it, runs the gate only under `elif [ -x "$_entire_hook_dir/pre-push.pre-entire" ]`, with no message otherwise.
+- Checkpoint upload: Entire's README, "Security & Privacy": "Session transcripts are pushed to your Git remote ... If that repository is public, anyone can read them."
+- Codex in a folder with unapproved project hooks: `entire doctor` printed "Codex hook trust: REVIEW NEEDED ... 7 installed hook(s) have no approval record at the Codex-discovered path". A `codex exec` run there made its commit, and the checkpoint held no transcript.

@@ -102,7 +102,7 @@ class RealSteps(unittest.TestCase):
     def test_the_commands_for_windows_stay_one_line_each_at_the_left_margin(self):
         """check_windows.sh takes its commands from check.sh with this pattern; each must be a whole command."""
         text = (SCRIPTS / "check_windows.sh").read_text(encoding="utf-8")
-        self.assertIn(r"'^\(cd skills/data/[^ ]+ && .*-m unittest |^uv run .* scripts/test_(lpg_|printed_)'", text)
+        self.assertIn(r"'^\(cd skills/data/[^ ]+ && .*-m unittest |^uv run .* scripts/test_(lpg_|printed_|hook_chain)'", text)
         commands = [line for line in CHECK.read_text(encoding="utf-8").splitlines()
                     if line.startswith("(cd skills/data/") and "-m unittest " in line]
         self.assertGreater(len(commands), 20)

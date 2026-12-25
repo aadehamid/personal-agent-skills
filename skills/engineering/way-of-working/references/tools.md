@@ -69,6 +69,15 @@ no-mistakes runs the fast path (`fast-path.md`): a local gate remote and a backg
 - **Skill.** `no-mistakes init` also installs a `/no-mistakes` skill in `~/.claude/skills` and `~/.agents/skills`. The commands in `fast-path.md` are enough to drive a run.
 - **Configuration it trusts.** Per-repository settings come only from `.no-mistakes.yaml` on the default branch; machine settings, the reviewer `agent` among them, from `~/.no-mistakes/config.yaml`.
 
+## Entire
+
+Entire (entire.io) records agent sessions and links each to its commit. A repository uses it when it tracks `.entire/settings.json`. The hook rule is in `guardrails.md`, "A session recorder that installs git hooks".
+
+- **CLI.** Install from `https://docs.entire.com`. Verify with `entire version`, then `entire status` and `entire doctor` from the repository. Checked on CLI 0.14.1, 2026-12-25.
+- **What records a session.** A hook file in each agent's project settings: `.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`, `.agents/hooks.json` (Antigravity) and `.pi/extensions/entire/index.ts`. Each one does nothing where the `entire` command is missing. Kimi has none.
+- **Codex needs an approval per folder.** Codex runs a project's hooks only after a person approves them there with `/hooks`, and each worktree is a new folder. Unapproved, Codex works as before and Entire records no transcript: `entire doctor` then prints `Codex hook trust: REVIEW NEEDED`. Leave that approval to the owner.
+- **What it adds to a prompt.** Its hook tells the agent that Entire is on and asks for one `echo "Entire-Session-Intent: ..."` call per session. A reviewer sees the same text.
+
 ## Verification tools
 
 Start with the project's documented commands and approved pins. Resolve

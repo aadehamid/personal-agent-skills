@@ -16,6 +16,10 @@ Every change goes through the review and pull-request process in
 script. Before installing the tracked pre-push hook, follow the conditions in
 `skills/engineering/way-of-working/references/guardrails.md`. When those
 conditions permit installation, run `git config core.hooksPath scripts/hooks`.
+Git starts `scripts/hooks/pre-push`, which Entire wrote. The gate is
+`scripts/hooks/pre-push.pre-entire`. Before changing a file in `scripts/hooks`
+or running an `entire` command that sets something up, read "A session recorder
+that installs git hooks" in that same reference.
 
 Use `scripts/link-skills.sh --dry-run` to inspect the installation inventory.
 Run installation from the maintained checkout after the change lands, so links
