@@ -38,14 +38,14 @@ while [ "$#" -gt 0 ]; do
 done
 cores="${CHECK_CORES:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
 case "$cores" in
-  ""|*[!0-9]*|0) echo "check.sh: CHECK_CORES takes a whole number above 0, not '$cores'." >&2; exit 2 ;;
+  ""|*[!0-9]*|0*) echo "check.sh: CHECK_CORES takes a whole number above 0 with no zero in front, not '$cores'." >&2; exit 2 ;;
 esac
 if [ -z "$jobs" ]; then
   jobs="$cores"
   [ "$jobs" -le 8 ] || jobs=8
 fi
 case "$jobs" in
-  ""|*[!0-9]*|0) echo "check.sh: --jobs takes a whole number above 0, not '$jobs'." >&2; exit 2 ;;
+  ""|*[!0-9]*|0*) echo "check.sh: --jobs takes a whole number above 0 with no zero in front, not '$jobs'." >&2; exit 2 ;;
 esac
 shard_index=1
 shard_total=1
@@ -53,6 +53,8 @@ if [ -n "$shard" ]; then
   shard_index="${shard%%/*}"
   shard_total="${shard#*/}"
   case "$shard_index$shard_total" in ""|*[!0-9]*) shard_index=0; shard_total=0 ;; esac
+  # A number with a zero in front is refused: bash would read 010 as 8, and 08 as no number at all.
+  case "$shard_index/$shard_total" in 0?*|*/0?*) shard_index=0; shard_total=0 ;; esac
   if [ "$shard" != "$shard_index/$shard_total" ] || [ "$shard_index" -lt 1 ] || [ "$shard_index" -gt "$shard_total" ]; then
     echo "check.sh: --shard takes K/N with K from 1 to N, not '$shard'." >&2
     exit 2
@@ -141,9 +143,16 @@ SH
 
 # CrossHair gives each condition 10 seconds by the clock (CHECK_ARGS in contract_report.py). On a CI machine
 # with 4 cores and 4 steps running, a condition that holds ran out of time: "Not confirmed" (shard 3 of run
-# 51694894761). So the two steps that run CrossHair are step_alone.
-step_alone "CrossHair contracts" <<'SH'
-uv run --no-project python scripts/check_contracts.py
+# 51694894761). So the steps that run CrossHair are step_alone. The contracts are in two parts, so that
+# two CI machines share them: part K takes target K and every second one after it. Each part is the whole
+# body of its step, one line. scripts/test_check_contracts.py holds that, and that the parts here are 1
+# to N of one N, so keep any other command out of these steps.
+step_alone "CrossHair contracts, part 1 of 2" <<'SH'
+uv run --no-project python scripts/check_contracts.py --part 1/2
+SH
+
+step_alone "CrossHair contracts, part 2 of 2" <<'SH'
+uv run --no-project python scripts/check_contracts.py --part 2/2
 SH
 
 step_alone "ontology-validation readiness proof and its guards" <<'SH'
@@ -334,43 +343,50 @@ while IFS= read -r script; do
 done < <(git ls-files 'scripts/*.sh' 'scripts/hooks/*' 'skills/*/*/scripts/*.sh' 'skills/*/*/templates/*.sh')
 SH
 
-# The seconds that the slow steps took in CI, 4 at a time on 4 cores (run 51698293960). --shard uses
-# them to give every shard about the same work. A step that is not listed counts as 5 seconds. The
+# The seconds that the slow steps took in CI, on six machines with 4 cores each (run 51709237320; the two
+# CrossHair parts have half of the 219 seconds that the one step took there). --shard uses them to
+# give every shard about the same time. A step that is not listed counts as 5 seconds. The
 # numbers need not be exact: a wrong one makes the shards uneven, and every step still runs once.
 # After a step gets slow, or a slow step is added, put its seconds here.
 step_seconds="
-177 ontology-discovery skill scripts #1
-166 check guard and way-of-working scripts
-161 ontology-lifecycle skill scripts #1
-140 CrossHair contracts
-132 ontology-lifecycle skill scripts #2
-126 ontology-discovery skill scripts #7
-123 ontology-discovery skill scripts #9
-90 ontology-discovery skill scripts #4
-86 ontology-change skill scripts #1
-71 ontology skill scripts #1
-64 ontology skill scripts #3
-58 ontology-discovery skill scripts #8
-54 ontology-validation readiness proof and its guards
-44 ontology-validation skill scripts #2
-43 ontology-validation skill scripts #1
-30 ontology-engineering skill scripts #1
-27 ontology-visualization skill scripts #1
-25 rdf-store skill scripts #2
-23 ontology-engineering skill scripts #2
-22 ontology-to-lpg skill scripts #1
-21 ontology-discovery skill scripts #3
-18 ontology-to-lpg skill scripts #4
-16 ontology-discovery skill scripts #5
-15 rdf-store skill scripts #1
-13 ontology-discovery skill scripts #2
+203 check guard and way-of-working scripts
+173 ontology-discovery skill scripts #7
+126 ontology-change skill scripts #1
+126 ontology-lifecycle skill scripts #1
+111 ontology-discovery skill scripts #1
+110 CrossHair contracts, part 1 of 2
+110 CrossHair contracts, part 2 of 2
+108 ontology-discovery skill scripts #9
+99 ontology-lifecycle skill scripts #2
+74 ontology-validation skill scripts #2
+66 ontology-discovery skill scripts #4
+60 ontology skill scripts #1
+56 ontology skill scripts #3
+52 ontology-engineering skill scripts #1
+46 ontology-validation readiness proof and its guards
+37 ontology-validation skill scripts #1
+36 ontology-discovery skill scripts #8
+32 ontology-engineering skill scripts #2
+31 rdf-store skill scripts #2
+27 ontology-discovery skill scripts #3
+20 rdf-store skill scripts #1
+18 ontology-to-lpg skill scripts #1
+17 ontology-visualization skill scripts #1
+16 ontology-to-lpg skill scripts #4
+10 ontology-discovery skill scripts #5
+9 ontology-discovery skill scripts #2
 "
 
-# The steps of this run: all of them, or one shard. To make the shards, take the steps slowest first, and
-# give each one to the shard that has the least seconds so far. Every step goes to one shard, so the N
-# shards together run every step once. A step_alone step counts double: on a CI machine nothing runs
-# beside it. Without seconds, shard K has step K and every Nth step after it. Every step counts for at
-# least 1 second, so with no more shards than steps, every shard gets a step.
+# The steps of this run: all of them, or one shard. Every step goes to one shard, so the N shards together
+# run every step once. To make the shards, take the steps slowest first, a step_alone step as if it took
+# twice its seconds, and give each one to the shard that needs the least time with it. A shard's machine
+# runs its step_alone steps one after another with nothing beside them, and then its other steps side by
+# side on 4 cores. So the time it needs is the seconds of its step_alone steps, plus the longest of its
+# other steps, or a quarter of the sum of those, rounded up, if that is more. Between shards that need
+# the same time, the step goes to the one with the least seconds in all. Without seconds and without
+# step_alone steps, shard K has step K and every Nth step after it. For any step, an empty shard needs no more time than a shard that has a step, and it
+# has the least seconds in all. So it gets the step, and with no more shards than steps, every shard gets
+# a step.
 step_weight=()
 index=0
 while [ "$index" -lt "${#step_names[@]}" ]; do
@@ -381,27 +397,49 @@ while read -r seconds name; do
   [ -n "$seconds" ] || continue
   index=0
   while [ "$index" -lt "${#step_names[@]}" ] && [ "${step_names[$index]}" != "$name" ]; do index=$((index + 1)); done
-  case "$seconds" in *[!0-9]*|0) index="${#step_names[@]}" ;; esac
+  # No zero in front, which bash would read as an octal number, and at most five digits.
+  case "$seconds" in *[!0-9]*|0*|??????*) index="${#step_names[@]}" ;; esac
   if [ "$index" -eq "${#step_names[@]}" ]; then
-    echo "check.sh: step_seconds needs whole seconds above 0 and the name of a step, not '$seconds $name'." >&2
+    echo "check.sh: step_seconds needs whole seconds from 1 to 99999 and the name of a step, not '$seconds $name'." >&2
     exit 2
   fi
   step_weight[$index]="$seconds"
 done <<< "$step_seconds"
 shard_of=()
-shard_load=()
+shard_alone=()    # seconds of the shard's step_alone steps
+shard_longest=()  # its longest other step
+shard_side=()     # the sum of its other steps
 index=0
-while [ "$index" -lt "$shard_total" ]; do shard_load[$index]=0; index=$((index + 1)); done
+while [ "$index" -lt "$shard_total" ]; do
+  shard_alone[$index]=0; shard_longest[$index]=0; shard_side[$index]=0
+  index=$((index + 1))
+done
 while read -r weight index; do
   [ -n "$weight" ] || continue
-  least=0
-  this=1
+  seconds="${step_weight[$index]}"
+  best=-1
+  this=0
   while [ "$this" -lt "$shard_total" ]; do
-    [ "${shard_load[$this]}" -ge "${shard_load[$least]}" ] || least="$this"
+    alone="${shard_alone[$this]}"; longest="${shard_longest[$this]}"; side="${shard_side[$this]}"
+    if [ "${runs_alone[$index]}" -eq 1 ]; then
+      alone=$((alone + seconds))
+    else
+      side=$((side + seconds))
+      [ "$seconds" -le "$longest" ] || longest="$seconds"
+    fi
+    needs=$(((side + 3) / 4))
+    [ "$needs" -ge "$longest" ] || needs="$longest"
+    needs=$((alone + needs))
+    in_all=$((shard_alone[this] + shard_side[this]))
+    if [ "$best" -lt 0 ] || [ "$needs" -lt "$best_needs" ] \
+      || { [ "$needs" -eq "$best_needs" ] && [ "$in_all" -lt "$best_in_all" ]; }; then
+      best="$this"; best_needs="$needs"; best_in_all="$in_all"
+      best_alone="$alone"; best_longest="$longest"; best_side="$side"
+    fi
     this=$((this + 1))
   done
-  shard_of[$index]="$least"
-  shard_load[$least]=$((shard_load[least] + weight))
+  shard_of[$index]="$best"
+  shard_alone[$best]="$best_alone"; shard_longest[$best]="$best_longest"; shard_side[$best]="$best_side"
 done <<< "$(
   index=0
   while [ "$index" -lt "${#step_names[@]}" ]; do

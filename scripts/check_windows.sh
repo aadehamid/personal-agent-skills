@@ -18,6 +18,8 @@ if [ "$#" -gt 0 ]; then
   shard_index="${shard%%/*}"
   shard_total="${shard#*/}"
   case "$shard_index$shard_total" in ""|*[!0-9]*) shard_index=0; shard_total=0 ;; esac
+  # A number with a zero in front is refused: bash would read 010 as 8, and 08 as no number at all.
+  case "$shard_index/$shard_total" in 0?*|*/0?*) shard_index=0; shard_total=0 ;; esac
   if [ "$#" -ne 2 ] || [ "$1" != --shard ] || [ "$shard" != "$shard_index/$shard_total" ] \
     || [ "$shard_index" -lt 1 ] || [ "$shard_index" -gt "$shard_total" ]; then
     echo "Usage: scripts/check_windows.sh [--shard K/N], with K from 1 to N" >&2
@@ -25,7 +27,7 @@ if [ "$#" -gt 0 ]; then
   fi
 fi
 jobs="${CHECK_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
-case "$jobs" in ""|*[!0-9]*|0) echo "CHECK_JOBS must be a whole number above 0, not '$jobs'." >&2; exit 2 ;; esac
+case "$jobs" in ""|*[!0-9]*|0*) echo "CHECK_JOBS must be a whole number above 0 with no zero in front, not '$jobs'." >&2; exit 2 ;; esac
 
 commands=$(grep -E '^\(cd skills/data/[^ ]+ && .*-m unittest |^uv run .* scripts/test_(lpg_|printed_|hook_chain)' scripts/check.sh | sed -E 's/python3 (-m unittest|scripts)/python \1/')
 

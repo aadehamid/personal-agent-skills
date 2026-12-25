@@ -92,21 +92,29 @@ the slowest steps and their seconds.
   failing step.
 - `scripts/check.sh --shard 2/6` runs the second of six shards. The six
   shards together run every step once. CI gives each shard its own machine.
-  The shards take about the same time, because `step_seconds` in the script
-  lists the seconds of the slow steps. When a step gets slow, add it there.
-  A shard that has no step ends with exit 2, because a run that checks
-  nothing must not pass.
+  `step_seconds` in the script lists the seconds of the slow steps, and the
+  script gives each step to the shard that needs the least time with it. A
+  step beside a longer one costs a machine no time while a core is free, so
+  a very slow step can get a machine to itself. When a step gets slow, add it
+  to `step_seconds`. A shard that has no step ends with exit 2,
+  because a run that checks nothing must not pass.
 - `scripts/check.sh --list` prints the numbered steps and runs nothing.
 
 A step must be able to run beside every other step. It makes its own
 temporary folders and writes nothing into the repository.
 
-The two steps that run CrossHair are declared with `step_alone`. CrossHair
+The three steps that run CrossHair are declared with `step_alone`. CrossHair
 gives each condition 10 seconds by the clock, so these steps need a core that
 nothing else uses. On a machine with fewer than two cores for each step that
 runs at the same time, they run first, one at a time. A CI machine has 4
 cores and runs 4 steps at a time, so they run alone there. Declare a new step
 that proves things within a time limit the same way.
+
+Two of those steps are the two parts of the reviewed contracts:
+`scripts/check_contracts.py --part 1/2` and `--part 2/2`. Part K checks
+target K and every second target after it, so that two CI machines share the
+work. Each part reads both inventories whole before it checks anything.
+Without `--part`, the script checks every target.
 
 ## Check on Windows
 

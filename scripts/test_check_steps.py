@@ -63,9 +63,10 @@ class RealSteps(unittest.TestCase):
                     self.assertIn(f"has no step to run: there are {steps} steps.", p.stderr)
 
     def test_the_slowest_steps_go_to_different_shards(self):
-        """The four slowest steps of the seconds in check.sh. Side by side on one machine they would set its time."""
-        slowest = {"CrossHair contracts", "ontology-discovery skill scripts #1",
-                   "check guard and way-of-working scripts", "ontology-lifecycle skill scripts #1"}
+        """The two CrossHair parts and the two slowest other steps of the seconds in check.sh. Two of them on one
+        machine would set its time."""
+        slowest = {"CrossHair contracts, part 1 of 2", "CrossHair contracts, part 2 of 2",
+                   "check guard and way-of-working scripts", "ontology-discovery skill scripts #7"}
         for count in (4, 6):
             with self.subTest(shards=count):
                 homes = [k for k in range(1, count + 1)
@@ -75,7 +76,9 @@ class RealSteps(unittest.TestCase):
 
     def test_a_shard_or_a_number_of_jobs_that_makes_no_sense_is_refused(self):
         for args in (["--shard", "0/3"], ["--shard", "4/3"], ["--shard", "1"], ["--shard", "a/b"], ["--shard", "1/0"],
-                     ["--shard", "-1/3"], ["--shard", "1/3/5"], ["--shard"], ["--jobs", "0"], ["--jobs", "two"],
+                     ["--shard", "-1/3"], ["--shard", "1/3/5"], ["--shard", "01/3"], ["--shard", "1/03"],
+                     ["--shard", "08/10"], ["--shard", "010/10"], ["--shard"], ["--jobs", "0"], ["--jobs", "two"],
+                     ["--jobs", "00"], ["--jobs", "08"], ["--jobs", "010"],
                      ["--jobs"], ["--everything"]):
             with self.subTest(args=args):
                 p = subprocess.run(["bash", str(CHECK), *args], capture_output=True, encoding="utf-8",
@@ -89,10 +92,10 @@ class RealSteps(unittest.TestCase):
         blocks = re.findall(r"^(step|step_alone|step_per_line) [^\n]*<<'SH'\n(.*?)^SH$", text, re.S | re.M)
         self.assertGreater(len(blocks), 10)
         proving = [kind for kind, body in blocks if re.search(r"crosshair|check_contracts\.py", body)]
-        self.assertEqual(proving, ["step_alone", "step_alone"])
+        self.assertEqual(proving, ["step_alone", "step_alone", "step_alone"])
 
     def test_a_number_of_cores_that_makes_no_sense_is_refused(self):
-        for cores in ("0", "many", "-2"):
+        for cores in ("0", "many", "-2", "00", "08", "010"):
             with self.subTest(cores=cores):
                 p = subprocess.run(["bash", str(CHECK), "--list"], capture_output=True, encoding="utf-8",
                                    env=clean_env(CHECK_CORES=cores), cwd=SCRIPTS.parent)
@@ -342,20 +345,37 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.shard(steps, "1/2"), ["d"])
         self.assertEqual(self.shard(steps, "2/2"), ["a", "b", "c"])
 
-    def test_a_step_alone_counts_double_in_its_shard(self):
+    def test_a_step_alone_adds_its_seconds_and_steps_side_by_side_share_theirs(self):
+        """A step beside a longer one costs its machine nothing while a core is free. A step alone always costs."""
         steps = ("step_alone 'a' <<'SH'\ntouch \"$OUT/a\"\nSH\n"
                  "step 'b' <<'SH'\ntouch \"$OUT/b\"\nSH\nstep 'c' <<'SH'\ntouch \"$OUT/c\"\nSH\n"
                  'step_seconds="\n10 a\n10 b\n10 c\n"\n')
         self.assertEqual(self.shard(steps, "1/2"), ["a"])
         self.assertEqual(self.shard(steps, "2/2"), ["b", "c"])
+        # g takes 100 seconds. The step alone and the three quick steps need 60 together, which is less than
+        # g with one more step beside it would need, so all of them go to the other shard.
+        steps = ("step 'g' <<'SH'\ntouch \"$OUT/g\"\nSH\nstep_alone 'r' <<'SH'\ntouch \"$OUT/r\"\nSH\n"
+                 + "".join(f"step '{n}' <<'SH'\ntouch \"$OUT/{n}\"\nSH\n" for n in "abc")
+                 + 'step_seconds="\n100 g\n30 r\n30 a\n30 b\n30 c\n"\n')
+        self.assertEqual(self.shard(steps, "1/2"), ["g"])
+        self.assertEqual(self.shard(steps, "2/2"), ["a", "b", "c", "r"])
+
+    def test_many_steps_side_by_side_count_a_quarter_of_their_sum(self):
+        """Seven steps of 40 seconds need 70 on four cores. An eighth would bring that to 80, as much as the
+        step of 80 needs with others beside it, so the eighth and the ninth go to the shard of that step."""
+        steps = ("step 'g' <<'SH'\ntouch \"$OUT/g\"\nSH\n"
+                 + "".join(f"step 's{n}' <<'SH'\ntouch \"$OUT/s{n}\"\nSH\n" for n in range(1, 10))
+                 + 'step_seconds="\n80 g\n' + "".join(f"40 s{n}\n" for n in range(1, 10)) + '"\n')
+        self.assertEqual(self.shard(steps, "1/2"), ["g", "s8", "s9"])
+        self.assertEqual(self.shard(steps, "2/2"), [f"s{n}" for n in range(1, 8)])
 
     def test_seconds_for_a_step_that_does_not_exist_are_refused(self):
-        for table in ("100 e", "soon d", "100", "0 d"):
+        for table in ("100 e", "soon d", "100", "0 d", "08 d", "010 d", "00 d", "100000 d", "9223372036854775808 d"):
             with self.subTest(table=table):
                 p = self.check(self.FOUR + f'step_seconds="\n{table}\n"\n', "--list")
                 self.assertEqual(p.returncode, 2, p)
                 self.assertEqual(p.stdout, "")
-                self.assertIn("step_seconds needs whole seconds above 0 and the name of a step", p.stderr)
+                self.assertIn("step_seconds needs whole seconds from 1 to 99999 and the name of a step", p.stderr)
         self.assertEqual(self.ran(), [])
 
     def test_a_step_that_writes_into_the_checkout_fails_the_run(self):

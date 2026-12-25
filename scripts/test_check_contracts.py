@@ -111,6 +111,94 @@ class Coverage(unittest.TestCase):
                 check_contracts.check(target)
 
 
+class Parts(unittest.TestCase):
+    """The check runs the contracts in parts, on different machines. Together they are every target, once."""
+
+    def test_the_parts_together_hold_every_target_once(self):
+        for size in (1, 2, 7, 64):
+            listed = list(range(size))
+            for count in range(1, size + 1):
+                with self.subTest(size=size, count=count):
+                    parts = [check_contracts.part(listed, which, count) for which in range(1, count + 1)]
+                    self.assertEqual(sorted(x for part in parts for x in part), listed)
+                    self.assertLessEqual(len(parts[0]) - len(parts[-1]), 1)
+
+    def test_a_part_that_does_not_exist_or_holds_nothing_is_refused(self):
+        for which, count in ((0, 2), (3, 2), (1, 0), (-1, 2), (2, 2)):
+            with self.subTest(which=which, count=count), self.assertRaises(ValueError):
+                check_contracts.part(["only"], which, count)
+
+    def test_only_part_K_of_N_is_accepted(self):
+        self.assertEqual(check_contracts.chosen([]), (1, 1))
+        self.assertEqual(check_contracts.chosen(["--part", "2/3"]), (2, 3))
+        for args in (["--part"], ["--part", "2"], ["--part", "a/b"], ["--part", "1/2/3"], ["--parts", "1/2"],
+                     ["1/2"], ["--part", "1/2", "more"], ["--part", "-1/2"], ["--part", "²/2"], ["--part", "/2"]):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                check_contracts.chosen(args)
+
+    def run_part(self, listed, *args):
+        checked, printed = [], []
+        with patch.object(check_contracts, "targets", side_effect=lambda root, manifest: iter(listed[manifest])), \
+                patch.object(check_contracts, "INVENTORIES", ((None, "first"), (None, "second"))), \
+                patch.object(check_contracts, "check", side_effect=checked.append), \
+                patch("builtins.print", side_effect=lambda *a, **k: printed.append(a[0])):
+            check_contracts.main(list(args))
+        return checked, printed[-1]
+
+    def test_a_part_checks_its_own_targets_and_says_which_part_it_was(self):
+        def target(name, posts):
+            return Target(check_contracts.ROOT / f"{name}.py", "f", tuple(range(posts)), ("int",), "int")
+        listed = {"first": [target("a", 1), target("b", 2), target("c", 3)], "second": [target("d", 4), target("e", 5)]}
+        everything = listed["first"] + listed["second"]
+        checked, last = self.run_part(listed)
+        self.assertEqual(checked, everything)
+        self.assertEqual(last, "CrossHair confirmed 15 postconditions on 5 targets.")
+        one, last_one = self.run_part(listed, "--part", "1/2")
+        two, last_two = self.run_part(listed, "--part", "2/2")
+        self.assertEqual((one, two), (everything[0::2], everything[1::2]))
+        self.assertEqual(last_one, "CrossHair confirmed 9 postconditions on 3 targets, part 1 of 2 of 5 targets.")
+        self.assertEqual(last_two, "CrossHair confirmed 6 postconditions on 2 targets, part 2 of 2 of 5 targets.")
+        with self.assertRaises(ValueError):
+            self.run_part(listed, "--part", "6/6")
+
+    def test_a_fault_in_the_second_inventory_stops_a_part_before_its_first_check(self):
+        """Each part reads both inventories whole first, so a contract that changed anywhere stops every part."""
+        first = [Target(check_contracts.ROOT / "a.py", "f", (1,), ("int",), "int")]
+
+        def read(root, manifest):
+            if manifest == "second":
+                raise ValueError("changed contract")
+            return iter(first)
+
+        for args in ([], ["--part", "1/1"]):
+            checked = []
+            with self.subTest(args=args), \
+                    patch.object(check_contracts, "targets", side_effect=read), \
+                    patch.object(check_contracts, "INVENTORIES", ((None, "first"), (None, "second"))), \
+                    patch.object(check_contracts, "check", side_effect=checked.append), \
+                    self.assertRaisesRegex(ValueError, "changed contract"):
+                check_contracts.main(args)
+            self.assertEqual(checked, [])
+
+    def test_the_steps_of_the_check_are_all_the_parts_once(self):
+        """In check.sh, each part is the whole body of one step_alone step, the parts are 1 to N of one N in
+        order, and no line outside those steps names the script. A body that does more than start its part
+        fails here: a condition around the command could leave the part out on a CI machine."""
+        text = (check_contracts.ROOT / "scripts/check.sh").read_text(encoding="utf-8")
+        step = re.compile(r"^(step|step_alone|step_per_line) [^\n]*<<'SH'\n(.*?)^SH$", re.S | re.M)
+        names = re.compile(r"(?<!test_)check_contracts\.py")
+        bodies = [(kind, body) for kind, body in step.findall(text) if names.search(body)]
+        count = len(bodies)
+        self.assertGreater(count, 0)
+        self.assertEqual(bodies, [("step_alone", f"uv run --no-project python scripts/check_contracts.py --part {k}/{count}\n")
+                                  for k in range(1, count + 1)])
+        outside = [line for line in step.sub("", text).splitlines()
+                   if names.search(line) and not line.lstrip().startswith("#")]
+        self.assertEqual(outside, [])
+        targets_in_all = sum(1 for base, path in check_contracts.INVENTORIES for _ in targets(base, path))
+        self.assertGreaterEqual(targets_in_all, count)
+
+
 def declarations(*clauses):
     doc = "\n    ".join(clauses)
     source = f'''def f(n: int) -> int:
