@@ -155,6 +155,10 @@ FAKE = textwrap.dedent(r'''
             print(fixture("kimi-wrapped-prompt.txt")); sys.exit(0)
         if phase == "sent" and "kimiscrolled" in s:
             print(fixture("kimi-scrolled-prompt.txt")); sys.exit(0)
+        if phase == "sent" and "codexpasted" in s:
+            print(fixture("codex-pasted-prompt.txt")); sys.exit(0)
+        if phase == "sent" and "sentabove" in s:
+            print("  \u203a %s\n\n  Done\n\n" % os.environ["FAKE_ABOVE"] + editor()); sys.exit(0)
         if phase == "sent" and "suffixother" in s:
             print(editor("Do something unrelated. Then reply with that path.")); sys.exit(0)
         if phase == "startq":
@@ -174,6 +178,8 @@ FAKE = textwrap.dedent(r'''
                   "  %s\n \n  No project integrations or instructions to activate.\n \n"
                   "  Trust is remembered for this folder.\n  Tool approvals follow your permission settings.\n \n"
                   "   ❯ Trust and continue\n     Exit\n ───" % where); sys.exit(0)
+        if phase in ("start", "ready") and "reusepasted" in s:
+            print(fixture("codex-pasted-prompt.txt")); sys.exit(0)
         if phase in ("start", "ready"):
             print("  Reviewer ready\n\n" + editor()); sys.exit(0)
         if phase in ("sent", "asked"):
@@ -510,6 +516,29 @@ class RexReview(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("Held the Enter", r.stderr)
         self.assertEqual(len(self.keys()), 1)
+
+    def test_a_prompt_codex_shows_as_pasted_content_is_unsent_and_gets_its_enter(self):
+        # The live screen of 2026-12-25 (fixtures/codex-pasted-prompt.txt). Before the fix the script read
+        # it as an empty input line, held the Enter, and ended with "never started work on the prompt".
+        r, _ = self.run_case("codexpasted")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Held the Enter", r.stderr)
+        self.assertEqual(len(self.keys()), 1)
+
+    def test_a_sent_message_above_codexs_empty_input_line_gets_no_enter(self):
+        # Codex round 1 on this change: a message in the history starts with the input line's own sign.
+        for text in ("[Pasted Content 1755 chars]", "Read AGENTS.md and the review standards"):
+            with self.subTest(text=text):
+                r, _ = self.run_case("sentabove,neverenter", env_extra={"FAKE_ABOVE": text})
+                self.assertEqual(r.returncode, 1)
+                self.assertEqual(len(self.keys()), 0)
+
+    def test_a_reused_codex_pane_holding_pasted_content_gets_no_prompt(self):
+        # Someone's unsent paste is on the input line: the script must not type into it or send it.
+        r, calls = self.run_case("reuse,reusepasted")
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("send", calls)
+        self.assertNotIn("send-key", calls)
 
     def test_the_prompts_last_sentence_alone_sends_no_enter(self):
         # Kimi round 1: the last sentence marks the prompt only inside Kimi's scrolled box. Unrelated text ending

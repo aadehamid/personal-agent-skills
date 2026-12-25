@@ -272,8 +272,10 @@ if kind == "kimi" and asked_at is not None and choice_at is not None and asked_a
     trust = len(paths) == 1 and os.path.realpath(paths[0]) == top
 editor = {"kimi": r"^\s*│\s*>\s*(?P<text>.*?)\s*│?\s*$", "cursor": r"^\s*→\s*(?P<text>.*?)\s*$",
           "codex": r"^\s*›\s*(?P<text>.*?)\s*$"}[kind]
-inputs = [box_text] if box_text is not None else [m.group("text") for m in (re.match(editor, l) for l in lines[-12:]) if m]
-held = any(x.startswith(("Read AGENTS.md", "Write your final review report", "[Pasted text")) for x in inputs) or (
+# The lowest match is the input line: Codex starts a sent message in its history with the same sign.
+inputs = [box_text] if box_text is not None else [m.group("text") for m in (re.match(editor, l) for l in lines[-12:]) if m][-1:]
+held = any(x.startswith(("Read AGENTS.md", "Write your final review report", "[Pasted text")) or
+           re.match(r"\[Pasted Content \d+ chars\]", x) for x in inputs) or (
     kind == "kimi" and scrolled and box_text is not None and box_text.endswith("Then reply with that path."))
 ready_text = {"kimi": ("",), "cursor": ("Plan, search, build anything", "Add a follow-up"), "codex": None}[kind]
 ready = any(x in ready_text for x in inputs) if ready_text is not None else bool(inputs) and not held
