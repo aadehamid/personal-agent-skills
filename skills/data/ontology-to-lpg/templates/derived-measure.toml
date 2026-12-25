@@ -1,0 +1,56 @@
+# A derived measure and how to calculate it again. references/measure.md explains each field; measure.py checks them.
+# Paths are relative to this file. The example is made up.
+measure = "derived-measure/1"
+id = "https://id.example.org/bakery/flourCost"
+owner = "Head of purchasing"
+definition = ["bakery.ttl"]
+computes = "sum(cost) / sum(weight)"
+lines = "flour-lines.rq"
+counted = "flour-counted.rq"
+grain = ["bakery", "month"]
+entry = "entry"
+# joined = ["rate"]   # every other entry that the query for the lines joins
+cypher = "flour-cost.cypher"
+
+# Read from the ontology and compared with what stands here.
+[formula]
+property = "https://id.example.org/bakery/formula"
+text = "Cost of the flour received, divided by its weight in kilograms."
+
+[unit]
+property = "https://id.example.org/bakery/unit"
+is = "http://qudt.org/vocab/unit/EUR-PER-KiloGM"
+
+[[sources]]
+file = "deliveries.ttl"
+revision = "Purchase ledger, export of 1 April 2026"
+
+[[versions]]
+of = "https://id.example.org/bakery/delivery"
+recorded = "https://id.example.org/bakery/recordedAt"
+
+[inputs.cost]
+unit = "http://qudt.org/vocab/unit/EUR"
+
+[inputs.weight]
+unit = "http://qudt.org/vocab/unit/KiloGM"
+unit_from = "weightUnit"
+
+[[conversions]]
+from = "http://qudt.org/vocab/unit/LB"
+to = "http://qudt.org/vocab/unit/KiloGM"
+factor = "0.45359237"
+source = "International yard and pound agreement, 1959"
+
+[rounding]
+places = 2
+mode = "half-even"
+reason = "The purchasing report shows cents."
+
+[[approved]]
+cutoff = "2026-04-01T00:00:00Z"
+basis = "Calculated by hand from the delivery notes and signed by the head of purchasing"
+rows = [
+  ["<https://id.example.org/bakery/north>", '"2026-03"', "1.23"],
+  ["<https://id.example.org/bakery/south>", '"2026-03"', "1.00"],
+]

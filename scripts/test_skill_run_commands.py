@@ -1,6 +1,6 @@
 """Check that every Python command the data skills give runs through uv without the calling project.
 
-The one form is `uv run --no-project [--with <package>]... python <script or -m/-c>`; uv's `-q`, `--with=` and
+The one form is `uv run --no-project [--python <version>] [--with <package>]... python <script or -m/-c>`; uv's `-q`, `--with=` and
 `--` spellings, options in any order and backslash-continued lines count as the same form. Each line is split
 into shell commands at backticks and, outside quotes, at ; | & && || ( ), and each command is judged by its words
 as the shell reads them, so interpreter flags do not matter. An interpreter word fails only where it runs
@@ -10,7 +10,7 @@ every system, where `python3` does not exist on a default Windows install. The c
 tracks under the data skills, so a SKILL.md, reference, README, template, docstring or test that brings back
 another form fails here.
 
-The check is a best-effort guard on how the five data skills write run commands. It is tested on the forms
+The check is a best-effort guard on how the data skills in SKILLS write run commands. It is tested on the forms
 the skills use and the forms reviewers have raised; an unusual shell form it misses is a review matter, not a
 defect in the check. It reads commands as a person types them in a document. A command inside another program's string (a
 `sh -c '...'` argument, a string passed to subprocess or os.system, a command held in a YAML or JSON value) is
@@ -26,8 +26,20 @@ import subprocess
 import unittest
 
 REPO = Path(__file__).resolve().parent.parent
-SKILLS = ("ontology", "ontology-change", "rdf-store", "ontology-to-lpg", "ontology-visualization")
+SKILLS = ("ontology", "ontology-change", "ontology-discovery", "ontology-engineering", "ontology-lifecycle", "ontology-validation", "rdf-store", "ontology-to-lpg", "ontology-visualization")
 TEXT = {".md", ".py", ".sh", ".yaml", ".yml", ".ttl", ".html", ".json", ".toml", ".txt"}
+
+# These commands need tomllib directly or through a sibling module. Staged
+# skills run without the Home check script's UV_PYTHON default.
+TOML_MODULES = """check_request check_answer demo check_readiness verify_guards answer_set readiness
+                  compare_routes resume route trace_claim extract documents score workbook reconcile terms reuse
+                  views qualifiers identities conclusions release_gate deliver replay measure reader
+                  claim_view guide impact assurance reading rollout watch""".split()
+TOML_SCRIPTS = {name + ".py" for name in TOML_MODULES}
+TOML_TESTS = {"test_" + name for name in TOML_MODULES}
+# tokens() keeps quotes when prose on an HTML line prevents shell parsing.
+TOML_PYTHON = {flag + "=" + version for flag in ("--python", "-p")
+               for version in (">=3.11", '">=3.11"', "'>=3.11'")}
 
 # Where one shell command ends and another starts, on one line: ; | & && || ( ) $( outside quotes, and a
 # backtick anywhere, since a backtick also opens and closes inline code in Markdown.
@@ -107,13 +119,13 @@ def runs_a_script(words, i):
 
 def uv_options(words, i):
     """uv's own options after `uv run` at words[i], as (options, index of the program): the options stop at
-    the first word that is not one, and --with or -w takes its value with it."""
+    the first word that is not one, and --with/-w and --python/-p take their values with them."""
     options, i = [], i + 2
     while i < len(words) and words[i].startswith("-"):
         if words[i] == "--":
             i += 1
             break
-        if words[i] in ("--with", "-w"):
+        if words[i] in ("--with", "-w", "--python", "-p"):
             options.append(words[i] + "=" + (words[i + 1] if i + 1 < len(words) else ""))
             i += 2
         else:
@@ -136,6 +148,9 @@ def judge(words, line_of):
             judged.update(range(program + 1, len(words)))   # the program's own arguments
             if INTERPRETER.fullmatch(name):
                 judged.add(program)
+                if any(Path(arg).name in TOML_SCRIPTS or arg in TOML_TESTS for arg in words[program + 1:]):
+                    if TOML_PYTHON.isdisjoint(options):
+                        uv.append((line_of(i), 'TOML command needs --python=">=3.11"'))
                 if name != "python":
                     python.append((line_of(program), f"{name} instead of python"))
                 elif "--no-project" not in options:
@@ -213,6 +228,15 @@ class RunCommands(unittest.TestCase):
             report += [f"{p.relative_to(REPO)}:{n}: {why}" for n, why in problems(text)]
         self.assertEqual(report, [], "\n" + "\n".join(report))
 
+    def test_standalone_toml_commands_select_python_with_tomllib(self):
+        for tail in ("scripts/replay.py uses.toml", "compare_routes.py", "-m unittest test_views test_terms"):
+            command = "uv run --no-project --with rdflib "
+            self.assertEqual(problems(command + "python " + tail), [(1, 'TOML command needs --python=">=3.11"')])
+            self.assertEqual(problems(command + '--python=">=3.11" python ' + tail), [])
+        html = """Run the contract's <code>uv run --no-project --python="&gt;=3.11" python replay.py x</code>."""
+        self.assertEqual(problems(page_text(html)), [])
+        self.assertTrue(problems(page_text(html.replace(' --python="&gt;=3.11"', ''))))
+
     def test_the_one_form_passes(self):
         for line in ("uv run --no-project --with rdflib python scripts/check_taxonomy.py x.ttl",
                      "`uv run --no-project python -m unittest test_docs`",
@@ -241,6 +265,9 @@ class RunCommands(unittest.TestCase):
 
     def test_each_allowed_spelling_passes(self):
         for text in ("uv run --no-project --with=rdflib python x.py",
+                     'uv run --no-project --python ">=3.11" --with rdflib python x.py',
+                     'uv run --no-project --python=">=3.11" python x.py',
+                     "uv run -p 3.12 --no-project python x.py",
                      "uv run --no-project -q python x.py",
                      "uv run --quiet --no-project python x.py",
                      "uv run --with rdflib --no-project python x.py",
@@ -291,6 +318,10 @@ class RunCommands(unittest.TestCase):
                            "python without `uv run --no-project` before it"),
                           ("uv run --no-project --with rdflib|python x.py",
                            "python without `uv run --no-project` before it"),
+                          ("uv run --python --no-project python x.py", "uv run without --no-project"),
+                          ("uv run -p --no-project python x.py", "uv run without --no-project"),
+                          ("uv run --no-project --python 3.12 python3 x.py", "python3 instead of python"),
+                          ('uv run --no-project --python=">=3.11" python3 x.py', "python3 instead of python"),
                           ("uv run --with --no-project python x.py", "uv run without --no-project"),
                           ("uv run --with --no-project python x.py",
                            "python without `uv run --no-project` before it"),

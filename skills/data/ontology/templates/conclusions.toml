@@ -1,0 +1,210 @@
+# What a ledger of evidence supports on a date (contract ontology-conclusions/1). Copy it, replace the example with the
+# project's own entries, and run
+#   uv run --no-project --python=">=3.11" python scripts/conclusions.py --ledger conclusions.toml --report <new-file>.json
+# Entries are only added. To take one back, add a withdrawal. Nothing here approves anything.
+#
+# The example: a policy and an audit guide both say that a large loan needs two approvals. The policy is withdrawn in
+# March. The conclusion still stands, by the audit guide alone, and the answer known in February stays as it was.
+conclusions = 'ontology-conclusions/1'
+id = 'loan-approvals'
+
+# Where each thing was read. recorded is the day this ledger learned it, not the day the document was written.
+# A document that repeats another one adds no independent support: give it copy_of.
+[[source]]
+id = 'policy'
+title = 'Credit policy, version 4'
+recorded = 2026-02-01
+
+[[source]]
+id = 'intranet'
+title = 'Intranet page that repeats the credit policy'
+recorded = 2026-02-01
+copy_of = 'policy'
+
+[[source]]
+id = 'audit-guide'
+title = 'Audit guide 2026'
+recorded = 2026-02-03
+
+[[source]]
+id = 'loan-system'
+title = 'Extract of the loan system'
+recorded = 2026-02-05
+
+# Each relationship before its first use: its direction, the kinds at each end, and what may count as evidence for it.
+# one_way = true means that the opposite direction rules it out. Two people can not report to each other.
+# counterexample is a pair that can never hold, such as the example turned round.
+# says = 'fact', 'obligation' or 'cause'. How often something happens is no evidence for an obligation or a cause.
+[[predicate]]
+id = 'has-size'
+meaning = 'The loan is in this size class on that day.'
+from = ['loan']
+to = ['size-class']
+one_way = true
+says = 'fact'
+evidence = ['observed event', 'source statement']
+example = ['loan-1', 'large']
+counterexample = ['large', 'loan-1']
+
+[[predicate]]
+id = 'secured-by'
+meaning = 'The loan is secured by this kind of borrower or asset.'
+from = ['loan']
+to = ['security']
+one_way = true
+says = 'fact'
+evidence = ['observed event', 'source statement']
+example = ['loan-3', 'public-body']
+counterexample = ['public-body', 'loan-3']
+
+[[predicate]]
+id = 'needs'
+meaning = 'The bank must have this before it pays the loan out. It does not say that the bank had it.'
+from = ['loan']
+to = ['approval']
+one_way = true
+says = 'obligation'
+evidence = ['source statement']
+example = ['loan-1', 'two-approvals']
+counterexample = ['two-approvals', 'loan-1']
+
+[[thing]]
+id = 'loan-1'
+kind = 'loan'
+
+[[thing]]
+id = 'loan-3'
+kind = 'loan'
+
+[[thing]]
+id = 'large'
+kind = 'size-class'
+
+[[thing]]
+id = 'public-body'
+kind = 'security'
+
+[[thing]]
+id = 'two-approvals'
+kind = 'approval'
+
+# What a source says or shows. origin is where the claim comes from, method is how it was read, and verdict is the
+# review of it: only APPROVE and STAND count. from and until are when it holds; from = 'unknown' supports nothing.
+[[statement]]
+id = 'S1'
+predicate = 'has-size'
+subject = 'loan-1'
+object = 'large'
+origin = 'observed event'
+method = 'read from the amount column'
+verdict = 'APPROVE'
+source = 'loan-system'
+where = 'row 12'
+from = 2026-01-10
+recorded = 2026-02-05
+
+[[statement]]
+id = 'S2'
+predicate = 'has-size'
+subject = 'loan-3'
+object = 'large'
+origin = 'observed event'
+method = 'read from the amount column'
+verdict = 'APPROVE'
+source = 'loan-system'
+where = 'row 14'
+from = 2026-01-10
+recorded = 2026-02-05
+
+[[statement]]
+id = 'S3'
+predicate = 'secured-by'
+subject = 'loan-3'
+object = 'public-body'
+origin = 'observed event'
+method = 'read from the security column'
+verdict = 'APPROVE'
+source = 'loan-system'
+where = 'row 14'
+from = 2026-01-10
+recorded = 2026-02-05
+
+# What follows from what, by a rule that somebody approved. ?loan stands for any thing. Each source of a rule gives a
+# rule of its own, so that one can be withdrawn without the other.
+# An exception blocks the rule only when evidence shows that it applies. When the source has none, write
+# no_exceptions = 'who looked for one, and where' instead.
+[[rule]]
+id = 'policy-two-approvals@1'
+if = [{ predicate = 'has-size', subject = '?loan', object = 'large' }]
+then = { predicate = 'needs', subject = '?loan', object = 'two-approvals' }
+source = 'policy'
+where = 'section 3, first paragraph'
+approved_by = 'the credit policy steward'
+decision = 'docs/decisions/loan-approvals.md'
+from = 2026-01-01
+recorded = 2026-02-01
+
+[[rule.exception]]
+id = 'public-body'
+statement = 'A loan secured by a public body needs one approval.'
+if = [{ predicate = 'secured-by', subject = '?loan', object = 'public-body' }]
+
+[[rule]]
+id = 'audit-two-approvals@1'
+if = [{ predicate = 'has-size', subject = '?loan', object = 'large' }]
+then = { predicate = 'needs', subject = '?loan', object = 'two-approvals' }
+source = 'audit-guide'
+where = 'page 9'
+approved_by = 'the head of audit'
+decision = 'docs/decisions/loan-approvals.md'
+from = 2026-01-01
+recorded = 2026-02-03
+
+[[rule.exception]]
+id = 'public-body'
+statement = 'A loan secured by a public body needs one approval.'
+if = [{ predicate = 'secured-by', subject = '?loan', object = 'public-body' }]
+
+# Where no evidence means no. Without such an entry, it means unknown.
+[[completeness]]
+id = 'securities-are-complete'
+predicate = 'secured-by'
+source = 'loan-system'
+where = 'the security column is filled for every secured loan'
+approved_by = 'the owner of the loan system'
+from = 2026-01-01
+recorded = 2026-02-05
+
+[[withdrawal]]
+id = 'policy'
+recorded = 2026-03-01
+by = 'the credit policy steward'
+why = 'version 4 was published by mistake'
+
+# on is the day asked about, known the day of the knowledge used. expect is the answer agreed before the run.
+[[question]]
+id = 'Q1'
+predicate = 'needs'
+subject = 'loan-1'
+object = 'two-approvals'
+on = 2026-02-10
+known = 2026-02-10
+expect = 'supported'
+
+[[question]]
+id = 'Q2'
+predicate = 'needs'
+subject = 'loan-3'
+object = 'two-approvals'
+on = 2026-02-10
+known = 2026-02-10
+expect = 'unknown'
+
+[[question]]
+id = 'Q3'
+predicate = 'secured-by'
+subject = 'loan-1'
+object = 'public-body'
+on = 2026-02-10
+known = 2026-02-10
+expect = 'absent'

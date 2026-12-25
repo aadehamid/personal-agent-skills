@@ -1,0 +1,199 @@
+# Controlled metering of each route on held-out tasks (contract ontology-metering/1), for compare_routes.py.
+# Every attempt counts, failed and rejected ones included. Fill it from simulated meters or from recorded runs
+# the cost owner authorized; compare_routes.py calls nothing. The held-out tasks must cover at least two
+# unrelated domains, and none of them may be a task the routes were tuned on.
+metering = 'ontology-metering/1'
+unit = 'USD cents'
+
+# outcome: accepted, rejected (a result review did not accept) or failed (no result: an error or a timeout).
+[[attempt]]
+route = 'sparql-check'
+task = 'loans-1'
+domain = 'loans'
+outcome = 'accepted'
+cost = 0
+elapsed_seconds = 2
+reviewer_minutes = 1
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'local-model'
+task = 'loans-1'
+domain = 'loans'
+outcome = 'failed'
+cost = 0
+elapsed_seconds = 30
+reviewer_minutes = 0
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'local-model'
+task = 'loans-1'
+domain = 'loans'
+outcome = 'accepted'
+cost = 0
+elapsed_seconds = 25
+reviewer_minutes = 4
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'hosted-model'
+task = 'loans-1'
+domain = 'loans'
+outcome = 'accepted'
+cost = 12
+elapsed_seconds = 8
+reviewer_minutes = 3
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'sparql-check'
+task = 'loans-2'
+domain = 'loans'
+outcome = 'accepted'
+cost = 0
+elapsed_seconds = 2
+reviewer_minutes = 1
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'local-model'
+task = 'loans-2'
+domain = 'loans'
+outcome = 'failed'
+cost = 0
+elapsed_seconds = 30
+reviewer_minutes = 0
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'local-model'
+task = 'loans-2'
+domain = 'loans'
+outcome = 'accepted'
+cost = 0
+elapsed_seconds = 25
+reviewer_minutes = 4
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'hosted-model'
+task = 'loans-2'
+domain = 'loans'
+outcome = 'accepted'
+cost = 12
+elapsed_seconds = 8
+reviewer_minutes = 3
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'sparql-check'
+task = 'weather-1'
+domain = 'weather'
+outcome = 'accepted'
+cost = 0
+elapsed_seconds = 2
+reviewer_minutes = 1
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'local-model'
+task = 'weather-1'
+domain = 'weather'
+outcome = 'failed'
+cost = 0
+elapsed_seconds = 30
+reviewer_minutes = 0
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'local-model'
+task = 'weather-1'
+domain = 'weather'
+outcome = 'accepted'
+cost = 0
+elapsed_seconds = 25
+reviewer_minutes = 4
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'hosted-model'
+task = 'weather-1'
+domain = 'weather'
+outcome = 'accepted'
+cost = 12
+elapsed_seconds = 8
+reviewer_minutes = 3
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'sparql-check'
+task = 'weather-2'
+domain = 'weather'
+outcome = 'accepted'
+cost = 0
+elapsed_seconds = 2
+reviewer_minutes = 1
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'local-model'
+task = 'weather-2'
+domain = 'weather'
+outcome = 'failed'
+cost = 0
+elapsed_seconds = 30
+reviewer_minutes = 0
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'local-model'
+task = 'weather-2'
+domain = 'weather'
+outcome = 'accepted'
+cost = 0
+elapsed_seconds = 25
+reviewer_minutes = 4
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0
+
+[[attempt]]
+route = 'hosted-model'
+task = 'weather-2'
+domain = 'weather'
+outcome = 'accepted'
+cost = 12
+elapsed_seconds = 8
+reviewer_minutes = 3
+exact = true
+unsupported_claims = 0
+missed_exceptions = 0

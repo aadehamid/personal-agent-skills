@@ -193,7 +193,8 @@ class HcReview(unittest.TestCase):
         os.mkdir(repo)
         self.top = os.path.realpath(repo)
         self.tmpdir = tempfile.mkdtemp()
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("REX_", "HERDR_", "HC_", "GIT_"))}
+        env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")
+               and not k.startswith(("REX_", "HERDR_", "HC_", "GIT_"))}
         env.update(PATH=bindir + os.pathsep + os.environ["PATH"], FAKE_HC=scenario, FAKE_STATE=state, FAKE_KIND=kind,
                    FAKE_TOP=self.top, FAKE_FIXTURES=os.path.join(HERE, "fixtures"), FAKE_NAME=name_for(kind, model or KINDS[kind]), HC_TERMINAL_ID="t1",
                    TMPDIR=self.tmpdir, HERDR_REVIEW_ARTIFACT_ROOTS=self.tmpdir, HERDR_REVIEW_DIR=self.tmpdir,
@@ -491,7 +492,8 @@ class HcReview(unittest.TestCase):
             repo = os.path.join(tempfile.mkdtemp(), "repo")
             os.mkdir(repo)
             label, name = herdr_tests.default_identity("repo")
-            env = {k: v for k, v in os.environ.items() if not k.startswith(("REX_", "HERDR_", "HC_", "GIT_"))}
+            env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")
+                   and not k.startswith(("REX_", "HERDR_", "HC_", "GIT_"))}
             env.update(PATH=bindir + os.pathsep + os.environ["PATH"], FAKE_HERDR="newtab,fresh", FAKE_STATE=state,
                        FAKE_LABEL=label, FAKE_NAME=name, HERDR_WORKSPACE_ID="w2", HOME=home,
                        TMPDIR=tempfile.mkdtemp(), HERDR_REVIEW_DIR=tempfile.mkdtemp())

@@ -23,15 +23,90 @@ do not depend on a temporary worktree. Leave unrelated files and worktrees alone
 
 ## Other Repos
 
-This is the Home Repo: run the agent from here and reach the other repos through
-the pointers in `AGENTS.local.md`, next to this file. That file is not committed
-(`.gitignore` lists it), so this file lists no other repo's local path or remote.
-Read `AGENTS.local.md` first when it exists. In a secondary `git worktree` it is not
-there, so read it from the main checkout. When neither has it, ask the owner for the
-repo you need. If a local path it gives does not exist, clone the repo from the remote
-it gives. Use a `git worktree` when several agents work the same repo at once. (Some
-skills' `SOURCES.md` files link other repos, as the source of a rule; those links are
-not pointers for reaching a repo.)
+This is the Home Repo: run the agent from here for work that spans repositories.
 
-Each entry in `AGENTS.local.md` gives the repo's name, what it is for, its local path,
-its remote, and whether to read its own `AGENTS.md` first.
+Two files map the other repos:
+
+- This file (committed) is the catalog of remote repositories and URLs. Each
+  entry below names the repo, what it is for, its GitHub remote, branch notes,
+  and whether to read that repo's own `AGENTS.md` first.
+- `AGENTS.local.md` (gitignored, per-machine) is an optional overlay that maps
+  those names to local checkout paths. Keep local filesystem paths in that
+  overlay. `.gitignore` lists the file, so a fresh clone does not have it.
+
+`home-repo.code-workspace` opens this checkout plus every catalog repo as
+sibling folders (`../<name>`).
+
+### Reach a repo
+
+1. If `AGENTS.local.md` exists next to this file, look up the repo name there.
+   In a secondary `git worktree` the overlay is missing, so read it from the
+   main checkout. If the overlay maps the name to a path that exists, use that
+   checkout.
+2. Otherwise clone from the remote URL in the catalog below. On a Cursor Cloud
+   agent, clone into `/agent/repos/<name>` and register that folder as a
+   workspace folder. On a laptop, clone as a sibling of this checkout
+   (`../<name>`) unless the overlay already gave a path.
+3. If the name is in neither file, ask the owner for the repo.
+4. Use a `git worktree` when several agents work the same repo at once.
+
+Some skills' `SOURCES.md` files link other repos as the source of a rule.
+Those links are not this catalog.
+
+### Formal verification across catalog repos
+
+Per [2026-12-20-pstack-formal-verification.md](docs/decisions/2026-12-20-pstack-formal-verification.md),
+all writable catalog repositories (excluding read-only
+`downstream_oil_and_gas_ontology_release`) adopt `pstack`'s optional
+formal-verification skills (`create-formal-verification-skill`,
+`maintain-formal-verification-skill`, and `statechart` when TLA+/TLC or Lean 4
+is used) alongside their existing verification stacks. See
+`skills/engineering/way-of-working/references/guardrails.md` for the reusable
+rule. Rollout pull requests across the writable sibling repositories are
+pending unless noted in each repository's own docs.
+
+### Overlay format
+
+Map catalog names to local checkout paths only. Remotes stay in this file.
+
+```
+- `enterprise-performance-model`: <local checkout path>
+```
+
+### Catalog
+
+- `downstream_oil_and_gas_ontology_release`: published release output of
+  `enterprise-performance-model` (EPM 1.0, read-only; regenerate from EPM).
+  Remote: https://github.com/aadehamid/downstream_oil_and_gas_ontology_release.
+  The `ds-business-process/1.0` branch holds the DS business-process release
+  (https://github.com/aadehamid/downstream_oil_and_gas_ontology_release/tree/ds-business-process/1.0).
+  Reach it with `git fetch origin ds-business-process/1.0` in the same
+  checkout.
+- `enterprise-performance-model`: Enterprise Performance Model (source of
+  truth for the downstream release). Remote:
+  https://github.com/aadehamid/enterprise-performance-model. Read its
+  `AGENTS.md` first.
+- `industrial-context-engineering`: ISA-95 SCADA harmonization to UNS
+  (renamed from `scada_harmonization`). Remote:
+  https://github.com/aadehamid/industrial-context-engineering. Read its
+  `AGENTS.md` first.
+- `enterprise-people-graph`: LIONG people graph. Remote:
+  https://github.com/aadehamid/enterprise-people-graph. Read its `AGENTS.md`
+  first.
+- `engineering-drawing-intelligence`: engineering drawing to graph (renamed
+  from `Engineering_Drawing_to_Graph`). Remote:
+  https://github.com/aadehamid/engineering-drawing-intelligence. Read its
+  `AGENTS.md` first.
+- `enterprise-context-engineering`: enterprise context engineering. Remote:
+  https://github.com/aadehamid/enterprise-context-engineering.
+- `pearland-petroleum-corporation`: Pearland Petroleum Corporation downstream
+  enterprise simulation. Remote:
+  https://github.com/aadehamid/pearland-petroleum-corporation. Read its
+  `AGENTS.md` first.
+- `tar-twin-frozen-worklist-demo`: TAR twin frozen worklist demo. Remote:
+  https://github.com/aadehamid/tar-twin-frozen-worklist-demo. Read its
+  `AGENTS.md` first.
+- `downstream-backcasting`: operational backcasting for downstream oil and
+  gas, from the refinery plan through delivery and financial close. Remote:
+  https://github.com/aadehamid/downstream-backcasting. Read its `AGENTS.md`
+  first.

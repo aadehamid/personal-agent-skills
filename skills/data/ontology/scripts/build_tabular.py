@@ -110,11 +110,13 @@ def main(argv):
             return 1
         print(f"{args.out} equals a fresh build ({len(text.splitlines())} triples)")
         return 0
-    with open(args.out, "w", encoding="utf-8") as f:
+    with open(args.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     print(f"wrote {args.out} ({len(text.splitlines())} triples)")
     return 0
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

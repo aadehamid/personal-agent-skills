@@ -38,7 +38,22 @@ Serves Step 10, and every module release from Step 4 on. Read it before you clas
 
 14. **Until the owner approves, build a release candidate (`1.0.0-rc.1`):** the candidate label in `owl:versionInfo`, the version IRI, the catalog and the manifest, and no `dcterms:issued`. *Why:* a candidate cannot be mistaken for a release.
 15. **Cut in one commit after the approval:** drop the stage, set `dcterms:issued` and `dcterms:modified` from the cut date (never copied from an earlier release), update the test that pins the version, rebuild, and remove the candidate package. *Why:* only the release is left to consume.
-16. **With a remote, tag the merge commit after the merge.** Records written before the merge say the tag comes at merge, never that it exists. *Why:* the tag records the immutable commit the release was built from.
+16. **With a remote, tag after the merge, on the commit that brought the package onto the default branch.** That is the commit `build_package.py tag` selects ("Git with a remote", below); only a merge that made a merge commit makes it that one. Records written before the merge say the tag comes at merge, never that it exists. *Why:* the tag records the immutable commit the release was built from.
+
+## The release gate
+
+A cut rebuilds the package from the sources, so an approval of a candidate can end up on a release that nobody approved: change a definition after the approval and `build_package.py build` still writes the release. `scripts/release_gate.py` closes that gap for a project that adopts it.
+
+1. Build the candidate (rule 14) and ask its questions on its own Turtle file and on the Turtle file of each package it depends on. Name any example graph they also read (`new-module.md`, rule 9) in the gate file. A question that reads another file blocks the release, because its answer may come from there. So does an example that declares or describes a term. The `ontology-validation` skill's `check_readiness.py` writes the readiness report.
+2. Copy `templates/release-gate.toml` and fill it in: the candidate's answers file, its author, the intended uses, the readiness report, and the ledger of matched records (`record-identity.md`) or why there is none.
+3. Run `release_gate.py check <gate.toml> --releases <dir>`. It runs the construction checks, compares the package with a fresh build, and shows the candidate's digest, each question's result, what blocks, and one digest called `binds`.
+4. Record three separate decisions, each with who, their exact words, where they are recorded and the `binds` digest: a technical review by somebody other than the author, a domain expert's approval of the meaning and the expected answers, and the release decision of the approver in rule 6. Only a person decides on the domain and the release.
+5. Write the release's answers file: the candidate's answers with the release version, the cut date and the release decision as `approval`. Then run `release_gate.py issue <gate.toml> --answers <release.yaml> --releases <dir> --report <new.json>`. It builds the release only when nothing blocks, all three decisions name this `binds` digest, and the release answers give the approved candidate again, byte for byte, apart from its version, date and approval.
+6. Commit the gate file and the report with the release (rule 15). Keep the report outside the releases folder and its packages. The package's own format does not change.
+
+A changed file, dependency, use, readiness report, ledger, mapping or example gives another `binds` digest. Every earlier decision is then stale: ask the affected questions again and record new decisions. Keep the old ones as history. A candidate that depends on another candidate is blocked. Once the supplier is issued, build a new candidate that names its release, and approve that one.
+
+A release made before the gate stays as it is. `release_gate.py read <module>/<version> --releases <dir>` says what it records about its approval and writes nothing. Do not add decisions to it afterwards.
 
 ## Without a remote
 
@@ -46,7 +61,7 @@ Releases need neither git nor a remote: a package's integrity is its manifest, w
 
 - **No git:** the manifest's hashes are the whole guarantee. Keep the `verify` line in the check script, and keep an earlier release's folder exactly as it was written (rule 10).
 - **Git with no remote:** commit the package, then `build_package.py tag` tags `<module>-v<version>` on that commit; from then on `verify` also compares the written files with the tag's copy.
-- **Git with a remote:** as rules 15 and 16, through a pull request. After the merge, `build_package.py tag` tags the commit that brought the package onto the remote's default branch: the earliest commit on its first-parent line whose package folder is exactly this release's (the merge commit, the squash commit, or the package's own commit after a fast-forward); a later edit of the folder is never the tag and says whether the remote holds the tag; it reads the default branch from the remote itself, and refuses before the merge or when it cannot read it. It never pushes.
+- **Git with a remote:** as rules 15 and 16, through a pull request. After the merge, `build_package.py tag` tags the commit that brought the package onto the remote's default branch: the earliest commit on its first-parent line whose package folder is exactly this release's (the merge commit, the squash commit, or the package's own commit after a fast-forward); a later edit of the folder is never the tag and says whether the remote holds the tag; it reads the default branch from the remote itself, and refuses before the merge or when it cannot read it. A release is its package as it first came onto that branch, so it refuses one that differs from that (rule 10) until a person places the tag. It also refuses a tag of that name, here or on a remote, that is on another commit, a remote that does not answer, and a shallow clone. It never pushes.
 
 ## Before every release
 

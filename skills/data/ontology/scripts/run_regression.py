@@ -14,10 +14,12 @@ and 11) is one of:
   drafted             written but not yet locked or run; no query
 The marker sits in the query file itself: a query whose first non-blank line is a comment containing
 "(must be none)" must return no rows (rule 5); every other query must return at least one row. An ASK
-query counts as one row when it answers true and none when it answers false.
+query counts as one row when it answers true and none when it answers false. A row counts even when none of its
+variables has a value.
 The runner merges RDF graph inputs and evaluates them without a reasoner. It rejects files
-with named-graph triples and queries using GRAPH or FROM. Every .rq file in the query directory
-must appear in the inventory. See regression.md, rule 13, for selecting the harness.
+with named-graph triples, a JSON-LD file that names a context by its address, and queries using
+GRAPH, FROM or SERVICE, so neither a file nor a query reads anything but the files given. Every .rq file in the query directory must appear in the inventory. See regression.md,
+rule 13, for selecting the harness.
 
 Prints one line of coverage, then one FAIL line per failure. Exit 0 when nothing fails, 1 when anything
 fails, 2 when the arguments are invalid or an input is unreadable, invalid, or contains named-graph triples.
@@ -35,6 +37,8 @@ from rdflib.plugins.sparql.algebra import translateQuery
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 
+from read_rdf import load
+
 COLUMNS = ["question", "status", "queries", "waits_for"]
 NO_QUERY = ("waiting", "parked", "drafted")
 
@@ -44,13 +48,23 @@ def must_be_none(text):
     return first.startswith("#") and "(must be none)" in first
 
 
-def uses_dataset(node):
-    """Find dataset clauses and GRAPH patterns, including those nested in expressions."""
+def contains(node, names):
+    """Whether the parsed query has a part with one of these names, including those nested in expressions."""
     if isinstance(node, CompValue):
-        return node.name in {"DatasetClause", "GraphGraphPattern"} or any(uses_dataset(part) for part in node.values())
+        return node.name in names or any(contains(part, names) for part in node.values())
     if isinstance(node, (ParseResults, list, tuple)):
-        return any(uses_dataset(part) for part in node)
+        return any(contains(part, names) for part in node)
     return False
+
+
+def uses_dataset(node):
+    """Find dataset clauses and GRAPH patterns."""
+    return contains(node, {"DatasetClause", "GraphGraphPattern"})
+
+
+def uses_service(node):
+    """Find SERVICE patterns. rdflib sends them to another server, and SERVICE SILENT hides that it failed."""
+    return contains(node, {"ServiceGraphPattern"})
 
 
 def check(graph, rows, queries_dir):
@@ -89,9 +103,13 @@ def check(graph, rows, queries_dir):
                 if uses_dataset(parsed):
                     failures.append(f"Q{q} {name}: uses GRAPH or FROM. Use a project regression harness.")
                     continue
+                if uses_service(parsed):
+                    failures.append(f"Q{q} {name}: uses SERVICE, which calls another server. Save a copy of that data "
+                                    "in the project and ask it as a named graph in a project regression harness.")
+                    continue
                 query = translateQuery(parsed, initNs=dict(graph.namespaces()))
                 result = graph.query(query)
-                n = (1 if result.askAnswer else 0) if result.type == "ASK" else len(list(result))
+                n = (1 if result.askAnswer else 0) if result.type == "ASK" else len(result)
             except Exception as exc:  # a missing file or a SPARQL syntax error fails the question
                 failures.append(f"Q{q} {name}: cannot run: {exc}")
                 continue
@@ -124,7 +142,7 @@ def main(argv):
             rows = list(reader)
         graph = Graph()
         for path in args.files:
-            graph.parse(path)
+            load(graph, path)
             if any(context.identifier != graph.identifier and len(context)
                    for context in graph.store.contexts()):
                 print(f"ERROR {path}: contains named-graph triples. Use a project regression harness.",
@@ -145,4 +163,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

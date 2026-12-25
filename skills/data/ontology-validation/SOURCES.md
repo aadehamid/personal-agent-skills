@@ -1,0 +1,50 @@
+# Sources
+
+This file lists what the ontology-validation skill draws on: what the skill took from each, the version or date used, and how to check for a newer one. Agents do not read it. All text in the skill is our own wording.
+
+## 1. The owner's decision
+
+- **What it is:** `docs/decisions/2026-12-20-ontology-validation-skill.md` in this repository, with the owner's words and the recommendations they approved in its answers file.
+- **What the skill took:** a separately callable companion that keeps presence checks, adds typed answer comparisons, and holds no release authority; and, for `check_readiness.py`, a profile frozen before evaluation, held-out cases labelled independently, authorization kept apart from technical checks, and the four readiness statuses with exceptions limited to noncritical checks, each with an owner, mitigation, expiry and retest trigger.
+- **How to check for an update:** read `docs/decisions/README.md` for a later record that changes the skill's scope.
+- **Demonstrations:** `docs/decisions/2026-12-23-demo-switch.md` and the answers beside it. Taken: made-up records apart from the ontology, used only by choice, labelled, and refused in a release.
+- **Receipt evidence:** `docs/decisions/2026-12-23-receipt-evidence.md` and the answers beside it. Taken: Oracle Fusion Cloud 26D, made-up records and policy, missing data stays unknown, and no hold without a record.
+
+## 2. The ontology skill's presence runner
+
+- **What it is:** `skills/data/ontology/scripts/run_regression.py` and `skills/data/ontology/references/regression.md` in this repository.
+- **What the skill took:** `uses_dataset`, imported unchanged, for queries that name a dataset; the question inventory format; and rule 13, which now points here for one exact term or an exact answer set. The runner itself runs unchanged for presence and absence.
+- **How to check for an update:** when a pull request changes `run_regression.py`, run `test_check_answer.py` and `test_answer_set.py`, which import the runner and run it on the same candidates. The files are in this repository, so there is no `upstream/` snapshot.
+
+## 3. Standards
+
+| Source | Version | Where used | What was taken |
+|---|---|---|---|
+| RDF 1.1 N-Triples, https://www.w3.org/TR/n-triples/ | W3C Recommendation, 25 February 2014 | `scripts/check_answer.py`, `N_TRIPLES_TERM` and `show` | The grammar of one term: `IRIREF`, `BLANK_NODE_LABEL`, `STRING_LITERAL_QUOTE` with `ECHAR` and `UCHAR`, `LANGTAG`, and a datatype IRI. The expected term must match it whole; printed terms use its escapes. Restated as a regular expression. |
+| RDF 1.1 Concepts and Abstract Syntax, https://www.w3.org/TR/rdf11-concepts/ | W3C Recommendation, 25 February 2014 | `scripts/check_answer.py`, `term_key` | Term equality: a literal is its lexical form with a datatype or a language tag, and a literal with no datatype is an `xsd:string`. |
+| SPARQL 1.1 Query Language, https://www.w3.org/TR/sparql11-query/ | W3C Recommendation, 21 March 2013 | `scripts/check_answer.py`, `read_query`, `select_rows` and `evaluate_set` | SELECT solutions and unbound variables (§16.1); solution sequences as multisets with an order only under `ORDER BY` (§15.1), which is why `as-listed` needs one; the dataset, `FROM`, `FROM NAMED` and `GRAPH` (§13): the default graph scope blocks all of them, and the named scope allows `GRAPH` over the candidates' named graphs. |
+| RDF 1.1 TriG, https://www.w3.org/TR/trig/ | W3C Recommendation, 25 February 2014 | `scripts/check_answer.py`, `load` and `named_graphs` | A dataset of a default graph and named graphs, which the named scope reads. |
+| SPARQL 1.1 Federated Query, https://www.w3.org/TR/sparql11-federated-query/ | W3C Recommendation, 21 March 2013 | `scripts/check_answer.py`, `uses_service` | `SERVICE` and `SERVICE SILENT` call a remote endpoint, so a query that uses them is blocked. |
+
+How to check for updates: open each URL and compare its date with the one above. The exact tolerance comparison uses Python's own `decimal` and `fractions` modules, with no outside source. RDF 1.2 and SPARQL 1.2 are in progress at the W3C; when they become Recommendations, check the term grammar and the `GRAPH` and `SERVICE` forms against them.
+
+### Oracle Fusion Cloud 26D, for `scripts/oracle_fusion_26d.py`
+
+Read on 2026-12-23, all public, under https://docs.oracle.com/en/cloud/saas/. The column names and the names of the receiving types were taken; no text was copied.
+
+| Page | What was taken |
+|---|---|
+| `procurement/26d/oedmp/polinelocationsall-23987.html` | PO_LINE_LOCATIONS_ALL: the quantities ordered, received and billed, and the unit |
+| `supply-chain-and-manufacturing/26d/oedsc/rcvtransactions-29985.html` | RCV_TRANSACTIONS: type, parent, quantity and unit, and the same quantity in the order's unit and in the item's own |
+| `financials/26d/oedmf/apinvoicesall-11088.html` | AP_INVOICES_ALL: the type of the invoice and the date it was cancelled |
+| `financials/26d/oedmf/apinvoicelinesall-11086.html` | AP_INVOICE_LINES_ALL: quantity, unit, order line, receipt, and the flags for discarded and cancelled lines |
+| `financials/26d/oedmf/apholdsall-11070.html` | AP_HOLDS_ALL: the hold, what it is on (invoice, invoice line, order line or receipt), code, date and release |
+| `supply-chain-and-manufacturing/26d/oedsc/invunitsofmeasureallvl-8960.html` | INV_UNITS_OF_MEASURE_ALL_VL: the code and the name of a unit |
+| The 26D business object reference, list of receiving transaction types | The 15 types, which Oracle marks as not extensible |
+
+Which types count as received is this skill's own reading of Oracle's guide "Using Receiving", 26D. Its page "Unordered Receipts" says that such goods are matched to an order before they can be put away. How to check for updates: open the same pages under the next release (`27a`), compare the columns that `TABLES` names and the list of types, and add a layout of its own for a release that differs.
+
+## 4. Tools
+
+- **rdflib 7.6.0** (https://github.com/RDFLib/rdflib), on Python 3.12.13, checked on 2026-12-20. rdflib brings in pyparsing unpinned, so the version depends on the resolver: uv 0.12.3 on the author's machine installed pyparsing 3.3.3, and a fresh resolve elsewhere installs 3.3.4 (released 2026-12-16). The tests passed with both on 2026-12-20. The skill reads candidates, parses the expected term and runs queries with it. Behaviour the tests pin, so a change shows: a valid integer literal is rewritten as rdflib reads it (`"010"` reads as `"10"`) while a decimal keeps its trailing zeros (a double, `"1.0E1"` reading as `"10.0"`, was checked by hand and is not pinned). Behaviour the check works around, checked by hand: iterating a result skips a solution with no projected variable bound, so the check reads `Result.bindings`; an invalid value such as `"yes"^^xsd:boolean` is read as another value and marked ill-typed, which the check fails as `invalid-value` (pinned by a test); and the JSON-LD parser fetches a remote `@context` (checked with the network refused), which is why the check refuses JSON-LD candidates. The test pins the refusal, not the fetching. Behaviour the answer-set check relies on, pinned by tests: a `Dataset` puts Turtle triples and TriG triples outside any graph block in its default graph, and `GRAPH ?g` reaches only the named graphs; `CompValue.get` returns the key's own name for a missing key, so the check tests for `ORDER BY` by membership; and a `Dataset` merges a graph named `urn:x-rdflib:default`, however it is spelled, into its default graph, so the check parses each candidate a second time into a graph whose default context is a blank node and refuses one that names that graph (the test parses the plain name, a prefixed name and escaped forms in TriG and N-Quads; a `@base` spelling makes rdflib's own parser fail). Checked by hand, with only the refusal pinned: a relative graph name resolves against the file's own address, so `graphs` must be absolute IRIs. Checked by hand: a double read from a file is rewritten (`"NaN"` reads as `"nan"`) while the same literal in a query's `VALUES` is not, which is why a tolerance compares values that are not finite by value; the tests pin that comparison. How to check for an update: `uv run --no-project --with rdflib python -c "import rdflib; print(rdflib.__version__)"`, then run `test_check_answer.py`, `test_answer_set.py` and `test_readiness.py`. `check_readiness.py` reads no candidate RDF; it uses Python's own `tomllib`, `json` and `hashlib`, and imports `check_answer.py`, and so rdflib, to read contracts and write its report.
+- **CrossHair 0.0.118 with z3-solver 5.5.0.0** (https://crosshair.readthedocs.io/). The repository's `scripts/check_contracts.py` checks `judge_up_to_three`, `match_up_to_three`, `test_demo.source_rule`, `test_receipts.settle_rule`, `contract_report.verdict`, the coverage comparison in `test_check_contracts.coverage_pair` and each contract in this skill's `scripts/readiness-contracts.toml`. These cover `judge_up_to_two`, `one_check_counts_only_an_exact_pass`, `exception_valid_only_in_scope` and `authorization_valid_only_when_exact`. The repository's `scripts/check.sh` runs that driver and `scripts/verify_guards.py`. The latter tests guard removals in scratch copies and runs all the readiness checks on the original code. See `docs/decisions/2026-12-18-crosshair-symbolic-checks.md`. On 2026-12-22 we checked the [report format](https://github.com/pschanely/CrossHair/blob/960888f9631ae82be72790e16aad19e7509426af/crosshair/main.py#L606-L644) and [target listing](https://github.com/pschanely/CrossHair/blob/960888f9631ae82be72790e16aad19e7509426af/crosshair/main.py#L911-L928) against the pinned CLI. Its JSON listing names targets. The solved report gives file and line numbers for individual conditions. When updating either pin, check the repository's `scripts/check.sh` and `scripts/check_contracts.py`, this skill's `README.md` and `scripts/verify_guards.py`, and search the repository for both old versions. Rerun the report fixtures and the readiness guard replacements before accepting a changed format.

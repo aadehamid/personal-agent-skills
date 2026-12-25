@@ -1,0 +1,19 @@
+# The uses of one property graph, for scripts/replay.py (references/replay.md). Paths are relative to this file.
+replay = "projection-answers/1"
+release = ["releases/library/1.0.0/library.ttl"]   # the approved release, every data file of it (.ttl or .nt)
+inferred = "projection/inferred.nt"                # leave out when nothing was inferred
+projection_config = "projection-config.json"
+projection_report = "projection/projection-report.json"
+reviewer = "Head of the library desk"              # who may read the loss report
+permitted_by = "Library data owner, 2026-12-22"    # who permitted that, and when
+
+[[uses]]
+name = "Duty roster on a date"
+questions = [{ contract = "questions/on-date.toml", cypher = "questions/on-date.cypher" }]
+needs = ["lib:deskRole"]                           # a term this use depends on that no question above reads
+
+[[uses]]
+name = "Fines"
+questions = [{ contract = "questions/fine.toml", cypher = "questions/fine.cypher" }]
+[uses.accepts]                                     # a changed value is accepted only with its reason
+"lib:finePerDay" = "Fines have two decimals, and a float prints those back unchanged"

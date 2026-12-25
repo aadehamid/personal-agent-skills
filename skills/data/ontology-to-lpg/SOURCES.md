@@ -135,3 +135,15 @@ The learning guide's reading list (`references/learning-path.md`) names further 
 
 - [Neo4j Python driver database selection](https://neo4j.com/docs/python-manual/current/transactions/#_database_selection), current manual read 2026-12-05. Use a session scoped to the named database. Recheck the database-selection examples when changing the driver.
 - [n10s RDF and ontology import](https://neo4j.com/labs/neosemantics/4.3/import/) and [n10s SHACL import](https://neo4j.com/labs/neosemantics/4.3/validation/), version 4.3 manuals read 2026-12-05. Use the inline procedures with RDF text and serialization format. Verify the import response fields against the installed procedures when changing n10s.
+
+## Replaying questions in the graph
+
+- [Neo4j Python driver, access mode](https://neo4j.com/docs/api/python-driver/current/api.html#default-access-mode). `replay.py` opens a READ session. Neo4j 2025.06.2 refused a `CREATE` in such a session with `Neo.ClientError.Statement.AccessMode` (tested 2026-12-22).
+- The value types came from a graph that n10s 2025.06.1 loaded on 2026-12-22: `xsd:decimal` as a float, `xsd:date` as a date, and a language tag inside the string.
+- The answer contracts and their comparison are those of the `ontology-validation` skill (`check_answer.py`).
+
+## Calculating a derived measure
+
+- [International yard and pound](https://en.wikipedia.org/wiki/International_yard_and_pound): one pound is exactly 0.45359237 kg. The template uses it as its example of a conversion.
+- [QUDT units](https://qudt.org/vocab/unit/) name the units in the template and the tests. `measure.py` compares unit IRIs and reads nothing from QUDT.
+- The queries are read with the `ontology-validation` skill (`check_answer.py`). Values from the graph are read as `replay.py` reads them.

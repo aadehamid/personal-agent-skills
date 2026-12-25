@@ -1,7 +1,7 @@
 ---
 name: ontology-to-lpg
 description: >-
-  Gated method for projecting an ontology built on the W3C stack (RDF, RDFS, OWL, SKOS, SHACL) into a Neo4j labelled property graph, loaded with n10s (neosemantics). Another property graph needs its own loader; the design rules still apply. Use when loading an OWL, RDF or SKOS ontology into Neo4j; configuring or debugging n10s (neosemantics); deciding whether a term becomes a node, a relationship or a property; modelling a relationship that carries its own properties (qualified relations or RDF 1.2 reifiers); validating a projection with SHACL in the graph, a round-trip diff or a determinism check; copying the verified graph to Aura, where n10s does not run; or loading the same data into a SPARQL 1.1 triple store.
+  Gated method for projecting an ontology built on the W3C stack (RDF, RDFS, OWL, SKOS, SHACL) into a Neo4j labelled property graph, loaded with n10s (neosemantics). Another property graph needs its own loader; the design rules still apply. Use when loading an OWL, RDF or SKOS ontology into Neo4j; configuring or debugging n10s (neosemantics); deciding whether a term becomes a node, a relationship or a property; modelling a relationship that carries its own properties (qualified relations or RDF 1.2 reifiers); validating a projection with SHACL in the graph, a round-trip diff or a determinism check; checking that a loaded graph still gives a consumer the approved answers; calculating a derived measure or KPI again from its sources, or finding out whether a stored figure is stale after a correction, a unit change or a new formula; copying the verified graph to Aura, where n10s does not run; or loading the same data into a SPARQL 1.1 triple store.
 ---
 
 # Ontology to labelled property graph
@@ -12,6 +12,9 @@ Scope: from design rules to a verified, repeatable graph. Building the ontology 
 
 Target: this skill loads Neo4j with n10s. For another property graph, only these parts apply: steps 1 to 4; `references/design-rules.md` except rule 5 (the SHORTEN rename); `references/inputs.md`; `references/pipeline.md`, rules 1, 2 and 4 to 7 (rule 3 guards the n10s round trip, though the step 3 scripts still apply its refusals); `references/running.md`, rule 2 for ROBOT; of the rules under "Rules that apply at every step", the master-copy rule, the rule-gap rule, and the pin rule for the ROBOT checksum and the manifest; and the `rdf-store` round trips, run with `run_projection.py --only project,jena,databricks` and configured as `references/run-config.md` says for those three steps. Then load the files step 4 checked with that graph's own loader (step 5). In the repository, CI runs the file checks of steps 2 to 4 and `build.py manifest --verify`, and the manifest and `inferred.nt` are committed from the same run. Every other step, rule, script and reference in this skill is for Neo4j, including `references/running.md` rule 3's report, `build.py check-report` and step 7's passing report.
 
+Use Python 3.11 or later for the TOML files. If uv picks an older interpreter,
+set `UV_PYTHON` to a compatible version for this session.
+
 ## First, find where the projection stands
 
 1. Read the project's projection policy (`references/design-rules.md`, "Where the Rule 4 choice is recorded"), configuration, manifest and last report, if they exist.
@@ -20,7 +23,7 @@ Target: this skill loads Neo4j with n10s. For another property graph, only these
 
 ## The steps
 
-Before you work on a step, read the reference it names. The scripts run with `uv run --no-project --with rdflib python <script>` (add `--with pyshacl` for `validate_data.py`, `--with neo4j` for `load_verify.py`).
+Before you work on a step, read the reference it names. The scripts run with `uv run --no-project --python=">=3.11" --with rdflib python <script>` (add `--with pyshacl` for `validate_data.py`, `--with neo4j` for `load_verify.py`).
 
 1. **Design rules.** Read `references/design-rules.md`. Apply it before the ontology's first release.
    Done when: a recorded place (the projection policy, `references/design-rules.md`, "Where the Rule 4 choice is recorded") holds the Rule 4 option (4a or 4b) and its reason; for the library example, the template configuration's `rule4_reason` is that record. If no module is released yet, stop here: apply the design rules in the ontology build, and return at step 2 after the first release.
@@ -35,6 +38,8 @@ Before you work on a step, read the reference it names. The scripts run with `uv
    Done when, for another property graph: its own loader has loaded `loadable.nt` and `inferred.nt`. For Neo4j: the loader reads back `listShapes()` and every compiled row has a passing case or a verified no-op. A row with status `no case` requires a case in `--manual-cases`.
 6. **Verify.** Read `references/pipeline.md`, rules 15 to 17. The same run checks the mutant, round-trips the graph and compares the hashes of the sorted and shuffled loads.
    Done when: `load_verify.py` exits 0 and `build.py check-report` passes on its report. Use add-on I if the user requests a second Neo4j copy.
+   Before a consumer relies on the graph for an answer, read `references/replay.md` and run `replay.py`: it asks the consumer's questions of the approved release and of the graph, and fails each use whose dates, qualifiers or other required statements were lost.
+   Before a consumer relies on a calculated figure, or when its source, unit or formula changes, read `references/measure.md` and run `measure.py`: it calculates the figure again from the source entries and says whether the stored one still holds.
 7. **Run it in the repository.** Read `references/running.md`.
    Done when: CI runs the file checks, `build.py manifest --verify` detects changed inputs, and the manifest, `inferred.nt` and passing report are committed from the same run.
 
@@ -71,12 +76,14 @@ Copy from `templates/`: `projection-config.json` (the configuration), `run-confi
 - `in_graph_shapes.py`: the import-safe shapes (only what would break n10s left out, each with its reason) and an advisory prediction of what n10s will compile; it gates nothing;
 - `load_verify.py`: the load and verification of a dedicated Neo4j database, gated on what `listShapes()` reads back;
 - `copy_graph.py`: add-on I, copies the verified graph to another Neo4j and compares graph hashes;
+- `replay.py`: asks each use's questions of the approved release and of the graph, fails only the uses that lost what they need, and writes a loss report for a named reviewer (`references/replay.md`; `templates/projection-uses.toml`);
+- `measure.py`: calculates a derived measure from the entries known at a cutoff, compares it with approved figures and with the graph, and says whether an earlier calculation is current, superseded or stale (`references/measure.md`; `templates/derived-measure.toml`);
 - `release_record.py`: add-on M, writes one `:ModuleRelease` node per module from the release's own files and the report, and proves the graph hash did not move (`records`, `write`, `check`);
 - `module_tags.py`: add-on F, tags every node and relationship with its package (`tag`, `check`), builds the module graph (`modules`) and writes its SPARQL CONSTRUCT (`construct`);
 - `explore.py`: add-on F, the walk from any node across modules in Neo4j and in a SPARQL store, compared answer for answer (`walk`, `compare`), and the paste-able SPARQL walk (`sparql-walk`); the paste-able forms are in `queries/`;
 - `run_projection.py`: one run configuration drives every step, store and check, and the rebuild from a store with its two comparisons (`references/run-config.md`);
 - `model_review.py`: reviews a loaded graph against the anti-patterns of Neo4j's `neo4j-modeling-skill` that a projection keeps (`references/add-ons.md`, "Reviewing the loaded graph");
 - `triplestore.py`: add-on J, loads the same files into a SPARQL 1.1 store and checks per-graph and per-predicate counts, and with `--projection-report` the three-way counts against the n10s export (the no-loss round trip itself is the `rdf-store` skill);
-- `test_projection.py`, `test_engine_gate.py`, `test_modeling.py`, `test_explore.py`, `test_release_record.py` and `test_run_projection.py`: the tests of all of them (the parts that need no database or store), run by the repository's check script, once without the neo4j driver and once with it (`--with neo4j`, the driver the scripts run with; the fakes then read `neo4j.Query` objects) (`uv run --no-project --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python -m unittest test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection`; the pinned package is what `test_modeling` checks the data-model validator against).
+- `test_projection.py`, `test_engine_gate.py`, `test_modeling.py`, `test_explore.py`, `test_release_record.py`, `test_run_projection.py`, `test_replay.py` and `test_measure.py`: the tests of all of them (the parts that need no database or store), run by the repository's check script, once without the neo4j driver and once with it (`--with neo4j`, the driver the scripts run with; the fakes then read `neo4j.Query` objects) (`uv run --no-project --python=">=3.11" --with rdflib --with pyshacl --with mcp-neo4j-data-modeling==0.8.2 python -m unittest test_projection test_engine_gate test_modeling test_explore test_release_record test_run_projection test_replay test_measure`; the pinned package is what `test_modeling` checks the data-model validator against).
 
-Exit codes: 2 means bad input for every script. `check_projection_rules.py`, `validate_data.py` and `build.py` exit 0 on a pass and 1 with one line per failure. `load_verify.py` prints a quoted JSON summary and every constraint n10s did not compile, then exits 0 and writes the report only when every check passed, and 1 otherwise; `build.py check-report` passing means steps 5 and 6 are done.
+Exit codes: 2 means bad input for every script. `check_projection_rules.py`, `validate_data.py` and `build.py` exit 0 on a pass and 1 with one line per failure. `load_verify.py` prints a quoted JSON summary and every constraint n10s did not compile, then exits 0 and writes the report only when every check passed, and 1 otherwise; `replay.py` exits 1 when a use fails and 3 when a use is only blocked; `measure.py` exits 1 when a figure is not confirmed or an earlier calculation is not current; `build.py check-report` passing means steps 5 and 6 are done.

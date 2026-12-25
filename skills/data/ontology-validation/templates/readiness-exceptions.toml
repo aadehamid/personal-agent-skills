@@ -1,0 +1,18 @@
+# Exceptions, read by scripts/check_readiness.py with --exceptions. Each one excuses one noncritical check that did not pass
+# for one use, through its expiry date, for exactly the candidate digests it names. An exception for a critical or
+# held-out check, for another use or candidate, or past its expiry is reported and not applied.
+
+exceptions = 'readiness-exceptions/1'
+
+[[exception]]
+question = 'CQ7'
+use = 'replace-with-the-use'
+owner = 'Replace with the person or role who accepts the risk.'
+justification = 'Replace with why it is acceptable for now that the check does not pass.'
+impact = 'Replace with what that affects for this use.'
+mitigation = 'Replace with what limits that impact until the check passes.'
+retest_trigger = 'Replace with the event that requires the check to run again.'
+# A TOML date, without quotes. The exception holds through this day.
+expires = 2027-03-31
+# The SHA-256 of every candidate file the exception was granted for, as check_readiness.py prints them.
+candidate_sha256 = ['replace-with-64-hex-digits']

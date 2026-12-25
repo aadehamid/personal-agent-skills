@@ -29,6 +29,11 @@ MERGE = os.path.join(HERE, "merge-on-verdict.sh")
 REAL_GIT = shutil.which("git")
 
 
+def shell_env():
+    # Startup files can put the real gh or git ahead of the test's stubs.
+    return {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
+
+
 def working_jq():
     """The first jq on PATH that runs. A machine can carry a jq built for another CPU."""
     for directory in os.environ.get("PATH", "").split(os.pathsep):
@@ -160,7 +165,7 @@ class WatchPr(unittest.TestCase):
         self.addCleanup(shutil.rmtree, bindir, True)
         write_exe(bindir, "gh", FAKE_GH)
         write_exe(bindir, "sleep", "#!/bin/sh\nexit 0\n")
-        env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"],
+        env = dict(shell_env(), PATH=bindir + os.pathsep + os.environ["PATH"],
                    FAKE_GH_SEQ=json.dumps(seq), FAKE_STATE=state, FAKE_JQ=JQ)
         r = subprocess.run(["bash", WATCH, "7"], env=env, capture_output=True, text=True, timeout=30)
         with open(os.path.join(state, "polls")) as f:
@@ -267,7 +272,7 @@ class MergeOnVerdict(unittest.TestCase):
         self.addCleanup(shutil.rmtree, bindir, True)
         write_exe(bindir, "gh", FAKE_GH_MERGE)
         write_exe(bindir, "sleep", "#!/bin/sh\nexit 0\n")
-        env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"],
+        env = dict(shell_env(), PATH=bindir + os.pathsep + os.environ["PATH"],
                    FAKE_GH_SEQ=json.dumps(seq), FAKE_STATE=state, FAKE_JQ=JQ)
         r = subprocess.run(["bash", MERGE, "7", HEAD[:7], *args], env=env, capture_output=True, text=True, timeout=30)
         merges_path = os.path.join(state, "merges")
@@ -578,7 +583,7 @@ class MergeOnVerdict(unittest.TestCase):
     def test_a_usage_error_has_its_own_exit_code(self):
         for args in (["7"], ["7", HEAD, "--check"], ["7", HEAD, "--timeout"], ["7", HEAD, "extra"], ["7", HEAD, "--wat"]):
             with self.subTest(args=args):
-                r = subprocess.run(["bash", MERGE, *args], capture_output=True, text=True, timeout=30)
+                r = subprocess.run(["bash", MERGE, *args], env=shell_env(), capture_output=True, text=True, timeout=30)
                 self.assertEqual(r.returncode, 64, r.stderr)
 
     def test_ten_failures_in_a_row_stop_the_wait(self):
@@ -597,7 +602,7 @@ class AfterMerge(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         # Git sets GIT_DIR and others for hooks; inherited, they would point these
         # test repositories at the repository being pushed.
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env = {k: v for k, v in shell_env().items() if not k.startswith("GIT_")}
         self.env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
                         GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_CONFIG_NOSYSTEM="1")

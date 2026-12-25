@@ -1,0 +1,33 @@
+# One consumer: a report, a query, an application, an agent, a graph or another module that relies on the ontology.
+# Its owner attests this record, and attests it again when the owner, the deployment or what it relies on changes.
+consumer = "ontology-consumer/1"
+id = "till"
+owner_role = "till owner"
+contact = "the till desk"
+scope = "the nightly import of the shop's till"
+environment = "production"
+criticality = "high"              # low, medium, high or critical
+status = "active"                 # or "retired", with retired_on = 2026-11-30; keep a retired record
+attested_by = "till owner"
+attested_on = 2026-12-10
+
+# The terms it names from the modules listed below, and what it takes for granted. Leave out the terms of a module that
+# the register calls independent. When the change reaches this consumer, an assumption that no question tests is open.
+terms = ["https://id.example.org/bakery/weight", "https://id.example.org/bakery/price"]
+assumptions = [{ says = "A loaf has two fields.", question = "CQ1" }]
+
+# What must stay true for it: questions of the catalogue, and records of its own that must keep fitting the shapes.
+# Records are files relative to this one, each with its SHA-256; {} says that it supplies none. A record tests something
+# only when a shape with a constraint looks at it.
+questions = ["CQ1"]
+records = {}
+
+# The formally checked properties it relies on, by their id in the map of checked properties.
+properties = []
+
+# Optional: its own last test.
+last_test = { on = 2026-12-01, evidence = "till import log of 1 December" }
+
+# Each module it runs on: the version deployed now, and every version it is known to work with.
+[uses]
+bread = { deployed = "1.0.0", supported = ["1.0.0"] }

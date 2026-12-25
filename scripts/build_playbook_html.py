@@ -52,6 +52,8 @@ PAGES = [
             "skills/data/ontology-to-lpg/references/inputs.md",
             "skills/data/ontology-to-lpg/references/pipeline.md",
             "skills/data/ontology-to-lpg/references/running.md",
+            "skills/data/ontology-to-lpg/references/replay.md",
+            "skills/data/ontology-to-lpg/references/measure.md",
             "skills/data/ontology-to-lpg/references/run-config.md",
             "skills/data/ontology-to-lpg/references/add-ons.md",
             "skills/data/ontology-to-lpg/references/multi-store.md",

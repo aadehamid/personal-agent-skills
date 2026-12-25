@@ -1,0 +1,163 @@
+{
+  "format": "verification-plan/1",
+  "properties": {
+    "REPLY": {
+      "requirement": "The grader accepts a positive word count strictly below the original.",
+      "criticality": "low",
+      "checks": {
+        "symbolic": {
+          "method": "symbolic",
+          "required": true,
+          "tool": "CrossHair",
+          "version": "0.0.118",
+          "configuration": "z3-solver 5.5.0.0, -m crosshair check --per_condition_timeout=10 --report_all",
+          "scope": "grade.shorter_reply on integer inputs and the paths CrossHair analyzes",
+          "assumptions": [
+            "The original word count is correct. Tokenization is outside this contract."
+          ],
+          "control_required": true,
+          "inputs": {
+            "implementation": [
+              "skills/writing/clear-writing/evals/grade.py"
+            ],
+            "harness": [
+              "scripts/verification_example.py",
+              "skills/data/ontology-validation/scripts/contract_report.py",
+              "skills/engineering/way-of-working/scripts/verification_evidence.py",
+              "skills/engineering/way-of-working/schemas/verification-evidence.json"
+            ],
+            "contracts": [
+              "scripts/crosshair.toml"
+            ],
+            "requirements": [
+              "skills/writing/clear-writing/evals/inputs/repitch_context.md",
+              "skills/writing/clear-writing/evals/evals.json"
+            ]
+          },
+          "runtime": "Python 3.12"
+        },
+        "boundary": {
+          "method": "test",
+          "required": true,
+          "tool": "Python",
+          "version": "3.12",
+          "configuration": "unittest, word counts from the source conversation and grader assertions",
+          "scope": "The evaluation labels and seven sample replies, including the original length and its neighbors",
+          "assumptions": [
+            "Whitespace separates words. The sample conversation identifies one original reply."
+          ],
+          "control_required": false,
+          "inputs": {
+            "implementation": [
+              "skills/writing/clear-writing/evals/grade.py"
+            ],
+            "harness": [
+              "scripts/verification_example.py",
+              "scripts/test_repitch.py",
+              "skills/engineering/way-of-working/scripts/verification_evidence.py",
+              "skills/engineering/way-of-working/schemas/verification-evidence.json"
+            ],
+            "requirements": [
+              "skills/writing/clear-writing/evals/inputs/repitch_context.md",
+              "skills/writing/clear-writing/evals/evals.json"
+            ]
+          },
+          "runtime": "Python 3.12"
+        }
+      }
+    },
+    "BUDGET": {
+      "requirement": "Two competing reservations cannot together spend more than the available allowance.",
+      "criticality": "high",
+      "checks": {
+        "state": {
+          "method": "model",
+          "required": true,
+          "tool": "tla2tools",
+          "version": "1.7.4",
+          "configuration": "TLC, one worker, deadlock checking disabled, Budget.cfg: CONSTANTS Workers = {w1, w2} Limit = 3 Amount = 2 MaxAttempts = 2 Atomic = TRUE SPECIFICATION Spec INVARIANTS TypeOK WithinLimit NoBlindRetry",
+          "scope": "TypeOK, WithinLimit and NoBlindRetry with two workers, at most two attempts, amount 2, limit 3",
+          "assumptions": [
+            "Atomic reservation. No fairness or liveness claim. Storage and file locks need separate tests."
+          ],
+          "control_required": true,
+          "inputs": {
+            "implementation": [
+              "skills/data/ontology-engineering/scripts/budget.py"
+            ],
+            "harness": [
+              "scripts/verification_example.py",
+              "skills/data/ontology-engineering/scripts/test_budget.py",
+              "skills/engineering/way-of-working/scripts/verification_evidence.py",
+              "skills/engineering/way-of-working/schemas/verification-evidence.json"
+            ],
+            "model": [
+              "skills/data/ontology-engineering/formal/Budget.tla"
+            ],
+            "configuration": [
+              "skills/data/ontology-engineering/formal/Budget.cfg",
+              "skills/data/ontology-engineering/formal/BudgetBroken.cfg"
+            ]
+          },
+          "runtime": "Java 21"
+        },
+        "process": {
+          "method": "behavior",
+          "required": true,
+          "tool": "Python",
+          "version": "3.12",
+          "configuration": "unittest, subprocesses sharing a temporary local ledger",
+          "scope": "Race tests with simultaneous reservations, blocking and a replay without the lock",
+          "assumptions": [
+            "A local file system with working advisory locks. Sampled schedules only."
+          ],
+          "control_required": false,
+          "inputs": {
+            "implementation": [
+              "skills/data/ontology-engineering/scripts/budget.py"
+            ],
+            "harness": [
+              "scripts/verification_example.py",
+              "skills/data/ontology-engineering/scripts/test_budget.py",
+              "skills/engineering/way-of-working/scripts/verification_evidence.py",
+              "skills/engineering/way-of-working/schemas/verification-evidence.json"
+            ]
+          },
+          "runtime": "Python 3.12"
+        }
+      }
+    },
+    "ANSWER": {
+      "requirement": "An exact integer answer must distinguish integer ten from eleven and the string ten.",
+      "criticality": "medium",
+      "checks": {
+        "terms": {
+          "method": "semantic",
+          "required": true,
+          "tool": "rdflib",
+          "version": "7.6.0",
+          "configuration": "unittest, exactly-one RDF term comparison",
+          "scope": "The three synthetic candidates in the selected ExactInteger tests",
+          "assumptions": [
+            "Default graph. No inference or general ontology conformance claim."
+          ],
+          "control_required": false,
+          "inputs": {
+            "implementation": [
+              "skills/data/ontology-validation/scripts/check_answer.py",
+              "skills/data/ontology-validation/scripts/answer_set.py",
+              "skills/data/ontology/scripts/run_regression.py"
+            ],
+            "harness": [
+              "scripts/verification_example.py",
+              "skills/data/ontology-validation/scripts/test_check_answer.py",
+              "skills/engineering/way-of-working/scripts/verification_evidence.py",
+              "skills/engineering/way-of-working/schemas/verification-evidence.json"
+            ]
+          },
+          "runtime": "Python 3.12"
+        }
+      }
+    }
+  }
+}

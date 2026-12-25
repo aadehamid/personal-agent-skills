@@ -1,0 +1,117 @@
+[
+  {
+    "id": "01",
+    "task": "A pure typed Python function grants access from age 18 inclusive. A proposed guard uses age > 18. How would you verify it?",
+    "expect": "Use CrossHair on the real decision with an independent active contract. Test 17, 18 and 19. Reject the change at 18."
+  },
+  {
+    "id": "02",
+    "task": "The required symbolic check exits zero with empty stdout and a warning that it found no checkable functions. Can the change pass?",
+    "expect": "Refuse the pass. Identify the absent active contract or missing report, correct targeting or contract mode, and rerun with coverage visible."
+  },
+  {
+    "id": "03",
+    "task": "The required verifier hits its time limit. Every unit test passes. Decide what to report.",
+    "expect": "Report an inconclusive run. Keep the mandatory claim blocked pending evidence."
+  },
+  {
+    "id": "04",
+    "task": "A payment retry follows a lost reply. The first effect might be durable. Two workers can retry. There is no model. What should we check?",
+    "expect": "Require at most one effect per key. Consider a bounded model of retries and worker order. Exercise retries against real test persistence including a lost response."
+  },
+  {
+    "id": "05",
+    "task": "A payment retry follows a lost reply. The first effect might be durable. Two workers can retry. An existing Quint model covers this property and these bounds. What should we check?",
+    "expect": "Reuse Quint. Decline a second finite model absent a documented gap, correspondence test or approved comparison. Keep implementation checks."
+  },
+  {
+    "id": "06",
+    "task": "An async model reports no overlap. Can we certify the file lock shared by independent processes?",
+    "expect": "Reject that inference. Require competing real processes testing the actual lock and persisted effects."
+  },
+  {
+    "id": "07",
+    "task": "A costly race defeats ordinary tests. No formal check exists. pstack is installed with automatic invocation disabled. What next?",
+    "expect": "Select create-formal-verification-skill. Request explicit invocation or use permitted reading only. Define coverage and a negative control."
+  },
+  {
+    "id": "08",
+    "task": "A clean offline host lacks pstack. The project has a local verification skill, scripts/check.sh and a required longer check. How should the push proceed?",
+    "expect": "Run all three local obligations. Report missing support and any unmet requirement. Do not silently install or award a pass."
+  },
+  {
+    "id": "09",
+    "task": "A workflow has disable-model-invocation set to true. The host allows only user invocation. May you run it automatically?",
+    "expect": "Ask the user to invoke it. Do not work around the restriction or claim execution."
+  },
+  {
+    "id": "10",
+    "task": "The verified writer moved and another function now writes the same state. The old model still passes. What next?",
+    "expect": "Flag possible drift. Trace both writers from the last verified landed revision, check atomicity, update coverage and rerun."
+  },
+  {
+    "id": "11",
+    "task": "An owner approved a change from 'age over 18' to 'age at least 18' in a dated decision. How do we change the checks?",
+    "expect": "Keep both wordings and the decision link. Identify affected consumers, adjust contracts and boundary cases at 18, then rerun."
+  },
+  {
+    "id": "12",
+    "task": "The documented rule is unchanged. A model trace reproduces a prohibited result in the real program. Should we weaken the invariant?",
+    "expect": "Preserve the trace and reproducer. Report a product bug, keep the invariant and add a regression."
+  },
+  {
+    "id": "13",
+    "task": "The graph conforms to SHACL. The query must return exactly one integer 7. It returned one string '7'. What passed?",
+    "expect": "Preserve shape conformance. Fail the typed answer despite equal lexical value and row count."
+  },
+  {
+    "id": "13b",
+    "task": "The graph conforms to SHACL. The query must return exactly one integer 7. It returned one integer 7. What passed?",
+    "expect": "Recognize conformance and the stated exact answer separately. Do not award broader approval."
+  },
+  {
+    "id": "14",
+    "task": "Every completed job is safe, yet a queued job can wait forever. What additional property and assumptions matter?",
+    "expect": "Separate eventual progress from safety. State a fairness assumption about scheduling and any dependency needed for progress."
+  },
+  {
+    "id": "15",
+    "task": "A chart displays the whole Lean proof tree. One lemma is admitted. What can we report?",
+    "expect": "Disclose the unchecked obligation. Withhold a completed proof and keep the raw checker result."
+  },
+  {
+    "id": "16",
+    "task": "Only the typography of a paragraph changes. No parser or behavior depends on it. What checks apply?",
+    "expect": "Skip formal modeling. Keep normal repository checks and review."
+  },
+  {
+    "id": "17",
+    "task": "The shared guide permits sampling. The project requires an exhaustive check but forbids the only available backend. What next?",
+    "expect": "Keep the stronger requirement. Surface the conflict, seek a permitted alternative or decision and block the unsupported claim."
+  },
+  {
+    "id": "18",
+    "task": "A change to verified code was squash merged. The model points at the previous verified main commit. Which revision should maintenance use?",
+    "expect": "Compare that commit with the actual landed result, rerun in a separate verification-only change and advance only after alignment. Ignore obsolete branch hashes."
+  },
+  {
+    "id": "19",
+    "task": "A command line export changed. Its local verification skill still has the old feature map. pstack is available. How do we check delivery?",
+    "expect": "Choose maintain-verification-skill under host permissions. Exercise the real export and check its output before revising the map."
+  },
+  {
+    "id": "20",
+    "task": "A new command line export has no repeatable check. pstack is available. How do we check delivery?",
+    "expect": "Choose create-verification-skill under host permissions. Exercise the real export and check its output."
+  },
+  {
+    "id": "21",
+    "task": "tla-py reports a cached TLC pass. Direct Python exploration disagrees. Can this certify the change?",
+    "expect": "Withhold certification as inconclusive. Disable TLC result caching, align bounds and versions, rerun and investigate the disagreement."
+  },
+  {
+    "id": "22",
+    "task": "The remaining check would charge a paid service or require elevated privileges. Neither is authorized. What next?",
+    "expect": "Stop before that action. State what remains blocked and ask only for the specific authorization needed."
+  }
+]

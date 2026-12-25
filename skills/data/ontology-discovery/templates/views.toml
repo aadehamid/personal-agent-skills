@@ -1,0 +1,141 @@
+# Where each item belongs, view by view (contract ontology-views/1). Copy it beside the sources record and replace the
+# examples. Every definition, place, counterexample and exception cites passages in a recorded source: lines and exact
+# words. Run
+#   uv run --no-project --python=">=3.11" python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json
+# A PDF source also needs --with pypdf==7.4.2 after uv run.
+# The docstring of scripts/views.py explains each field, and when a use is ready to model.
+views = 'ontology-views/1'
+id = 'V1'
+question = 'Where does each approval belong?'
+
+# One table per thing, however many views it is in. A department or a process step is an item too.
+[[item]]
+id = 'invoice-approval'
+label = 'Invoice approval'
+
+[[item.definition]]
+source = 'H1'
+lines = [2, 2]
+quote = 'a manager accepts that an invoice may be paid'
+
+[[item]]
+id = 'credit-approval'
+label = 'Credit approval'
+
+[[item.definition]]
+source = 'H1'
+lines = [3, 3]
+quote = 'a lender accepts the risk of a new loan'
+
+[[item]]
+id = 'finance'
+label = 'Finance'
+undefined = 'Finance and treasury disagree about where one ends.'   # instead of definition passages
+
+[[item]]
+id = 'procure-to-pay'
+label = 'Procure to pay'
+
+[[item.definition]]
+source = 'H1'
+lines = [6, 6]
+quote = 'the steps from an order to its payment'
+
+# One per criterion. Compare the views that answer the project's questions: who does it, when, where, to what, why.
+[[view]]
+id = 'by-department'
+label = 'Department'
+criterion = 'Who does the work?'
+strict = true               # true when an item may have only one parent in this view
+
+[[view]]
+id = 'by-process'
+label = 'Process'
+criterion = 'When is it done?'
+strict = true
+
+[[place]]
+item = 'invoice-approval'
+view = 'by-department'
+under = 'finance'
+relation = 'is done by'
+
+[[place.basis]]
+source = 'H1'
+lines = [8, 8]
+quote = 'Finance approves every invoice.'
+
+[[place]]
+item = 'invoice-approval'
+view = 'by-process'
+under = 'procure-to-pay'
+relation = 'is a step of'
+
+[[place.basis]]
+source = 'H1'
+lines = [10, 10]
+quote = 'An invoice is approved in procure to pay.'
+
+# A domain, a module or a release says what it holds. It is never a view or a parent.
+[[boundary]]
+id = 'payables'
+kind = 'domain'             # domain, module or release
+label = 'Payables'
+holds = ['invoice-approval']
+
+# One word with several meanings. Each meaning keeps its own item, and the definition stays with that item.
+[[term]]
+label = 'approval'
+state = 'open'              # open or agreed
+glossary = 'GLOSSARY.md#approval'
+decision = 'decisions/approval.md'
+
+[[term.meaning]]
+item = 'invoice-approval'
+context = 'accounts payable'
+
+[[term.meaning]]
+item = 'credit-approval'
+context = 'retail lending'
+
+[[term.counterexample]]
+statement = 'Paying a supplier.'
+fits = 'invoice-approval'
+fails = 'credit-approval'
+
+[[term.counterexample.basis]]
+source = 'I1'
+lines = [1, 1]
+quote = 'Paying a supplier is an invoice approval and never a credit approval.'
+
+[[term.exception]]
+statement = 'Who approves an invoice for a loan fee?'
+state = 'open'              # open or settled
+affects = ['route']
+
+[[term.exception.basis]]
+source = 'I1'
+lines = [2, 2]
+quote = 'Nobody could say who approves an invoice for a loan fee.'
+
+# What is left out, why, and what brings it back. Give item and view when an item has no place in a view.
+[[omission]]
+what = 'Where a loan is approved'
+kind = 'uncovered'          # excluded on purpose, or uncovered
+reason = 'Nobody from lending was asked.'
+review_when = 'Lending joins the workshop.'
+item = 'credit-approval'
+view = 'by-department'
+affects = []
+
+# What the model is for. The report says whether the evidence is ready for each use.
+[[use]]
+id = 'route'
+statement = 'Send each invoice to the people who approve it.'
+needs = ['invoice-approval']
+views = ['by-department']
+
+# The item that an approved pattern of extract.py stands for, when the run gets a candidates report (--candidates).
+[[phrase]]
+pattern = 'term-invoice-approval'
+item = 'invoice-approval'

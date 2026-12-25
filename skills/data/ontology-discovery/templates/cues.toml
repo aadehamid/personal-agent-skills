@@ -1,0 +1,53 @@
+# Approved words that limit a rule (contract ontology-cues/1). Copy it beside the sources record, replace the examples
+# with the words your documents use, and have the person who approves them sign below. Run
+#   uv run --no-project --python=">=3.11" python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source S1 \
+#       --candidates candidates.json --report qualifiers.json
+# A PDF source also needs --with pypdf==7.4.2 after uv run.
+# A phrase matches as whole words, ignoring case. {date} stands for a date and {amount} for a number with its unit.
+# A longer phrase counts instead of a shorter one inside it, so 'must not' is one cue, not 'must' and 'not'. Only a
+# plain obligation, permission or recommendation such as 'may only' does not hide the limit in it.
+# A phrase in two lists is listed twice. A person confirms every limit that the tool finds.
+# When no date or amount can be read beside a phrase, its other words still count: 'effective upon approval'.
+cues = 'ontology-cues/1'
+language = 'en'
+approved_by = 'the credit policy steward'
+negation = ['not', 'no', 'never', 'none', 'neither', 'nor', 'without', 'cannot']
+condition = ['if', 'when', 'where', 'provided that', 'as long as', 'only', 'subject to', 'until', 'before', 'after']
+exception = ['unless', 'except', 'except for', 'other than', 'with the exception of', 'does not apply', 'is exempt',
+             'are exempt', 'notwithstanding']
+# Words that stand for a date without giving it.
+vague_date = ['today', 'immediately', 'next month', 'next year', 'end of the year', 'in due course', 'further notice',
+              'TBD', 'to be decided', 'pending approval']
+# The parts of an amount. A number without a unit counts only beside a threshold word. A number word that is not here is
+# not seen.
+number_words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'twelve', 'fifteen',
+                'twenty', 'thirty', 'fifty', 'hundred', 'thousand', 'million', 'billion']
+units = ['dollars', 'dollar', 'USD', 'EUR', 'percent', 'approval', 'approvals', 'days', 'day', 'months', 'years']
+# January to December, each with its short forms.
+months = [['January', 'Jan'], ['February', 'Feb'], ['March', 'Mar'], ['April', 'Apr'], ['May'], ['June', 'Jun'],
+          ['July', 'Jul'], ['August', 'Aug'], ['September', 'Sep', 'Sept'], ['October', 'Oct'], ['November', 'Nov'],
+          ['December', 'Dec']]
+
+# How strongly the sentence says it.
+[modality]
+obligation = ['must', 'shall', 'needs', 'need', 'requires', 'require', 'is required', 'are required']
+no_obligation = ['need not', 'does not need', 'do not need', 'is not required', 'are not required']
+prohibition = ['must not', 'shall not', 'is prohibited', 'are prohibited']
+permission = ['may', 'is allowed', 'are allowed']
+recommendation = ['should', 'is recommended']
+
+# A phrase without {amount} is a limit whose amount somebody must supply.
+[threshold]
+above = ['above {amount}', 'over {amount}', 'more than {amount}', 'exceeds {amount}', 'above the limit']
+at_least = ['at least {amount}', '{amount} or more', 'no less than {amount}', 'not less than {amount}']
+below = ['below {amount}', 'under {amount}', 'less than {amount}']
+at_most = ['at most {amount}', 'up to {amount}', '{amount} or less', 'no more than {amount}', 'not more than {amount}',
+           'must not exceed {amount}']
+
+# Four different times. effective: when the rule holds. recorded: when it was written, decided or published.
+# available: when somebody could first use the document as evidence.
+[date]
+effective_from = ['from {date}', 'as of {date}', 'effective {date}', 'takes effect on {date}', '{date} onwards']
+effective_until = ['until {date}', 'expires on {date}', 'valid to {date}']
+recorded = ['issued on {date}', 'approved on {date}', 'published on {date}', 'dated {date}']
+available = ['received on {date}', 'obtained on {date}']

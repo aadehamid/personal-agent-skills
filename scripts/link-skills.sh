@@ -11,11 +11,11 @@
 # Safe to re-run. It never replaces a real folder, only symlinks.
 #
 # Usage: ./scripts/link-skills.sh [--dry-run] [--global] [--tools]
-#   --global     also add config/global-snippet.md to every agent's global
-#                instruction file (Claude's ~/.claude/CLAUDE.md, Codex's
-#                ~/.codex/AGENTS.md, and any other agent root that holds a
-#                CLAUDE.md, AGENTS.md, GEMINI.md or .goosehints), unless that
-#                file already contains it, and link config/poteto-mode-split.md
+#   --global     add missing sections of config/global-snippet.md to existing
+#                instruction files (Claude's ~/.claude/CLAUDE.md, Codex's
+#                ~/.codex/AGENTS.md, and any detected agent root that holds a
+#                CLAUDE.md, AGENTS.md, claude.md, agents.md, GEMINI.md or
+#                .goosehints), and link config/poteto-mode-split.md
 #                to ~/.agents/poteto-mode-split.md, where the snippet points.
 #                Without these lines, agents rarely load the writing skill on
 #                their own. --claude-md is kept as an alias for the same thing.
@@ -46,21 +46,62 @@ link() {
     echo "skip $dst: a real folder is already there"
     return
   fi
-  rel="$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], os.path.dirname(sys.argv[2])))' "$src" "$dst")"
+  # Resolve both parent directories, not the shared skill link itself.
+  rel="$(python3 -c 'import os, sys
+from pathlib import Path
+src, dst = map(Path, sys.argv[1:])
+source = src.parent.resolve() / src.name
+parent = dst.parent.resolve()
+same_parent = source.parent == parent or (parent.exists() and source.parent.exists() and parent.samefile(source.parent))
+if not (same_parent and src.name == dst.name):
+    print(os.path.relpath(source, parent))' "$src" "$dst")"
+  [ -n "$rel" ] || return 0
   run ln -sfn "$rel" "$dst"
 }
 
 agent_dirs() {
-  {
-    echo "$HOME/.claude/skills"
-    find "$HOME" -maxdepth 5 \
-      \( -path "$HOME/Dropbox" -o -path "$HOME/Library" -o -path "$HOME/.Trash" \
-         -o -path "$shared" -o -name node_modules -o -name .git \) -prune \
-      -o -type l -lname '*.agents/skills/*' -print 2>/dev/null || true
-  } | while read -r p; do
-    # Lines from find are links. Keep their parent folder.
-    if [ "$p" = "$HOME/.claude/skills" ]; then echo "$p"; else dirname "$p"; fi
-  done | sort -u
+  python3 - "$HOME" "$shared" <<'PY'
+import os
+from pathlib import Path
+import sys
+
+home, shared = (Path(p).resolve() for p in sys.argv[1:])
+def identity(path):
+    try:
+        stat = path.stat()
+        return stat.st_dev, stat.st_ino
+    except OSError:
+        return os.path.realpath(path)
+
+claude = home / ".claude/skills"
+agents = {identity(claude): claude}
+shared_id = identity(shared)
+skip = {identity(home / name) for name in ("Dropbox", "Library", ".Trash")} | {shared_id}
+for root, dirs, files in os.walk(home):
+    folder = Path(root)
+    if identity(folder) in skip or "\n" in root:
+        dirs.clear()
+        continue
+    dirs[:] = [d for d in dirs if d not in (".git", "node_modules") and "\n" not in d
+               and identity(folder / d) not in skip]
+    # os.walk does not descend through links, but directory links are in dirs.
+    for name in dirs + files:
+        link = folder / name
+        try:
+            if not link.is_symlink():
+                continue
+            target = folder / os.readlink(link)
+            # Path strips trailing slashes and dots. Never follow the skill itself.
+            if target.name != ".." and identity(target.parent) == shared_id:
+                agents.setdefault(identity(folder), folder)
+                break
+        except (OSError, RuntimeError):
+            continue  # inaccessible or cyclic link
+    if len(folder.relative_to(home).parts) >= 4:
+        dirs.clear()
+for folder in sorted(agents.values()):
+    print(folder)
+PY
 }
 
 run mkdir -p "$shared" "$HOME/.claude/skills"
@@ -79,36 +120,41 @@ find "$repo/skills" -name SKILL.md -not -path '*/node_modules/*' -not -path '*/.
     continue
   fi
   run ln -sfn "$dir" "$shared/$name"
-  while read -r agent; do
+  while IFS= read -r agent; do
     link "$shared/$name" "$agent/$name"
   done <<< "$dirs"
-  echo "linked $name"
+  if ! $dry; then echo "linked $name"; fi
 done
 
 if $global; then
   snippet="$repo/config/global-snippet.md"
   link "$repo/config/poteto-mode-split.md" "$HOME/.agents/poteto-mode-split.md"
-  # Every agent's global instruction file: Claude's CLAUDE.md, Codex's AGENTS.md,
+  # Existing instruction files: Claude's CLAUDE.md, Codex's AGENTS.md,
   # and any other agent root that already holds one of the names below (Gemini
   # reads GEMINI.md, Goose .goosehints). The agent_dirs() list is skills
   # folders; their parent is the agent root.
-  targets=""
-  for d in $dirs; do
-    root="$(dirname "$d")"
-    for f in CLAUDE.md AGENTS.md claude.md agents.md GEMINI.md .goosehints; do
-      [ -f "$root/$f" ] && targets="$targets $root/$f"
-    done
-  done
-  # Always include the two known global files even if no symlink exists yet.
-    targets="$targets $HOME/.claude/CLAUDE.md $HOME/.codex/AGENTS.md"
-    # Dedupe by inode: on a case-insensitive filesystem CLAUDE.md and claude.md
-    # are the same file, and appending to both would double the snippet.
-    targets="$(echo "$targets" | tr ' ' '\n' | grep -v '^$' | while read -r t; do
-      [ -e "$t" ] || continue
-      ino="$(ls -i "$t" | awk '{print $1}')"
-      echo "$ino $t"
-    done | sort -u -k1,1 | awk '{print $2}')"
-  for target in $targets; do
+  # Resolve aliases once, including case variants on case-insensitive disks.
+  targets="$(python3 -c '
+from pathlib import Path
+import sys
+home = Path(sys.argv[1])
+files = [home / ".claude/CLAUDE.md", home / ".codex/AGENTS.md"]
+for folder in sys.stdin:
+    root = Path(folder.rstrip("\n")).parent
+    for name in ("CLAUDE.md", "AGENTS.md", "claude.md", "agents.md", "GEMINI.md", ".goosehints"):
+        files.append(root / name)
+seen = set()
+for path in files:
+    if not path.is_file():
+        continue
+    info = path.stat()
+    key = info.st_dev, info.st_ino
+    if key not in seen:
+        print(path)
+        seen.add(key)
+' "$HOME" <<< "$dirs")"
+  while IFS= read -r target; do
+    [ -n "$target" ] || continue
     # Append only the sections the target does not already carry. A heading alone
     # proves nothing, because the target may hold a heading of the same name with
     # different text under it. Presence is the section's marker, or, for an
@@ -153,7 +199,7 @@ PY
       { [ -s "$target" ] && echo; printf '%s' "$missing"; } >> "$target"
       echo "added the missing section(s) to $target"
     fi
-  done
+  done <<< "$targets"
 fi
 
 if $tools; then
@@ -164,7 +210,7 @@ if $tools; then
       -not -path '*/.venv/*' -not -path '*/site-packages/*' | while read -r py; do
       cli="$(dirname "$py")"
       run uv tool install --editable --force "$cli"
-      echo "installed tool from ${cli#$repo/}"
+      if ! $dry; then echo "installed tool from ${cli#$repo/}"; fi
     done
   fi
 fi

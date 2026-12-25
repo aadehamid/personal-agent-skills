@@ -187,3 +187,55 @@ This skill serves every project, so the other projects these lessons came from a
     curl -fsS "https://pypi.org/pypi/${pkg}/json" | uv run --no-project python -c "import json,sys; print('$pkg', json.load(sys.stdin)['info']['version'])"
   done
   ```
+
+## 5. pstack formal-verification skills (2026-12-20)
+
+- **Source:** `https://github.com/cursor/plugins` (`pstack 0.15.51`, `pstack/skills` commit `aa9d1dfe`, repo HEAD `6e5454d3`, checked 2026-12-20): `pstack/skills/create-formal-verification-skill/SKILL.md`, `pstack/skills/maintain-formal-verification-skill/SKILL.md`, `pstack/skills/statechart/SKILL.md`, and this repository's `docs/decisions/2026-12-20-pstack-formal-verification.md`. All three upstream skills set `disable-model-invocation: true` in their frontmatter.
+- **What we took:** The optional `pstack` formal-verification workflow section in `references/guardrails.md` (with routing pointers in `SKILL.md`, `references/before-push.md`, `README.md`, and `references/tools.md`), keeping existing repository solvers/model checkers as primary tools, requiring fast checks in `scripts/check.sh`, and separating in-branch verify updates from verification-only `maintain-formal-verification-skill` sync-commit passes.
+- **What we left out:** Making `pstack` mandatory on hosts without it, replacing existing solvers/model checkers, or embedding Home Repo catalog policy inside the reusable skill.
+- **How to check for updates:** Query upstream `cursor/plugins` directly via GitHub API:
+  ```bash
+  gh api 'repos/cursor/plugins/commits?path=pstack/skills&per_page=1' --jq '.[0] | {sha, date: .commit.committer.date, message: (.commit.message | split("\n")[0])}'
+  gh api -H 'Accept: application/vnd.github.raw+json' repos/cursor/plugins/contents/pstack/.cursor-plugin/plugin.json
+  ```
+
+## 6. Selecting and maintaining verification (2026-12-21)
+
+The selection table and evidence format are guidance for this skill.
+The following sources describe the tools' capabilities and limits. Check
+the versions and commands a project actually uses before applying them.
+
+- The [CrossHair contract modes](https://crosshair.readthedocs.io/en/latest/kinds_of_contracts.html#assert-based-contracts)
+  and [check options](https://crosshair.readthedocs.io/en/latest/contracts.html)
+  explain leading assertions and reporting. Recheck the versions in section 4
+  with an omitted contract, a timeout and a deliberately false postcondition.
+- The [pstack catalogue](https://github.com/cursor/plugins/blob/6e5454d3122958dd6a90e7299668a37cf2440ec3/pstack/README.md)
+  distinguishes the three formal workflows in section 5 from
+  [creating](https://github.com/cursor/plugins/blob/6e5454d3122958dd6a90e7299668a37cf2440ec3/pstack/skills/create-verification-skill/SKILL.md)
+  and [maintaining](https://github.com/cursor/plugins/blob/6e5454d3122958dd6a90e7299668a37cf2440ec3/pstack/skills/maintain-verification-skill/SKILL.md)
+  checks of a real application. Compare all five installed manifests and
+  [Statechart's setup](https://github.com/cursor/plugins/blob/6e5454d3122958dd6a90e7299668a37cf2440ec3/pstack/skills/statechart/SKILL.md)
+  with the matching upstream revision. The workflows stay upstream.
+- For [tla-python 0.4.1](https://github.com/theexperiencecompany/tla-py/releases/tag/v0.4.1),
+  compare the tagged metadata, language support, CLI and cache linked in
+  [the pilot notes](references/tools.md#tla-py-pilot) with the
+  [jar selector](https://github.com/theexperiencecompany/tla-py/blob/v0.4.1/src/tla_py/tlc_jar.py).
+  Check the selected engine, limits and cross-check settings anew at each
+  version. This is a source review. It confers no qualification.
+- For search and proof limits, consult [SMT-LIB 2.7, check-sat-assuming](https://smt-lib.org/papers/smt-lib-reference-v2.7-r2025-07-07.pdf),
+  [Quint](https://github.com/quint-co/quint/blob/6cd3bec2566995f74690dd2cb89766ddf2715284/README.md),
+  [Apalache](https://apalache-mc.org/docs/apalache/running.html),
+  [TLC configuration](https://docs.tlapl.us/using:tlc:config_file)
+  and [Lean proof validation](https://lean-lang.org/doc/reference/latest/ValidatingProofs/).
+- For numerical results and tests, check [dReal's delta semantics](https://dreal.github.io/),
+  [CP-SAT statuses](https://developers.google.com/optimization/cp/cp_solver)
+  and [Hypothesis input generation](https://hypothesis.readthedocs.io/en/latest/quickstart.html).
+- For graph claims, use the W3C recommendations for
+  [SHACL](https://www.w3.org/TR/shacl/), [OWL 2 Direct Semantics](https://www.w3.org/TR/owl2-direct-semantics/)
+  and [SPARQL 1.1 Query](https://www.w3.org/TR/sparql11-query/).
+
+## 7. Checking verification evidence (2026-12-22)
+
+- The [Draft 2020-12 validator in jsonschema 4.26.0](https://github.com/python-jsonschema/jsonschema/blob/a7277432b0f7bcd0551f6e589d30457017125df4/jsonschema/validators.py#L812)
+  checks the structure of each record. The local checker validates the
+  declared obligations, evidence and Git revisions separately.

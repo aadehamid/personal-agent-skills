@@ -23,7 +23,7 @@ class PortableSkills(unittest.TestCase):
         self.source.mkdir()
         stage.git(self.source, "init", "-q")
         stage.git(self.source, "config", "core.autocrlf", "false")
-        for skill in stage.DEFAULT_SKILLS:
+        for skill in stage.with_requirements(stage.DEFAULT_SKILLS):
             self.write(f"skills/data/{skill}/SKILL.md", b"# Skill\n")
         self.write("skills/data/rdf-store/docker/private.md", b"Optional file\n")
         self.write("skills/data/ontology-to-lpg/docker/compose.yaml", b"Optional recipe\n")
@@ -92,6 +92,18 @@ class PortableSkills(unittest.TestCase):
         (self.out / "ref").symlink_to(script)
         with self.assertRaisesRegex(ValueError, "Unexpected file type: ref"):
             stage.check(files, self.out)
+
+    def test_a_skill_brings_along_the_skills_its_scripts_import(self):
+        for skill in ("rdf-store", "ontology-to-lpg"):
+            self.assertLessEqual({"ontology", "ontology-validation"}, set(stage.with_requirements([skill])), skill)
+        self.assertEqual(set(stage.with_requirements(["ontology-visualization"])),
+                         {"ontology-visualization", "ontology-engineering", "ontology-discovery"})
+
+    def test_the_default_copy_of_this_repository_holds_what_the_viewer_loads(self):
+        repo = Path(stage.__file__).resolve().parents[1]
+        files = stage.selection(repo, stage.git(repo, "rev-parse", "HEAD").decode().strip(), stage.DEFAULT_SKILLS)
+        self.assertIn("ontology-engineering/scripts/reader.py", files)      # claim_view.py imports it
+        self.assertIn("ontology-discovery/scripts/trace_claim.py", files)   # and reader.py imports this one
 
     def test_cli_copies_the_named_skill_then_checks_for_drift(self):
         command = [sys.executable, str(Path(stage.__file__)), "--source", str(self.source),
@@ -215,20 +227,31 @@ class PortableSkills(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing skill entry point"):
             stage.selection(self.source, self.commit, ("ontology-change",))
 
+    def test_the_personal_calibration_is_never_copied(self):
+        self.write("skills/writing/clear-writing/calibration.md", b"What I like\n")
+        self.write("skills/writing/clear-writing/references/calibrate.md", b"How to calibrate\n")
+        stage.git(self.source, "add", "--", "skills")
+        files = stage.selection(self.source, self.commit_all(), ["clear-writing"])
+        self.assertEqual(sorted(files), ["clear-writing/SKILL.md", "clear-writing/references/calibrate.md"])
+
     def test_ontology_change_brings_the_skills_it_links_into(self):
         self.write("skills/data/ontology-change/SKILL.md", b"# Change\n")
         stage.git(self.source, "add", "--", "skills")
         commit = self.commit_all()
         files = stage.selection(self.source, commit, ("ontology-change",))
-        for skill in ("ontology-change", "ontology", "ontology-to-lpg"):
+        for skill in ("ontology-change", "ontology", "ontology-to-lpg", "ontology-validation", "rdf-store"):
             self.assertIn(f"{skill}/SKILL.md", files)
-        self.assertNotIn("rdf-store/SKILL.md", files)
+        self.assertNotIn("ontology-visualization/SKILL.md", files)
         self.assertEqual(stage.with_requirements(("ontology", "ontology-change")),
-                         ("ontology", "ontology-change", "ontology-to-lpg"))
-        self.assertEqual(stage.with_requirements(("ontology-to-lpg",)), ("ontology-to-lpg", "ontology"))
-        self.assertEqual(stage.with_requirements(("rdf-store",)), ("rdf-store",))
+                         ("ontology", "ontology-change", "ontology-to-lpg", "ontology-validation", "rdf-store"))
+        self.assertEqual(stage.with_requirements(("ontology-to-lpg",)),
+                         ("ontology-to-lpg", "ontology", "ontology-validation"))
+        self.assertEqual(stage.with_requirements(("rdf-store",)), ("rdf-store", "ontology-validation", "ontology"))
+        self.assertEqual(set(stage.with_requirements(("ontology-lifecycle",))), {
+            "ontology-lifecycle", "ontology-change", "ontology-discovery", "ontology", "ontology-to-lpg",
+            "ontology-validation", "rdf-store"})
         files = stage.selection(self.source, commit, ("ontology-to-lpg",))
-        self.assertEqual({path.split("/")[0] for path in files}, {"ontology-to-lpg", "ontology"})
+        self.assertEqual({path.split("/")[0] for path in files}, {"ontology-to-lpg", "ontology", "ontology-validation"})
 
 
 if __name__ == "__main__":

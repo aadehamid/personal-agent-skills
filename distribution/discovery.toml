@@ -1,0 +1,50 @@
+# Discovery and Decision Engineering, optional: the original upstream interview skills, unchanged.
+# A mode is one way of working. Only the skills of the modes that you choose are staged.
+format = "ontology-distribution/1"
+profile = "discovery"
+version = "1.0.0-rc.1"
+audience = "own-hosts"
+
+[[source]]
+name = "mattpocock-skills"
+repository = "https://github.com/mattpocock/skills"
+commit = "6634aff3416b6cd9cc6ac825ab68349096ff35eb"
+licence = "MIT"
+holder = "Matt Pocock"
+licence_sha256 = "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"
+skill = [
+  { name = "grill-with-docs", path = "skills/engineering/grill-with-docs", sha256 = "c77c4157aa71b38c8a4079f284697f2dc56092ac98b1116b6cf0dea159654a07" },
+  { name = "grilling", path = "skills/productivity/grilling", sha256 = "ee38c391529e3185dc973107d78788090e9f66440a180510525972598a25789c" },
+  { name = "domain-modeling", path = "skills/engineering/domain-modeling", sha256 = "9493bad054752379227312e2576a93630131b8675125aa38285b5eb3de60f5d5" },
+  { name = "wayfinder", path = "skills/engineering/wayfinder", sha256 = "fbc08673e8c5a4cf6618bee12e1c0cccaa6fcf5113cf7a0e985aea53303392c5" },
+]
+
+[[mode]]
+name = "interview"
+skills = ["grill-with-docs", "grilling", "domain-modeling"]
+invoke = { claude-code = "/grill-with-docs, typed by a person", other = "ask the agent to follow grill-with-docs/SKILL.md" }
+
+[[mode]]
+name = "decision-map"
+skills = ["wayfinder", "grilling", "domain-modeling"]
+invoke = { claude-code = "/wayfinder, typed by a person", other = "ask the agent to follow wayfinder/SKILL.md" }
+[mode.left_out]
+research = "wayfinder calls it for a research ticket; look the fact up yourself, or add the skill from upstream"
+prototype = "wayfinder calls it for a prototype ticket; add the skill from upstream if you need one"
+setup-matt-pocock-skills = "it sets up an issue tracker; without one, wayfinder keeps its map in local Markdown files"
+
+[[tool]]
+name = "git"
+required = false
+needed_for = "staging this profile from a repository, and wayfinder's research branches"
+at_least = "2.30"
+
+[[capability]]
+name = "the skill files of the interview and decision-map modes"
+tested = ["a new macOS machine on Apple silicon", "a new Linux x86-64 machine"]
+limits = "the files were installed from Git and from the ZIP, compared and removed; a session with a person has not been tested"
+
+[[capability]]
+name = "a guided session on a named host"
+tested = []
+limits = "needs a person and a host that starts skills; not tested yet"

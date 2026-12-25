@@ -51,6 +51,7 @@ CONSTRUCT over a store that holds one named graph per package (the rdf-store ski
 Exit 0 on a pass, 1 on a failed check, 2 on bad input or a failed query. An error prints a fixed
 context and the exception's type, never its text (shell.error_line). Every printed value is quoted.
 """
+import os
 import sys
 from collections import namedtuple
 
@@ -103,7 +104,8 @@ CONSTRUCT {{
 
 
 def read_package(path, graph=None):
-    g = Graph().parse(path)
+    os.stat(path)     # as in build.py: rdflib fetches a name without a file
+    g = Graph().parse(path, format="nt" if path.endswith(".nt") else "turtle")   # as build.py reads it
     if graph is not None:   # a plain file (run_projection.py's files mode), named by its graph IRI
         return Package(path, graph, graph, (), g)
     heads = [(s, v) for s in g.subjects(RDF.type, OWL.Ontology) for v in g.objects(s, OWL.versionIRI)]
@@ -305,7 +307,7 @@ def main(argv):
             print("usage: module_tags.py construct --output <module-map.rq>", file=sys.stderr)
             return 2
         try:
-            with open(argv[2], "w", encoding="utf-8") as f:
+            with open(argv[2], "w", encoding="utf-8", newline="\n") as f:
                 f.write(CONSTRUCT)
         except OSError as exc:
             print(f"ERROR {q(error_line('the query file was not written', exc))}", file=sys.stderr)
@@ -323,6 +325,8 @@ def main(argv):
         timeout = lv.query_timeout(opts)
         sep = lv.separator(opts)
         packages = read_packages(files, opts["--graph"])
+        if "--inferred" in opts:
+            os.stat(opts["--inferred"])
         inferred = Graph().parse(opts["--inferred"], format="nt") if "--inferred" in opts else None
         prefixes = {}
         if "--config" in opts:
@@ -378,4 +382,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

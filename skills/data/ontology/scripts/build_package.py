@@ -6,7 +6,8 @@ Run (uv run --no-project --with rdflib --with pyyaml --with pyshacl python build
   build_package.py build  <answers.yaml> --releases <dir>   write <dir>/<module>/<version>/, then check it
   build_package.py verify <answers.yaml> --releases <dir>   fail unless the written package equals a fresh
                                                              build (and, in git, its tag's copy)
-  build_package.py tag    <answers.yaml> --releases <dir>   git only: tag the package's commit locally
+  build_package.py tag    <answers.yaml> --releases <dir>   git only: tag the package's commit locally; refuse a
+                                                             tag on another commit and a release that changed
   build_package.py git    --releases <dir>                  say which of the three setups applies
 
 The answers file (templates/package-answers.yaml is a filled example) names one release of one module:
@@ -41,6 +42,7 @@ Nothing here pushes.
 Exit 0 on success, 1 when a check fails, 2 when the arguments or the answers are wrong.
 """
 import argparse
+from datetime import date
 import hashlib
 import json
 import os
@@ -51,14 +53,14 @@ import sys
 import tempfile
 
 import yaml
-from rdflib import Graph, Literal, Namespace, URIRef
+from rdflib import BNode, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import DCTERMS, OWL, RDF, XSD
 
 import check_changelogs
 import check_packages
+from yaml_inputs import load_yaml
 
 DCAT = Namespace("http://www.w3.org/ns/dcat#")
-DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 HEADER_SET = (OWL.versionIRI, OWL.versionInfo, DCTERMS.title, DCTERMS.description, DCTERMS.requires,
               DCTERMS.issued, DCTERMS.modified)
 
@@ -78,11 +80,21 @@ def text(answers, key, required=True):
     return value.strip()
 
 
+def valid_release_date(value: str) -> bool:
+    """Accept only real calendar days written as YYYY-MM-DD."""
+    if len(value) != 10:
+        return False
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
 def read_answers(path):
     """The answers as a dict, checked for shape; raises Refusal."""
     try:
         with open(path, encoding="utf-8") as f:
-            answers = yaml.safe_load(f)
+            answers = load_yaml(f)
     except (OSError, yaml.YAMLError) as exc:
         raise Refusal(f"cannot read the answers file: {exc}")
     if not isinstance(answers, dict):
@@ -100,7 +112,7 @@ def read_answers(path):
     issued = issued.isoformat() if hasattr(issued, "isoformat") else (str(issued).strip() if issued else None)
     if candidate and issued:
         raise Refusal("a candidate has no issued date (release.md, rule 14)")
-    if not candidate and not (issued and DATE.match(issued)):
+    if not candidate and not (issued and valid_release_date(issued)):
         raise Refusal("a release needs issued: YYYY-MM-DD, the cut date (release.md, rule 15)")
     answers["issued"] = issued
     for key in ("sources", "shapes", "changes"):
@@ -142,13 +154,28 @@ def read_answers(path):
     return answers
 
 
+PARSED_NODE = re.compile(r"n([0-9a-f]{32})b(\d+)")
+
+
 def parse(base, paths):
-    g = Graph()
-    for p in paths:
+    """The files as one graph. rdflib names a blank node by a random part for each file and a number in reading order;
+    the random part is replaced by the file's place in the list, so that every build writes the same bytes."""
+    g, order = Graph(), {}
+    for n, p in enumerate(paths):
         try:
             g.parse(os.path.join(base, p), format="turtle")
         except Exception as exc:  # a missing file or an rdflib parser error
             raise Refusal(f"cannot read {p}: {exc}")
+        for m in (PARSED_NODE.fullmatch(t) for t in g.all_nodes() if isinstance(t, BNode)):
+            if m:
+                order.setdefault(m[1], n)
+
+    def fixed(term):
+        m = PARSED_NODE.fullmatch(term) if isinstance(term, BNode) else None
+        return BNode(f"n{order[m[1]]:032x}b{m[2]}") if m else term
+    for triple in [t for t in g if any(isinstance(x, BNode) for x in t)]:
+        g.remove(triple)
+        g.add(tuple(map(fixed, triple)))
     return g
 
 
@@ -285,13 +312,16 @@ def problems(releases, module, version, files):
     return found
 
 
-def write(answers, releases):
+def write(answers, releases, files=None, last_look=None):
+    """Write the package, or the files already built from these answers, and return what its checks find.
+
+    last_look is called when the checks find nothing; the package stays only when it returns."""
     a = answers
     final = os.path.join(releases, a["module"], a["version"])
     if os.path.exists(final):
-        raise Refusal(f"{a['module']} {a['version']} is already released at {final}; a released package never "
+        raise Refusal(f"{a['module']} {a['version']} is already released at {final.replace(os.sep, '/')}; a released package never "
                       "changes, so cut a new version (release.md, rule 10)")
-    files = build(a, releases)
+    files = build(a, releases) if files is None else files
     module_dir = os.path.dirname(final)
     made_module_dir = not os.path.isdir(module_dir)
     os.makedirs(module_dir, exist_ok=True)
@@ -305,6 +335,8 @@ def write(answers, releases):
         # it stays only when both checks pass, and any failure or exception removes it.
         os.rename(staging, final)
         found = problems(releases, a["module"], a["version"], files)
+        if last_look and not found:
+            last_look()
         kept = not found
         return found
     finally:
@@ -316,7 +348,12 @@ def write(answers, releases):
 
 
 def git(*args, cwd):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
+
+
+def in_git(folder, top):
+    """A folder as git names it: from the top of the repository, with forward slashes on every computer."""
+    return os.path.relpath(os.path.realpath(folder), os.path.realpath(top)).replace(os.sep, "/")
 
 
 def git_setup(path):
@@ -334,20 +371,24 @@ def tag_name(a):
 
 
 def tag_on_remotes(top, remotes, tag):
-    """The remotes that hold the tag (git ls-remote; reads only, never pushes)."""
-    held = []
+    """{remote: the commit its tag is on} for the remotes that hold the tag, and the remotes that do not answer
+    (git ls-remote; reads only, never pushes). A tag with a message is an object of its own, and its ^{} line names
+    the commit."""
+    held, silent = {}, []
     for r in remotes:
-        out = git("ls-remote", "--tags", r, f"refs/tags/{tag}", cwd=top)
-        if out.returncode == 0 and out.stdout.strip():
-            held.append(r)
-    return held
+        out = git("ls-remote", "--tags", r, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}", cwd=top)
+        if out.returncode != 0:
+            silent.append(r)
+        elif out.stdout.strip():
+            held[r] = sorted(line.split("\t")[::-1] for line in out.stdout.splitlines())[-1][1]
+    return held, silent
 
 
 def verify(answers, releases):
     a = answers
     folder = os.path.join(releases, a["module"], a["version"])
     if not os.path.isdir(folder):
-        return [f"{a['module']} {a['version']}: no written package at {folder}"]
+        return [f"{a['module']} {a['version']}: no written package at {folder.replace(os.sep, '/')}"]
     fresh = build(a, releases)
     fails = []
     present = set(os.listdir(folder))
@@ -359,21 +400,40 @@ def verify(answers, releases):
             fails.append(f"{name} is missing")
             continue
         with open(path, "rb") as f:  # bytes, so a changed line ending is a difference too
-            if f.read() != body.encode("utf-8"):
-                fails.append(f"{name} differs from a fresh build")
+            found, right = f.read(), body.encode("utf-8")
+            if found != right:
+                fails.append(f"{name} differs from a fresh build" + (
+                    " only in its line endings; git changes them on some computers, which '* -text' in .gitattributes stops"
+                    if found.replace(b"\r\n", b"\n") == right else ""))
     setup, top, _ = git_setup(releases)
     if setup != "none":
         tag = tag_name(a)
         if git("rev-parse", "-q", "--verify", f"refs/tags/{tag}", cwd=top).returncode != 0:
             print(f"INFO no tag {tag} yet; the manifest's hashes are the check until it is tagged")
         else:
-            rel = os.path.relpath(os.path.realpath(folder), os.path.realpath(top))
+            rel = in_git(folder, top)
             for name in sorted(present):
                 shown = subprocess.run(["git", "show", f"{tag}:{rel}/{name}"], cwd=top, capture_output=True)
                 with open(os.path.join(folder, name), "rb") as f:
                     if shown.returncode != 0 or shown.stdout != f.read():
                         fails.append(f"{name} differs from the copy tagged {tag}")
     return [f"{a['module']} {a['version']}: {m}" for m in fails]
+
+
+def fetched(top, remote, ref):
+    """The object that a ref of the remote names now, or "". It changes no branch and no tag here, whatever the
+    project's git settings say about fetching."""
+    got = git("fetch", "--quiet", "--no-tags", "--refmap=", remote, ref, cwd=top)
+    return git("rev-parse", "-q", "--verify", "FETCH_HEAD", cwd=top).stdout.strip() if got.returncode == 0 else ""
+
+
+def holds_package(top, commit, folder, module):
+    """Whether a folder held a package at a commit: a manifest that lists the module's file, and no placeholder."""
+    try:
+        manifest = json.loads(git("show", f"{commit}:{folder}/manifest.json", cwd=top).stdout)
+        return f"{module}.ttl" in manifest["files"]
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 def tag(answers, releases):
@@ -383,44 +443,77 @@ def tag(answers, releases):
     if setup == "none":
         return 2, ["not a git repository: there is nothing to tag, and the manifest's hashes are the whole guarantee"]
     folder = os.path.join(releases, a["module"], a["version"])
-    rel = os.path.relpath(os.path.realpath(folder), os.path.realpath(top))
+    rel = in_git(folder, top)
     if git("ls-files", "--error-unmatch", f"{rel}/manifest.json", cwd=top).returncode != 0:
         return 1, [f"commit the package first: {rel} is not in git"]
     if git("status", "--porcelain", "--", rel, cwd=top).stdout.strip():
         return 1, [f"commit the package first: {rel} has uncommitted changes"]
     name = tag_name(a)
+    if git("rev-parse", "--is-shallow-repository", cwd=top).stdout.strip() == "true":
+        return 1, ["this clone holds only the last commits, so the release's commit cannot be found: run "
+                   f"git fetch --unshallow {remotes[0] if remotes else '<the repository it was cloned from>'}, "
+                   "then tag again"]
     # Without a remote the tag goes on the commit that last changed the package, not on HEAD: a later, unrelated
     # commit must not become the release's commit. With a remote it waits for the merge (release.md, rule 16).
-    commit = git("log", "-1", "--format=%H", "--", rel, cwd=top).stdout.strip()
+    commit, before = git("log", "-1", "--format=%H", "--", rel, cwd=top).stdout.strip(), ""
     if setup == "remote":
-        # The evidence is the remote's default branch as the remote reports it now (git ls-remote), never a cached
+        # The evidence is the remote's default branch as the remote gives it now (git fetch), never a cached
         # remote-tracking ref, so a branch deleted or rewritten on the remote cannot vouch for the merge. A fetch
-        # first brings its commits here (it reads; it never pushes). Any failure, or a default branch that cannot
-        # be named, stops the tag. The first remote git lists is the one asked.
+        # brings its commits here (it reads; it never pushes). Any failure, or a default branch that cannot be
+        # named, stops the tag. The first remote git lists is the one asked.
         r = remotes[0]
-        fetched = git("fetch", "--quiet", r, cwd=top)
         symref = git("ls-remote", "--symref", r, "HEAD", cwd=top)
         first = symref.stdout.splitlines()[0].split() if symref.returncode == 0 and symref.stdout.strip() else []
-        if fetched.returncode != 0 or len(first) < 3 or first[0] != "ref:" or not first[1].startswith("refs/heads/"):
-            return 1, [f"cannot read {r}'s default branch, so the merge cannot be confirmed"]
-        listed = git("ls-remote", r, first[1], cwd=top)
-        rows = [line.split("\t") for line in listed.stdout.splitlines() if line.strip()] if listed.returncode == 0 else []
-        head_sha = rows[0][0] if len(rows) == 1 and rows[0][1:] == [first[1]] and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", rows[0][0]) else ""
+        named = len(first) >= 3 and first[0] == "ref:" and first[1].startswith("refs/heads/")
+        head = fetched(top, r, first[1]) if named else ""
+        if not head:
+            return 1, [f"cannot read {r}'s default branch, so the merge cannot be confirmed: nothing tagged; try again "
+                       "when it answers and has a default branch"]
         # The release's commit there is the earliest commit on the default branch's first-parent line whose
         # package folder is exactly this release's folder: the merge commit after a merge, the squash commit after
         # a squash, the package's own commit after a fast-forward. A later commit that edits the folder never wins.
+        # The release is the package as it first came onto that branch: before is where it came, if that was another.
         released = git("rev-parse", f"{commit}:{rel}", cwd=top).stdout.strip()
         brought = ""
-        if head_sha:
-            for c in git("log", "--first-parent", "--reverse", "--format=%H", head_sha, "--", rel, cwd=top).stdout.split():
-                if git("rev-parse", f"{c}:{rel}", cwd=top).stdout.strip() == released:
-                    brought = c
-                    break
+        for c in git("log", "--first-parent", "--reverse", "--format=%H", head, "--", rel, cwd=top).stdout.split():
+            if git("rev-parse", f"{c}:{rel}", cwd=top).stdout.strip() == released:
+                brought = c
+                break
+            if not before and holds_package(top, c, rel, a["module"]):
+                before = c
         if not brought:
             return 1, [f"{rel} is not on {r}'s default branch yet: tag it after the release merges (release.md, rule 16)"]
         commit = brought
     lines = []
-    if git("rev-parse", "-q", "--verify", f"refs/tags/{name}", cwd=top).returncode == 0:
+    here = [git("rev-parse", "-q", "--verify", f"refs/tags/{name}{of}", cwd=top).stdout.strip()
+            for of in ("^{commit}", "")]
+    here = here[0] or here[1]       # a tag may be on something that is no commit
+    there, silent = tag_on_remotes(top, remotes, name)
+    if silent:
+        return 1, [f"cannot read {', '.join(silent)}, so nobody can say which commit {name} is on there: nothing "
+                   "tagged; try again when it answers"]
+    wrong = [f"{name} is on {on[:7]} {where}, and the release's commit is {commit[:7]}: nothing tagged. If nobody uses "
+             f"that tag yet, delete it and tag again: git {delete}{name}; else cut a new release"
+             for where, delete, on in [("here", "tag -d ", here),
+                                       *((f"on {r}", f"push {r} --delete refs/tags/", on) for r, on in there.items())]
+             if on and on != commit]
+    if wrong:
+        return 1, wrong
+    if before and not here and not there and "-" not in a["version"]:
+        # A release is cut in one commit and never changes (release.md, rules 10 and 15), so a person has to say.
+        return 1, [f"{a['module']} {a['version']} changed on {remotes[0]}'s default branch, from {before[:7]} to "
+                   f"{commit[:7]}, and a release never changes: cut a new release, or, if {commit[:7]} is what was "
+                   f"approved, tag it yourself: git tag {name} {commit}"]
+    if there and not here:
+        r = next(iter(there))       # the same tag, with its message if it has one
+        found = fetched(top, r, f"refs/tags/{name}")
+        if not found or git("rev-parse", "-q", "--verify", f"{found}^{{commit}}", cwd=top).stdout.strip() != commit:
+            return 1, [f"{name} changed on {r} just now: nothing tagged; run this again"]
+        made = git("update-ref", f"refs/tags/{name}", found, "0" * len(found), cwd=top)
+        if made.returncode != 0:
+            return 1, [f"git update-ref failed: {made.stderr.strip()}"]
+        lines.append(f"{name} was on {r} already; fetched from there")
+    elif here:
         lines.append(f"{name} already exists; nothing tagged")
     else:
         made = git("tag", name, commit, cwd=top)
@@ -428,12 +521,12 @@ def tag(answers, releases):
             return 1, [f"git tag failed: {made.stderr.strip()}"]
         lines.append(f"tagged {name} on {commit[:7]}, the commit that holds the package (local)")
     if setup == "remote":
-        held = tag_on_remotes(top, remotes, name)
-        missing = [r for r in remotes if r not in held]
+        missing = [r for r in remotes if r not in there]
         if missing:
-            lines.append(f"{name} is not on {', '.join(missing)}; push it when you are ready: git push {missing[0]} {name}")
+            lines.append(f"{name} is not on {', '.join(missing)}; push it when you are ready: "
+                         f"git push {missing[0]} refs/tags/{name}")
         else:
-            lines.append(f"{name} is on {', '.join(held)}")
+            lines.append(f"{name} is on {', '.join(there)}")
     return 0, lines
 
 
@@ -470,8 +563,8 @@ def main(argv):
                 print("FAIL", line)
             if found:
                 return 1
-            print(f"wrote {answers['module']} {answers['version']} to "
-                  f"{os.path.join(args.releases, answers['module'], answers['version'])}; it passes the package and changelog checks")
+            folder = os.path.join(args.releases, answers["module"], answers["version"]).replace(os.sep, "/")
+            print(f"wrote {answers['module']} {answers['version']} to {folder}; it passes the package and changelog checks")
             print(describe_setup(args.releases))
             return 0
         if args.command == "verify":
@@ -492,4 +585,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,33 @@
+# Which vocabulary labels may be matched in a document (contract ontology-terms/1). Copy it beside the vocabulary files,
+# replace the examples, and have the person who approves the labels sign below. Then build the matcher:
+#   uv run --no-project --python=">=3.11" --with rdflib python scripts/terms.py build --profile terms.toml \
+#     --authority authority.toml --matcher matcher.json
+# After a change to a value here or to a vocabulary file, build it again under a new name.
+terms = 'ontology-terms/1'
+version = '2026.12'                 # the matcher's version
+language = 'en'                     # labels tagged en, en-GB and so on; untagged labels are not matched
+approved_by = 'steward'            # a holder in the authority roster who may grant approve
+
+# One per concept scheme, a Turtle file of at most 16 MiB. sha256: `shasum -a 256 <path>` on the version approved.
+# approval: 'each concept' when only a concept whose dcterms:dateAccepted is a valid xsd:date or xsd:dateTime is approved,
+# or 'whole vocabulary'. A concept marked owl:deprecated never matches, nor does a label of more than 1,000 characters.
+[[vocabulary]]
+id = 'LENDING'
+path = 'vocabularies/lending.ttl'
+sha256 = 'replace with the 64 hex digits of the file'
+scheme = 'https://example.org/lending/scheme'
+scope = 'retail lending'
+approval = 'each concept'
+# hidden = 'permitted'              # also match hidden labels (common misspellings, for example)
+
+# An abbreviation the project uses for a concept above. It matches only in the case written here.
+[[abbreviation]]
+text = 'PD'
+concept = 'https://example.org/lending/default'
+
+# A concept or one of its labels that must not be matched, or shown as a label. Without label, the whole concept is left
+# out. This file's own words, such as a scope, are shown as written, so do not repeat a restricted label in them.
+[[exclude]]
+concept = 'https://example.org/lending/default'
+label = 'a restricted label'
+reason = 'restricted to the risk team'

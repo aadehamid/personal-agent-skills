@@ -1,18 +1,47 @@
 ---
 name: way-of-working
 description: >-
-  An engineering standard for agent work on any repository: how decisions are recorded, how every change goes through a pull request, the checks that run before every push, the shared tools and guardrails that replace one-off scripts, and the retro loop that improves the standard. Use when starting or onboarding to a project, setting up a repo's guardrails (check script, CI, pre-push hook, review standards), recording a decision, preparing or fixing a pull request, or running a retrospective.
+  Use for work on any repository. Start or onboard a project, set up the check script, CI, pre-push hook and review standards, record decisions, prepare or fix a pull request and run a retrospective. Use before design to select verification methods and whenever a contract, model or implementation changes. Check what a result supports before declaring work complete, including on fast and unattended paths.
 ---
 
 # Way of working
 
-The owner decides; the agent supplies evidence, options and a recommendation, and does the work through pull requests that a reviewer merges or holds. Every rule below exists because skipping it cost a review round.
+The owner decides. The agent supplies evidence, options and a recommendation, and does the work through pull requests that a reviewer merges or holds. `SOURCES.md` records the incidents and references behind the rules.
 
 ## First, find the project's own versions
 
 Read the project's `AGENTS.md`, its review standards file, its check script, and its decision records. Where the project has its own rule, it wins over this skill. Where it lacks one, propose adding it, using the references below.
 
 When locating helper skills, read `references/tools.md` before searching.
+
+## Verification checkpoint
+
+1. **Before design**, name the requirement, who could be harmed and what
+   would violate it. Find existing checks, models and project verification
+   skills. Keep every mandatory check and stronger local rule, including on
+   fast and unattended paths.
+2. [Choose a method](references/formal-verification.md#choose-a-method).
+   Use [CrossHair](references/guardrails.md#symbolic-checks-for-pure-python-crosshair)
+   and boundary tests on pure Python decisions. For concurrent changes,
+   check event order and real storage. Reuse suitable models. For a copy
+   edit, the usual checks and review may suffice.
+3. **Check permission.** If the host or `disable-model-invocation: true`
+   requires user invocation, ask the user to invoke the
+   [selected workflow](references/formal-verification.md#choose-a-pstack-workflow).
+   Never work around that restriction. Stop before unauthorized installs,
+   costs or privileges. Log blockers and continue independent permitted work.
+4. **Before claiming completion**, check each required result against the
+   current revision. For CrossHair, match every expected condition exactly
+   once. Reject missing, duplicate and unexpected results. Correct gaps
+   and rerun. A zero exit alone proves nothing. Timeouts, unsupported paths
+   and unfinished searches are inconclusive. Block affected claims until
+   you resolve gaps, drift and counterexamples.
+5. [Record evidence](references/formal-verification.md#record-evidence)
+   with revisions, assumptions, bounds, output, the failing control and
+   its restored run. Limit each claim to what the check established.
+   When code, contracts, models, dependencies or assumptions change,
+   [recheck correspondence](references/formal-verification.md#maintain-coverage)
+   and rerun affected checks before reusing evidence.
 
 ## Session start
 
@@ -37,11 +66,13 @@ When a step cannot be done — no permission to change CI, a shared hook setup, 
 
 1. **On the record.** Nothing is Decided or Approved without the owner's recorded words, quoted in a decision record. A merge decides nothing. A skipped question in a decision round means "agreed with the recommendation" only if the owner has said so. Read `references/deciding.md` before recording a decision or running a decision interview.
 2. **Every change is a pull request.** One concern per PR. A reviewer merges or holds; fix holds on the same branch. Watch open PRs and finish them before starting unrelated work. Read `references/changing.md` before opening a PR. Refine the code with `ce-simplify-code` before the checks and review, so the diff you ship is the code you intend. A small, low-risk change can take the fast path instead: read `references/fast-path.md`.
-3. **Check before every push**, the first push and every review fix alike. Read `references/before-push.md` before you push.
-4. **Shared, deterministic tools.** Figures, item status and repo-wide searches come from one tested tool in the repo, never from a script an agent writes for the occasion or from memory. Mechanical rules run in one check script, in CI and a pre-push hook. Read `references/guardrails.md` when a project lacks them, when you are about to write a one-off counting script, or when changing pure-Python parsing, boundary, or validation contracts (CrossHair).
+3. **Check before every push.** Start the [before-push checklist](references/before-push.md#before-every-push) before committing a change or fix and before rebasing. Check the rebased head even when Git finds no conflicts.
+4. **Shared, deterministic tools.** Figures, item status and repo-wide searches come from one tested tool in the repo, never from a script an agent writes for the occasion or from memory. Mechanical rules run in one check script, in CI and a pre-push hook. Read `references/guardrails.md` when a project lacks them, when you are about to write a one-off counting script, when changing pure-Python parsing, boundary, or validation contracts (CrossHair), or when creating or maintaining formal verification for high-risk invariants (`pstack`, optional).
 5. **Claim only what has landed.** A document states as done only what is merged; anything in an open PR is pending, with its number.
 6. **One source of truth per rule.** A rule lives in one place; other documents point to it. Instruction files hold pointers, not detail. Read `references/documents.md` when writing or restructuring project documents.
 7. **Write for the reader.** Any communication with a person — every reply, status update, email, doc, README, commit and PR description, post, and any text the user asks to edit — follows the clear-writing skill. Documents for agents follow writing-for-agents.
 8. **Improve the standard.** After a session with repeated review rounds, run a retro and put each lesson in exactly one place. Read `references/improving.md`.
+
+Return to the [verification checkpoint](#verification-checkpoint) before reporting the result.
 
 Done when: the work is merged through PRs that passed the check script and an independent review, every decision it relies on is recorded with the owner's words, and nothing it claims is still pending.

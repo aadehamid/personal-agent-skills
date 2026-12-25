@@ -25,6 +25,8 @@ import sys
 
 import yaml
 
+from yaml_inputs import load_yaml
+
 INPUT_KINDS = ("purpose", "competency_questions", "representative_data",
                "reusable_vocabularies", "semantic_evidence", "constraints")
 TOP_KEYS = ("purpose", "input_mode", "users", "use_cases", "inputs", "scope",
@@ -191,7 +193,7 @@ def main(argv):
         return 2
     try:
         with open(argv[0], encoding="utf-8") as f:
-            req = yaml.safe_load(f)
+            req = load_yaml(f)
     except (OSError, yaml.YAMLError) as exc:
         print(f"ERROR cannot read {argv[0]}: {exc}", file=sys.stderr)
         return 2
@@ -206,4 +208,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

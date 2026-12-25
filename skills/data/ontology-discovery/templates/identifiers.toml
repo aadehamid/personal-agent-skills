@@ -1,0 +1,30 @@
+# Which clause and which cell speak of the same thing (contract ontology-identifiers/1). A person who knows both
+# sources writes or checks every link: reconcile.py joins nothing by itself. The fields below say what was reviewed,
+# and when one of them changes the list must be reviewed again:
+#   extraction_sha256   the extraction report's own digest: shasum -a 256 <report>.json
+#   workbook_sha256     source.sha256 in the workbook report
+#   profile_sha256      profile.sha256 in the workbook report
+#   protected_columns   as in sources.toml, or [] when the workbook has none
+identifiers = 'ontology-identifiers/1'
+reviewed_by = 'the role or person who checked every link'
+extraction_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+workbook_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+profile_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+protected_columns = []
+
+# One table per pair. id: a whole number you give the link and keep when the list is reviewed again, so that a later
+# run knows the pair. Never give a number to another pair. chars and text: copied from the candidate in the extraction
+# report. record: the row's identifier, exactly as the workbook report gives it, leading zeros included. column: the
+# column's letter.
+[[link]]
+id = 1
+chars = [17, 70]
+text = 'The limit for account 00123 is five thousand dollars.'
+record = '00123'
+column = 'B'
+# Optional: what the clause states, in the reviewer's reading. type is text, number, boolean, date, datetime or time.
+# states is always in quotes: '5000', 'true', '2026-03-01', '2026-03-01T06:00:00' or '06:00:00'. Give the unit when
+# the profile gives the column one. Without a reading the pair is shown, and nothing is compared.
+states = '5000'
+type = 'number'
+unit = 'USD'

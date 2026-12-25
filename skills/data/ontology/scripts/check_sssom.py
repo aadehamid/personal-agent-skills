@@ -41,6 +41,8 @@ import sys
 
 import yaml
 
+from yaml_inputs import load_yaml
+
 BUILT_IN = {
     "owl": "http://www.w3.org/2002/07/owl#",
     "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
@@ -85,7 +87,7 @@ def check_text(text, allowed=frozenset()):
     fails = []
     meta_lines, block = split(text)
     try:
-        meta = yaml.safe_load("".join(meta_lines)) or {}
+        meta = load_yaml("".join(meta_lines)) or {}
     except yaml.YAMLError as exc:
         return [("metadata", f"the metadata block is not valid YAML: {exc}")]
     if not isinstance(meta, dict):
@@ -191,4 +193,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):   # the same bytes on every computer
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main(sys.argv[1:]))

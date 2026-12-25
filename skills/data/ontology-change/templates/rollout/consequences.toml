@@ -1,0 +1,19 @@
+# What was done on the strength of an answer and cannot be switched back: a payment, a notice, a report that was sent.
+# Read by "rollout.py status". Keep it up to date until the rollout is finished.
+consequences = "rollout-consequences/1"
+rollout = "R-1"
+
+# Who says that the list below is complete, also when it is empty. Say it again after each move or way back.
+complete = { role = "till owner", words = "Only the flour invoice was held.", on = 2026-12-22 }
+
+# The ledger is one of the ontology skill's conclusions.py. Its question gives the answer as known on the day of the
+# action and the answer by all that is recorded now. When they differ, the action needs a repair.
+[[consequence]]
+id = "flour-invoice"
+what = "The flour invoice of USD 12,000, dated 15 May, was held for a second approval. Its discount was lost."
+owner = "purchasing lead"
+ledger = "corrections.toml"
+question = "flour-invoice-needs-approval"
+
+# Add the repair when it is done, with its evidence. It never changes what was known on the day.
+# repair = { what = "The supplier granted the discount again.", by = "purchasing lead", on = 2026-12-22, evidence = "credit-note.txt", sha256 = "..." }

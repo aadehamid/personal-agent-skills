@@ -1,0 +1,40 @@
+# The release gate of one candidate, read by scripts/release_gate.py (references/release.md, "The release gate").
+# Paths are relative to this file. Copy it beside the answers files, such as release/lending-1.0.0-gate.toml.
+
+gate = 'release-gate/1'
+
+# The candidate's answers file, the one build_package.py built it from.
+answers = 'lending-1.0.0-rc.1.yaml'
+
+# Who made the candidate: a person, or an agent and its model. The author approves neither the technical side nor the
+# meaning.
+author = 'Replace with who made the candidate.'
+
+# The uses this release is for. Each one is a use of the readiness report.
+uses = ['replace-with-the-use']
+
+# The report of the ontology-validation skill's check_readiness.py. Its questions were asked of this candidate's Turtle
+# file and of the Turtle file of each package it depends on.
+readiness = 'lending-1.0.0-rc.1-readiness.json'
+
+# The ledger of matched records (templates/identities.toml): identities = 'identities.toml'. Without one, say why.
+no_identities = 'Replace with why this release matches no records.'
+
+# The SSSOM files that belong to the candidate, if there are any.
+# mappings = ['lending.sssom.tsv']
+
+# Example graphs that the questions also read (references/new-module.md, rule 9). They hold records. They
+# neither declare nor describe a term.
+# examples = ['lending-example.ttl']
+
+# Run "release_gate.py check" first. It prints the digest that a decision binds to. Then add one table for each
+# decision, at the end. Keep the old ones: a decision on an earlier digest is history and no longer counts.
+#
+# [[decision]]
+# authority = 'technical'              # technical, domain or release
+# decided = 'approve'                  # approve or refuse
+# who = 'The reviewer, such as an agent of another model family'
+# by = 'agent'                         # person or agent; only a person decides on the domain and the release
+# words = 'The exact words.'
+# recorded_in = 'Where those words are recorded.'
+# binds = 'the 64 hex digits that check printed'

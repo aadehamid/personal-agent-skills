@@ -10,6 +10,7 @@ The fixtures are a small library ontology, as in the templates.
 import contextlib
 import csv
 import hashlib
+import http.server
 import importlib
 import io
 import json
@@ -18,8 +19,10 @@ import shutil
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rdflib import Graph
 
@@ -27,6 +30,7 @@ import check_cardinality
 import check_code_lists
 import check_packages
 import check_shapes
+import read_rdf
 import run_regression
 
 PREFIXES = textwrap.dedent("""\
@@ -53,7 +57,7 @@ class Files(unittest.TestCase):
     def write(self, name, text, prefixes=True):
         path = os.path.join(self.dir, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write((PREFIXES if prefixes else "") + textwrap.dedent(text))
         return path
 
@@ -106,6 +110,28 @@ class Regression(Files):
         self.assertEqual(code, 1)
         self.assertIn("Q1 q2-unlabelled.rq: 1 row(s), expected none", out)
 
+    def test_a_row_whose_variables_are_all_unbound_counts(self):
+        select = "WHERE { ?b a <https://id.example.org/library/Book> OPTIONAL { ?b <https://id.example.org/library/reviewer> ?r } }"
+        self.write("other.ttl", "lib:emma a lib:Book .\n")
+        for names, files, rows in (("?r", [self.data], 1), ("?r", [self.data, os.path.join(self.dir, "other.ttl")], 2),
+                                   ("DISTINCT ?r", [self.data, os.path.join(self.dir, "other.ttl")], 1), ("?b ?r", [self.data], 1)):
+            with self.subTest(names=names, rows=rows):
+                self.write("queries/unbound.rq", f"# Books (must be none)\nSELECT {names} {select}\n", False)
+                code, out = self.run_rows("1,answerable,unbound.rq,", files=files)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"Q1 unbound.rq: {rows} row(s), expected none", out)
+                self.write("queries/unbound.rq", f"SELECT {names} {select}\n", False)
+                self.assertEqual(self.run_rows("1,answerable,unbound.rq,", files=files)[0], 0)
+
+    def test_a_construct_counts_its_triples(self):
+        for kind, rows in (("Book", 1), ("Magazine", 0)):
+            text = f"CONSTRUCT {{ ?b a <urn:seen> }} WHERE {{ ?b a <https://id.example.org/library/{kind}> }}\n"
+            with self.subTest(kind=kind):
+                self.write("queries/made.rq", "# (must be none)\n" + text, False)
+                self.assertEqual(self.run_rows("1,answerable,made.rq,")[0], 1 if rows else 0)
+                self.write("queries/made.rq", text, False)
+                self.assertEqual(self.run_rows("1,answerable,made.rq,")[0], 0 if rows else 1)
+
     def test_rdf_dataset_inputs_with_only_default_graph_facts_are_checked(self):
         unlabelled = self.write("default.trig", "lib:emma a lib:Book .\n")
         code, out = self.run_rows("1,answerable,q2-unlabelled.rq,", files=[self.data, unlabelled])
@@ -151,8 +177,26 @@ class Regression(Files):
                 self.assertEqual(code, 1, out)
                 self.assertIn("Q1 dataset.rq: uses GRAPH or FROM. Use a project regression harness.", out)
 
+    def test_a_query_that_calls_another_server_is_refused_without_a_call(self):
+        self.write("queries/away.rq", "", False)
+        there = "<http://192.0.2.1/sparql> { ?s ?p ?o }"
+        with mock.patch("socket.socket.connect", side_effect=AssertionError("the query opened a connection")) as call:
+            for query in (f"SELECT ?s WHERE {{ SERVICE {there} }}",
+                          f"SELECT ?s WHERE {{ ?s ?p ?o OPTIONAL {{ SERVICE SILENT {there} }} }}",
+                          f"ASK {{ ?s ?p ?o FILTER EXISTS {{ SERVICE SILENT {there} }} }}",
+                          f"SELECT ?s WHERE {{ {{ SELECT ?s WHERE {{ SERVICE {there} }} }} }}",
+                          "SELECT ?s WHERE { ?s ?p ?where SERVICE ?where { ?a ?b ?c } }"):
+                for marker in ("", "# (must be none)\n"):
+                    with self.subTest(query=query, marker=marker):
+                        self.write("queries/away.rq", f"{marker}{query}\n", False)
+                        code, out = self.run_rows("1,answerable,away.rq,")
+                        self.assertEqual(code, 1, out)
+                        self.assertIn("Q1 away.rq: uses SERVICE, which calls another server. Save a copy of that "
+                                      "data in the project and ask it as a named graph in a project regression harness.", out)
+        call.assert_not_called()
+
     def test_dataset_keywords_in_comments_and_literals_are_ordinary_text(self):
-        self.write("queries/terms.rq", '# GRAPH and FROM\nASK { BIND ("FROM NAMED" AS ?term) }\n', False)
+        self.write("queries/terms.rq", '# GRAPH, SERVICE and FROM\nASK { BIND ("FROM NAMED SERVICE" AS ?term) }\n', False)
         code, out = self.run_rows("1,answerable,terms.rq,")
         self.assertEqual(code, 0, out)
 
@@ -251,6 +295,123 @@ SHAPES = """\
     """
 
 
+class OnlyTheFiles(Files):
+    """A check reads the files it was given and asks no server, whichever script runs it."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = calls = []
+
+        class Server(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                calls.append(self.path)
+                body = b'{"@context": {"title": "https://id.example.org/library/title"}}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/ld+json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{server.server_port}/"
+
+    def every_script(self, path):
+        """The exit code and output of each script that reads RDF files in any format, with path among its files."""
+        good = self.write("good.ttl", "lib:a a lib:Book .\n")
+        self.write("queries/q.rq", "ASK { ?s ?p ?o }", prefixes=False)
+        expected = self.write("expected.csv", "question,status,queries,waits_for\n1,answerable,q.rq,\n", prefixes=False)
+        yield "run_regression", run_main(run_regression.main, ["--expected", expected, "--queries", os.path.join(self.dir, "queries"), path])
+        for script in (check_shapes, check_cardinality, check_code_lists):
+            yield script.__name__ + " data", run_main(script.main, ["--shapes", good, "--data", path])
+            yield script.__name__ + " shapes", run_main(script.main, ["--shapes", path, "--data", good])
+
+    def document(self, name, context, **more):
+        return self.write(name, json.dumps({"@context": context, "@id": "https://id.example.org/library/a", "title": "A"} | more), prefixes=False)
+
+    def test_a_context_that_lies_elsewhere_is_refused_and_not_fetched(self):
+        url = self.url + "context"
+        cases = (("one.jsonld", url, {}), ("list.jsonld", [{}, url], {}), ("lists.jsonld", [[{}, [url]]], {}), ("import.json", {"@version": 1.1, "@import": url}, {}),
+                 ("term.json-ld", {"@version": 1.1, "part": {"@id": "https://id.example.org/part", "@context": url}}, {"part": {"title": "B"}}),
+                 ("inside.JSONLD", {}, {"https://id.example.org/part": {"@context": url, "title": "B"}}))
+        for name, context, more in cases:
+            for script, (code, out) in self.every_script(self.document(name, context, **more)):
+                with self.subTest(name=name, script=script):
+                    self.assertEqual(code, 2, out)
+                    self.assertIn(f"names a context by its address ({url})", out)
+                    self.assertIn("copy that context into the file", out)
+        self.assertEqual(self.calls, [])
+
+    def test_a_context_written_as_a_data_address_is_refused(self):
+        for script, (code, out) in self.every_script(self.document("data.jsonld", "data:application/ld+json,%7B%7D")):
+            with self.subTest(script):
+                self.assertEqual(code, 2, out)
+                self.assertIn("names a context by its address (data:", out)
+
+    def test_a_context_in_another_file_is_refused(self):
+        self.write("context.jsonld", '{"@context": {"title": "https://id.example.org/library/title"}}', prefixes=False)
+        for script, (code, out) in self.every_script(self.document("near.jsonld", "context.jsonld")):
+            with self.subTest(script):
+                self.assertEqual(code, 2, out)
+                self.assertIn("/context.jsonld). To check the file on its own", out)
+
+    def test_a_context_in_the_file_still_works(self):
+        path = self.document("own.jsonld", [None, {"title": "https://id.example.org/library/title"}])
+        for script, (code, out) in self.every_script(path):
+            with self.subTest(script):
+                self.assertNotEqual(code, 2, out)
+        graph = Graph()
+        read_rdf.load(graph, path)
+        self.assertEqual([str(p) for p in graph.predicates()], ["https://id.example.org/library/title"])
+
+    def test_a_file_means_what_it_means_to_rdflib(self):
+        for name, text in (("a.ttl", "<> <#p> <b> ."), ("no-ending", "<> <#p> <b> ."), ("a#b %20.nt", "<urn:a> <urn:p> <urn:b> ."),
+                           ("a.jsonld", '{"@id": "", "https://id.example.org/p": {"@id": "b"}}'),
+                           ("latin.rdf", '<?xml version="1.0" encoding="iso-8859-1"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about=""><rdf:value>caf\u00e9</rdf:value></rdf:Description></rdf:RDF>'),
+                           ("a.rdf", '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about=""><rdf:value rdf:resource="b"/></rdf:Description></rdf:RDF>')):
+            with self.subTest(name):
+                path, graph = os.path.join(self.dir, name), Graph()
+                Path(path).write_bytes(text.encode("iso-8859-1"))   # the character set that latin.rdf names
+                read_rdf.load(graph, path)
+                self.assertEqual((len(graph), set(graph)), (1, set(Graph().parse(path))))
+
+    def test_what_only_looks_like_a_context_elsewhere_is_read(self):
+        for name, text in (("value.jsonld", {"@id": "urn:s", "urn:p": {"@type": "@json", "@value": {"@context": self.url}}}),
+                           ("term.jsonld", {"@context": {"p": {"@id": "urn:p", "@type": "@json"}}, "@id": "urn:s", "p": {"@context": self.url, "@import": self.url}})):
+            with self.subTest(name):
+                path, graph = self.write(name, json.dumps(text), prefixes=False), Graph()
+                read_rdf.load(graph, path)
+                self.assertEqual((len(graph), set(graph)), (1, set(Graph().parse(path))))
+        self.assertEqual(self.calls, [])
+
+    def test_rdflib_is_left_as_it_was(self):
+        path = self.document("one.jsonld", self.url + "context")
+        with self.assertRaises(ValueError):
+            read_rdf.load(Graph(), path)
+        self.assertEqual((len(Graph().parse(path)), self.calls), (1, ["/context"]))
+
+    def test_the_name_of_a_file_near_here_does_not_choose_its_format(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.dir)
+        self.write("jsonld", "<> <urn:p> <child> .", prefixes=False)
+        for name in ("jsonld", "./jsonld"):
+            graph = Graph()
+            read_rdf.load(graph, name)
+            self.assertEqual((len(graph), set(graph)), (1, set(Graph().parse(name))))
+
+    def test_an_address_is_no_file(self):
+        for script, (code, out) in self.every_script(self.url + "data.jsonld"):
+            with self.subTest(script):
+                self.assertEqual(code, 2, out)
+                self.assertIn("there is no such file", out)
+        self.assertEqual(self.calls, [])
+
+
 class WholeGraph(Files):
     def gate(self, data, shapes, *extra):
         return run_main(check_shapes.main, ["--shapes", *shapes, "--data", *data, *extra])
@@ -290,7 +451,7 @@ class WholeGraph(Files):
         data = self.write("books.ttl", BOOKS)
         code, out = self.gate([data], [listed], "--every-shapes-file-under", os.path.join(self.dir, "modules"))
         self.assertEqual(code, 1)
-        self.assertIn(f"shapes file not in the gate: {left_out}", out)
+        self.assertIn(f"shapes file not in the gate: {left_out.replace(os.sep, '/')}", out)   # one name on every system
         code, out = self.gate([data], [listed, left_out], "--every-shapes-file-under", os.path.join(self.dir, "modules"))
         self.assertEqual(code, 0, out)
 
@@ -579,7 +740,7 @@ class Packages(Files):
                  "shapes.ttl": self.write(os.path.join(folder, "shapes.ttl"), shapes)}
         manifest = {"module": module, "version": version, "depends_on": depends_on or {},
                     "files": {n: sha256(p) for n, p in files.items()}}
-        with open(os.path.join(self.dir, folder, "manifest.json"), "w") as f:
+        with open(os.path.join(self.dir, folder, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(manifest, f)
         return os.path.join(self.dir, folder)
 
@@ -605,7 +766,7 @@ class Packages(Files):
         self.assertIn("loans 1.0.0: Violation on https://id.example.org/library/loan1", out)
 
     def test_a_changed_file_fails(self):
-        with open(os.path.join(self.loans, "loans.ttl"), "a") as f:
+        with open(os.path.join(self.loans, "loans.ttl"), "a", encoding="utf-8", newline="\n") as f:
             f.write("lib:loan2 a lib:Loan ; lib:item lib:dune .\n")
         code, out = self.check(self.pins)
         self.assertEqual(code, 1)
@@ -683,15 +844,15 @@ class Packages(Files):
     def test_each_broken_manifest_or_file_fails(self):
         def manifest(**kw):
             path = os.path.join(self.loans, "manifest.json")
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 m = json.load(f)
             m.update(kw)
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(m, f)
         cases = [
             (lambda: manifest(files=["loans.ttl"]), 'no readable manifest.json: manifest "files" is not an object'),
             (lambda: manifest(depends_on=["catalog"]), 'no readable manifest.json: manifest "depends_on" is not an object'),
-            (lambda: Path(self.loans, "manifest.json").write_text("{not json"), "no readable manifest.json"),
+            (lambda: Path(self.loans, "manifest.json").write_text("{not json", encoding="utf-8", newline="\n"), "no readable manifest.json"),
             (lambda: os.remove(os.path.join(self.loans, "shapes.ttl")), "shapes.ttl is in the manifest but missing"),
         ]
         for i, (breakit, message) in enumerate(cases):

@@ -1,0 +1,43 @@
+# The task and the routes that might do it (contract ontology-routes/1), for compare_routes.py.
+routes = 'ontology-routes/1'
+
+# What the work needs. granted is the route's allowed actions from route.py; a route that needs any other
+# action is excluded. The bar applies to every route's held-out results.
+[task]
+capability = 'exact-answer'
+localities = ['local']          # where the task's data may go
+granted = ['read', 'test']
+min_accepted_percent = 90       # share of held-out tasks a route must have accepted
+min_exact_percent = 90          # share of held-out tasks with an exact accepted answer
+max_unsupported_claims = 0
+max_missed_exceptions = 0
+max_elapsed_seconds = 60        # mean a task, over every attempt
+
+# Each candidate route, with the version a selection pins. deterministic: a parser, query or validator rather
+# than a model. validated: it has passed its own validation for the capabilities listed.
+[[route]]
+id = 'sparql-check'
+version = 'ontology-validation check_answer.py, pinned commit'
+deterministic = true
+locality = 'local'
+needs = ['read', 'test']
+capabilities = ['exact-answer']
+validated = true
+
+[[route]]
+id = 'local-model'
+version = 'the model and prompt revision you pinned'
+deterministic = false
+locality = 'local'
+needs = ['read', 'test']
+capabilities = ['exact-answer', 'summary']
+validated = true
+
+[[route]]
+id = 'hosted-model'
+version = 'the provider, model and prompt revision you pinned'
+deterministic = false
+locality = 'hosted'
+needs = ['read', 'test', 'network', 'paid-call']
+capabilities = ['exact-answer', 'summary']
+validated = true

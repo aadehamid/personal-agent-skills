@@ -1,0 +1,503 @@
+"""Tests for route.py and request.py: route a request to one entry point without widening anyone's authority.
+
+Run: uv run --no-project --python=">=3.11" python -m unittest test_route
+"""
+import contextlib
+import copy
+import io
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import request  # noqa: E402
+
+SHA = "a" * 64
+
+
+def toml_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_value(v) for v in value) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def to_toml(data):
+    lines = [f"{k} = {toml_value(v)}" for k, v in data.items() if not isinstance(v, (dict, list))
+             or (isinstance(v, list) and not (v and isinstance(v[0], dict)))]
+    for key, value in data.items():
+        if isinstance(value, dict):
+            lines += ["", f"[{key}]"] + [f"{k} = {toml_value(v)}" for k, v in value.items()]
+        elif isinstance(value, list) and value and isinstance(value[0], dict):
+            for row in value:
+                lines += ["", f"[[{key}]]"] + [f"{k} = {toml_value(v)}" for k, v in row.items()]
+    return "\n".join(lines) + "\n"
+
+
+def run(argv, serving=None):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = request.main(argv, serving=serving)
+    return code, out.getvalue()
+
+
+def grant(action, by="lead"):
+    return {"action": action, "granted_by": by}
+
+
+class RouteCase(unittest.TestCase):
+    """A roster with a steward who may grant anything and a lead who may grant the everyday actions, and a host
+    with the validation, ontology and change skills, CrossHair and grill-with-docs, but no pstack workflows."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.request = {
+            "request": "ontology-request/1", "id": "REQ-1", "kind": "review", "caller": "reviewer",
+            "owner": "steward", "purpose": "Check the loans release answers CQ1 exactly",
+            "scope": ["release/loans.ttl"],
+            "target": [{"path": "release/loans.ttl", "sha256": SHA}],
+            "grant": [grant("read"), grant("test")],
+        }
+        self.roster = {
+            "authority": "ontology-authority/1",
+            "holder": [{"who": "steward", "may_grant": list(request.ACTIONS)},
+                       {"who": "lead", "may_grant": ["read", "extract", "draft", "test"]}],
+        }
+        self.tools = {
+            "tools": "ontology-tools/1",
+            "skill": [{"name": "ontology", "version": "fc6ae5f"},
+                      {"name": "ontology-validation", "version": "fc6ae5f"},
+                      {"name": "ontology-change", "version": "fc6ae5f"}],
+            "checker": [{"name": "crosshair", "version": "0.0.118"}],
+            "companion": [{"name": "grill-with-docs", "version": "6634aff"}],
+        }
+
+    def write(self):
+        paths = []
+        for name, data in (("request.toml", self.request), ("authority.toml", self.roster),
+                           ("tools.toml", self.tools)):
+            (self.dir / name).write_text(to_toml(data), encoding="utf-8", newline="\n")
+            paths.append(str(self.dir / name))
+        return paths
+
+    def route(self, serving=None, extra=()):
+        req, roster, tools = self.write()
+        code, out = run([req, "--authority", roster, "--tools", tools, "--json", *extra], serving=serving)
+        return code, (json.loads(out) if code != 2 else out)
+
+    def stopped(self, needle):
+        code, report = self.route()
+        self.assertEqual(code, 1, report)
+        self.assertEqual(report["status"], "stopped")
+        self.assertEqual(report["allowed"], [])
+        self.assertTrue(any(needle in stop for stop in report["stops"]), report["stops"])
+        return report
+
+
+class Entry(RouteCase):
+    def test_a_read_only_review_routes_to_validation_and_allows_only_reading_and_testing(self):
+        code, report = self.route()
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["status"], "ready")
+        self.assertEqual(report["entry"]["skill"], "ontology-validation")
+        self.assertEqual(report["entry"]["version"], "fc6ae5f")
+        self.assertEqual(report["allowed"], ["read", "test"])
+        self.assertEqual(report["stops"], [])
+        for key in ("owner", "scope", "risk", "prerequisites"):
+            self.assertTrue(report[key], key)
+
+    def test_each_kind_of_request_has_its_own_entry_point(self):
+        self.tools["skill"] += [{"name": "ontology-discovery", "version": "1"},
+                                {"name": "ontology-lifecycle", "version": "1"}]
+        needs = {"new-work": ["read", "extract", "draft"], "review": ["read", "test"],
+                 "change": ["read", "draft", "test"], "incident": ["read", "test", "contain"]}
+        entries = {}
+        for kind, actions in needs.items():
+            with self.subTest(kind):
+                self.request["kind"] = kind
+                self.request["grant"] = [grant(a, "steward") for a in actions]
+                code, report = self.route()
+                self.assertEqual(code, 0, report)
+                self.assertEqual(report["allowed"], sorted(actions))
+                entries[kind] = report["entry"]["skill"]
+        self.assertEqual(entries, {"new-work": "ontology-discovery", "review": "ontology-validation",
+                                   "change": "ontology-change", "incident": "ontology-lifecycle"})
+
+    def test_new_work_falls_back_to_the_ontology_skill_when_discovery_is_not_installed(self):
+        self.request["kind"] = "new-work"
+        self.request["grant"] = [grant("read"), grant("extract"), grant("draft")]
+        code, report = self.route()
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["entry"]["skill"], "ontology")
+
+    def test_a_missing_skill_blocks_its_own_route_and_no_other(self):
+        self.request["kind"] = "incident"
+        self.request["grant"] = [grant("read"), grant("test"), grant("contain", "steward")]
+        self.stopped("ontology-lifecycle")
+        self.request["kind"] = "review"
+        self.request["grant"] = [grant("read"), grant("test")]
+        self.assertEqual(self.route()[0], 0)
+
+    def test_a_route_names_the_versions_and_inputs_it_was_decided_on(self):
+        code, report = self.route()
+        for name in ("request", "authority", "tools"):
+            self.assertRegex(report["inputs"][name], r"^[0-9a-f]{64}$")
+        self.assertEqual(report["request"], "REQ-1")
+
+
+class Templates(unittest.TestCase):
+    def test_the_templates_route_a_ready_review(self):
+        folder = HERE.parent / "templates"
+        code, out = run([str(folder / "request.toml"), "--authority", str(folder / "authority.toml"), "--tools",
+                         str(folder / "tools.toml")])
+        self.assertEqual(code, 0, out)
+        self.assertIn("ENTRY ontology-validation", out)
+
+
+class Authority(RouteCase):
+    def test_a_review_never_allows_an_edit_a_release_or_a_deployment_even_when_granted(self):
+        for action in ("draft", "release", "deploy", "approve", "propose-change"):
+            with self.subTest(action):
+                self.request["actions"] = ["read", "test", action]
+                self.request["grant"] = [grant("read"), grant("test"), grant(action, "steward")]
+                self.stopped(f"a review never allows {action}")
+
+    def test_drafting_permission_never_grants_approval(self):
+        self.request["kind"] = "change"
+        self.request["actions"] = ["read", "draft", "test", "approve"]
+        self.request["grant"] = [grant("read"), grant("draft"), grant("test")]
+        self.stopped("missing authority: approve")
+        del self.request["actions"]
+        code, report = self.route()
+        self.assertEqual(code, 0, report)
+        self.assertNotIn("approve", report["allowed"])
+        self.assertNotIn("release", report["allowed"])
+
+    def test_a_grant_from_someone_outside_the_roster_is_unknown_authority(self):
+        self.request["grant"].append(grant("read", "mallory"))
+        self.stopped("unknown authority: mallory")
+
+    def test_a_grant_its_giver_may_not_give_is_unknown_authority(self):
+        self.request["kind"] = "change"
+        self.request["actions"] = ["read", "draft", "test", "approve"]
+        self.request["grant"] = [grant("read"), grant("draft"), grant("test"), grant("approve", "lead")]
+        self.stopped("lead may not grant approve")
+
+    def test_an_approval_granted_by_the_steward_is_allowed_on_a_change(self):
+        self.request["kind"] = "change"
+        self.request["actions"] = ["read", "draft", "test", "approve"]
+        self.request["grant"] = [grant("read"), grant("draft"), grant("test"), grant("approve", "steward")]
+        code, report = self.route()
+        self.assertEqual(code, 0, report)
+        self.assertIn("approve", report["allowed"])
+
+    def test_an_install_or_network_fetch_needs_its_own_grant(self):
+        for action in ("install", "network"):
+            with self.subTest(action):
+                self.request["actions"] = ["read", "test", action]
+                self.request["grant"] = [grant("read"), grant("test")]
+                self.stopped(f"missing authority: {action}")
+
+    def test_a_missing_needed_action_stops_the_route(self):
+        self.request["grant"] = [grant("read")]
+        self.stopped("missing authority: test")
+
+
+class Permission(unittest.TestCase):
+    def test_every_set_of_up_to_three_actions(self):
+        """For every kind and every set of up to three actions, each requested or not, granted or not, and
+        granted by someone who may or may not grant it: an action is allowed only when it is requested, validly
+        granted and permitted for the kind, and any stop allows nothing."""
+        import itertools
+        cases = 0
+        for kind in request.KINDS:
+            permitted = set(request.PERMITS[kind]) | set(request.OPTIONAL)
+            for size in (1, 2, 3):
+                for names in itertools.combinations(request.ACTIONS, size):
+                    for flags in itertools.product((False, True), repeat=3 * size):
+                        requested = [n for n, f in zip(names, flags[0::3]) if f]
+                        granted = [n for n, f, v in zip(names, flags[1::3], flags[2::3]) if f and v]
+                        refused = [n for n, f, v in zip(names, flags[1::3], flags[2::3]) if f and not v]
+                        allowed, stops = request.decide(kind, requested, granted, refused)
+                        cases += 1
+                        ok = not refused and all(n in permitted and n in granted for n in requested)
+                        self.assertEqual(allowed, sorted(requested) if ok else [], (kind, names, flags))
+                        self.assertEqual(bool(stops), not ok)
+        self.assertEqual(cases, 4 * (14 * 8 + 91 * 64 + 364 * 512))
+
+
+class Companions(RouteCase):
+    def test_a_focused_interview_offers_grill_with_docs_with_the_same_permissions(self):
+        direct = self.route()[1]
+        self.request["interview"] = {"wanted": True, "decisions_span_sessions": False,
+                                     "decisions_have_dependencies": False}
+        code, report = self.route()
+        self.assertEqual(code, 0, report)
+        offer = report["interview"]
+        self.assertEqual(offer["companion"], "grill-with-docs")
+        self.assertTrue(offer["available"])
+        self.assertIn("ask", offer["consent"])
+        self.assertTrue(offer["why"])
+        self.assertEqual(report["allowed"], direct["allowed"])
+
+    def test_decisions_across_sessions_offer_wayfinder_or_a_manual_record_when_it_is_missing(self):
+        for field in ("decisions_span_sessions", "decisions_have_dependencies"):
+            with self.subTest(field):
+                self.request["interview"] = {"wanted": True, "decisions_span_sessions": False,
+                                             "decisions_have_dependencies": False, field: True}
+                code, report = self.route()
+                offer = report["interview"]
+                self.assertEqual(offer["companion"], "wayfinder")
+                self.assertFalse(offer["available"])
+                self.assertIn("not installed", offer["limitation"])
+                self.assertIn("interview-record", offer["fallback"])
+                self.assertEqual(code, 0, report)   # discovery and validation go on without the companion
+
+    def test_offers_never_add_an_action(self):
+        self.request["interview"] = {"wanted": True, "decisions_span_sessions": True,
+                                     "decisions_have_dependencies": True}
+        self.request["property"] = [{"id": "P1", "kind": "race"}]
+        code, report = self.route()
+        self.assertEqual(report["allowed"], ["read", "test"])
+
+
+class Verification(RouteCase):
+    def property_route(self, prop):
+        self.request["property"] = [dict(prop, id="P1")]
+        code, report = self.route()
+        self.assertEqual(code, 0, report)
+        return report["verification"][0]
+
+    def test_a_pure_function_goes_to_crosshair(self):
+        claim = self.property_route({"kind": "pure-function"})
+        self.assertEqual(claim["verifier"], "crosshair")
+        self.assertEqual(claim["claim"], "can run")
+        for key in ("why", "assumptions", "authority"):
+            self.assertTrue(claim[key], key)
+
+    def test_a_race_goes_to_a_state_model_and_a_missing_checker_blocks_the_claim(self):
+        claim = self.property_route({"kind": "race"})
+        self.assertEqual(claim["verifier"], "tlc")
+        self.assertEqual(claim["claim"], "blocked")
+        self.assertIn("not a formal pass", claim["reason"])
+
+    def test_a_theorem_goes_to_a_proof_assistant_only_when_warranted(self):
+        claim = self.property_route({"kind": "theorem", "general_proof_warranted": False})
+        self.assertEqual(claim["verifier"], "crosshair")
+        claim = self.property_route({"kind": "theorem", "general_proof_warranted": True})
+        self.assertEqual(claim["verifier"], "lean")
+        self.assertEqual(claim["claim"], "blocked")
+
+    def test_a_checker_needs_test_authority_to_run(self):
+        self.request["kind"] = "new-work"
+        self.request["grant"] = [grant("read"), grant("extract"), grant("draft")]
+        claim = self.property_route({"kind": "pure-function"})
+        self.assertEqual(claim["claim"], "blocked")
+        self.assertIn("test", claim["reason"])
+
+    def test_pstack_workflows_are_offered_by_name_and_never_invoked(self):
+        claim = self.property_route({"kind": "race"})
+        names = {offer["workflow"] for offer in claim["offers"]}
+        self.assertIn("statechart", names)
+        for offer in claim["offers"]:
+            self.assertIn("ask", offer["consent"])
+            self.assertFalse(offer["available"])   # pstack is absent on this host
+
+
+class Specialist(RouteCase):
+    def test_the_specialist_and_the_coordinator_give_the_same_route_for_a_review(self):
+        self.request["property"] = [{"id": "P1", "kind": "pure-function"}]
+        self.request["interview"] = {"wanted": True, "decisions_span_sessions": False,
+                                     "decisions_have_dependencies": False}
+        self.assertEqual(self.route(), self.route(serving="ontology-validation"))
+
+    def test_the_specialist_and_the_coordinator_stop_for_the_same_reason(self):
+        self.request["grant"].append(grant("read", "mallory"))
+        self.assertEqual(self.route(), self.route(serving="ontology-validation"))
+
+    def test_a_specialist_sends_a_request_it_does_not_serve_back_to_the_coordinator(self):
+        self.request["kind"] = "change"
+        self.request["grant"] = [grant("read"), grant("draft"), grant("test")]
+        code, report = self.route(serving="ontology-validation")
+        self.assertEqual(code, 1, report)
+        self.assertTrue(any("route.py" in stop for stop in report["stops"]), report["stops"])
+
+
+class InvalidInput(RouteCase):
+    def test_malformed_packets_are_refused_by_both_paths_with_the_same_message(self):
+        cases = {
+            "wrong version": lambda r: r.update(request="ontology-request/2"),
+            "unknown kind": lambda r: r.update(kind="deploy"),
+            "unknown key": lambda r: r.update(color="blue"),
+            "missing owner": lambda r: r.pop("owner"),
+            "unknown action": lambda r: r["grant"].append(grant("teleport")),
+            "action not a string": lambda r: r["grant"].append({"action": 3, "granted_by": "lead"}),
+            "bad digest": lambda r: r["target"][0].update(sha256="xyz"),
+            "climbing path": lambda r: r["target"][0].update(path="../secret.ttl"),
+            **({"path from a drive": lambda r: r["target"][0].update(path="C:secret.ttl")} if os.name == "nt" else {}),
+            "absolute path": lambda r: r["target"][0].update(path="/etc/passwd"),
+            "two-line purpose": lambda r: r.update(purpose="one\ntwo"),
+            "a C1 control in the purpose": lambda r: r.update(purpose="one\x9btwo"),
+            "a file pinned twice": lambda r: r["target"].append({"path": "release/loans.ttl", "sha256": "b" * 64}),
+            "a line separator in a scope entry": lambda r: r.update(scope=["one\u2028two"]),
+            "empty id": lambda r: r.update(id=""),
+            "no grants": lambda r: r.update(grant=[]),
+            "no target": lambda r: r.pop("target"),
+            "unknown property kind": lambda r: r.update(property=[{"id": "P1", "kind": "vibe"}]),
+            "warrant on a race": lambda r: r.update(
+                property=[{"id": "P1", "kind": "race", "general_proof_warranted": True}]),
+            "duplicate property": lambda r: r.update(
+                property=[{"id": "P1", "kind": "race"}, {"id": "P1", "kind": "race"}]),
+            "interview not a table": lambda r: r.update(interview=True),
+            "actions not a list": lambda r: r.update(actions="read"),
+            "duplicate action": lambda r: r.update(actions=["read", "read"]),
+        }
+        base = copy.deepcopy(self.request)
+        for name, change in cases.items():
+            with self.subTest(name):
+                self.request = copy.deepcopy(base)
+                change(self.request)
+                coordinator = self.route()
+                specialist = self.route(serving="ontology-validation")
+                self.assertEqual(coordinator[0], 2, coordinator[1])
+                self.assertEqual(coordinator, specialist)
+                self.assertIn("ERROR", coordinator[1])
+
+    def test_a_malformed_roster_or_tools_profile_is_refused(self):
+        cases = {
+            "roster version": lambda: self.roster.update(authority="x"),
+            "roster unknown action": lambda: self.roster["holder"][1]["may_grant"].append("teleport"),
+            "roster duplicate holder": lambda: self.roster["holder"].append(dict(self.roster["holder"][1])),
+            "tools version": lambda: self.tools.update(tools="x"),
+            "tools unknown section": lambda: self.tools.update(gadget=[{"name": "x", "version": "1"}]),
+            "tools duplicate skill": lambda: self.tools["skill"].append(dict(self.tools["skill"][0])),
+        }
+        roster, tools = copy.deepcopy(self.roster), copy.deepcopy(self.tools)
+        for name, change in cases.items():
+            with self.subTest(name):
+                self.roster, self.tools = copy.deepcopy(roster), copy.deepcopy(tools)
+                change()
+                self.assertEqual(self.route()[0], 2)
+
+    def test_a_file_that_is_not_toml_is_refused(self):
+        req, roster, tools = self.write()
+        Path(req).write_bytes(b"\xff\xfe not toml")
+        code, out = run([req, "--authority", roster, "--tools", tools])
+        self.assertEqual(code, 2, out)
+        self.assertIn("ERROR", out)
+
+    def test_an_integer_too_long_to_read_is_refused(self):
+        req, roster, tools = self.write()
+        Path(req).write_text(Path(req).read_text(encoding="utf-8").replace('id = "REQ-1"', "id = " + "9" * 5000), encoding="utf-8", newline="\n")
+        code, out = run([req, "--authority", roster, "--tools", tools])
+        self.assertEqual(code, 2, out)
+        self.assertIn("ERROR cannot read the request", out)
+
+    def test_a_missing_file_is_refused(self):
+        req, roster, tools = self.write()
+        code, out = run([req, "--authority", str(self.dir / "absent.toml"), "--tools", tools])
+        self.assertEqual(code, 2, out)
+
+
+class Conduct(RouteCase):
+    def test_routing_opens_no_network_connection_and_writes_no_file(self):
+        req, roster, tools = self.write()
+        before = sorted(p.name for p in self.dir.iterdir())
+        with mock.patch.object(socket, "socket", side_effect=AssertionError("network")), \
+                mock.patch.object(socket, "create_connection", side_effect=AssertionError("network")):
+            code, out = run([req, "--authority", roster, "--tools", tools])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), before)
+
+    def test_the_console_report_names_the_entry_the_allowed_actions_and_each_stop(self):
+        req, roster, tools = self.write()
+        code, out = run([req, "--authority", roster, "--tools", tools])
+        self.assertIn("ROUTE REQ-1 review ready", out)
+        self.assertIn("ENTRY ontology-validation fc6ae5f", out)
+        self.assertIn("ALLOWED read test", out)
+        self.request["grant"] = [grant("read")]
+        req, roster, tools = self.write()
+        code, out = run([req, "--authority", roster, "--tools", tools])
+        self.assertEqual(code, 1)
+        self.assertIn("STOP missing authority: test", out)
+
+    def test_route_py_runs_as_a_script_from_any_folder(self):
+        req, roster, tools = self.write()
+        result = subprocess.run([sys.executable, str(HERE / "route.py"), req, "--authority", roster,
+                                 "--tools", tools, "--json"], cwd=self.dir, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["entry"]["skill"], "ontology-validation")
+
+
+def one_action(kind: int, index: int, requested: bool, granted: bool, valid: bool) -> bool:
+    """Whether request.decide allows one action for a kind: the action may be requested, granted, and granted by
+    someone who may grant it. Permission.test_every_set_of_up_to_three_actions covers how actions combine."""
+    name = request.ACTIONS[index]
+    allowed, _stops = request.decide(request.KINDS[kind], [name] if requested else [],
+                                     [name] if granted and valid else [],
+                                     [] if valid or not granted else [f"unknown authority for {name}"])
+    return name in allowed
+
+
+# Bounded symbolic checks of one_action, one kind each so that each condition stays well inside CrossHair's
+# per-condition time limit on a slow runner. Together they cover every kind and every action.
+
+def new_work_never_widens(index: int, requested: bool, granted: bool, valid: bool) -> bool:
+    """
+    pre: 0 <= index < 14
+    post: not __return__ or (requested and granted and valid)
+    post: not __return__ or request.ACTIONS[index] in request.PERMITS["new-work"] + request.OPTIONAL
+    post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["new-work"] + request.OPTIONAL)
+    """
+    return one_action(0, index, requested, granted, valid)
+
+
+def review_never_widens(index: int, requested: bool, granted: bool, valid: bool) -> bool:
+    """
+    pre: 0 <= index < 14
+    post: not __return__ or (requested and granted and valid)
+    post: not __return__ or request.ACTIONS[index] in request.PERMITS["review"] + request.OPTIONAL
+    post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["review"] + request.OPTIONAL)
+    """
+    return one_action(1, index, requested, granted, valid)
+
+
+def change_never_widens(index: int, requested: bool, granted: bool, valid: bool) -> bool:
+    """
+    pre: 0 <= index < 14
+    post: not __return__ or (requested and granted and valid)
+    post: not __return__ or request.ACTIONS[index] in request.PERMITS["change"] + request.OPTIONAL
+    post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["change"] + request.OPTIONAL)
+    """
+    return one_action(2, index, requested, granted, valid)
+
+
+def incident_never_widens(index: int, requested: bool, granted: bool, valid: bool) -> bool:
+    """
+    pre: 0 <= index < 14
+    post: not __return__ or (requested and granted and valid)
+    post: not __return__ or request.ACTIONS[index] in request.PERMITS["incident"] + request.OPTIONAL
+    post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["incident"] + request.OPTIONAL)
+    """
+    return one_action(3, index, requested, granted, valid)
+
+
+class Contracts(unittest.TestCase):
+    def test_the_contracts_name_every_kind_in_order(self):
+        self.assertEqual(request.KINDS, ("new-work", "review", "change", "incident"))
+        self.assertEqual(len(request.ACTIONS), 14)
+
+
+if __name__ == "__main__":
+    unittest.main()

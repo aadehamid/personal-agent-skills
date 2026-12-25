@@ -1,0 +1,45 @@
+# Keeping what limits a claim
+
+Status: Decided  
+Date: 2026-12-22  
+Answers: [2026-12-22-ontology-dated-conclusions-answers.md](2026-12-22-ontology-dated-conclusions-answers.md), questions 29, 32 and 48
+
+## Context
+
+Discovery finds sentences that state a claim and checks the words that a draft quotes. Neither step says what limits the claim. A person can quote "a loan needs two approvals" from a sentence that goes on with "unless the board waives it", and every check passes. An expired rule and its successor look equally valid, and "3/4/2026" is read by whoever looks first.
+
+On 19 December the owner approved keeping every qualifier that can change an answer, recording effective dates and exceptions, and keeping effective time apart from recorded time. The answers file quotes the questions and the owner's words.
+
+## Decision
+
+The design below is the agent's, made under a standing delegation from the owner for this work; the owner can reverse it.
+
+- **`ontology-discovery/scripts/qualifiers.py` lists what limits each claim:** its force, negation, conditions, exceptions, amounts and dates, each at its place in the original file.
+- **It looks for words that a person approved,** in `templates/cues.toml`. It needs only Python's standard library, so it works without spaCy and without a network.
+- **It settles nothing.** The tool finds limits and shows each one with its sentence. A person confirms what it limits, where it ends, and whether a date or an amount means what the words suggest. The report says where a trained parser could propose an answer: for a negation, a condition and an exception.
+- **A longer phrase counts instead of a shorter one inside it.** "Must not" is one prohibition, and no obligation beside a "not". A plain force such as "may only" does not hide the limit in it.
+- **A cue is never dropped because its value cannot be read.** "Effective upon approval" and "above the statutory maximum" are listed without a date or an amount.
+- **A date keeps one of four roles:** effective from, effective until, recorded, or available as evidence. The tool names the day only when the words name just one. "03/04/2026" names two, so it names none.
+- **A limit outside the claim's sentence is shown beside the claim.** It counts when it stands in a heading above, in the same section, in the text under a heading above, or before the first heading. A limit in no claim is listed wherever it stands in the document.
+- **A claim gets one of three readings:** to confirm, limits beside it, or no limit found. The last is reported as just that, never as "holds without conditions".
+- **It reads the whole sentence around a quotation,** and lists what the claim's own words leave out. Every limit is counted: when the source gives two and the claim keeps one, the tool shows both. Conditions, exceptions and negations count by number alone, because a person words them anew. A quotation that fits several places is read in each. The passages behind a drafted exception are read the same way, so an exception that ends keeps its end.
+- **Two claims are compared by what limits them, and by what stands beside them.** When the approved words show no difference but the sentences are worded differently, the tool says so. With a day given, it says whether the dates it found cover that day, for a person to confirm. It never says that two claims mean the same.
+- Restricted lines are never read. The report says when withheld text stands next to a claim, because it may hold the exception. A report of either tool is refused once what may be read has changed, so `extract.py` now records a digest of what it could read.
+
+## Consequences
+
+- The result is as good as the approved words. A limit worded in another way is missed, so a person still reads the source.
+- A person confirms every limit, also one that looks plain, such as "if approved". That is more work, and it is the point where a rule can lose its meaning.
+- Common words count too. "From the supplier" is listed as a start date that could not be read. Whoever approves the words can take a phrase out.
+- One limit in a section shows beside every claim of that section, and one before the first heading beside every claim of the document.
+- A condition that a person worded anew counts as present, by number only. Whether it says the same is for the reviewer.
+
+## Alternatives considered
+
+- **Settle the plain cases by rules on words and punctuation,** such as where a condition ends in "if X, Y". This was built first. Three reviews in a row found ordinary sentences that it settled wrongly: a dash for a comma, "or later" after a date, a number in words. The rules are gone, and nothing depends on them.
+- **A trained spaCy pipeline that parses each sentence.** It needs a model download, which the owner has not approved, and its errors look like answers. The report lists the points it could help with, so it can be added later and compared.
+- **Let a language model name the qualifiers.** It works on more wordings. It also needs a model call for each document, and the same input can give another answer.
+- **More patterns in `extract.py`.** That tool finds whole sentences and needs spaCy. The places inside a sentence, the roles of dates and the comparison would have changed most of it.
+
+Note, 2026-12-24: [Quoting a Word, PowerPoint, email or PDF file itself](2026-12-24-document-evidence.md) lets `qualifiers.py` read these files. For a PDF it needs pypdf 7.4.2 besides Python's standard
+library.

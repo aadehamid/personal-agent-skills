@@ -1,0 +1,11 @@
+# The approval of one rollout, read by "rollout.py move". Write it only from the words of the person who gave it.
+approval = "rollout-approval/1"
+rollout = "R-1"
+digest = "0000000000000000000000000000000000000000000000000000000000000000"   # what "rollout.py plan" printed
+role = "till owner"
+who = "The person who decided"
+by = "person"
+words = "The exact words."
+on = 2026-12-22
+until = 2026-12-29                   # after this day, ask again. Going back needs no new approval
+recorded_in = "requests/CR-1.md"
