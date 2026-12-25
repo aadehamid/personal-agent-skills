@@ -58,5 +58,6 @@ skipped question as agreement is recorded here.
 | 2026-12-24 | [Two open models point at possible exceptions](2026-12-24-exception-finder.md) | Decided |
 | 2026-12-25 | [Entire must work with the way of working](2026-12-25-entire.md) | Decided for the goal; the agent's design is Proposed |
 | 2026-12-25 | [A "CI Win" pull request waits for a stated measurement](2026-12-25-ci-win-measurement.md) | Decided; how the time is measured is Proposed |
+| 2026-12-25 | [The quote checker reads text with a Markdown parser and an HTML parser](2026-12-25-quote-reader.md) | Decided; the agent's details are Proposed |
 
 Existing skills' source and change notes remain where their READMEs identify them.
