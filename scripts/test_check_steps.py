@@ -55,6 +55,17 @@ class RealSteps(unittest.TestCase):
                     self.assertEqual(p.stdout, "")
                     self.assertIn(f"has no step to run: there are {steps} steps.", p.stderr)
 
+    def test_the_slowest_steps_go_to_different_shards(self):
+        """The four slowest steps of the seconds in check.sh. Side by side on one machine they would set its time."""
+        slowest = {"CrossHair contracts", "ontology-discovery skill scripts #1",
+                   "check guard and way-of-working scripts", "ontology-lifecycle skill scripts #1"}
+        for count in (4, 6):
+            with self.subTest(shards=count):
+                homes = [k for k in range(1, count + 1)
+                         for _, name in listed("--shard", f"{k}/{count}") if name in slowest]
+                self.assertEqual(len(homes), 4)
+                self.assertEqual(len(set(homes)), 4, homes)
+
     def test_a_shard_or_a_number_of_jobs_that_makes_no_sense_is_refused(self):
         for args in (["--shard", "0/3"], ["--shard", "4/3"], ["--shard", "1"], ["--shard", "a/b"], ["--shard", "1/0"],
                      ["--shard", "-1/3"], ["--shard", "1/3/5"], ["--shard"], ["--jobs", "0"], ["--jobs", "two"],
@@ -301,6 +312,36 @@ class Runs(unittest.TestCase):
         self.assertEqual(p.returncode, 2, p)
         self.assertIn("has no step to run: there are 0 steps.", p.stderr)
         self.assertNotIn("All checks passed.", p.stdout)
+
+    FOUR = "".join(f"step '{n}' <<'SH'\ntouch \"$OUT/{n}\"\nSH\n" for n in "abcd")
+
+    def shard(self, steps, which):
+        for path in self.out.iterdir():
+            path.unlink()
+        p = self.check(steps, "--shard", which, "--jobs", "2")
+        self.assertEqual(p.returncode, 0, p)
+        return self.ran()
+
+    def test_a_slow_step_has_a_shard_to_itself_when_the_others_are_quick(self):
+        steps = self.FOUR + 'step_seconds="\n100 d\n"\n'
+        self.assertEqual(self.shard(steps, "1/2"), ["d"])
+        self.assertEqual(self.shard(steps, "2/2"), ["a", "b", "c"])
+
+    def test_a_step_alone_counts_double_in_its_shard(self):
+        steps = ("step_alone 'a' <<'SH'\ntouch \"$OUT/a\"\nSH\n"
+                 "step 'b' <<'SH'\ntouch \"$OUT/b\"\nSH\nstep 'c' <<'SH'\ntouch \"$OUT/c\"\nSH\n"
+                 'step_seconds="\n10 a\n10 b\n10 c\n"\n')
+        self.assertEqual(self.shard(steps, "1/2"), ["a"])
+        self.assertEqual(self.shard(steps, "2/2"), ["b", "c"])
+
+    def test_seconds_for_a_step_that_does_not_exist_are_refused(self):
+        for table in ("100 e", "soon d", "100", "0 d"):
+            with self.subTest(table=table):
+                p = self.check(self.FOUR + f'step_seconds="\n{table}\n"\n', "--list")
+                self.assertEqual(p.returncode, 2, p)
+                self.assertEqual(p.stdout, "")
+                self.assertIn("step_seconds needs whole seconds above 0 and the name of a step", p.stderr)
+        self.assertEqual(self.ran(), [])
 
     def test_a_step_that_writes_into_the_checkout_fails_the_run(self):
         steps = "step 'quiet' <<'SH'\ntrue\nSH\nstep 'writes' <<'SH'\necho x > written-by-a-check\nSH\n"

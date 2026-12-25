@@ -90,9 +90,12 @@ the slowest steps and their seconds.
 - `scripts/check.sh --jobs 1`, or `CHECK_JOBS=1`, runs one step at a time in
   the order of the file, with the output as it comes. Use it to follow one
   failing step.
-- `scripts/check.sh --shard 2/4` runs step 2 and every fourth step after it.
-  The four shards together run every step once. A shard that has no step
-  ends with exit 2, because a run that checks nothing must not pass.
+- `scripts/check.sh --shard 2/6` runs the second of six shards. The six
+  shards together run every step once. CI gives each shard its own machine.
+  The shards take about the same time, because `step_seconds` in the script
+  lists the seconds of the slow steps. When a step gets slow, add it there.
+  A shard that has no step ends with exit 2, because a run that checks
+  nothing must not pass.
 - `scripts/check.sh --list` prints the numbered steps and runs nothing.
 
 A step must be able to run beside every other step. It makes its own
