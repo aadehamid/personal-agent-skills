@@ -93,11 +93,13 @@ the slowest steps and their seconds.
 - `scripts/check.sh --shard 2/6` runs the second of six shards. The six
   shards together run every step once. CI gives each shard its own machine.
   `step_seconds` in the script lists the seconds of the slow steps, and the
-  script gives each step to the shard that needs the least time with it. A
-  step beside a longer one costs a machine no time while a core is free, so
-  a very slow step can get a machine to itself. When a step gets slow, add it
-  to `step_seconds`. A shard that has no step ends with exit 2,
-  because a run that checks nothing must not pass.
+  script gives each step to the shard that needs the least time with it. It
+  counts a machine as doing the work of two steps at a time, which is what
+  the CI machines with 4 cores did in four measured runs. A very slow step
+  can get a machine to itself. When a step gets slow, add it to
+  `step_seconds`, with the least seconds it took in recent runs. A shard that
+  has no step ends with exit 2, because a run that checks nothing must not
+  pass.
 - `scripts/check.sh --list` prints the numbered steps and runs nothing.
 
 A step must be able to run beside every other step. It makes its own

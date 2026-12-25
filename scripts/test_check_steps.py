@@ -66,7 +66,7 @@ class RealSteps(unittest.TestCase):
         """The two CrossHair parts and the two slowest other steps of the seconds in check.sh. Two of them on one
         machine would set its time."""
         slowest = {"CrossHair contracts, part 1 of 2", "CrossHair contracts, part 2 of 2",
-                   "check guard and way-of-working scripts", "ontology-discovery skill scripts #7"}
+                   "ontology-lifecycle skill scripts #1", "ontology-discovery skill scripts #1"}
         for count in (4, 6):
             with self.subTest(shards=count):
                 homes = [k for k in range(1, count + 1)
@@ -352,7 +352,7 @@ class Runs(unittest.TestCase):
                  'step_seconds="\n10 a\n10 b\n10 c\n"\n')
         self.assertEqual(self.shard(steps, "1/2"), ["a"])
         self.assertEqual(self.shard(steps, "2/2"), ["b", "c"])
-        # g takes 100 seconds. The step alone and the three quick steps need 60 together, which is less than
+        # g takes 100 seconds. The step alone and the three quick steps need 75 together, which is less than
         # g with one more step beside it would need, so all of them go to the other shard.
         steps = ("step 'g' <<'SH'\ntouch \"$OUT/g\"\nSH\nstep_alone 'r' <<'SH'\ntouch \"$OUT/r\"\nSH\n"
                  + "".join(f"step '{n}' <<'SH'\ntouch \"$OUT/{n}\"\nSH\n" for n in "abc")
@@ -360,14 +360,15 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.shard(steps, "1/2"), ["g"])
         self.assertEqual(self.shard(steps, "2/2"), ["a", "b", "c", "r"])
 
-    def test_many_steps_side_by_side_count_a_quarter_of_their_sum(self):
-        """Seven steps of 40 seconds need 70 on four cores. An eighth would bring that to 80, as much as the
-        step of 80 needs with others beside it, so the eighth and the ninth go to the shard of that step."""
+    def test_many_steps_side_by_side_count_half_of_their_sum(self):
+        """Three steps of 40 seconds need 60 with two at a time. A fourth would bring that to 80, as much as
+        the step of 80 needs with others beside it. Then the step goes to the shard with fewer seconds in
+        all, so the fourth and the fifth go to the shard of the step of 80."""
         steps = ("step 'g' <<'SH'\ntouch \"$OUT/g\"\nSH\n"
-                 + "".join(f"step 's{n}' <<'SH'\ntouch \"$OUT/s{n}\"\nSH\n" for n in range(1, 10))
-                 + 'step_seconds="\n80 g\n' + "".join(f"40 s{n}\n" for n in range(1, 10)) + '"\n')
-        self.assertEqual(self.shard(steps, "1/2"), ["g", "s8", "s9"])
-        self.assertEqual(self.shard(steps, "2/2"), [f"s{n}" for n in range(1, 8)])
+                 + "".join(f"step 's{n}' <<'SH'\ntouch \"$OUT/s{n}\"\nSH\n" for n in range(1, 6))
+                 + 'step_seconds="\n80 g\n' + "".join(f"40 s{n}\n" for n in range(1, 6)) + '"\n')
+        self.assertEqual(self.shard(steps, "1/2"), ["g", "s4", "s5"])
+        self.assertEqual(self.shard(steps, "2/2"), ["s1", "s2", "s3"])
 
     def test_seconds_for_a_step_that_does_not_exist_are_refused(self):
         for table in ("100 e", "soon d", "100", "0 d", "08 d", "010 d", "00 d", "100000 d", "9223372036854775808 d"):

@@ -343,46 +343,48 @@ while IFS= read -r script; do
 done < <(git ls-files 'scripts/*.sh' 'scripts/hooks/*' 'skills/*/*/scripts/*.sh' 'skills/*/*/templates/*.sh')
 SH
 
-# The seconds that the slow steps took in CI, on six machines with 4 cores each (run 51709237320; the two
-# CrossHair parts have half of the 219 seconds that the one step took there). --shard uses them to
+# The seconds that the slow steps take in CI, on a machine with 4 cores. A step takes longer when more
+# steps run beside it: "ontology-discovery skill scripts #1" took 111 seconds beside five steps and 197
+# beside eleven. So each number is the least that the step took in four runs (51709237320, 51749753275,
+# 51752664603 and 51753249063), which is the nearest to its time with free cores. --shard uses them to
 # give every shard about the same time. A step that is not listed counts as 5 seconds. The
 # numbers need not be exact: a wrong one makes the shards uneven, and every step still runs once.
 # After a step gets slow, or a slow step is added, put its seconds here.
 step_seconds="
-203 check guard and way-of-working scripts
-173 ontology-discovery skill scripts #7
-126 ontology-change skill scripts #1
 126 ontology-lifecycle skill scripts #1
 111 ontology-discovery skill scripts #1
-110 CrossHair contracts, part 1 of 2
-110 CrossHair contracts, part 2 of 2
-108 ontology-discovery skill scripts #9
-99 ontology-lifecycle skill scripts #2
-74 ontology-validation skill scripts #2
+109 ontology-discovery skill scripts #7
+107 check guard and way-of-working scripts
+81 ontology-lifecycle skill scripts #2
+77 ontology-change skill scripts #1
+73 ontology-discovery skill scripts #9
+70 CrossHair contracts, part 1 of 2
 66 ontology-discovery skill scripts #4
+63 CrossHair contracts, part 2 of 2
 60 ontology skill scripts #1
 56 ontology skill scripts #3
-52 ontology-engineering skill scripts #1
-46 ontology-validation readiness proof and its guards
+41 ontology-validation readiness proof and its guards
 37 ontology-validation skill scripts #1
+37 ontology-validation skill scripts #2
 36 ontology-discovery skill scripts #8
-32 ontology-engineering skill scripts #2
-31 rdf-store skill scripts #2
+34 ontology-engineering skill scripts #1
 27 ontology-discovery skill scripts #3
-20 rdf-store skill scripts #1
-18 ontology-to-lpg skill scripts #1
-17 ontology-visualization skill scripts #1
-16 ontology-to-lpg skill scripts #4
-10 ontology-discovery skill scripts #5
-9 ontology-discovery skill scripts #2
+25 rdf-store skill scripts #2
+21 ontology-engineering skill scripts #2
+18 rdf-store skill scripts #1
+14 ontology-to-lpg skill scripts #1
+14 ontology-to-lpg skill scripts #4
+13 ontology-visualization skill scripts #1
 "
 
 # The steps of this run: all of them, or one shard. Every step goes to one shard, so the N shards together
 # run every step once. To make the shards, take the steps slowest first, a step_alone step as if it took
 # twice its seconds, and give each one to the shard that needs the least time with it. A shard's machine
 # runs its step_alone steps one after another with nothing beside them, and then its other steps side by
-# side on 4 cores. So the time it needs is the seconds of its step_alone steps, plus the longest of its
-# other steps, or a quarter of the sum of those, rounded up, if that is more. Between shards that need
+# side. Its 4 cores do the work of about two steps at a time: in the four runs named at step_seconds, a
+# machine with five or more steps got through 1.3 to 2.7 seconds of those numbers in a second. So the
+# time it needs is the seconds of its step_alone steps, plus the longest of its other steps, or half of
+# the sum of those, rounded up, if that is more. Between shards that need
 # the same time, the step goes to the one with the least seconds in all. Without seconds and without
 # step_alone steps, shard K has step K and every Nth step after it. For any step, an empty shard needs no more time than a shard that has a step, and it
 # has the least seconds in all. So it gets the step, and with no more shards than steps, every shard gets
@@ -427,7 +429,7 @@ while read -r weight index; do
       side=$((side + seconds))
       [ "$seconds" -le "$longest" ] || longest="$seconds"
     fi
-    needs=$(((side + 3) / 4))
+    needs=$(((side + 1) / 2))
     [ "$needs" -ge "$longest" ] || needs="$longest"
     needs=$((alone + needs))
     in_all=$((shard_alone[this] + shard_side[this]))
