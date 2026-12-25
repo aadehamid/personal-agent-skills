@@ -17,3 +17,57 @@ The owner's words are exact; words about other subjects in the same message are 
 ## 25 December 2026, the goal for Entire
 
 > Goal set: until done. Entire must be able to work easily with no conflict with my way if working so that i can take advantange of what entire has to offer and still able to use my tools
+
+## 25 December 2026, on the design
+
+The agent asked, and offered "I confirm the Entire design", "Change something first" and "Decide later":
+
+> Do you confirm the Entire design? Entire's hooks are kept in the personal-agent-skills repository, your check before each push stays in its own file, session transcripts stay on this Mac, and it covers Claude Code, Codex, Cursor, Antigravity and Pi.
+
+The owner chose:
+
+> I confirm the Entire design
+
+## 25 December 2026, on the Cursor app
+
+> The Cursor app is the one supported tool I have not tested with Entire. How should it be tested?
+
+The owner chose:
+
+> I'll test it myself
+
+## 25 December 2026, what the design covers
+
+The owner then asked:
+
+> what is the entire design you need approval from?
+
+The agent answered:
+
+> "Entire" here is the product, entire.io. The design is how I set Entire up in your `personal-agent-skills` repository. All of it is already in place and working, and your confirmation makes it your decision instead of my proposal.
+>
+> **What Entire does for you:** it records each agent session (your prompts and what the agent did) and links it to the commit it produced. Later you can look at a commit and see how it came about.
+>
+> **The five choices I made:**
+>
+> | Choice | Why | What it means for you |
+> |---|---|---|
+> | Entire's Git hooks (small scripts Git runs when you commit or push) are saved in the repository | Entire replaces your pre-push hook and leaves your check in a file Git doesn't track. A new clone would then have no check. | Every clone gets both. If an Entire update changes its hooks, that goes through a pull request. |
+> | Your check before each push has its own file, `pre-push.pre-entire` | Entire overwrites its own hook files without keeping a copy | Your check can't be overwritten by accident |
+> | A test runs both hooks together | It catches a future change that stops your check from running | It runs in the check before each push and in CI |
+> | Session transcripts stay on this Mac | The repository is public, and Entire would otherwise upload them there | Nobody else sees them, but you can't view them on Entire's website or on another computer |
+> | Five agents are set up: Claude Code, Codex, Cursor, Antigravity and Pi | These are the ones you use that Entire supports | Kimi and Grok sessions aren't recorded |
+>
+> **Two downsides:**
+> - Each recorded commit carries a public `Entire-Checkpoint` line. It holds only an ID, not your conversation.
+> - If the `entire` command itself fails, it stops the push until that's fixed.
+>
+> **Not part of this:** an Entire account, uploading transcripts, or using Entire in your other repositories. Each of those would be a separate decision, and you can undo this setup later.
+>
+> You chose "I confirm the Entire design" a moment ago, but I haven't recorded it yet because you're asking what it covers. I also haven't changed any of the five older issues; I'm still checking which ones are valid.
+>
+> Now that you've seen the details, does your confirmation stand, or would you like to change something?
+
+The agent put the last question once more, and the owner answered:
+
+> i confirm the entire design. i hope we tested all these cases to make sure ghey will work as advertised
