@@ -177,6 +177,7 @@ suites=(
   scripts/test_verification_evidence.py
   scripts/test_repitch.py
   scripts/test_skill_run_commands.py
+  scripts/test_check_windows.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py
   skills/engineering/way-of-working/scripts/test_rex_review.py
   skills/engineering/way-of-working/scripts/test_hc_review.py
