@@ -8,7 +8,7 @@ Answers: [2026-12-25-ci-win-measurement-answers.md](2026-12-25-ci-win-measuremen
 
 This is the agent's account. A pull request with the label "CI Win" claims to make CI faster. The Cursor automation reviews pull requests here and merges on its own MERGE verdict.
 
-On 25 December 2026 it gave [pull request 263](https://github.com/aadehamid/personal-agent-skills/pull/263) a MERGE verdict while the `ci` run that would measure it was still going. That whole run took 297 seconds. The five newest runs on `main` before it took 226 to 270. The agent closed the pull request before it merged.
+On 25 December 2026 it gave [pull request 263](https://github.com/aadehamid/personal-agent-skills/pull/263) a MERGE verdict while the `ci` run that would measure it was still going. That whole run took 297 seconds. The five newest runs on `main` before it took 226 to 270. The agent closed the pull request before it merged. It used the owner's GitHub account, so GitHub shows the owner's name there.
 
 [Pull request 262](https://github.com/aadehamid/personal-agent-skills/pull/262) had merged on one measured run. The four whole `ci` runs on `main` before it took 231 to 270 seconds, and the two after it 226 and 269, so its gain is not established.
 
@@ -25,7 +25,7 @@ The owner answered on 25 December 2026:
 
 ### How the time is measured (Proposed)
 
-The owner's answer does not cover these details. They are the agent's, and stand until the owner changes them:
+The owner's answer does not cover these details. They are the agent's proposal, and no reviewer enforces them until the owner decides:
 
 - The measure is the seconds of a whole `ci` run.
 - The time before is the five newest successful runs on `main`. The time after is a finished, successful run of the head.
@@ -34,7 +34,7 @@ The owner's answer does not cover these details. They are the agent's, and stand
 
 ## Consequences
 
-- The rule is in [REVIEW_STANDARDS.md](../../REVIEW_STANDARDS.md).
+- The decided rule is in [REVIEW_STANDARDS.md](../../REVIEW_STANDARDS.md). The proposed way to measure is only here.
 - Pull request 262 stays merged. Nobody counts it as a speed gain.
 - A small gain can be real and still not show, because runs on `main` differ by more than 30 seconds.
 - `REVIEW_STANDARDS.md` cannot force the automation to follow it. Its instructions are in the Cursor dashboard, which only the owner can change.

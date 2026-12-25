@@ -1,4 +1,4 @@
-# Recorded answers, 2026-12-25: three questions after the night run
+# Recorded answers, 2026-12-25: the first three of five questions after the night run
 
 The agent's questions and the owner's words are exact. The agent's message held five numbered questions; the owner answered the first three in one line and asked about the other two.
 
