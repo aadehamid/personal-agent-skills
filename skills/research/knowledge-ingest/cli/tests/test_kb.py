@@ -1135,3 +1135,40 @@ def test_a_blockquote_reports_the_line_of_its_first_text():
                        ('- item\n  > `a\n  > b` real words', 2)):
         found, _ = quotes.extract(page)
         assert [(q.kind, q.line) for q in found] == [("blockquote", line)], page
+
+
+# --- text in HTML code is literal, in a source and on a page (hold on e24021e, 2026-12-25) ---
+
+HTML_CODE = ["<pre>\n{}\n</pre>", "<pre>{}</pre>", "<code>{}</code>", "Read this: <code>{}</code> first.",
+             '<pre class="x">\n{}\n</pre>\n\nMore text.', "<PRE>\n{}\n</PRE>", "<pre>\n{}"]
+
+
+@pytest.mark.parametrize("form", HTML_CODE)
+def test_a_changed_quotation_does_not_match_text_in_html_code(vault, form):
+    src = _src(vault, "htmlcode.md", form.format("Override __init__ and __call__."))
+    changed = page(vault, "Wiki/summaries/changed.md", '"Override init and call."', sources=[src])
+    assert_quote_results(changed, ("Override init and call.", "missing"))
+    # A page quotes the identifiers as code. Written bare, `__init__` is bold "init" on the page too.
+    for n, written in enumerate(('"Override `__init__` and `__call__`."',
+                                 '"Override <code>__init__</code> and <code>__call__</code>."')):
+        same = page(vault, f"Wiki/summaries/same{n}.md", written, sources=[src])
+        assert_quote_results(same, (written[1:-1], "verified"))
+
+
+def test_emphasis_outside_html_code_is_still_removed(vault):
+    src = _src(vault, "mixed.md", "The **real** words and <code>a_b_c</code> here.\n\n<pre>\nx\n</pre>\nThe *last* words.")
+    p = page(vault, "Wiki/summaries/mixed.md", '"The real words and a_b_c here." and "The last words."', sources=[src])
+    assert_quote_results(p, ("The real words and a_b_c here.", "verified"), ("The last words.", "verified"))
+
+
+def test_quote_marks_in_html_code_start_no_quotation():
+    for page_text, expected in (
+        ('<code>"real words"</code>', []),
+        ('Run <code>echo "real words"</code> and "check the output".', [("check the output", 1)]),
+        ('"Use <code>say "hi"</code> now."', [('Use <code>say "hi"</code> now.', 1)]),
+        ('"Keep <code>a `b` c</code> and\n<code>d\ne</code>f." then\n"the next one"',
+         [("Keep <code>a `b` c</code> and <code>d e</code>f.", 1), ("the next one", 4)]),
+    ):
+        found, problems = quotes.extract(page_text)
+        assert not problems, page_text
+        assert [(q.text, q.line) for q in found] == expected, page_text

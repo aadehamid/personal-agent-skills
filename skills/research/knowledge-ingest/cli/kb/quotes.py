@@ -58,6 +58,9 @@ _ELLIPSIS = re.compile(r"\s*(?:\[\.\.\.\]|\[…\]|\.\.\.|…)\s*")
 _FOLD = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-"})
 # An HTML block of these kinds holds literal text up to its closing tag (CommonMark, HTML blocks, start condition 1).
 _LITERAL_HTML = re.compile(r"<(pre|script|style|textarea)\b[^>]*>.*?(?:</\1\s*>|\Z)", re.I | re.S)
+# What <pre> and <code> hold is literal text for a reader: no emphasis, link or quote mark in it is markup.
+# An unclosed <pre> runs to the end, as its HTML block does. An unclosed <code> is left alone.
+_HTML_CODE = re.compile(r"<(pre|code)\b[^>]*>(.*?)</\1\s*>|<pre\b[^>]*>(.*)\Z", re.I | re.S)
 MIN_WORD_CHARS = 3  # per fragment: fewer word characters cannot be verified meaningfully
 # A token may only open after one of these (or start/whitespace) and close before one of
 # these (or end/whitespace), so a quotation can never start or end inside a token.
@@ -93,26 +96,34 @@ def visible(text: str, *, fragment=False) -> str:
 
     Escaped characters are protected before emphasis is parsed, so `\\*danger\\*`
     stays "*danger*". Hidden HTML (comments, script/style, `hidden` elements) is
-    dropped with its content; autolinks keep their URL.
+    dropped with its content; autolinks keep their URL. What `<pre>` and `<code>`
+    hold stays as written, like a code span: `__init__` there keeps its underscores.
     """
     # Hide literal code while stripping HTML and emphasis. Use a marker
     # absent from the input so user text cannot stand in for a code span.
     marker = "\ue001"
     while marker in text:
         marker += "\ue001"
-    literals = []
+    literals, written = [], []
+    placeholder = re.compile(marker + r"([0-9]+)" + marker)
 
-    def protect(literal):
+    def protect(literal, raw=None):
         literals.append(literal)
+        written.append(literal if raw is None else raw)
         return f"{marker}{len(literals) - 1}{marker}"
+
+    def html_code(m):
+        # Backticks inside HTML code are characters, so a code span found there goes back as written.
+        held = m.group(2) if m.group(3) is None else m.group(3)
+        return protect(placeholder.sub(lambda inner: written[int(inner.group(1))], held))
 
     parts = []
     for kind, line in ([("prose", text)] if fragment else V.markdown_chunks(text)):
         if kind in ("prose", "blockquote"):
-            parts.append(_inline(line, lambda code, raw: protect(code)))
+            parts.append(_inline(line, protect))
         elif kind != "fence":
             parts.append(protect(line))
-    t = "".join(parts)
+    t = _HTML_CODE.sub(html_code, "".join(parts))
     t = _ESCAPE.sub(lambda m: _PROTECT + m.group(1), t)
     t = V.strip_hidden_html(re.sub(r"<!--.*?(?:-->|\Z)", "", t, flags=re.S))
     t = _IMAGE.sub("", t)
@@ -125,7 +136,7 @@ def visible(text: str, *, fragment=False) -> str:
         t = _EM.sub(lambda m: m.group(2), t)
     t = t.replace(_PROTECT, "")
     if literals:
-        t = re.sub(marker + r"([0-9]+)" + marker, lambda m: literals[int(m.group(1))], t)
+        t = placeholder.sub(lambda m: literals[int(m.group(1))], t)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -223,15 +234,19 @@ def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
     while gone in body:
         gone += "\ue002"
     literals = []
+    placeholder = re.compile(marker + r"([0-9]+)" + marker)
 
     def aside(code, raw):
-        """A code span is set aside while the quote marks are paired and the markup is removed, then put
-        back as written: quote marks in code open no quotation, and code inside a quotation stays in it."""
+        """Code is set aside while the quote marks are paired and the markup is removed, then put back as
+        written: quote marks in code open no quotation, and code inside a quotation stays in it. Code is
+        a code span, or `<pre>` or `<code>` with what it holds."""
         literals.append(raw)
-        return f"{marker}{len(literals) - 1}{marker}" + gone * raw.count("\n")
+        return f"{marker}{len(literals) - 1}{marker}" + gone * (raw.count("\n") + raw.count(gone))
 
     def text_of(span: str) -> str:
-        span = re.sub(marker + r"([0-9]+)" + marker, lambda m: literals[int(m.group(1))], span.replace(gone, ""))
+        while placeholder.search(span):  # HTML code can hold a code span that was set aside before it
+            span = placeholder.sub(lambda m: literals[int(m.group(1))], span)
+        span = span.replace(gone, "")
         return " ".join(line.strip() for line in span.split("\n") if line.strip())
 
     def lines_kept(pattern, replacement, text):
@@ -242,11 +257,12 @@ def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
         return pattern.sub(swap, text)
 
     def plain(text, html):
-        """The text with code spans set aside and tags removed. In an HTML block, what <pre>, <script>,
+        """The text with code set aside and tags removed. In an HTML block, what <pre>, <script>,
         <style> and <textarea> hold is literal, so it goes; text after the closing tag stays."""
         if html:
             text = lines_kept(_LITERAL_HTML, "", text)
-        return _TAG.sub("", _AUTOLINK.sub(lambda m: m.group(1), _inline(text, aside)))
+        text = _HTML_CODE.sub(lambda m: aside(None, m.group(0)), _inline(text, aside))
+        return _TAG.sub("", _AUTOLINK.sub(lambda m: m.group(1), text))
 
     def lines_before(text, index):
         return text.count("\n", 0, index) + text.count(gone, 0, index)
