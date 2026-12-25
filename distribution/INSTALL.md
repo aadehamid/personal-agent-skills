@@ -31,6 +31,8 @@ Take the digest from them and not from the candidate.
 3. Set `VIRTUAL_ENV=<environment>` where the agent runs. The commands in the skills, such as
    `uv run --no-project --with rdflib …`, then use the pinned versions. Without it, uv takes the newest ones.
 4. Link or copy each folder under `skills/` into your agent's skills folder.
+   In a project's own skills folder, copy them for Grok Build: version 2.0.21 does not offer a skill there through a
+   link that leads out of the project. Links in your home folder's skills folder work.
 
 Use the candidate as it is. When Python runs a script it may write `__pycache__` beside it, and `check` reports
 such files: set `PYTHONDONTWRITEBYTECODE=1`, or check before the first use.
@@ -42,9 +44,9 @@ Keep each version in a folder of its own, with an environment of its own. The li
 1. Unpack the new version beside the old one. Check it as in step 1 above, with its own digest. If `check` ends with
    `REFUSED`, stop: the links still lead to the old version, and nothing has changed.
 2. Make the environment of the new version (step 2 above).
-3. Replace the links in your agent's skills folder and set `VIRTUAL_ENV` to the new environment. Then ask what is
-   installed: `python3 -B tools/release_candidate.py check . --reviewed <digest> --installed <skills folder>`.
-4. To go back, link the old folders again and set `VIRTUAL_ENV` back. Delete the old version only when you no longer
+3. Replace the links or copies in your agent's skills folder and set `VIRTUAL_ENV` to the new environment. Then ask
+   what is installed: `python3 -B tools/release_candidate.py check . --reviewed <digest> --installed <skills folder>`.
+4. To go back, link or copy the old folders again and set `VIRTUAL_ENV` back. Delete the old version only when you no longer
    need this way back.
 
 If you move a version to another folder, make its links again. The old links lead nowhere, and `check` refuses them.
