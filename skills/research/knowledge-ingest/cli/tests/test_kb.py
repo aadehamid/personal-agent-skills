@@ -1035,3 +1035,70 @@ def test_paths_expand_env_vars_and_reject_undefined(tmp_path, monkeypatch):
     bad = write(tmp_path / "b.json", json.dumps({"bundles": [{"name": "V", "path": "$NOT_SET_ANYWHERE/V"}]}))
     with pytest.raises(config.ConfigError):
         config.load(str(bad))
+
+
+# ------------------------------------- quotations and CommonMark blocks (2026-12-25)
+
+def test_a_code_span_over_several_lines_keeps_its_literal_text(vault):
+    src = _src(vault, "span.md", "`start\nOverride __init__ and __call__.\nend`")
+    verbatim = "Override `__init__` and `__call__`."
+    p = page(vault, "Wiki/summaries/span.md", f'"Override init and call." and "{verbatim}"', sources=[src])
+    assert_quote_results(p, ("Override init and call.", "missing"), (verbatim, "verified"))
+
+
+@pytest.mark.parametrize("body, expected", [
+    ("- Outer\n  - > invented claim", [("invented claim", 2)]),
+    ("- > real words\n  > more words", [("real words more words", 1)]),
+    ("> real words\ncontinued here", [("real words continued here", 1)]),
+    ("> first\n>\n> second", [("first second", 1)]),
+    ("> one\n\n> two", [("one", 1), ("two", 3)]),
+])
+def test_a_blockquote_is_taken_whole_wherever_it_starts(body, expected):
+    found, problems = quotes.extract(body)
+    assert not problems
+    assert [(q.text, q.line, q.kind) for q in found] == [(text, line, "blockquote") for text, line in expected]
+
+
+@pytest.mark.parametrize("body", ['`code\n"real words"`', '<pre>\n"real words"\n</pre>', "> ```\n> \"real words\"\n> ```"])
+def test_quote_marks_in_literal_text_make_no_quotation(body):
+    assert quotes.extract(body) == ([], [])
+
+
+def test_code_inside_a_quotation_stays_in_it(vault):
+    src = _src(vault, "inner.md", "real words")
+    p = page(vault, "Wiki/summaries/inner.md", '"real `"fake"` words"', sources=[src])
+    assert_quote_results(p, ('real `"fake"` words', "missing"))
+
+
+@pytest.mark.parametrize("literal", ["[label](url)", "<b>bold</b>", "<https://example.com>"])
+def test_markup_inside_quoted_code_is_literal(vault, literal):
+    text = f"Use `{literal}` now."
+    src = _src(vault, "markup.md", text)
+    p = page(vault, "Wiki/summaries/markup.md", f'"{text}"\n\n> {text}', sources=[src])
+    assert_quote_results(p, (text, "verified"), (text, "verified"))
+
+
+def test_each_quotation_reports_its_own_line(vault):
+    _src(vault, "lines.md", "real words")
+    p = write(vault / "Wiki" / "summaries" / "lines.md",
+              '---\nfoo: bar\n\n---\n"real words"\n"real words" and "real words"\n\n- item\n  "real words"\n')
+    r = quotes.run(p, [vault / "Raw" / "lines.md"], [])
+    assert [row["line"] for row in r.data["quotes"]] == [5, 6, 6, 9]
+
+
+def test_quote_marks_pair_inside_one_block_only():
+    found, problems = quotes.extract('- "opened here\n- closed there"')
+    assert found == [] and [p.split(":")[0] for p in problems] == ["line 1", "line 2"]
+
+
+def test_strip_fences_keeps_each_line_ending():
+    assert V.strip_fences("a\r\n~~~\r\ncode\r\n~~~\r\nb\r\n") == "a\r\nb\r\n"
+    assert V.strip_fences("a\rb\n```\nc\n```\n") == "a\rb\n"
+
+
+def test_a_code_span_ends_with_its_paragraph():
+    found, problems = quotes.extract('> see `this\n>\n> "invented claim" and `that')
+    assert not problems
+    assert [q.text for q in found] == ['see `this "invented claim" and `that']
+    found, _ = quotes.extract('- see `this\n- "invented claim" and `that')
+    assert [(q.text, q.line) for q in found] == [("invented claim", 2)]

@@ -40,16 +40,26 @@ def undecodable(path: Path) -> bool:
         return True
 
 
+def _frontmatter_end(lines: list[str]) -> int | None:
+    """Index of the line that closes the frontmatter block, or None when the file has no such block."""
+    if not lines or lines[0].strip() != "---":
+        return None
+    return next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+
+
 def split_frontmatter(text: str) -> tuple[str | None, str]:
     """(frontmatter, body), or (None, text) when the file has no frontmatter block."""
     lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return None, text
-    try:
-        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
-    except StopIteration:
+    end = _frontmatter_end(lines)
+    if end is None:
         return None, text
     return "\n".join(lines[1:end]), "\n".join(lines[end + 1:])
+
+
+def body_line_offset(text: str) -> int:
+    """The number of lines before the body that `split_frontmatter` returns: line 1 of the body is this + 1."""
+    end = _frontmatter_end(text.splitlines())
+    return 0 if end is None else end + 1
 
 
 def frontmatter(path: Path) -> tuple[str | None, str]:
@@ -161,12 +171,15 @@ _HIDDEN_OPEN = re.compile(
 MARKDOWN = MarkdownIt("commonmark").disable("inline")
 
 
-def markdown_lines(text: str):
-    """Classify lines by CommonMark block ranges, keeping citation offsets."""
-    lines = re.split(r"(?<=\n)", text.replace("\r\n", "\n").replace("\r", "\n"))
+def _layout(text: str):
+    """(kinds, lines, paragraphs): each line with its own ending and the kind of block that CommonMark puts
+    it in, and the (first, past-the-last) lines of each paragraph, heading or other run of inline text."""
+    # The parser ends a line at "\n", "\r\n" or a lone "\r". Split the same way and keep each ending.
+    lines = re.split(r"(?<=\n)|(?<=\r)(?!\n)", text)
     if not lines[-1]:
         lines.pop()
     kinds = ["prose"] * len(lines)
+    paragraphs = []
     for token in MARKDOWN.parse(text):
         if not token.map:
             continue
@@ -180,8 +193,28 @@ def markdown_lines(text: str):
             content_lines = token.content.removesuffix("\n").split("\n") if token.content else []
             for i, content in enumerate(content_lines, start + 1):
                 kinds[i] = "code"
-                lines[i] = content + "\n"
+                lines[i] = content + lines[i][len(lines[i].rstrip("\r\n")):]
+        elif token.type == "inline":
+            paragraphs.append((start, end))
+    return kinds, lines, paragraphs
+
+
+def markdown_lines(text: str):
+    """Classify lines by CommonMark block ranges, keeping citation offsets and each line's own ending."""
+    kinds, lines, _ = _layout(text)
     yield from zip(kinds, lines)
+
+
+def markdown_chunks(text: str):
+    """Like `markdown_lines`, with the lines of one paragraph joined: a code span can run over several
+    lines of a paragraph, and never past its end. The lines keep their block markers, such as "> " or "- "."""
+    kinds, lines, paragraphs = _layout(text)
+    ends = dict(paragraphs)
+    i = 0
+    while i < len(lines):
+        end = ends.get(i, i + 1)
+        yield kinds[i], "".join(lines[i:end])
+        i = end
 
 
 def strip_fences(text: str) -> str:

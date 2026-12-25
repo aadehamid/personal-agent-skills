@@ -5,8 +5,10 @@ resolved relative to the page), unless --source overrides it. Only the visible
 body of each source counts: its frontmatter, HTML tags and attributes, and image
 alt text are removed. Each source is searched on its own, never concatenated.
 
-Checked spans: straight "..." and curly “...” quotations in prose, and blockquotes
-(up to three leading spaces; status callouts such as "> Partial." are skipped).
+Checked spans: straight "..." and curly “...” quotations in prose, and blockquotes,
+each taken whole as CommonMark bounds it (status callouts such as "> Partial." are
+skipped). Quote marks pair inside one paragraph, heading or list item. Code is
+literal: quote marks in it start no quotation, and markup in it is text.
 
 Results per quotation:
 - verified  every fragment found, in order, inside one source, on word boundaries,
@@ -54,7 +56,8 @@ _STRONG_UNDERSCORE = re.compile(r"(?<![\w\ue000])__(?=\S)((?:(?!__).)+?)(?<=[^\s
 _EM = re.compile(r"(?<![\w*\ue000])([*_])(?=\S)((?:(?!\1).)+?)(?<=[^\s\ue000])\1(?![\w*])")
 _ELLIPSIS = re.compile(r"\s*(?:\[\.\.\.\]|\[…\]|\.\.\.|…)\s*")
 _FOLD = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-"})
-_BLOCKQUOTE = re.compile(r"^ {0,3}>")
+# An HTML block of these kinds holds literal text up to its closing tag (CommonMark, HTML blocks, start condition 1).
+_LITERAL_HTML = re.compile(r" {0,3}<(?:pre|script|style|textarea)(?:[\s>]|$)", re.I)
 MIN_WORD_CHARS = 3  # per fragment: fewer word characters cannot be verified meaningfully
 # A token may only open after one of these (or start/whitespace) and close before one of
 # these (or end/whitespace), so a quotation can never start or end inside a token.
@@ -63,7 +66,8 @@ _CLOSE_OK = ".,;:!?)]}\"'’”»—–"
 
 
 def _inline(line, replace):
-    """Use the parser's backtick rule without rewriting surrounding prose."""
+    """Use the parser's backtick rule without rewriting surrounding prose. The text can be several
+    lines of one paragraph: a code span runs over line ends."""
     if "`" not in line:
         return line
     state = StateInline(line, V.MARKDOWN, {}, [])
@@ -103,7 +107,7 @@ def visible(text: str, *, fragment=False) -> str:
         return f"{marker}{len(literals) - 1}{marker}"
 
     parts = []
-    for kind, line in ([("prose", text)] if fragment else V.markdown_lines(text)):
+    for kind, line in ([("prose", text)] if fragment else V.markdown_chunks(text)):
         if kind in ("prose", "blockquote"):
             parts.append(_inline(line, lambda code, raw: protect(code)))
         elif kind != "fence":
@@ -182,76 +186,89 @@ class Quote:
     kind: str  # "inline" | "blockquote"
 
 
+def _blocks(body: str):
+    """(kind, first line from 0, texts) for each top-level blockquote and each other run of inline text.
+
+    A text is what the parser hands to its inline rules for one paragraph, heading or HTML block: block
+    markers and indentation are gone, and line k of it is line `first + k` of that block. A blockquote
+    has one text for every such run inside it, at any depth, so a list item can open one and a line
+    without ">" can continue it. Fenced and indented code never gets here, and neither does an HTML
+    block that holds literal text."""
+    depth, first, parts = 0, 0, []
+    for token in V.MARKDOWN.parse(body):
+        if token.type == "blockquote_open":
+            if not depth:
+                first, parts = token.map[0], []
+            depth += 1
+        elif token.type == "blockquote_close":
+            depth -= 1
+            if not depth:
+                yield "blockquote", first, parts
+        elif token.type == "inline" or (token.type == "html_block" and not _LITERAL_HTML.match(token.content)):
+            if depth:
+                parts.append(token.content)
+            else:
+                yield "prose", token.map[0], [token.content]
+
+
 def extract(body: str, line_offset: int = 0) -> tuple[list[Quote], list[str]]:
-    """Quotations in a page body, plus failures for paragraphs whose quote marks do not pair."""
-    clean = []
-    for kind, line in V.markdown_lines(body):
+    """Quotations in a page body, plus failures for blocks whose quote marks do not pair."""
+    # A code span is set aside while the quote marks are paired and the markup is removed, then put back
+    # as written: quote marks in code open no quotation, and code inside a quotation stays part of it.
+    marker = "\ue001"
+    while marker in body:
+        marker += "\ue001"
+    literals = []
+
+    def aside(code, raw):
+        literals.append(raw)
+        # The line ends stay, so every later line keeps its number.
+        return f"{marker}{len(literals) - 1}{marker}" + "\n" * raw.count("\n")
+
+    def text_of(span: str) -> str:
+        span = re.sub(marker + r"([0-9]+)" + marker, lambda m: literals[int(m.group(1))], span)
+        return " ".join(line.strip() for line in span.split("\n") if line.strip())
+
+    def lines_kept(pattern, replacement, text):
+        """Substitute, and keep the line ends that the removed text held."""
+        def swap(m):
+            new = m.expand(replacement)
+            return new + "\n" * (m.group(0).count("\n") - new.count("\n"))
+        return pattern.sub(swap, text)
+
+    quotes, problems = [], []
+    for kind, first, texts in _blocks(body):
+        # A code span ends inside its own paragraph, so each text is scanned alone.
+        text = "\n".join(_TAG.sub("", _AUTOLINK.sub(lambda m: m.group(1), _inline(x, aside))) for x in texts)
+        line = first + 1 + line_offset
         if kind == "blockquote":
-            line = line.lstrip()
-        elif kind != "prose":
-            clean.append("")
+            whole = text_of(text)
+            if whole and not _STATUS.match(re.sub(r"^[*_\s]+", "", whole)):
+                quotes.append(Quote(whole, line, "blockquote"))
             continue
-        # Quote marks in code examples are not quotations.
-        ln = _inline(line.rstrip("\r\n"), lambda code, raw: "" if re.search(r'["“”]', code) else raw)
-        ln = _AUTOLINK.sub(lambda m: m.group(1), ln)
-        clean.append(_TAG.sub("", ln))
-
-    quotes, problems, prose = [], [], []
-    i = 0
-    while i < len(clean):  # blockquotes are checked whole, then removed from prose
-        if _BLOCKQUOTE.match(clean[i]):
-            start, buf = i, []
-            while i < len(clean) and _BLOCKQUOTE.match(clean[i]):
-                buf.append(re.sub(r"^ {0,3}(?:>\s?)+", "", clean[i]).strip())
-                prose.append("")
-                i += 1
-            text = " ".join(b for b in buf if b)
-            head = re.sub(r"^[*_\s]+", "", text)
-            if text and not _STATUS.match(head):
-                quotes.append(Quote(text, start + 1 + line_offset, "blockquote"))
-            continue
-        prose.append(clean[i])
-        i += 1
-
-    para, para_start = [], 0
-    for n, ln in enumerate(prose + [""]):
-        if ln.strip():
-            if not para:
-                para_start = n
-            para.append(ln)
-            continue
-        if para:
-            plain = [_IMAGE.sub("", _LINK.sub(lambda m: m.group(1), x)) for x in para]
-            flat = " ".join(plain)
-            first = para_start + 1 + line_offset
-
-            def where(q: str) -> int:
-                head = " ".join(q.split()[:4])
-                for k, x in enumerate(plain):
-                    if head in " ".join(x.split()):
-                        return first + k
-                return first
-
-            spans, unpaired = _straight_quotes(flat)
-            if unpaired:
-                problems.append(f"line {first}: straight quote marks in this paragraph do not pair; "
-                                f"its quotations could not be checked")
-            else:
-                quotes += [Quote(q, where(q), "inline") for q in spans]
-            cspans, cbad = _curly_quotes(flat)
-            if cbad:
-                problems.append(f"line {first}: curly quote marks in this paragraph are unpaired, "
-                                f"reversed or nested; its curly quotations could not be checked")
-            else:
-                quotes += [Quote(q, where(q), "inline") for q in cspans]
-            para = []
+        text = lines_kept(_LINK, r"\1", lines_kept(_IMAGE, "", text))
+        found = []
+        spans, unpaired = _straight_quotes(text)
+        if unpaired:
+            problems.append(f"line {line}: straight quote marks in this paragraph do not pair; "
+                            f"its quotations could not be checked")
+        else:
+            found += spans
+        spans, bad = _curly_quotes(text)
+        if bad:
+            problems.append(f"line {line}: curly quote marks in this paragraph are unpaired, "
+                            f"reversed or nested; its curly quotations could not be checked")
+        else:
+            found += spans
+        # Straight quotations first, then curly ones, as before; each with the line it opens on.
+        quotes += [Quote(text_of(text[a:b]), line + text.count("\n", 0, a), "inline") for a, b in found]
     return quotes, problems
 
 
-def _straight_quotes(text: str) -> tuple[list[str], bool]:
-    """Straight-quoted spans, scanning with quote state. A `"` right after a digit is a
-    measurement mark (5", 30") only when no quotation is open; inside an open
-    quotation it closes it, so "version 2" pairs correctly. Returns (spans, unpaired)."""
+def _straight_quotes(text: str) -> tuple[list[tuple[int, int]], bool]:
+    """Straight-quoted spans as (start, end) of the text between the marks, scanning with quote state.
+    A `"` right after a digit is a measurement mark (5", 30") only when no quotation is open; inside an
+    open quotation it closes it, so "version 2" pairs correctly. Returns (spans, unpaired)."""
     spans, start = [], None
     for i, ch in enumerate(text):
         if ch != '"':
@@ -261,13 +278,13 @@ def _straight_quotes(text: str) -> tuple[list[str], bool]:
                 continue  # 5" screen
             start = i + 1
         else:
-            spans.append(text[start:i])
+            spans.append((start, i))
             start = None
-    return [s for s in spans if s.strip()], start is not None
+    return [(a, b) for a, b in spans if text[a:b].strip()], start is not None
 
 
-def _curly_quotes(text: str) -> tuple[list[str], bool]:
-    """Curly-quoted spans with state: “ must open and ” must close, never nested.
+def _curly_quotes(text: str) -> tuple[list[tuple[int, int]], bool]:
+    """Curly-quoted spans as (start, end): “ must open and ” must close, never nested.
     Returns (spans, bad). A reversed ”x“ or nested “a “b” c” is bad, never skipped."""
     spans, start = [], None
     for i, ch in enumerate(text):
@@ -278,9 +295,9 @@ def _curly_quotes(text: str) -> tuple[list[str], bool]:
         elif ch == "”":
             if start is None:
                 return [], True
-            spans.append(text[start:i])
+            spans.append((start, i))
             start = None
-    return [s for s in spans if s.strip()], start is not None
+    return [(a, b) for a, b in spans if text[a:b].strip()], start is not None
 
 
 def classify(quote: str, sources: list[tuple[str, str]]) -> str:
@@ -323,9 +340,8 @@ def run(page: Path, sources: list[Path] | None, ignore: list[str]) -> Report:
             body = visible(V.split_frontmatter(V.read(s))[1])
             texts.append((body, _fold(body)))
 
-    fm, body = V.split_frontmatter(V.read(page))
-    offset = (len(fm.splitlines()) + 2) if fm is not None else 0
-    quotes, problems = extract(body, offset)
+    text = V.read(page)
+    quotes, problems = extract(V.split_frontmatter(text)[1], V.body_line_offset(text))
     for p in problems:
         r.fail(p)
     counts = {"verified": 0, "drift": 0, "missing": 0, "short": 0, "ignored": 0}

@@ -32,6 +32,12 @@ each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reaso
   HTML tags are removed, so `vector<int>` stays text. Fragments match on token
   boundaries, in order, and each needs at least 3 word characters. Changed punctuation
   is DRIFT.
+- **`kb quotes` reading a page:** the CommonMark block parser bounds each paragraph and
+  each blockquote. A blockquote is one quotation, wherever it starts: in a list item too,
+  and with the lines that continue it without `>`. Quote marks pair inside one
+  paragraph, heading or list item. Code is literal: quote marks in a code span, a code
+  block or a `<pre>` block start no quotation, and a code span inside a quotation stays
+  in it as written.
 - **Parsing:** frontmatter is parsed with PyYAML. Invalid YAML or invalid UTF-8 is a
   failure. Relative bundle paths use the vault root when configured. See
   [Config reference](../README.md#config-reference) for path precedence.
