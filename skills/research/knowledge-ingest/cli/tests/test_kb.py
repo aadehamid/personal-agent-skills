@@ -1428,6 +1428,12 @@ def test_a_link_target_with_brackets_leaves_nothing_behind(vault):
     '<code>Run [<b>docs</b>](url "Secret token")', "<code>Run ![<b>Secret token</b>](a.png)",
     # A tag that is not written well, with "hidden" as a word of a class name.
     '<span class="note_hidden" data-x="unclosed> Secret token</span>', '<span title="x"class="note_hidden">Secret token</span>',
+    # The same tag with a hiding style or attribute and no quotes, or with the style's own quote left open
+    # (hold on 17ff89e, 2026-12-25).
+    '<span style=display:none data-x="unclosed> Secret token</span>', '<span style=visibility:hidden data-x="unclosed> Secret token</span>',
+    '<span class=hidden data-x="unclosed> Secret token</span>', '<span aria-hidden=true data-x="unclosed> Secret token</span>',
+    '<span hidden data-x="unclosed> Secret token</span>', '<span style="display: none>Secret token</span>',
+    '<span title="x"style=display:none>Secret token</span>',
 ])
 def test_text_that_a_reader_cannot_see_is_no_evidence(vault, source):
     src = _src(vault, "unseen.md", source)
@@ -1444,6 +1450,7 @@ def test_a_code_tag_alone_on_its_line_still_holds_code(vault, source):
 
 def test_a_citation_in_a_badly_written_hidden_tag_does_not_count():
     assert V.md_link_targets('<span title="x"class="note_hidden">[x](../../Raw/foo.md)</span>') == []
+    assert V.md_link_targets('<span style=display:none data-x="unclosed> [x](../../Raw/foo.md)</span>') == []
 
 
 def test_a_closed_code_element_holds_text_as_written(vault):

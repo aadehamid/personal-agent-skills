@@ -181,9 +181,12 @@ _HIDDEN_OPEN = re.compile(
     # and `title="hidden example"` and `aria-hidden="false"` do not.
     rf"|<([a-zA-Z][a-zA-Z0-9-]*)(?:{_ATTRIBUTE})*?\s+(?:{_HIDING})(?:{_ATTRIBUTE})*\s*/?>"
     # A tag that is not written well, such as one with a quote left open: the wider reading, so that
-    # its text stays hidden.
-    rf"|<(?![a-zA-Z][a-zA-Z0-9-]*(?:{_ATTRIBUTE})*\s*/?>)([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*(?:{_STARTS_HIDDEN}|\baria-hidden=[\"']true[\"']"
-    rf"|\bstyle=[\"'][^\"']*{_HIDING_STYLE}[^\"']*[\"'])[^>]*>", re.I)
+    # its text stays hidden. The word "hidden" or a hiding style anywhere in it hides it, with quotes,
+    # without them, or with a quote left open.
+    # "visibility:hidden" has the word "hidden", so one look for the word and one for "display:none" do.
+    # Two separate looks run faster than one with a choice in it, on a text with thousands of open tags.
+    rf"|<(?![a-zA-Z][a-zA-Z0-9-]*(?:{_ATTRIBUTE})*\s*/?>)([a-zA-Z][a-zA-Z0-9-]*)\b"
+    rf"(?:(?=[^>]*{_STARTS_HIDDEN})|(?=[^>]*display\s*:\s*none))[^>]*>", re.I)
 
 
 MARKDOWN = MarkdownIt("commonmark").disable("inline")

@@ -55,7 +55,7 @@ each bundle's `name`, `path`, `shape`, `sources` and `uncited_ok` (`{file: reaso
   (`hidden`, `is-hidden`, `hidden_note`; not `unhidden`).
   A value counts with or without quotes. `title="hidden example"` and
   `aria-hidden="false"` hide nothing. A tag with a quote left open keeps the wider
-  reading, where the word `hidden` anywhere in it hides it.
+  reading, where the word `hidden` or a hiding style anywhere in it hides it.
   Citations and source markers inside a hidden element do not count either: they use
   the same rule.
 - **Parsing:** frontmatter is parsed with PyYAML. Invalid YAML or invalid UTF-8 is a
