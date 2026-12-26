@@ -30,6 +30,7 @@ fails, 2 when the arguments are invalid or an input is unreadable, invalid, or c
 """
 import argparse
 import csv
+import logging
 import os
 import sys
 from collections import Counter
@@ -129,6 +130,8 @@ def rows_of(query, result):
 def draft_lines(graph, queries_dir, name, runnable):
     """Run a draft's query and say what it did, for a person to read. Nothing here is a pass or a failure, and nothing
     that goes wrong here may stop the run."""
+    before = logging.root.manager.disable
+    logging.disable()     # rdflib logs an odd IRI as it is, line ends included
     try:
         path = queries_dir / name
         if name not in runnable or not path.resolve().is_relative_to(queries_dir.resolve()):
@@ -139,6 +142,8 @@ def draft_lines(graph, queries_dir, name, runnable):
         rows = rows_of(*answer)
     except Exception as exc:
         return [f"cannot run: {one_line(str(exc))}"]
+    finally:
+        logging.disable(before)
     said = f"{n} row(s){', expected none' if none else ''}" if n else f"no rows{', as marked' if none else ''}"
     more = [f"  and {len(rows) - SHOWN} more"] if len(rows) > SHOWN else []
     return [f"{said}; a draft counts for nothing", *("  " + row for row in rows[:SHOWN]), *more]

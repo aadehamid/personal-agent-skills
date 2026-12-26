@@ -328,8 +328,12 @@ class Regression(Files):
     def test_a_draft_ask_and_a_draft_construct_show_their_answer(self):
         self.write("queries/ask.rq", "ASK { ?b a <https://id.example.org/library/Magazine> }\n", False)
         self.write("queries/make.rq", "CONSTRUCT { <urn:a> <urn:b> <urn:c> } WHERE { }\n", False)
-        code, out = self.run_rows("1,drafted,ask.rq;make.rq,")
+        self.write("queries/yes.rq", "ASK { ?b a <https://id.example.org/library/Book> }\n", False)
+        self.write("queries/about.rq", "DESCRIBE <https://id.example.org/library/dune>\n", False)
+        code, out = self.run_rows("1,drafted,ask.rq;make.rq;yes.rq;about.rq,")
         self.assertEqual(code, 0, out)
+        self.assertIn("DRAFT Q1 yes.rq: 1 row(s); a draft counts for nothing\n  true\n", out)
+        self.assertIn('  <https://id.example.org/library/dune> <http://www.w3.org/2000/01/rdf-schema#label> "Dune"@en\n', out)
         self.assertIn("DRAFT Q1 ask.rq: no rows; ", out)
         self.assertIn("  <urn:a> <urn:b> <urn:c>", out)
 
@@ -343,7 +347,7 @@ class Regression(Files):
         """What the runner really prints, as its own process: exit code and bytes."""
         expected = self.write("expected.csv", "question,status,queries,waits_for\n" + "".join(r + "\n" for r in rows), False)
         done = subprocess.run([sys.executable, "-B", run_regression.__file__, "--expected", expected, "--queries", self.queries, self.data],
-                              capture_output=True, env={**os.environ, "PYTHONHASHSEED": str(seed)})
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "PYTHONHASHSEED": str(seed)})
         return done.returncode, done.stdout
 
     def test_a_value_that_cannot_be_printed_stops_no_run(self):
@@ -413,6 +417,11 @@ class Regression(Files):
                 code, out = self.run_rows(f'"1{made_up}",drafted,"{made_up};q.rq",')
                 self.assertEqual(code, 0, out)
                 self.assertFalse([line for line in out.splitlines() if line.startswith("FAIL")], out)
+        self.write("queries/iri.rq", 'SELECT ?x WHERE { BIND (IRI("urn:a\\nFAIL Q2 fake.rq: no rows\\n") AS ?x) }\n', False)
+        code, out = self.printed(1, "1,drafted,iri.rq;q.rq,")     # with what the library writes to stderr
+        self.assertEqual(code, 0, out)
+        self.assertIn(b"DRAFT Q1 iri.rq: 1 row(s)", out)
+        self.assertFalse([line for line in out.splitlines() if line.startswith(b"FAIL")], out)
 
     def test_a_draft_beside_a_failing_question_does_not_hide_the_failure(self):
         self.write("queries/none.rq", "SELECT ?m WHERE { ?m a <https://id.example.org/library/Magazine> }\n", False)

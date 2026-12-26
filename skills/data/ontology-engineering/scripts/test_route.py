@@ -240,6 +240,9 @@ class Authority(RouteCase):
                 self.tools["skill"] = [{"name": s, "version": "1"} for s in ("ontology-validation", "ontology-change", "ontology-lifecycle")]
                 code, report = self.route()
                 self.assertEqual((code, report["standing"]), (0, []), report)
+                req, roster, tools = self.write()
+                code, out = run([req, "--authority", roster, "--tools", tools])
+                self.assertEqual((code, "STANDING" in out, "vocabular" in out), (0, False, False), out)
 
     def test_a_missing_needed_action_stops_the_route(self):
         self.request["grant"] = [grant("read")]
