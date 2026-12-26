@@ -19,6 +19,17 @@ hashes the files again and reports the approved baseline, the next action and wh
 decisions, the unresolved approvals, and every recorded result that a changed or missing file has made stale. It
 needs only the Python standard library: no network, no memory store and no conversation history.
 
+## Start a new ontology
+
+Open an agent in the folder where the ontology will live, with the documents in it, and say, with your own words in
+place of the brackets:
+
+> Use the ontology-engineering skill. I want to build an ontology for [area], so that we can answer: [three to five
+> questions]. The sources are in [folder]. I am [name], the owner, and I approve the meanings. You may read the
+> documents, take terms and claims out of them, draft, and test. You may not release.
+
+New work needs the first three permissions; without one of them the route stops and names it. The fourth lets the
+agent try its queries. The agent stops for you at each meaning that the documents leave open.
 
 ## Files
 
