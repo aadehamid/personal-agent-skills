@@ -30,33 +30,37 @@ Take the digest from them and not from the candidate.
    folder alone could provide every pinned package, and names a file in it that is not the pinned one.
 3. Set `VIRTUAL_ENV=<environment>` where the agent runs. The commands in the skills, such as
    `uv run --no-project --with rdflib …`, then use the pinned versions. Without it, uv takes the newest ones.
-4. Link or copy each folder under `skills/` into your agent's skills folder.
-   In a project's own skills folder, copy them for Grok Build: version 2.0.21 does not offer a skill there through a
-   link that leads out of the project. Links in your home folder's skills folder work.
+4. Link each folder under `skills/` into your agent's skills folder, or copy it there. The steps below say what each
+   way needs later. For Grok Build, copy the folders when the skills folder belongs to a project: version 2.0.21 does
+   not offer a skill there through a link that leads out of the project, and `check` cannot see that.
 
 Use the candidate as it is. When Python runs a script it may write `__pycache__` beside it, and `check` reports
 such files: set `PYTHONDONTWRITEBYTECODE=1`, or check before the first use.
 
 ## Upgrade, go back, remove
 
-Keep each version in a folder of its own, with an environment of its own. The links decide which version is in use.
+Keep each version in a folder of its own, with an environment of its own. The links or copies in your agent's skills
+folder decide which version is in use.
 
 1. Unpack the new version beside the old one. Check it as in step 1 above, with its own digest. If `check` ends with
-   `REFUSED`, stop: the links still lead to the old version, and nothing has changed.
+   `REFUSED`, stop: the old version is still in use, and nothing has changed.
 2. Make the environment of the new version (step 2 above).
-3. Replace the links or copies in your agent's skills folder and set `VIRTUAL_ENV` to the new environment. Then ask
+3. In your agent's skills folder, delete the links or copies of the old version's skills, and no other folder. Then
+   link or copy the new version's skills, the same way as before, and set `VIRTUAL_ENV` to the new environment. Ask
    what is installed: `python3 -B tools/release_candidate.py check . --reviewed <digest> --installed <skills folder>`.
-4. To go back, link or copy the old folders again and set `VIRTUAL_ENV` back. Delete the old version only when you no longer
-   need this way back.
+4. To go back, do step 3 the other way round: the old version's skills in place of the new ones, and `VIRTUAL_ENV`
+   set back. Delete the old version only when you no longer need this way back.
 
 If you move a version to another folder, make its links again. The old links lead nowhere, and `check` refuses them.
+Copies stay as they are.
 
-To remove a version, delete its links, its folder and its environment. If you copied the skills instead of linking
-them, delete those copies and no other folder. Your project's files are outside all of this: no step reads or changes
-them.
+To remove a version that is not in use, delete its folder and its environment, and leave your agent's skills folder
+alone: the links or copies there belong to the version in use. To remove the version in use, delete its links or
+copies too, and no other folder. When you install into a project, its skills folder is the only part of the project
+that these steps read or change.
 
 ## Optional profiles
 
 Each optional profile is a candidate of its own, with its own folder. Install it the same way, with the tool in the
 core folder: `python3 -B tools/release_candidate.py check <profile folder> --reviewed <digest>`. To remove a profile,
-delete its links and its folder. The core does not read it, so it goes on working.
+delete its links or copies, and its folder. The core does not read it, so it goes on working.
