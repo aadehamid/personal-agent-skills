@@ -192,6 +192,13 @@ class Recorder(unittest.TestCase):
         self.assertNotIn("secret", text)
         self.assertEqual(text.splitlines(keepends=True)[1:], [line])
 
+        # The chat goes on after the cleanup chose its record and before it reads it.
+        woken = self.old("woken", 8)
+        recorder.add(woken, line)
+        text = woken.read_text(encoding="utf-8")
+        recorder.empty(woken)
+        self.assertEqual(woken.read_text(encoding="utf-8"), text)
+
     def command(self, **more):
         self.send("afterShellExecution", command="git commit -m x", **more)
 
@@ -200,7 +207,7 @@ class Recorder(unittest.TestCase):
         self.tool()
         self.tool("Shell", {"command": "git commit"})
         before = self.record.read_bytes().splitlines(keepends=True)
-        self.state(transcript_path=str(self.record), checkpoint_transcript_start=2)
+        self.state(transcript_path=str(self.record), checkpoint_transcript_start=2, checkpoint_transcript_size=len(b"".join(before[:2])))
         self.command()
         after = self.record.read_bytes().splitlines(keepends=True)
         self.assertEqual([len(line) for line in after], [len(line) for line in before], "Entire remembers lines and bytes")
@@ -213,9 +220,11 @@ class Recorder(unittest.TestCase):
     def test_a_command_empties_nothing_that_entire_has_not_saved(self):
         self.prompt()
         self.tool()
-        everything = {"transcript_path": str(self.record), "checkpoint_transcript_start": 2}
+        size = self.record.stat().st_size
+        everything = {"transcript_path": str(self.record), "checkpoint_transcript_start": 2, "checkpoint_transcript_size": size}
         for state in ({}, {**everything, "checkpoint_transcript_start": 0}, {**everything, "checkpoint_transcript_start": -1},
-                      {**everything, "transcript_path": "/another.jsonl"}):
+                      {**everything, "transcript_path": "/another.jsonl"},
+                      {**everything, "checkpoint_transcript_size": size + 1}):  # An earlier file of this name.
             with self.subTest(state):
                 self.state(**state)
                 before = self.files()

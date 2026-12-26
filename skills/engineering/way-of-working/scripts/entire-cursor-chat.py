@@ -81,17 +81,17 @@ def emptied(line):
     return start.ljust(len(line) - len(MARK)) + MARK.encode()
 
 
-def empty(record, count=None):
-    """Empty the first lines of a record, or all of them, where they stand.
+def empty(record, count=None, size=None):
+    """Empty the first lines of a record where they stand, or all of them if it has not changed for a week.
 
     The number of lines and bytes stays, because Entire remembers both, and a line that is added meanwhile is not lost.
     """
     with opened(record, 0) as file:
         lines = file.readall().splitlines(keepends=True)
-        if not is_ours(lines):
+        if not is_ours(lines) or (count is None and not is_old(os.fstat(file.fileno()))):  # The age after the reading.
             return
         before, after = b"".join(lines[:count]), b"".join(map(emptied, lines[:count]))
-        if after != before:
+        if after != before and size in (None, len(before)):  # Another size: Entire saved an earlier file of this name.
             file.seek(0)
             file.write(after)
 
@@ -101,8 +101,7 @@ def entire_state(chat):
     return json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
 
 
-def is_old(record):
-    about = record.lstat()
+def is_old(about):
     return stat.S_ISREG(about.st_mode) and about.st_mtime < time.time() - KEEP_SECONDS
 
 
@@ -130,13 +129,13 @@ def main():
         # The command can be a commit. Entire then counts the lines it saved, or 0 while the chat has uncommitted files.
         saved = state.get("checkpoint_transcript_start", 0)
         if saved > 0 and state.get("transcript_path") == str(record):
-            empty(record, saved)
+            empty(record, saved, state["checkpoint_transcript_size"])
         return
     folder.mkdir(parents=True, exist_ok=True)
     if name == "beforeSubmitPrompt":
         for old in projects.glob("*/agent-transcripts/*.jsonl"):  # Before the new line, which makes this record new.
             try:
-                if is_old(old):
+                if is_old(old.lstat()):
                     empty(old)
             except (OSError, ValueError):
                 pass  # The next one can still be emptied.
