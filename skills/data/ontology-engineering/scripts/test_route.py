@@ -225,6 +225,11 @@ class Authority(RouteCase):
         self.assertIn(f"STANDING {report['standing'][0]}\n", run([req, "--authority", roster, "--tools", tools])[1])
         self.request["actions"] = ["network"]
         self.assertEqual(self.stopped("missing authority: network")["standing"], [])
+        req, roster, tools = self.write()
+        code, out = run([req, "--authority", roster, "--tools", tools])
+        self.assertEqual((code, "STOP missing authority: network\n" in out), (1, True), out)
+        self.assertNotIn("STANDING", out)
+        self.assertNotIn("vocabular", out)
 
     def test_no_other_kind_has_a_standing_permission(self):
         for kind in ("review", "change", "incident"):

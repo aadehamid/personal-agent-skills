@@ -11,7 +11,7 @@ Serves Step 0, and the external mappings applied at later steps (Steps 5 and 7).
 
 Search the web for the domain plus "ontology", "OWL", "vocabulary" and "code list".
 
-**No permission is needed for these searches in new work.** Send only the general term ("invoice", "loan"), never text from a source or a name that a source restricts. When the owner said to stay offline, run none of them, on this machine or another: record each row as "not run (the owner said to stay offline)" with the date and the query terms, and list it as an open item. Step 0 stays open and Step 1 may start, as below. Only the owner's later yes opens these searches, not a working connection.
+**In new work, no permission is needed to search public vocabularies online and to read the definitions and licences they publish.** Any other fetch, such as another document of a publisher, needs a `network` grant. Send only the general term ("invoice", "loan"), never text from a source or a name that a source restricts. When the owner said to stay offline, run none of them, on this machine or another: record each row as "not run (the owner said to stay offline)" with the date and the query terms, and list it as an open item. Step 0 stays open and Step 1 may start, as below. Only the owner's later yes opens these searches, not a working connection.
 
 ### The registries to search
 

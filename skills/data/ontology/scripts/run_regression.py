@@ -95,14 +95,19 @@ def one_line(text):
     return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
 
 
-def shown(term):
-    """A term as text, the same on every run, so a blank node has no name."""
-    if isinstance(term, BNode):
-        return "[]"
-    try:
-        return one_line(term.n3())
-    except Exception:  # an IRI that Turtle cannot write
-        return one_line(f"<{term}>")
+def shown(terms):
+    """The terms of one row as text. A blank node's own name changes from run to run, so it gets its number in the row:
+    the same number twice in a row is the same node, and between rows the numbers say nothing."""
+    numbers, said = {}, []
+    for term in terms:
+        if isinstance(term, BNode):
+            said.append(f"_:{numbers.setdefault(term, len(numbers) + 1)}")
+            continue
+        try:
+            said.append(one_line(term.n3()))
+        except Exception:  # an IRI that Turtle cannot write
+            said.append(one_line(f"<{term}>"))
+    return said
 
 
 def rows_of(query, result):
@@ -110,13 +115,14 @@ def rows_of(query, result):
     graph has no order."""
     if result.type == "ASK":
         return ["true"] if result.askAnswer else []
-    if result.type == "SELECT":
-        names = result.vars if "projection" in query else sorted(result.vars)     # SELECT * promises no order
-        # bindings, because a loop over the result leaves out a row in which no variable has a value
-        rows = [" ".join(f"?{name}={shown(row[name])}" for name in names if row.get(name) is not None)
-                or "(a row with no values)" for row in result.bindings]
-    else:
-        return sorted(" ".join(shown(term) for term in triple) for triple in result)
+    if result.type != "SELECT":
+        return sorted(" ".join(shown(triple)) for triple in result)
+    names = result.vars if "projection" in query else sorted(result.vars)     # SELECT * promises no order
+    rows = []
+    for row in result.bindings:     # a loop over the result itself leaves out a row in which no variable has a value
+        bound = [name for name in names if row.get(name) is not None]
+        rows.append(" ".join(f"?{name}={value}" for name, value in zip(bound, shown(row[name] for name in bound)))
+                    or "(a row with no values)")
     return rows if "orderby" in query else sorted(rows)
 
 

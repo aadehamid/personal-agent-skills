@@ -22,7 +22,7 @@ The competency questions are the exam the owner approved and locked at Step 1 (`
 ## Give every question a status
 
 10. **Start the harness early, before most questions can pass, and give each question one status:**
-    - **drafted:** written at Step 1, not yet locked or not yet run; the elements it names are expected, and their names may change until Step 3. **Try a drafted question early:** list its query files in its row and run `scripts/run_regression.py` on the candidate's Turtle. The runner prints a `DRAFT` line with up to ten rows for each. A draft neither passes nor fails, whatever its query does;
+    - **drafted:** written at Step 1, not yet locked or not yet run; the elements it names are expected, and their names may change until Step 3. **Try a drafted question early:** list its query files in its row and run `scripts/run_regression.py` on the candidate's Turtle. The runner prints a `DRAFT` line with up to ten rows for each; a blank node shows as its number in the row (`_:1`), which says nothing about other rows. A draft neither passes nor fails, whatever its query does;
     - **answerable:** all its queries run on the released packages, or, for a question of a module under `new-module.md`, rule 9, on the released packages plus that module's example graph;
     - **partial:** the graph part runs and the rest is named, with what it waits for; it closes Step 11 only by a recorded decision (rule 11);
     - **waiting:** it names the step, module or decision it waits for.

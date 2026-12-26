@@ -372,6 +372,14 @@ class Regression(Files):
         self.assertRegex(out.decode(), r"DRAFT Q1 all\.rq: .*\n  \?o=.* \?p=.* \?s=")      # SELECT * has no order of its own
         self.assertRegex(out.decode(), r"DRAFT Q1 named\.rq: .*\n  \?s=.* \?p=.* \?o=")    # a named list has
 
+    def test_a_draft_row_tells_one_blank_node_from_two(self):
+        self.data = self.write("blank.ttl", "lib:a lib:p [ rdfs:label \"x\" ] , [ rdfs:label \"y\" ] .\n")
+        self.write("queries/one.rq", "SELECT ?s ?t WHERE { ?a <https://id.example.org/library/p> ?s, ?t FILTER (?s = ?t) }\n", False)
+        self.write("queries/two.rq", "SELECT ?s ?t WHERE { ?a <https://id.example.org/library/p> ?s, ?t FILTER (?s != ?t) }\n", False)
+        code, out = self.run_rows("1,drafted,one.rq;two.rq,")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([line for line in out.splitlines() if line.startswith("  ")], ["  ?s=_:1 ?t=_:1"] * 2 + ["  ?s=_:1 ?t=_:2"] * 2)
+
     def test_a_draft_runs_only_a_query_file_that_is_in_the_folder(self):
         """Any other name is said to be none, stops nothing, and leaves an unlisted file in the folder a failure."""
         outside = self.write("outside.rq", "SELECT ?s WHERE { ?s ?p ?o }\n", False)
