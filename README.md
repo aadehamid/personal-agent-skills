@@ -168,9 +168,9 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   which holds up the review scripts that start it. `codex exec` does not stop,
   but until the approval Entire records it only if the run has
   `--dangerously-bypass-hook-trust`. After the approval it needs no flag.
-- **One hook in `.claude/settings.json` is this repository's own.** It starts
-  `entire-resume.sh` before each tool. After a goal refuses a stop, Entire would
-  otherwise leave out the ID of the next commit. A commit can still miss its ID
+- **One hook in `.claude/settings.json` is this repository's own (Proposed).** It
+  starts `entire-resume.sh` before each tool. In the tests, Entire left out the
+  ID of a commit made after a goal refused a stop, and with this hook it did not. A commit can still miss its ID
   after a rebase. The "Entire" part of
   [the tools reference](skills/engineering/way-of-working/references/tools.md)
   says how to find and link one.

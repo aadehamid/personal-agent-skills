@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for entire-resume.sh: it sends Entire a new turn only when a tool of the main turn starts while Entire counts
-the session as idle, and it never holds a tool up. A stand-in for `entire` writes down what it was sent."""
+the session as idle, and it never refuses a tool. A stand-in for `entire` writes down what it was sent."""
 import json
 import os
 from pathlib import Path
@@ -34,15 +34,15 @@ class Resume(unittest.TestCase):
         program.write_text(f'#!/bin/sh\necho "$*" >> "$SENT"\ncat >> "$SENT"\necho noise\necho noise >&2\nexit {status}\n', encoding="utf-8")
         program.chmod(0o755)
 
-    def state(self, phase):
+    def state(self, phase, session=SESSION, **more):
         folder = self.repo / ".git" / "entire-sessions"
         folder.mkdir(exist_ok=True)
-        (folder / f"{SESSION}.json").write_text(json.dumps({"session_id": SESSION, "phase": phase}, indent=2), encoding="utf-8")
+        (folder / f"{session}.json").write_text(json.dumps({"session_id": session, "phase": phase, **more}, indent=2), encoding="utf-8")
 
-    def tool(self, cwd=None, **more):
+    def tool(self, cwd=None, event=None, transcript="/a folder/t.jsonl", tool_input=None, **more):
         """Start the hook the way Claude Code does before a tool, and return what Entire was sent."""
-        event = {"session_id": SESSION, "transcript_path": "/a folder/t.jsonl", "cwd": str(self.repo), "hook_event_name": "PreToolUse",
-                 "tool_name": "Bash", "tool_input": {"command": "git commit -m x"}, **more}
+        event = event or {"session_id": SESSION, "transcript_path": transcript, "cwd": str(self.repo), **more, "hook_event_name": "PreToolUse",
+                          "tool_name": "Bash", "tool_input": tool_input or {"command": "git commit -m x"}, "tool_use_id": "t1"}
         p = subprocess.run(["sh", str(SCRIPT)], input=json.dumps(event, separators=(",", ":")), capture_output=True,
                            encoding="utf-8", cwd=cwd or self.repo, env={**self.env, "PATH": str(self.bin)}, timeout=60)
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""), "a tool must never notice this hook")
@@ -51,10 +51,14 @@ class Resume(unittest.TestCase):
     def test_an_idle_session_gets_a_new_turn(self):
         command, event = self.tool().split("\n", 1)
         self.assertEqual(command, "hooks claude-code user-prompt-submit")
-        event = json.loads(event)
-        self.assertEqual((event["session_id"], event["transcript_path"], event["hook_event_name"]),
-                         (SESSION, "/a folder/t.jsonl", "UserPromptSubmit"))
-        self.assertTrue(event["prompt"])
+        self.assertEqual(json.loads(event), {"session_id": SESSION, "transcript_path": "/a folder/t.jsonl", "hook_event_name": "UserPromptSubmit",
+                                             "prompt": "(The turn went on without a new prompt.)"})
+
+    def test_a_path_with_special_characters_arrives_whole(self):
+        for path in ('/a"b/t.jsonl', "C:\\Users\\new\\t.jsonl"):
+            with self.subTest(path):
+                self.sent.unlink(missing_ok=True)
+                self.assertEqual(json.loads(self.tool(transcript=path).split("\n", 1)[1])["transcript_path"], path)
 
     def test_a_worktree_uses_the_state_of_its_repository(self):
         git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
@@ -65,16 +69,23 @@ class Resume(unittest.TestCase):
     def test_a_session_that_is_not_idle_is_left_alone(self):
         for phase in ("active", "ended"):
             with self.subTest(phase):
-                self.state(phase)
+                self.state(phase, previous={"phase": "idle"})
+                self.state("idle", session="another-session")
                 self.assertIsNone(self.tool())
 
     def test_a_subagent_is_not_the_main_turn(self):
         self.assertIsNone(self.tool(agent_id="a1"))
 
-    def test_words_inside_a_command_are_not_read_as_fields(self):
-        text = 'echo \'{"agent_id":"a1","session_id":"other","transcript_path":"/other"}\'\necho two'
-        event = json.loads(self.tool(tool_input={"command": text}).split("\n", 1)[1])
-        self.assertEqual((event["session_id"], event["transcript_path"]), (SESSION, "/a folder/t.jsonl"))
+    def test_the_input_of_a_tool_is_not_read_as_fields(self):
+        fields = {"agent_id": "a1", "session_id": "another-session", "transcript_path": "/other", "last": 1}
+        for value in (fields, {"command": json.dumps(fields, separators=(",", ":")) + "\necho two"}):
+            with self.subTest(value):
+                self.sent.unlink(missing_ok=True)
+                event = json.loads(self.tool(tool_input=value).split("\n", 1)[1])
+                self.assertEqual((event["session_id"], event["transcript_path"]), (SESSION, "/a folder/t.jsonl"))
+        self.sent.unlink()
+        self.state("idle", session="another-session")
+        self.assertIsNone(self.tool(event={"tool_name": "Bash", "tool_input": fields}), "an event without its own session")
 
     def test_without_entire_or_its_state_nothing_happens(self):
         (self.repo / ".git" / "entire-sessions" / f"{SESSION}.json").unlink()
@@ -97,7 +108,7 @@ class Resume(unittest.TestCase):
         for root, sent in ((SETTINGS.parents[1], True), (self.repo, False)):  # the second has no such script
             with self.subTest(root=root):
                 self.sent.unlink(missing_ok=True)
-                p = subprocess.run(["sh", "-c", command], input=json.dumps({"session_id": SESSION, "transcript_path": "/t"}, separators=(",", ":")),
+                p = subprocess.run(["sh", "-c", command], input=json.dumps({"session_id": SESSION, "transcript_path": "/t", "cwd": "/"}, separators=(",", ":")),
                                    capture_output=True, encoding="utf-8", cwd=self.repo, timeout=60,
                                    env={**self.env, "PATH": str(self.bin), "CLAUDE_PROJECT_DIR": str(root)})
                 self.assertEqual((p.returncode, p.stdout, p.stderr, self.sent.exists()), (0, "", "", sent))
