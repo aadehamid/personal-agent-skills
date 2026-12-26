@@ -12,7 +12,7 @@ and 11) is one of:
   waiting:<what>      no query yet; <what> names the step, module or decision it waits for
   parked:<decision>   parked by a recorded decision, which counts as passing; no query
   drafted             written but not yet locked. It may list queries: each one runs and its result is printed as a
-                      DRAFT line with up to ten rows, so a question can be tried early. A draft neither passes nor
+                      DRAFT line with up to ten rows, so a question can be tried early. The files must be in <dir>. A draft neither passes nor
                       fails, whatever its query does, and counts for no coverage
 The marker sits in the query file itself: a query whose first non-blank line is a comment containing
 "(must be none)" must return no rows (rule 5); every other query must return at least one row. An ASK
@@ -34,7 +34,7 @@ from collections import Counter
 from pathlib import Path
 
 from pyparsing import ParseResults
-from rdflib import Graph
+from rdflib import BNode, Graph
 from rdflib.plugins.sparql.algebra import translateQuery
 from rdflib.plugins.sparql.parser import parseQuery
 from rdflib.plugins.sparql.parserutils import CompValue
@@ -71,44 +71,64 @@ def uses_service(node):
 
 
 def ask(graph, path):
-    """Run one query. Return (rows, must be none, None), or (None, None, why it was not run)."""
+    """Run one query. Return (row count, must be none, the parsed query and its result, None), or None three times and
+    why it was not run."""
     try:
         text = Path(path).read_text(encoding="utf-8")
         parsed = parseQuery(text)
         if uses_dataset(parsed):
-            return None, None, "uses GRAPH or FROM. Use a project regression harness."
+            return None, None, None, "uses GRAPH or FROM. Use a project regression harness."
         if uses_service(parsed):
-            return None, None, ("uses SERVICE, which calls another server. Save a copy of that data "
-                                "in the project and ask it as a named graph in a project regression harness.")
+            return None, None, None, ("uses SERVICE, which calls another server. Save a copy of that data "
+                                      "in the project and ask it as a named graph in a project regression harness.")
         result = graph.query(translateQuery(parsed, initNs=dict(graph.namespaces())))
-        if result.type == "ASK":
-            rows = ["true"] if result.askAnswer else []
-        elif result.type == "SELECT":
-            # bindings, because a loop over the result leaves out a row in which no variable has a value
-            rows = [" ".join(f"?{name}={row[name].n3()}" for name in result.vars if row.get(name) is not None)
-                    for row in result.bindings]
-        else:
-            rows = [" ".join(term.n3() for term in triple) for triple in result]
-        if not contains(parsed, {"OrderClause"}):
-            rows.sort()
-        return rows, must_be_none(text), None
+        n = (1 if result.askAnswer else 0) if result.type == "ASK" else len(result)
+        return n, must_be_none(text), (parsed[1], result), None
     except Exception as exc:  # a missing file or a SPARQL syntax error
-        return None, None, f"cannot run: {exc}"
+        return None, None, None, f"cannot run: {exc}"
 
 
-def draft_lines(name, rows, none, problem):
-    """What a draft's query did, for a person to read. Nothing here is a pass or a failure."""
-    if problem:
-        said = problem
-    elif none:
-        said = f"{len(rows)} row(s), expected none" if rows else "no rows, as marked"
+def one_line(text):
+    """Text on one line that prints anywhere: a lone surrogate has no UTF-8 form."""
+    return text.replace("\r", "\\r").replace("\n", "\\n").encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def shown(term):
+    """A term as text, the same on every run, so a blank node has no name."""
+    if isinstance(term, BNode):
+        return "[]"
+    try:
+        return one_line(term.n3())
+    except Exception:  # an IRI that Turtle cannot write
+        return one_line(f"<{term}>")
+
+
+def rows_of(query, result):
+    """The rows of a draft's result as text: in the query's order when it has one, otherwise sorted."""
+    if result.type == "ASK":
+        return ["true"] if result.askAnswer else []
+    if result.type == "SELECT":
+        names = result.vars if "projection" in query else sorted(result.vars)     # SELECT * promises no order
+        # bindings, because a loop over the result leaves out a row in which no variable has a value
+        rows = [" ".join(f"?{name}={shown(row[name])}" for name in names if row.get(name) is not None)
+                or "(a row with no values)" for row in result.bindings]
     else:
-        said = f"{len(rows)} row(s)" if rows else "no rows"
-    yield f"DRAFT {name}: {' '.join(said.split())}{'' if problem else '; a draft counts for nothing'}"
-    for row in (rows or [])[:SHOWN]:
-        yield "  " + (row.replace("\r", "\\r").replace("\n", "\\n") or "(a row with no values)")
-    if rows and len(rows) > SHOWN:
-        yield f"  and {len(rows) - SHOWN} more"
+        rows = [" ".join(shown(term) for term in triple) for triple in result]
+    return rows if "orderby" in query else sorted(rows)
+
+
+def draft_lines(graph, queries_dir, name):
+    """Run a draft's query and say what it did, for a person to read. Nothing here is a pass or a failure."""
+    path = queries_dir / name
+    if not path.resolve().is_relative_to(queries_dir.resolve()):
+        return [f"{name}: cannot run: the file is outside the query folder"]
+    n, none, answer, problem = ask(graph, path)
+    if problem:
+        return [f"{name}: {one_line(problem)}"]
+    rows = rows_of(*answer)
+    said = f"{n} row(s){', expected none' if none else ''}" if n else f"no rows{', as marked' if none else ''}"
+    more = [f"  and {len(rows) - SHOWN} more"] if len(rows) > SHOWN else []
+    return [f"{name}: {said}; a draft counts for nothing", *("  " + row for row in rows[:SHOWN]), *more]
 
 
 def check(graph, rows, queries_dir):
@@ -142,14 +162,16 @@ def check(graph, rows, queries_dir):
         if kind not in NO_QUERY:
             registered.update(Path(os.path.normpath(name)).as_posix() for name in names)
         for name in names:
-            found, none, problem = ask(graph, queries_dir / name)
             if kind == "drafted":
-                drafts += draft_lines(f"Q{q} {name}", found, none, problem)
-            elif problem:
+                first, *rest = draft_lines(graph, queries_dir, name)
+                drafts += [f"DRAFT Q{q} {first}", *rest]
+                continue
+            n, none, _, problem = ask(graph, queries_dir / name)
+            if problem:
                 failures.append(f"Q{q} {name}: {problem}")
-            elif none and found:
-                failures.append(f"Q{q} {name}: {len(found)} row(s), expected none")
-            elif not none and not found:
+            elif none and n:
+                failures.append(f"Q{q} {name}: {n} row(s), expected none")
+            elif not none and not n:
                 failures.append(f"Q{q} {name}: no rows")
     runnable = {path.relative_to(queries_dir).as_posix() for path in queries_dir.rglob("*.rq") if path.is_file()}
     for name in sorted(runnable - registered):

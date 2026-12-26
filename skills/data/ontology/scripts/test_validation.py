@@ -16,6 +16,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -337,6 +338,50 @@ class Regression(Files):
         code, out = self.run_rows("1,drafted,empty.rq,")
         self.assertEqual(code, 0, out)
         self.assertIn("DRAFT Q1 empty.rq: 1 row(s); a draft counts for nothing\n  (a row with no values)\n", out)
+
+    def printed(self, seed, *rows):
+        """What the runner really prints, as its own process: exit code and bytes."""
+        expected = self.write("expected.csv", "question,status,queries,waits_for\n" + "".join(r + "\n" for r in rows), False)
+        done = subprocess.run([sys.executable, "-B", run_regression.__file__, "--expected", expected, "--queries", self.queries, self.data],
+                              capture_output=True, env={**os.environ, "PYTHONHASHSEED": str(seed)})
+        return done.returncode, done.stdout
+
+    def test_a_value_that_cannot_be_printed_stops_no_run(self):
+        """A lone surrogate has no UTF-8 form, and an IRI with a space no Turtle form."""
+        self.write("queries/odd.rq", 'SELECT ?x ?y WHERE { BIND ("\\uD800" AS ?x) BIND (IRI("urn:a b") AS ?y) }\n', False)
+        self.write("queries/none.rq", "ASK { <urn:no> <urn:no> <urn:no> }\n", False)
+        code, out = self.printed(1, "1,drafted,odd.rq,", "2,answerable,none.rq,")
+        self.assertEqual(code, 1, out)
+        self.assertIn(b"DRAFT Q1 odd.rq: 1 row(s)", out)
+        self.assertIn(b"\\ud800", out)
+        self.assertIn(b"FAIL Q2 none.rq: no rows", out)
+        self.assertEqual(self.printed(1, "1,drafted,odd.rq,", "2,drafted,none.rq,")[0], 0)
+        self.assertEqual(self.printed(1, "1,answerable,odd.rq,", "2,drafted,none.rq,")[0], 0)
+
+    def test_drafts_print_the_same_on_every_run(self):
+        self.write("queries/all.rq", "SELECT * WHERE { ?s ?p ?o }\n", False)
+        self.write("queries/make.rq", "CONSTRUCT { ?s <urn:has> [ <urn:type> ?o ] } WHERE { ?s a ?o }\n", False)
+        self.write("queries/named.rq", "SELECT ?s ?p ?o WHERE { ?s ?p ?o }\n", False)
+        self.write("queries/inner.rq", "SELECT ?s WHERE { { SELECT ?s WHERE { ?s ?p ?o } ORDER BY ?s LIMIT 9 } }\n", False)
+        runs = {self.printed(seed, "1,drafted,all.rq;make.rq;named.rq;inner.rq,") for seed in range(1, 7)}
+        self.assertEqual(len(runs), 1, runs)
+        (code, out), = runs
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out.decode(), r"DRAFT Q1 all\.rq: .*\n  \?o=.* \?p=.* \?s=")      # SELECT * has no order of its own
+        self.assertRegex(out.decode(), r"DRAFT Q1 named\.rq: .*\n  \?s=.* \?p=.* \?o=")    # a named list has
+
+    def test_a_draft_reads_no_query_outside_the_query_folder(self):
+        outside = self.write("outside.rq", "SELECT ?s WHERE { ?s ?p ?o }\n", False)
+        names = ["../outside.rq", outside]
+        if os.name != "nt":
+            os.symlink(outside, os.path.join(self.queries, "link.rq"))
+            names.append("link.rq")
+        for name in names:
+            with self.subTest(name=name):
+                code, out = self.run_rows(f"1,drafted,{name},", *(["2,drafted,link.rq,"] if os.name != "nt" and name != "link.rq" else []))
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"DRAFT Q1 {name}: cannot run: the file is outside the query folder", out)
+                self.assertNotIn("?s=", out)
 
     def test_a_draft_beside_a_failing_question_does_not_hide_the_failure(self):
         self.write("queries/none.rq", "SELECT ?m WHERE { ?m a <https://id.example.org/library/Magazine> }\n", False)

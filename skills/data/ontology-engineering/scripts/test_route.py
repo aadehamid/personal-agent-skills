@@ -219,6 +219,7 @@ class Authority(RouteCase):
         self.assertEqual(len(report["standing"]), 1)
         self.assertIn("search public vocabularies online", report["standing"][0])
         self.assertIn("never text from a source", report["standing"][0])
+        self.assertIn("If the owner said to stay offline, record each search as not run", report["standing"][0])
         req, roster, tools = self.write()
         self.assertIn(f"STANDING {report['standing'][0]}\n", run([req, "--authority", roster, "--tools", tools])[1])
         self.request["actions"] = ["network"]

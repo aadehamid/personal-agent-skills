@@ -11,13 +11,13 @@ Serves Step 0, and the external mappings applied at later steps (Steps 5 and 7).
 
 Search the web for the domain plus "ontology", "OWL", "vocabulary" and "code list".
 
-**No permission is needed for these searches in new work.** Send only the general term ("invoice", "loan"), never text from a source or a name that a source restricts. When the owner said to stay offline, treat each registry as under "Offline" below, with that reason.
+**No permission is needed for these searches in new work.** Send only the general term ("invoice", "loan"), never text from a source or a name that a source restricts. When the owner said to stay offline, run none of them, on this machine or another: record each row as "not run (the owner said to stay offline)" with the date and the query terms, and list it as an open item. Step 0 stays open and Step 1 may start, as below. Only the owner's later yes opens these searches, not a working connection.
 
 ### The registries to search
 
 Search all four core registries for the domain's main nouns and record each search in the registry-search table of `templates/survey-register.md`: the registry, the date, the query terms, and the hits by name, or "no hits". Each hit worth assessing then gets its own row in the survey table. A registry's listing is a lead; assess the source itself (below).
 
-**Offline.** When a registry cannot be reached, record its row as "not run (offline)" with the date and the query terms you would use, and list the search as an open item (`governance.md`, rule 14). The "Done when" below is then not met, so Step 0 stays open with that reason, and Step 1 may start: the survey changes nothing a later step builds on, because a mapping found later is applied at its own step (rule 1) and a gap is a finding either way (rule 8). Run each open search at the first connection, fill its row, and close the step then. When the build's own network blocks a registry that the internet can reach, the search may run on another machine, such as the owner's computer; note where it ran beside the registry's name in the row.
+**Offline.** When a registry cannot be reached, record its row as "not run (offline)" with the date and the query terms you would use, and list the search as an open item (`governance.md`, rule 14). The "Done when" below is then not met, so Step 0 stays open with that reason, and Step 1 may start: the survey changes nothing a later step builds on, because a mapping found later is applied at its own step (rule 1) and a gap is a finding either way (rule 8). Unless the owner said to stay offline, run each open search at the first connection, fill its row, and close the step then. When the build's own network blocks a registry that the internet can reach, the search may run on another machine, such as the owner's computer; note where it ran beside the registry's name in the row.
 
 | Registry | What it holds | How to search it |
 |---|---|---|
