@@ -2,7 +2,7 @@
   "hooks": {
     "beforeSubmitPrompt": [
       {
-        "command": "sh -c 'command -v python3 >/dev/null 2>&1 && python3 skills/engineering/way-of-working/scripts/entire-cursor-chat.py beforeSubmitPrompt; exit 0'"
+        "command": "sh -c 'command -v python3 >/dev/null 2>&1 && python3 skills/engineering/way-of-working/scripts/entire-cursor-chat.py beforeSubmitPrompt 2>/dev/null; exit 0'"
       },
       {
         "command": "sh -c 'if ! command -v entire >/dev/null 2>&1; then exit 0; fi; exec entire hooks cursor before-submit-prompt'"
@@ -15,7 +15,7 @@
     ],
     "preToolUse": [
       {
-        "command": "sh -c 'command -v python3 >/dev/null 2>&1 && python3 skills/engineering/way-of-working/scripts/entire-cursor-chat.py preToolUse; exit 0'"
+        "command": "sh -c 'command -v python3 >/dev/null 2>&1 && python3 skills/engineering/way-of-working/scripts/entire-cursor-chat.py preToolUse 2>/dev/null; exit 0'"
       }
     ],
     "sessionEnd": [

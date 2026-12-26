@@ -9,11 +9,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 SCRIPT = Path(__file__).resolve().parent / "entire-cursor-chat.py"
 ROOT = SCRIPT.parents[4]
 CHAT = "693f4a7f-31ad-4b20-abbe-80abd5c119c4"
+HOOKS = json.loads((ROOT / ".cursor" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+CURSORS = '{"role":"user","message":{"content":[]}}\n'  # A line that Cursor wrote.
 
 
 class Recorder(unittest.TestCase):
@@ -23,11 +26,16 @@ class Recorder(unittest.TestCase):
         base = Path(tmp.name).resolve()
         self.repo, self.bin, self.home, self.sent = base / "a repo", base / "bin", base / "home", base / "sent"
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        self.env.update(SENT=str(self.sent), HOME=str(self.home), PATH=str(self.bin))
+        self.env.update(SENT=str(self.sent), HOME=str(self.home), PATH=str(self.bin), PYTHONDONTWRITEBYTECODE="1")
         self.bin.mkdir()
         self.home.mkdir()
         for tool in ("sh", "cat", "git"):
             (self.bin / tool).symlink_to(shutil.which(tool))
+        python = self.bin / "python3"  # Not a link: a link to a virtual environment's Python loses its place.
+        python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+        python.chmod(0o755)
+        (self.repo / SCRIPT.relative_to(ROOT)).parent.mkdir(parents=True)
+        shutil.copy(SCRIPT, self.repo / SCRIPT.relative_to(ROOT))
         subprocess.run(["git", "init", "-q", str(self.repo)], env=self.env, check=True)
         program = self.bin / "entire"
         program.write_text('#!/bin/sh\necho "$*" >> "$SENT"\ncat >> "$SENT"\necho noise\nexit 1\n', encoding="utf-8")
@@ -37,11 +45,13 @@ class Recorder(unittest.TestCase):
         self.record = self.folder / f"{CHAT}.jsonl"
 
     def send(self, name, transcript="as the app", chat=CHAT, raw=None, **more):
-        """Start the recorder as the Cursor app does: the event names the chat's file once that file exists."""
+        """Start the hook as the Cursor app does: the event names the chat's file once that file exists."""
         if transcript == "as the app":
-            transcript = str(self.record) if self.record.exists() else None
+            record = self.folder / f"{chat}.jsonl"
+            transcript = str(record) if record.exists() else None
         event = {"conversation_id": chat, "hook_event_name": name, "transcript_path": transcript, **more}
-        p = subprocess.run([sys.executable, str(SCRIPT), name], input=raw or json.dumps(event).encode(), capture_output=True,
+        command = HOOKS[name if name in ("beforeSubmitPrompt", "preToolUse") else "preToolUse"][0]["command"]
+        p = subprocess.run(command, shell=True, input=raw or json.dumps(event).encode(), capture_output=True,
                            cwd=self.repo, env=self.env, timeout=60)
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""), "Cursor must never notice this hook")
 
@@ -50,6 +60,16 @@ class Recorder(unittest.TestCase):
 
     def tool(self, name="Write", tool_input=None, **more):
         self.send("preToolUse", tool_name=name, tool_input=tool_input or {"file_path": "/r/a.txt", "contents": "x"}, **more)
+
+    def files(self):
+        """Every file under the home folder and the test's other folders, with its content."""
+        return {path: path.read_bytes() for path in self.home.parent.rglob("*") if path.is_file() and self.bin not in path.parents}
+
+    def leaves_everything(self, **more):
+        before = self.files()
+        self.prompt(**more)
+        self.tool(**more)
+        self.assertEqual(self.files(), before)
 
     def lines(self):
         lines = [json.loads(line) for line in self.record.read_text(encoding="utf-8").splitlines()]
@@ -74,20 +94,70 @@ class Recorder(unittest.TestCase):
 
     def test_a_file_that_cursor_wrote_is_left_alone(self):
         self.folder.mkdir(parents=True)
-        for text in ('{"role":"user","message":{"content":[]}}\n', "", "not JSON\n"):
+        self.prompt()
+        ours = self.record.read_text(encoding="utf-8")
+        for text in (CURSORS, "", "not JSON\n", ours + CURSORS, ours + CURSORS + ours):
             for transcript in (None, str(self.record)):
                 with self.subTest(text=text, transcript=transcript):
                     self.record.write_text(text, encoding="utf-8")
-                    self.prompt(transcript=transcript)
-                    self.tool(transcript=transcript)
-                    self.assertEqual(self.record.read_text(encoding="utf-8"), text)
+                    self.leaves_everything(transcript=transcript)
 
     def test_nothing_is_written_when_cursor_keeps_the_file_elsewhere(self):
-        self.prompt(transcript="/somewhere/else.jsonl")
-        self.assertFalse(self.record.exists())
-        (self.folder / CHAT).mkdir(parents=True)
+        other = self.home / "other.jsonl"
+        other.write_text(CURSORS, encoding="utf-8")
+        for transcript in ("/somewhere/else.jsonl", str(other)):
+            self.leaves_everything(transcript=transcript)
         self.prompt()
-        self.assertFalse(self.record.exists())
+        self.leaves_everything(transcript=str(other))
+        self.record.unlink()
+        (self.folder / CHAT).mkdir(parents=True)
+        (self.folder / CHAT / f"{CHAT}.jsonl").write_text(CURSORS, encoding="utf-8")
+        self.leaves_everything()
+
+    def test_a_link_is_not_followed(self):
+        self.folder.mkdir(parents=True)
+        target = self.home / "target"
+        self.record.symlink_to(target)
+        self.leaves_everything(transcript=None)
+        self.prompt(chat="another")
+        target.write_bytes((self.folder / "another.jsonl").read_bytes())
+        self.leaves_everything()
+
+    def old(self, name, days, text=None, project="another-project"):
+        folder = self.folder.parents[1] / project / "agent-transcripts"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{name}.jsonl"
+        path.write_text(text or self.record.read_text(encoding="utf-8"), encoding="utf-8")
+        os.utime(path, (time.time() - days * 86400,) * 2)
+        return path
+
+    def test_a_prompt_empties_the_records_of_a_week_ago(self):
+        self.prompt("a secret")
+        self.tool()
+        ours = self.record.read_text(encoding="utf-8")
+        old, new = self.old("old", 8), self.old("new", 6)
+        cursors, mixed = self.old("cursors", 30, CURSORS), self.old("mixed", 30, ours + CURSORS)
+        link = self.old("linked", 30)
+        target = link.rename(self.home / "target")
+        link.symlink_to(target)
+        os.utime(link, (time.time() - 30 * 86400,) * 2, follow_symlinks=False)
+        self.tool()
+        self.assertEqual(old.read_text(encoding="utf-8"), ours, "only a prompt looks for old records")
+        self.prompt()
+        lines = [json.loads(line) for line in old.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(line["role"], line["message"]) for line in lines], [("user", {"content": []}), ("assistant", {"content": []})])
+        self.assertEqual(old.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([p.read_text(encoding="utf-8") for p in (new, cursors, mixed, target)], [ours, CURSORS, ours + CURSORS, ours])
+        self.assertEqual(len(self.lines()), 4, "the chat in use keeps its record")
+        self.assertEqual(sorted(p.name for p in old.parent.iterdir()), sorted(p.name for p in (old, new, cursors, mixed, link)))
+
+    def test_a_chat_goes_on_after_its_record_was_emptied(self):
+        self.prompt("a secret")
+        os.utime(self.record, (time.time() - 30 * 86400,) * 2)
+        self.prompt("later", chat="another")
+        self.assertNotIn("secret", self.record.read_text(encoding="utf-8"))
+        self.tool()
+        self.assertEqual(len(self.record.read_text(encoding="utf-8").splitlines()), 2)
 
     def test_nothing_is_written_without_entire(self):
         (self.bin / "entire").unlink()
@@ -102,6 +172,11 @@ class Recorder(unittest.TestCase):
         for raw in (b"not JSON", b"[]", b"\xff"):
             self.send("preToolUse", raw=raw)
         self.assertFalse((self.home / ".cursor").exists())
+
+    def test_the_script_itself_is_silent(self):
+        for raw in (b"not JSON", b"[]"):
+            p = subprocess.run([sys.executable, str(SCRIPT)], input=raw, capture_output=True, cwd=self.repo, env=self.env, timeout=60)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
 
     def state(self, **fields):
         folder = self.repo / ".git" / "entire-sessions"
@@ -129,13 +204,13 @@ class Wiring(unittest.TestCase):
     """The entries in .cursor/hooks.json."""
 
     def setUp(self):
-        self.hooks = json.loads((ROOT / ".cursor" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
-        self.ours = {name: self.hooks[name][0]["command"] for name in ("beforeSubmitPrompt", "preToolUse")}
+        self.ours = {name: HOOKS[name][0]["command"] for name in ("beforeSubmitPrompt", "preToolUse")}
 
     def test_each_event_starts_the_recorder_before_entire(self):
         path = SCRIPT.relative_to(ROOT).as_posix()
         for name, command in self.ours.items():
             self.assertIn(f"python3 {path} {name}", command)
+        self.assertIn("exec entire hooks cursor before-submit-prompt", HOOKS["beforeSubmitPrompt"][1]["command"])
         # Cursor's agent host starts one of two hooks that have the same command.
         self.assertEqual(len(set(self.ours.values())), len(self.ours))
 
@@ -145,7 +220,7 @@ class Wiring(unittest.TestCase):
             for name, command in self.ours.items():
                 with self.subTest(name):
                     p = subprocess.run(command, shell=True, cwd=empty, input=b"{}", capture_output=True, timeout=60)
-                    self.assertEqual((p.returncode, p.stdout), (0, b""))
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
 
 
 if __name__ == "__main__":

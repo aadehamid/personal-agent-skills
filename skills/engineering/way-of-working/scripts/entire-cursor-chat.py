@@ -6,7 +6,8 @@ was seen to write its conversation somewhere else, and only when the turn ended,
 5 seconds for each chat, several times, saved no conversation, and could link the commit to an older chat.
 
 .cursor/hooks.json starts this for each prompt and tool call. It adds one line for each, in Cursor's own format. The
-record holds the prompts and the tool calls, without results or replies. It stays outside the repository.
+record holds the prompts and the tool calls, without results or replies. It stays outside the repository. A prompt also
+empties each record that has not changed for a week. The empty lines stay, because Entire counts the lines it has read.
 
 It prints nothing and ends with 0, whatever happens, so that it never refuses a prompt or a tool. It does nothing
 without Entire, or when Cursor keeps the chat's file itself. Remove it when Entire finds these conversations itself.
@@ -16,14 +17,22 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import time
 
-RECORDER = "entire-cursor-chat"  # In every line, so that this script knows its own file from one that Cursor wrote.
+# Ends every line, so that this script knows its own file from one that Cursor wrote.
+MARK = '"recorder": "entire-cursor-chat"}\n'
+KEEP_SECONDS = 7 * 24 * 3600
 
 
 def git(*args):
     return subprocess.run(["git", "rev-parse", *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def written(role, *blocks):
+    return json.dumps({"role": role, "message": {"content": blocks}})[:-1] + ", " + MARK
 
 
 def line_for(event):
@@ -39,12 +48,42 @@ def line_for(event):
         role, block = "assistant", {"type": "tool_use", "name": event["tool_name"], "input": given}
     else:
         return None
-    return json.dumps({"role": role, "message": {"content": [block]}, "recorder": RECORDER}) + "\n"
+    return written(role, block)
 
 
-def is_ours(record):
-    with open(record, encoding="utf-8") as lines:
-        return json.loads(lines.readline()).get("recorder") == RECORDER
+def is_ours(lines):
+    lines = list(lines)
+    return bool(lines) and all(line.endswith(MARK) for line in lines)
+
+
+def add(record, line):
+    """Add the line to a new file or to a record of this script. Return whether it did. Never follow a link."""
+    flags = os.O_RDWR | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        handle, new = os.open(record, flags | os.O_CREAT | os.O_EXCL, 0o600), True
+    except FileExistsError:
+        handle, new = os.open(record, flags), False
+    with open(handle, "r+b", buffering=0) as file:
+        if not new and not is_ours(part.decode("utf-8") for part in file.readall().splitlines(keepends=True)):
+            return False
+        file.write(line.encode("utf-8"))  # One write, because tool calls can start together.
+    return True
+
+
+def empty_old_records(projects):
+    for record in projects.glob("*/agent-transcripts/*.jsonl"):
+        about = record.lstat()
+        if not stat.S_ISREG(about.st_mode) or about.st_mtime > time.time() - KEEP_SECONDS:
+            continue
+        lines = record.read_bytes().decode("utf-8", "replace").splitlines(keepends=True)
+        if not is_ours(lines):
+            continue
+        emptied = [written(json.loads(line)["role"]) for line in lines]
+        if emptied != lines:
+            part = record.with_suffix(f".{os.getpid()}.part")
+            part.write_bytes("".join(emptied).encode("utf-8"))
+            part.chmod(0o600)
+            part.replace(record)
 
 
 def main():
@@ -56,24 +95,22 @@ def main():
 
     # The same folder name as Entire's SanitizePathForCursor.
     project = re.sub(r"[^a-zA-Z0-9]", "-", git("--show-toplevel").lstrip("/"))
-    folder = Path.home() / ".cursor" / "projects" / project / "agent-transcripts"
+    projects = Path.home() / ".cursor" / "projects"
+    folder = projects / project / "agent-transcripts"
     record = folder / f"{chat}.jsonl"
     # Cursor names no file for a new chat. Once the record exists, Cursor names the record in the chat's later events.
     named = event.get("transcript_path")
     if named and not (record.is_file() and os.path.samefile(record, named)):
         return
-    if (folder / chat).is_dir() or (record.is_file() and not is_ours(record)):
+    if (folder / chat).is_dir():
         return  # Cursor keeps this chat's file here itself.
     folder.mkdir(parents=True, exist_ok=True)
-    handle = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    try:
-        os.write(handle, line.encode("utf-8"))  # One write, because tool calls can start together.
-    finally:
-        os.close(handle)
+    if not add(record, line):
+        return
+    if event["hook_event_name"] != "preToolUse":
+        return empty_old_records(projects)
 
     # Cursor also starts the Claude Code hooks. When those come first, Entire knows the chat without a file.
-    if event["hook_event_name"] != "preToolUse":
-        return
     state = Path(git("--git-common-dir"), "entire-sessions", f"{chat}.json")
     if state.is_file() and not json.loads(state.read_text(encoding="utf-8")).get("transcript_path"):
         again = {"conversation_id": chat, "hook_event_name": "beforeSubmitPrompt", "transcript_path": str(record)}
