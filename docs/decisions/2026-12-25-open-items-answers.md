@@ -37,6 +37,9 @@ The message ended with this question:
 The owner answered:
 
 > 3. I am good with this
+
+and on the next line:
+
 > 2. it did not o not mention `REVIEW_STANDARDS.md` anywhere.
 
 ## What each answer settles
