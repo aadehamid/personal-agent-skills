@@ -87,6 +87,10 @@ class Resume(unittest.TestCase):
         self.state("idle", session="another-session")
         self.assertIsNone(self.tool(event={"tool_name": "Bash", "tool_input": fields}), "an event without its own session")
 
+    def test_an_event_without_a_transcript_is_not_sent(self):
+        self.assertIsNone(self.tool(transcript=""))
+        self.assertIsNone(self.tool(event={"session_id": SESSION, "cwd": "/", "transcript_path": "/t", "tool_input": {}}), "another order")
+
     def test_without_entire_or_its_state_nothing_happens(self):
         (self.repo / ".git" / "entire-sessions" / f"{SESSION}.json").unlink()
         self.assertIsNone(self.tool(), "Entire does not know the session")
