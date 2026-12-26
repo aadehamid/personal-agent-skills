@@ -160,10 +160,13 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   that carries its marker, `# Entire CLI hooks`, whole and without a copy.
 - **Leave what Entire wrote as it is.** When a new version of Entire changes a
   file, commit the changed file through a pull request. `.claude/settings.json`
-  also holds one entry of this repository's own, named below. Keep it.
-- **Transcripts stay on your machine.** `push_sessions` is false, because this
-  repository is public. A commit that Entire links when it is made still
-  carries an `Entire-Checkpoint` trailer, which holds an ID.
+  and `.cursor/hooks.json` also hold entries of this repository's own, named
+  below. Keep them.
+- **Transcripts are not uploaded to GitHub.** `push_sessions` is false, because
+  this repository is public. Entire keeps them in the `.git` folder, so a
+  checkout in a folder that syncs, such as Dropbox, syncs them too. A commit
+  that Entire links when it is made still carries an `Entire-Checkpoint`
+  trailer, which holds an ID.
 - **Trust the project in Codex, and approve its hooks once.** Start `codex` in
   the main checkout and approve them with `/hooks`. That also covers its
   worktrees. Entire records no Codex session in a project that Codex does not
@@ -178,6 +181,13 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   still miss its ID after a rebase. The "Entire" part of
   [the tools reference](skills/engineering/way-of-working/references/tools.md)
   says how to find and link one.
+- **Two entries in `.cursor/hooks.json` are this repository's own.** They start
+  `entire-cursor-chat.py` for each prompt and tool call in the Cursor app.
+  Without it, Entire linked some commits of the app to the wrong chat. The script
+  writes the prompts and tool calls, without replies, to `~/.cursor/projects/`.
+  Your next prompt in Cursor empties each record that has not changed for a week.
+  If you commit by hand while Cursor chats are open, Entire can link that commit
+  to them. It was tested on macOS only.
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:
