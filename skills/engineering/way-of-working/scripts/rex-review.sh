@@ -198,8 +198,8 @@ import json, os, sys
 label, mine = sys.argv[1], os.environ.get("REX_BLOCK", "")
 blocks = json.load(sys.stdin)["blocks"]
 pane = next((b["block_id"] for b in blocks if b.get("label") == label), "-")
-win = next((b["window_id"] for b in blocks if b["block_id"] == mine), None)
-print(pane, sum(1 for b in blocks if win and b["window_id"] == win))' "$label"
+win = next((b.get("window_id") for b in blocks if b["block_id"] == mine), None)
+print(pane, sum(1 for b in blocks if win and b.get("window_id") == win))' "$label"
 }
 read -r found own_window_panes < <(count_panes)
 [ "$found" != "-" ] || found=""
