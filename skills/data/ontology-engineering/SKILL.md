@@ -28,7 +28,10 @@ set `UV_PYTHON` to a compatible version for this session.
 1. **Write the request.** Copy `templates/request.toml`: its kind (new work, review, change or incident), who
    asks and who owns the outcome, the scope, each target pinned by path and sha256, and each grant with who gave
    it. Keep `templates/authority.toml` (who may grant what) and `templates/tools.toml` (what this host has
-   installed, with versions) with the project.
+   installed, with versions) with the project. An owner who says "read and draft" has not yet granted all that new
+   work needs. Ask once, in plain words, for every action of the kind: new work needs read, extract (take terms and
+   claims out of the documents) and draft, and test to try its queries; a review needs read and test; a change read,
+   draft and test; an incident read, test and contain. Write down only what the owner grants.
    Done when every target carries the digest of the file the work will act on.
 2. **Route it.** Run this from the skill folder:
    `uv run --no-project --python=">=3.11" python scripts/route.py request.toml --authority authority.toml --tools tools.toml`

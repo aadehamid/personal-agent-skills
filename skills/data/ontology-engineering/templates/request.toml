@@ -21,7 +21,8 @@ path = 'release/loans.ttl'
 sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
 
 # Each action the caller holds, and who granted it. The giver must be in the authority roster and allowed to
-# grant that action; otherwise the grant is unknown authority and the route stops.
+# grant that action; otherwise the grant is unknown authority and the route stops. New work needs three grants: read,
+# extract (take terms and claims out of the documents) and draft. Ask the owner for all of a kind's needs at once.
 [[grant]]
 action = 'read'
 granted_by = 'steward'

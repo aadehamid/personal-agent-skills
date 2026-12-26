@@ -120,6 +120,15 @@ class Variants(Base):
     def differs(self, n, *more):
         return self.desk.compare("q.json", 1, "q.json", n, *more)
 
+    def test_the_template_knows_every_number_word_to_twenty_the_tens_and_nobody(self):
+        words = ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+                 "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety").split()
+        report = Desk(self, *(f"> Volunteers may keep a tool for {w} days." for w in words)).read()[2]
+        self.assertEqual([[q["text"] for q in c["qualifiers"] if q["kind"] == "amount"] for c in report["claims"]],
+                         [[f"{w} days"] for w in words])
+        for line, word in (("Nobody else may borrow one.", "Nobody"), ("No one else may borrow it.", "No one")):
+            self.assertIn(("negation", None, word), self.kinds(self.one(line)))
+
     def test_each_variant_keeps_what_limits_it(self):
         self.assertEqual((self.code, [e["reading"] for e in self.report["claims"]]), (1, ["to confirm"] * 5))
         self.assertIn("DIFFERS modality: first \"obligation\"; second \"no obligation\"", self.differs(2)[1])

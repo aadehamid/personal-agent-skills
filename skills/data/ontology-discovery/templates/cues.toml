@@ -11,7 +11,7 @@
 cues = 'ontology-cues/1'
 language = 'en'
 approved_by = 'the credit policy steward'
-negation = ['not', 'no', 'never', 'none', 'neither', 'nor', 'without', 'cannot']
+negation = ['not', 'no', 'never', 'none', 'nobody', 'no one', 'neither', 'nor', 'without', 'cannot']
 condition = ['if', 'when', 'where', 'provided that', 'as long as', 'only', 'subject to', 'until', 'before', 'after']
 exception = ['unless', 'except', 'except for', 'other than', 'with the exception of', 'does not apply', 'is exempt',
              'are exempt', 'notwithstanding']
@@ -20,9 +20,11 @@ vague_date = ['today', 'immediately', 'next month', 'next year', 'end of the yea
               'TBD', 'to be decided', 'pending approval']
 # The parts of an amount. A number without a unit counts only beside a threshold word. A number word that is not here is
 # not seen.
-number_words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'twelve', 'fifteen',
-                'twenty', 'thirty', 'fifty', 'hundred', 'thousand', 'million', 'billion']
-units = ['dollars', 'dollar', 'USD', 'EUR', 'percent', 'approval', 'approvals', 'days', 'day', 'months', 'years']
+number_words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
+                'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty', 'thirty',
+                'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety', 'hundred', 'thousand', 'million', 'billion']
+units = ['dollars', 'dollar', 'USD', 'EUR', 'percent', 'approval', 'approvals', 'hours', 'hour', 'days', 'day',
+         'weeks', 'week', 'months', 'years']
 # January to December, each with its short forms.
 months = [['January', 'Jan'], ['February', 'Feb'], ['March', 'Mar'], ['April', 'Apr'], ['May'], ['June', 'Jun'],
           ['July', 'Jul'], ['August', 'Aug'], ['September', 'Sep', 'Sept'], ['October', 'Oct'], ['November', 'Nov'],

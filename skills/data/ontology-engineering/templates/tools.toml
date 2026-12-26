@@ -1,6 +1,8 @@
 # What is installed on this host (contract ontology-tools/1), each with the version a route pins. List only
 # what is installed: a missing skill stops only the requests it serves, and a missing checker blocks only its
-# own claims. Nothing is installed for you.
+# own claims. Nothing is installed for you. For a skill linked from its repository, the version is the commit:
+#   git -C <skill folder> rev-parse HEAD
+# For a skill from a staged package, it is the version in the package's candidate.json.
 tools = 'ontology-tools/1'
 
 # Skills that serve requests: ontology-discovery or ontology (new work), ontology-validation (review),
