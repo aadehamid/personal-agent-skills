@@ -39,6 +39,10 @@
     {
       "name": "downstream-backcasting",
       "path": "../downstream-backcasting"
+    },
+    {
+      "name": "procure-to-pay-ontology",
+      "path": "../procure-to-pay-ontology"
     }
   ]
 }
