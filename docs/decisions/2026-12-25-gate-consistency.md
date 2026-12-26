@@ -1,6 +1,6 @@
 # Each repository names its gates, and a check keeps the list true
 
-Status: Decided, with the wording in the skill and the rule on GitHub. This repository's list of gates is the agent's, Proposed.  
+Status: Decided, with the wording in the skill and the rule on GitHub. This repository's list of gates and two settings of that rule are the agent's, Proposed.  
 Date: 2026-12-25  
 Answers: [2026-12-25-older-issues-answers.md](2026-12-25-older-issues-answers.md) for the permission to do the work, and items e and g of [2026-12-25-open-items-answers.md](2026-12-25-open-items-answers.md) for the wording and the rule on GitHub. The answer of 23 December 2026 on the rule itself is saved privately.
 
@@ -43,7 +43,9 @@ The agent asked:
 
 > **g.** Turn on the GitHub rule that blocks merges into `main` in `personal-agent-skills` until `check` passes. This changes a GitHub setting, so I need a clear yes.
 
-The owner answered "g. yes". The rule is a ruleset named "main needs a passing check". It asks for one result, `check` from GitHub Actions, on `main`. Nobody can bypass it, the owner included. It does not ask for a review, or for a branch that is up to date with `main`. To take it out, delete that ruleset in the settings of the repository.
+The owner answered "g. yes". The rule is a ruleset named "main needs a passing check". It asks for one result, `check` from GitHub Actions, on `main`. It does not ask for a review, or for a branch that is up to date with `main`.
+
+The agent chose two settings that the question did not name, so they stay Proposed: nobody can bypass the rule, the owner included, and it also covers a push straight to `main`. To take the rule out, delete that ruleset in the settings of the repository.
 
 ## Evidence
 

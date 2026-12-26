@@ -58,7 +58,7 @@ skipped question as agreement is recorded here.
 | 2026-12-24 | [Two open models point at possible exceptions](2026-12-24-exception-finder.md) | Decided |
 | 2026-12-25 | [Entire must work with the way of working](2026-12-25-entire.md) | Decided |
 | 2026-12-25 | [A "CI Win" pull request waits for a stated measurement](2026-12-25-ci-win-measurement.md) | Decided; three details are Proposed |
-| 2026-12-25 | [Each repository names its gates, and a check keeps the list true](2026-12-25-gate-consistency.md) | Decided; the list is Proposed |
+| 2026-12-25 | [Each repository names its gates, and a check keeps the list true](2026-12-25-gate-consistency.md) | Decided; the list and two settings of the GitHub rule are Proposed |
 | 2026-12-25 | [Which of five older issues to act on](2026-12-25-older-issues.md) | Decided |
 | 2026-12-25 | [The quote checker reads text with a Markdown parser and an HTML parser](2026-12-25-quote-reader.md) | Decided |
 | 2026-12-25 | [The catalog names procure-to-pay-ontology, with its name and URL only](2026-12-25-procure-to-pay-catalog-entry.md) | Decided |
