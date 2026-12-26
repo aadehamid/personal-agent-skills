@@ -192,6 +192,7 @@ suites=(
   scripts/test_gates.py
   skills/engineering/way-of-working/scripts/test_herdr_review.py
   skills/engineering/way-of-working/scripts/test_rex_review.py
+  skills/engineering/way-of-working/scripts/test_entire_resume.py
   skills/engineering/way-of-working/scripts/test_hc_review.py
   skills/engineering/way-of-working/scripts/test_pi_review.py
   skills/engineering/way-of-working/scripts/test_agy_review.py

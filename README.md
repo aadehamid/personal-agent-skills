@@ -168,9 +168,12 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   which holds up the review scripts that start it. `codex exec` does not stop,
   but until the approval Entire records it only if the run has
   `--dangerously-bypass-hook-trust`. After the approval it needs no flag.
-- **A commit can miss its ID after a goal sends Claude Code back to work.** How
-  to find and link such a commit is in the "Entire" part of
-  [the tools reference](skills/engineering/way-of-working/references/tools.md).
+- **One hook in `.claude/settings.json` is this repository's own.** It starts
+  `entire-resume.sh` before each tool. After a goal refuses a stop, Entire would
+  otherwise leave out the ID of the next commit. A commit can still miss its ID
+  after a rebase. The "Entire" part of
+  [the tools reference](skills/engineering/way-of-working/references/tools.md)
+  says how to find and link one.
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:
