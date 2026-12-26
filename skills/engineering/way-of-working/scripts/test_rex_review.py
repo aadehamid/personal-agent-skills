@@ -70,6 +70,8 @@ FAKE = textwrap.dedent(r'''
     if cmd == "block ls":
         blocks = [{"block_id": "block:me", "window_id": "win:1", "label": "shell"}]
         if "full" in s: blocks.append({"block_id": "block:other", "window_id": "win:1", "label": "shell"})
+        # A detached port forward is a block with no window (issue 266).
+        if "nowindow" in s: blocks.insert(0, {"block_id": "block:forward"})
         if (reused or "exited" in s) and not os.path.exists(path("closed")):
             # "exitedhere": the stale review pane sits beside this agent's pane, in its window.
             blocks.append({"block_id": "block:rev", "window_id": "win:1" if "exitedhere" in s else "win:2", "label": label})
@@ -301,6 +303,16 @@ class RexReview(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("split", calls)
         self.assertIn("--focus=false", self.created_with("run"))
+
+    def test_a_block_with_no_window_is_accepted_and_not_counted(self):
+        # Issue 266: a detached port forward has no window_id, and the script stopped with a KeyError.
+        r, calls = self.run_case("ok,nowindow")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout, "REVIEW FINDINGS\n")
+        self.assertIn("split", calls)  # this pane is still alone in its window
+        r, calls = self.run_case("ok,nowindow,full")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("split", calls)
 
     def test_a_running_reviewer_in_its_labelled_pane_is_reused(self):
         r, calls = self.run_case("reuse")
