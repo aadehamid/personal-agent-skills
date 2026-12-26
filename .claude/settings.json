@@ -43,6 +43,16 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'f=\"$CLAUDE_PROJECT_DIR/skills/engineering/way-of-working/scripts/entire-resume.sh\"; if [ -f \"$f\" ]; then exec sh \"$f\"; fi'",
+            "timeout": 30
+          }
+        ]
       }
     ],
     "SessionEnd": [

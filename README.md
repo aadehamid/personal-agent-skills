@@ -156,8 +156,9 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
 
 - **Change the gate only in `pre-push.pre-entire`.** Entire replaces a hook
   that carries its marker, `# Entire CLI hooks`, whole and without a copy.
-- **Leave Entire's files as Entire wrote them.** When a new version of Entire
-  changes one, commit the changed file through a pull request.
+- **Leave what Entire wrote as it is.** When a new version of Entire changes a
+  file, commit the changed file through a pull request. `.claude/settings.json`
+  also holds one entry of this repository's own, named below. Keep it.
 - **Transcripts stay on your machine.** `push_sessions` is false, because this
   repository is public. A commit that Entire links when it is made still
   carries an `Entire-Checkpoint` trailer, which holds an ID.
@@ -168,9 +169,13 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   which holds up the review scripts that start it. `codex exec` does not stop,
   but until the approval Entire records it only if the run has
   `--dangerously-bypass-hook-trust`. After the approval it needs no flag.
-- **A commit can miss its ID after a goal sends Claude Code back to work.** How
-  to find and link such a commit is in the "Entire" part of
-  [the tools reference](skills/engineering/way-of-working/references/tools.md).
+- **One hook in `.claude/settings.json` is this repository's own (Proposed).** It
+  starts `entire-resume.sh` before each tool. Without it, a commit made after a
+  stop hook refused a stop had no ID in the tests, nor here while a goal was
+  set. With it, such a commit had its ID, also with a real goal. A commit can
+  still miss its ID after a rebase. The "Entire" part of
+  [the tools reference](skills/engineering/way-of-working/references/tools.md)
+  says how to find and link one.
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:
