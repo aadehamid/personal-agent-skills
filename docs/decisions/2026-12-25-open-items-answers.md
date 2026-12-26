@@ -16,8 +16,27 @@ The agent's list and the owner's words are exact. The same message also held que
 
 > a. yes; b. yes it has shipped ; c. yes ; d. yes ;e. accepted ; f.  g. yes
 
-Item f had no answer that day. On 26 December 2026 the agent asked again whether the automation's instructions mention `REVIEW_STANDARDS.md`. The owner answered:
+Item f had no answer that day. The next section has it.
 
+## The follow-up, 26 December 2026
+
+The agent asked about item f again, and about two settings of the rule in item g. The words are exact. The message and the answer also held an item 1, which concerns neither and is left out.
+
+> 2. **Look at one Cursor setting.** Cursor reviews your pull requests automatically, using instructions saved in your dashboard. Open that automation and check whether its instructions mention `REVIEW_STANDARDS.md`, the file that holds your review rules. Tell me "yes" or "no". If it's no, I'll write the line for you to paste in.
+>
+> 3. **Answer one question about GitHub.** You approved a rule that code must pass its check before it reaches `main`. I chose two details without asking you:
+>    - Nobody can skip the check, including you.
+>    - The rule also applies when someone pushes straight to `main` without a pull request.
+>
+>    I recommend keeping both. The downside is that you can't force an urgent change through while the check is failing.
+
+The message ended with this question:
+
+> Do you want to keep both GitHub settings: nobody can skip the check, and it also covers direct pushes to `main`?
+
+The owner answered:
+
+> 3. I am good with this
 > 2. it did not o not mention `REVIEW_STANDARDS.md` anywhere.
 
 ## What each answer settles
