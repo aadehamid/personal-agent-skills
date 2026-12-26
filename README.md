@@ -187,9 +187,12 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   Without it, Entire linked some commits of the app to the wrong chat. The script
   writes the prompts and tool calls, without replies, to `~/.cursor/projects/`.
   When the chat commits, it empties what Entire saved. After a commit from
-  elsewhere, it waits for the chat's next command. Your next prompt in Cursor also empties each record that has not changed for a week, saved or not.
-  If you commit by hand while Cursor chats are open, Entire can link that commit
-  to them. It was tested on macOS only.
+  elsewhere, it waits for the chat's next command. Your next prompt in Cursor
+  also empties each record that has not changed for a week, saved or not.
+  Entire can link a commit to another Cursor chat too, if that chat has
+  uncommitted files in the same checkout and was active in the last 24 hours. Give
+  each chat its own worktree, or commit its files first. A commit by hand can be
+  linked to open chats in the same way. It was tested on macOS only.
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:
