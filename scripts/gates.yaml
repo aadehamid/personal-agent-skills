@@ -1,0 +1,69 @@
+# The gates of this repository: what each one protects, what starts it and what it stops.
+#
+# `files` holds the SHA-256 of each hook and workflow that starts the gate. When one of them changes, the check fails
+# and prints the new value. Read the entry again, correct it if the gate changed, and then put the new value here.
+# The steps of the main check are not repeated here: `scripts/check.sh --list` prints them.
+# GitHub requires no result and no review before a merge into main. Where `stops` names a merge, the
+# reviewer does it, or the merge script of the way-of-working skill where someone uses that.
+#
+# class is one or more of: local, ci, release, conditional, scheduled, qualification, integration, advisory.
+
+gates:
+  - id: check
+    class: [local, ci]
+    protects: Every rule of this repository that a script can check.
+    run: scripts/check.sh
+    files:
+      scripts/hooks/pre-push: 6b2fe11113d4e0a3c96de347e9e16e2d8e068efeaefe1f420a389c9b98696800
+      scripts/hooks/pre-push.pre-entire: 3ecfb8f69197c2ecac2917bf09a94b44a748a84c67bdf0d277238136984f0b71
+      .github/workflows/ci.yml: 1be574bd294605a3ed5a7be61f1cae3de78a2d871b0a80e656f317c65ecd819e
+    applies: Every push from a clone that set the hooks path, every pull request, and every push to main.
+    needs: uv, Git and python3. CI also installs Java and the pinned TLC jar.
+    evidence: The output of the push, and the `check` result of the ci run.
+    stops: A push, by the hook. A merge, because the reviewer is told to wait for the `check` result, and the merge script does not merge when the check it was given fails.
+    differs:
+      - CI sets REQUIRE_TLC, so a missing TLC jar fails there. A local run without the jar skips the model checks.
+      - CI splits the steps over several machines. Together they run each step once.
+      - The Docker Compose checks print "skip" where Docker Compose is missing.
+    not_started_when:
+      - The push only deletes branches or tags.
+      - ENTIRE_CHAINING_PRE_PUSH has a value where the push starts, or the gate file is missing or not executable.
+      - Neither of these stops CI, which runs for a pull request and for main. A branch without a pull request gets no CI run.
+
+  - id: windows
+    class: [conditional]
+    protects: The data skills run on Windows, without administrator rights and on Python 3.11.
+    run: scripts/check_windows.sh
+    files:
+      .github/workflows/windows.yml: 772ad7048a635df64e52e3756ad2100d9ede7d0ba0bf380ab0fbd0b870548523
+    applies: When a change touches a path that the workflow lists. No run means not checked, not passed.
+    needs: uv and Git Bash. The workflow uses its administrator rights to make an account without them.
+    evidence: The `windows` result of the run.
+    stops: A merge, if the reviewer looks at it. The merge script of the way-of-working skill waits for one named check, not for this one.
+
+  - id: install
+    class: [conditional, release]
+    protects: The packaged skills install, upgrade and uninstall on a new macOS and a new Linux machine.
+    run: scripts/rehearse_install.py
+    files:
+      .github/workflows/install.yml: 9c644fe73c4c48fa0acd71c56ab4ec69d25109f81956686bc4b4590872efae6b
+    applies: When a change touches a path that the workflow lists, and before a release, when a person starts it.
+    needs: uv, Java, Node, the pinned TLC jar and two public repositories, which the workflow downloads.
+    evidence: The result file that the run uploads for each system.
+    stops: A merge, if the reviewer looks at it, as for windows. A release, if the person who makes it reads the result.
+
+  - id: independent-review
+    class: [qualification]
+    protects: What no script can check, such as whether a claim follows from its source.
+    run: skills/engineering/way-of-working/references/before-push.md
+    applies: When the way-of-working skill asks for it, before a pull request opens and again for later fixes. On the skill's fast path, the review by the no-mistakes tool takes its place for the first push.
+    evidence: The pull request says who reviewed it and what was found.
+    stops: The push or the pull request, by the agent that follows the skill. On the full path no script enforces it.
+
+  - id: pull-request-review
+    class: [qualification]
+    protects: The rules in REVIEW_STANDARDS.md, such as the stated measurement for a pull request with the label "CI Win".
+    run: REVIEW_STANDARDS.md
+    applies: Every pull request.
+    evidence: The reviewer's MERGE or HOLD on the pull request, with the commit that it read.
+    stops: A merge, by the reviewer's instructions, and by the merge script of the way-of-working skill where that is used.

@@ -258,3 +258,8 @@ the versions and commands a project actually uses before applying them.
 
 - "When the owner corrects you" in `improving.md` follows [awslabs/aidlc-workflows v2.12.0, "Rules and the Learning Loop"](https://github.com/awslabs/aidlc-workflows/blob/v2.12.0/docs/guide/09-rules-and-the-learning-loop.md): "it asks once whether to keep that correction for next time", and "A one-off fix (a typo, a wrong name, one value) is not asked about." Its own files and commands are not adopted.
 - The flaky-test rule in `guardrails.md` takes one part of [Trunk's "Quarantining"](https://docs.trunk.io/flaky-tests/quarantining), read on 2026-12-25: a quarantined test "continues running in CI" while its failures no longer block the pipeline. The owner, the end date and the checks that no tool may set aside by itself come from this repository's issue 245.
+
+## 10. Naming the gates (2026-12-25)
+
+- "Name the gates" in `guardrails.md` puts the owner's answer of 23 December 2026 into the skill. The answer is saved privately. [The decision record](https://github.com/aadehamid/personal-agent-skills/blob/main/docs/decisions/2026-12-25-gate-consistency.md) says what it asks for.
+- The older text said that one script "called by both CI and the hook" means "a local run and a CI run cannot differ". In personal-agent-skills they do: CI sets `REQUIRE_TLC`, so a missing TLC jar fails there, and a local run without the jar skips the model checks.
