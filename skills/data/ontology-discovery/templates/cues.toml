@@ -23,8 +23,7 @@ vague_date = ['today', 'immediately', 'next month', 'next year', 'end of the yea
 number_words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
                 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty', 'thirty',
                 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety', 'hundred', 'thousand', 'million', 'billion']
-units = ['dollars', 'dollar', 'USD', 'EUR', 'percent', 'approval', 'approvals', 'hours', 'hour', 'days', 'day',
-         'weeks', 'week', 'months', 'years']
+units = ['dollars', 'dollar', 'USD', 'EUR', 'percent', 'approval', 'approvals', 'days', 'day', 'months', 'years']
 # January to December, each with its short forms.
 months = [['January', 'Jan'], ['February', 'Feb'], ['March', 'Mar'], ['April', 'Apr'], ['May'], ['June', 'Jun'],
           ['July', 'Jul'], ['August', 'Aug'], ['September', 'Sep', 'Sept'], ['October', 'Oct'], ['November', 'Nov'],
