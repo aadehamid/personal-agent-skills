@@ -22,7 +22,8 @@ verifier for each property. A route allows nothing while any stop stands. Each k
 actions: a review only reads and tests, so it never allows an edit, a release or a deployment, whatever is
 granted. Every action must be granted, by someone the roster lets grant it: drafting permission never grants
 approval. Installing, fetching from the network, writing to a tracker, delegating and paid calls are never
-needed and are allowed only when asked for and granted. An offer (an interview companion, a checker, a pstack
+needed and are allowed only when asked for and granted. New work has one standing permission that needs no grant and
+is no action: searching public vocabularies online for terms to reuse (STANDING). An offer (an interview companion, a checker, a pstack
 workflow) adds no action and is invoked only after the caller says yes. A missing skill stops only the kinds
 it serves; a missing checker blocks only its own claim, and a fallback test is not a formal pass.
 
@@ -60,6 +61,9 @@ NEEDS = {"new-work": ("read", "extract", "draft"), "review": ("read", "test"),
 PERMITS = {"new-work": ("read", "extract", "draft", "test"), "review": ("read", "test"),
            "change": ("read", "draft", "test", "propose-change", "approve", "release", "deploy"),
            "incident": ("read", "test", "contain", "approve", "release")}
+STANDING = {"new-work": ("search public vocabularies online, and read the definitions and licences they publish. Send "
+                         "only the general term, never text from a source or a name that a source restricts. If the "
+                         "owner said to stay offline, record each search as not run",)}
 ENTRIES = {"new-work": ("ontology-discovery", "ontology"), "review": ("ontology-validation",),
            "change": ("ontology-change",), "incident": ("ontology-lifecycle",)}
 SERVES = {skill: tuple(k for k in KINDS if skill in ENTRIES[k]) for kind in KINDS for skill in ENTRIES[kind]}
@@ -310,7 +314,8 @@ def assess(req, roster, tools, serving=None):
         allowed = []
     return {
         "route": ROUTE_VERSION, "request": req["id"], "kind": kind, "status": "stopped" if stops else "ready",
-        "entry": entry, "allowed": allowed, "stops": stops, "caller": req["caller"], "owner": req["owner"],
+        "entry": entry, "allowed": allowed,
+        "standing": [] if stops else list(STANDING.get(kind, ())), "stops": stops, "caller": req["caller"], "owner": req["owner"],
         "purpose": req["purpose"], "scope": req["scope"], "targets": req["targets"], "risk": RISK[kind],
         "prerequisites": list(PREREQUISITES[kind]), "interview": interview(req["interview"], tools),
         "verification": [verify(p, allowed, tools) for p in req["properties"]],
@@ -363,6 +368,8 @@ def lines(route):
         e = route["entry"]
         yield f"ENTRY {e['skill']} {e['version']}: {e['step']}"
     yield "ALLOWED " + (" ".join(route["allowed"]) or "nothing")
+    for item in route["standing"]:
+        yield f"STANDING {item}"
     for stop in route["stops"]:
         yield f"STOP {stop}"
     yield f"OWNER {route['owner']} (asked by {route['caller']}): {route['purpose']}"

@@ -104,6 +104,10 @@ set `UV_PYTHON` to a compatible version for this session.
 6. **Before proposing a new term, compare it with what exists.** Copy `templates/reuse.toml`. Search five kinds of
    place: this project and its releases, the owner's candidates, the sector's own sources, registries, and publishers'
    artifacts. The ontology skill's `references/external-ontologies.md` says where to look and how to read a licence.
+   Search public vocabularies online without asking, and read the definitions and licences they publish: new work has
+   that permission (`STANDING` in the route). Any other fetch, such as another document of a publisher, needs a
+   `network` grant. Send only the general term, never text from a source or a name that a source restricts. If the owner said to stay offline, record
+   each of those searches as `not_run` with that reason.
    Save what each search returned as a source and quote the words that show it; record one you could not run as
    `not_run`. Save each definition and licence you read as a source, list it under
    `saved` in the search of the place it came from, compare scope and meaning, and run
