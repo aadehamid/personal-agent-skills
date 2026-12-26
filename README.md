@@ -160,7 +160,8 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   that carries its marker, `# Entire CLI hooks`, whole and without a copy.
 - **Leave what Entire wrote as it is.** When a new version of Entire changes a
   file, commit the changed file through a pull request. `.claude/settings.json`
-  also holds one entry of this repository's own, named below. Keep it.
+  and `.cursor/hooks.json` also hold entries of this repository's own, named
+  below. Keep them.
 - **Transcripts stay on your machine.** `push_sessions` is false, because this
   repository is public. A commit that Entire links when it is made still
   carries an `Entire-Checkpoint` trailer, which holds an ID.
@@ -178,6 +179,12 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   still miss its ID after a rebase. The "Entire" part of
   [the tools reference](skills/engineering/way-of-working/references/tools.md)
   says how to find and link one.
+- **Two entries in `.cursor/hooks.json` are this repository's own.** They start
+  `entire-cursor-chat.py` for each prompt and tool call in the Cursor app.
+  Without it, Entire saved no conversation of the app and linked some commits to
+  the wrong chat. The script writes the prompts and tool calls to
+  `~/.cursor/projects/`, on your machine. If you commit by hand while Cursor
+  chats are open, Entire can link that commit to them.
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:
