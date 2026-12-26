@@ -114,3 +114,5 @@ Map catalog names to local checkout paths only. Remotes stay in this file.
   gas, from the refinery plan through delivery and financial close. Remote:
   https://github.com/aadehamid/downstream-backcasting. Read its `AGENTS.md`
   first.
+- `procure-to-pay-ontology`: procure-to-pay ontology (private). Remote:
+  https://github.com/aadehamid/procure-to-pay-ontology.
