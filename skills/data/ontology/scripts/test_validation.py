@@ -284,6 +284,66 @@ class Regression(Files):
         self.assertEqual(code, 0, out)
         self.assertIn("competency coverage: 3 questions; answerable 1, partial 0, waiting 0, parked 1, drafted 1", out)
 
+    def test_a_draft_query_runs_shows_its_rows_and_never_counts(self):
+        """A draft may answer, answer nothing or be broken: the run says which, passes and counts no question as answerable."""
+        self.write("queries/none.rq", "SELECT ?m WHERE { ?m a <https://id.example.org/library/Magazine> }\n", False)
+        self.write("queries/broken.rq", "SELECT ?b WHERE { ?b a \n", False)
+        self.write("queries/banned.rq", "# (must be none)\nSELECT ?b WHERE { ?b a <https://id.example.org/library/Book> }\n", False)
+        code, out = self.run_rows("1,drafted,q1-books.rq;q2-unlabelled.rq,", "2,drafted,none.rq;broken.rq;absent.rq,", "3,drafted,banned.rq,")
+        self.assertEqual(code, 0, out)
+        self.assertIn("answerable 0, partial 0, waiting 0, parked 0, drafted 3", out)
+        self.assertNotIn("FAIL", out)
+        self.assertRegex(out, r"DRAFT Q1 q1-books\.rq: \d+ row\(s\); a draft counts for nothing\n"
+                              r"  \?b=<https://id\.example\.org/library/")
+        self.assertIn("DRAFT Q1 q2-unlabelled.rq: no rows, as marked; a draft counts for nothing", out)
+        self.assertIn("DRAFT Q2 none.rq: no rows; a draft counts for nothing", out)
+        self.assertIn("DRAFT Q2 broken.rq: cannot run: ", out)
+        self.assertIn("DRAFT Q2 absent.rq: cannot run: ", out)
+        self.assertRegex(out, r"DRAFT Q3 banned\.rq: \d+ row\(s\), expected none; a draft counts for nothing")
+
+    def test_a_draft_query_asks_no_other_server_and_no_named_graph(self):
+        with mock.patch("socket.socket.connect", side_effect=AssertionError("the query opened a connection")) as call:
+            for query, why in (("SELECT ?s WHERE { SERVICE SILENT <http://192.0.2.1/sparql> { ?s ?p ?o } }", "uses SERVICE"),
+                               ("SELECT ?s WHERE { GRAPH ?g { ?s ?p ?o } }", "uses GRAPH or FROM")):
+                with self.subTest(query=query):
+                    self.write("queries/away.rq", query + "\n", False)
+                    code, out = self.run_rows("1,drafted,away.rq,")
+                    self.assertEqual(code, 0, out)
+                    self.assertIn(f"DRAFT Q1 away.rq: {why}", out)
+                    self.assertNotIn("row", out.split("DRAFT")[1])
+        call.assert_not_called()
+
+    def test_a_draft_shows_at_most_ten_rows_each_on_one_line(self):
+        self.write("queries/many.rq", "SELECT ?n ?t ?u WHERE { VALUES ?n { 12 11 10 9 8 7 6 5 4 3 2 1 } BIND (\"two\\nlines\" AS ?t) } ORDER BY ?n\n", False)
+        code, out = self.run_rows("1,drafted,many.rq,")
+        self.assertEqual(code, 0, out)
+        shown = [line for line in out.splitlines() if line.startswith("  ?n=")]
+        self.assertEqual(len(shown), 10, out)
+        self.assertTrue(shown[0].startswith('  ?n="1"') and shown[9].startswith('  ?n="10"'), out)
+        self.assertIn("two\\nlines", shown[0])
+        self.assertNotIn("?u", out)
+        self.assertIn("  and 2 more", out)
+
+    def test_a_draft_ask_and_a_draft_construct_show_their_answer(self):
+        self.write("queries/ask.rq", "ASK { ?b a <https://id.example.org/library/Magazine> }\n", False)
+        self.write("queries/make.rq", "CONSTRUCT { <urn:a> <urn:b> <urn:c> } WHERE { }\n", False)
+        code, out = self.run_rows("1,drafted,ask.rq;make.rq,")
+        self.assertEqual(code, 0, out)
+        self.assertIn("DRAFT Q1 ask.rq: no rows; ", out)
+        self.assertIn("  <urn:a> <urn:b> <urn:c>", out)
+
+    def test_a_draft_row_without_values_is_shown_as_one(self):
+        self.write("queries/empty.rq", "SELECT ?r WHERE { VALUES ?r { UNDEF } }\n", False)
+        code, out = self.run_rows("1,drafted,empty.rq,")
+        self.assertEqual(code, 0, out)
+        self.assertIn("DRAFT Q1 empty.rq: 1 row(s); a draft counts for nothing\n  (a row with no values)\n", out)
+
+    def test_a_draft_beside_a_failing_question_does_not_hide_the_failure(self):
+        self.write("queries/none.rq", "SELECT ?m WHERE { ?m a <https://id.example.org/library/Magazine> }\n", False)
+        code, out = self.run_rows("1,answerable,none.rq,", "2,drafted,q1-books.rq,")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL Q1 none.rq: no rows", out)
+
     def test_an_unreadable_data_file_is_a_usage_error(self):
         bad = self.write("bad.ttl", "lib:dune a .\n")
         self.assertEqual(self.run_rows("1,answerable,q1-books.rq,", files=[bad])[0], 2)

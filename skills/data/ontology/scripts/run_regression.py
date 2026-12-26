@@ -11,7 +11,9 @@ and 11) is one of:
   partial             the graph part's queries must pass; waits_for names the rest
   waiting:<what>      no query yet; <what> names the step, module or decision it waits for
   parked:<decision>   parked by a recorded decision, which counts as passing; no query
-  drafted             written but not yet locked or run; no query
+  drafted             written but not yet locked. It may list queries: each one runs and its result is printed as a
+                      DRAFT line with up to ten rows, so a question can be tried early. A draft neither passes nor
+                      fails, whatever its query does, and counts for no coverage
 The marker sits in the query file itself: a query whose first non-blank line is a comment containing
 "(must be none)" must return no rows (rule 5); every other query must return at least one row. An ASK
 query counts as one row when it answers true and none when it answers false. A row counts even when none of its
@@ -21,7 +23,7 @@ with named-graph triples, a JSON-LD file that names a context by its address, an
 GRAPH, FROM or SERVICE, so neither a file nor a query reads anything but the files given. Every .rq file in the query directory must appear in the inventory. See regression.md,
 rule 13, for selecting the harness.
 
-Prints one line of coverage, then one FAIL line per failure. Exit 0 when nothing fails, 1 when anything
+Prints one line of coverage, then the drafts' results, then one FAIL line per failure. Exit 0 when nothing fails, 1 when anything
 fails, 2 when the arguments are invalid or an input is unreadable, invalid, or contains named-graph triples.
 """
 import argparse
@@ -40,7 +42,8 @@ from rdflib.plugins.sparql.parserutils import CompValue
 from read_rdf import load
 
 COLUMNS = ["question", "status", "queries", "waits_for"]
-NO_QUERY = ("waiting", "parked", "drafted")
+NO_QUERY = ("waiting", "parked")
+SHOWN = 10     # the most rows of a draft query that are printed
 
 
 def must_be_none(text):
@@ -67,9 +70,51 @@ def uses_service(node):
     return contains(node, {"ServiceGraphPattern"})
 
 
+def ask(graph, path):
+    """Run one query. Return (rows, must be none, None), or (None, None, why it was not run)."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+        parsed = parseQuery(text)
+        if uses_dataset(parsed):
+            return None, None, "uses GRAPH or FROM. Use a project regression harness."
+        if uses_service(parsed):
+            return None, None, ("uses SERVICE, which calls another server. Save a copy of that data "
+                                "in the project and ask it as a named graph in a project regression harness.")
+        result = graph.query(translateQuery(parsed, initNs=dict(graph.namespaces())))
+        if result.type == "ASK":
+            rows = ["true"] if result.askAnswer else []
+        elif result.type == "SELECT":
+            # bindings, because a loop over the result leaves out a row in which no variable has a value
+            rows = [" ".join(f"?{name}={row[name].n3()}" for name in result.vars if row.get(name) is not None)
+                    for row in result.bindings]
+        else:
+            rows = [" ".join(term.n3() for term in triple) for triple in result]
+        if not contains(parsed, {"OrderClause"}):
+            rows.sort()
+        return rows, must_be_none(text), None
+    except Exception as exc:  # a missing file or a SPARQL syntax error
+        return None, None, f"cannot run: {exc}"
+
+
+def draft_lines(name, rows, none, problem):
+    """What a draft's query did, for a person to read. Nothing here is a pass or a failure."""
+    if problem:
+        said = problem
+    elif none:
+        said = f"{len(rows)} row(s), expected none" if rows else "no rows, as marked"
+    else:
+        said = f"{len(rows)} row(s)" if rows else "no rows"
+    yield f"DRAFT {name}: {' '.join(said.split())}{'' if problem else '; a draft counts for nothing'}"
+    for row in (rows or [])[:SHOWN]:
+        yield "  " + (row.replace("\r", "\\r").replace("\n", "\\n") or "(a row with no values)")
+    if rows and len(rows) > SHOWN:
+        yield f"  and {len(rows) - SHOWN} more"
+
+
 def check(graph, rows, queries_dir):
-    """Return (failures, status counts). A failure names the question, and the query where there is one."""
-    failures, statuses = [], Counter()
+    """Return (failures, status counts, the drafts' lines). A failure names the question, and the query where there
+    is one."""
+    failures, statuses, drafts = [], Counter(), []
     seen, registered = set(), set()
     queries_dir = Path(queries_dir)
     for row in rows:
@@ -81,7 +126,7 @@ def check(graph, rows, queries_dir):
         if q in seen:
             failures.append(f"Q{q}: listed twice")
         seen.add(q)
-        if kind not in ("answerable", "partial") + NO_QUERY:
+        if kind not in ("answerable", "partial", "drafted") + NO_QUERY:
             failures.append(f"Q{q}: unknown status {status!r}")
             continue
         if kind in ("waiting", "parked") and not detail.strip():
@@ -94,33 +139,22 @@ def check(graph, rows, queries_dir):
             failures.append(f"Q{q}: partial must name what the rest waits for")
         if kind == "answerable" and waits:
             failures.append(f"Q{q}: answerable but names something it waits for")
-        if kind in ("answerable", "partial"):
+        if kind not in NO_QUERY:
             registered.update(Path(os.path.normpath(name)).as_posix() for name in names)
         for name in names:
-            try:
-                text = (queries_dir / name).read_text(encoding="utf-8")
-                parsed = parseQuery(text)
-                if uses_dataset(parsed):
-                    failures.append(f"Q{q} {name}: uses GRAPH or FROM. Use a project regression harness.")
-                    continue
-                if uses_service(parsed):
-                    failures.append(f"Q{q} {name}: uses SERVICE, which calls another server. Save a copy of that data "
-                                    "in the project and ask it as a named graph in a project regression harness.")
-                    continue
-                query = translateQuery(parsed, initNs=dict(graph.namespaces()))
-                result = graph.query(query)
-                n = (1 if result.askAnswer else 0) if result.type == "ASK" else len(result)
-            except Exception as exc:  # a missing file or a SPARQL syntax error fails the question
-                failures.append(f"Q{q} {name}: cannot run: {exc}")
-                continue
-            if must_be_none(text) and n:
-                failures.append(f"Q{q} {name}: {n} row(s), expected none")
-            if not must_be_none(text) and not n:
+            found, none, problem = ask(graph, queries_dir / name)
+            if kind == "drafted":
+                drafts += draft_lines(f"Q{q} {name}", found, none, problem)
+            elif problem:
+                failures.append(f"Q{q} {name}: {problem}")
+            elif none and found:
+                failures.append(f"Q{q} {name}: {len(found)} row(s), expected none")
+            elif not none and not found:
                 failures.append(f"Q{q} {name}: no rows")
     runnable = {path.relative_to(queries_dir).as_posix() for path in queries_dir.rglob("*.rq") if path.is_file()}
     for name in sorted(runnable - registered):
         failures.append(f"{name}: runnable query missing from the question inventory")
-    return failures, statuses
+    return failures, statuses, drafts
 
 
 def main(argv):
@@ -154,9 +188,11 @@ def main(argv):
     if not rows:
         print(f"ERROR {args.expected}: no questions", file=sys.stderr)
         return 2
-    failures, s = check(graph, rows, args.queries)
+    failures, s, drafts = check(graph, rows, args.queries)
     print(f"competency coverage: {len(rows)} questions; answerable {s['answerable']}, partial {s['partial']}, "
           f"waiting {s['waiting']}, parked {s['parked']}, drafted {s['drafted']} ({len(graph)} triples)")
+    for line in drafts:
+        print(line)
     for line in failures:
         print("FAIL", line)
     return 1 if failures else 0

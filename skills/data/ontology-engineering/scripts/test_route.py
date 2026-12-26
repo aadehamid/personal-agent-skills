@@ -209,6 +209,31 @@ class Authority(RouteCase):
                 self.request["grant"] = [grant("read"), grant("test")]
                 self.stopped(f"missing authority: {action}")
 
+    def test_new_work_may_search_public_vocabularies_without_a_grant(self):
+        """The search is a standing permission of new work only. It is no action, so it adds none and needs none."""
+        self.request["kind"] = "new-work"
+        self.request["grant"] = [grant("read"), grant("extract"), grant("draft")]
+        code, report = self.route()
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["allowed"], ["draft", "extract", "read"])
+        self.assertEqual(len(report["standing"]), 1)
+        self.assertIn("search public vocabularies online", report["standing"][0])
+        self.assertIn("never text from a source", report["standing"][0])
+        req, roster, tools = self.write()
+        self.assertIn(f"STANDING {report['standing'][0]}\n", run([req, "--authority", roster, "--tools", tools])[1])
+        self.request["actions"] = ["network"]
+        self.assertEqual(self.stopped("missing authority: network")["standing"], [])
+
+    def test_no_other_kind_has_a_standing_permission(self):
+        for kind in ("review", "change", "incident"):
+            with self.subTest(kind):
+                self.request["kind"] = kind
+                self.request["grant"] = [grant(a) for a in request.NEEDS[kind] if a != "contain"]
+                self.request["grant"] += [grant("contain", "steward")] if kind == "incident" else []
+                self.tools["skill"] = [{"name": s, "version": "1"} for s in ("ontology-validation", "ontology-change", "ontology-lifecycle")]
+                code, report = self.route()
+                self.assertEqual((code, report["standing"]), (0, []), report)
+
     def test_a_missing_needed_action_stops_the_route(self):
         self.request["grant"] = [grant("read")]
         self.stopped("missing authority: test")

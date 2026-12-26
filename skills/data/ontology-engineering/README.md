@@ -31,6 +31,9 @@ place of the brackets:
 New work needs the first three permissions; without one of them the route stops and names it. The fourth lets the
 agent try its queries. The agent stops for you at each meaning that the documents leave open.
 
+The agent may search public vocabularies online without asking you. It sends only general terms, never text from your
+documents. If you want none of that, add: "Stay offline."
+
 ## Files
 
 | File | What it does |
@@ -77,6 +80,9 @@ network fetches, tracker writes, delegation and paid calls are never needed, and
 when asked for and granted. An action is allowed only when the request asks for it, the kind permits it, and
 someone the roster lets grant it did. A grant from anyone else is unknown authority. Any stop, a missing entry
 skill included, allows nothing.
+
+One thing needs no grant: new work may search public vocabularies online for terms to reuse. The route prints it as
+`STANDING`, beside the allowed actions and not among them. Any other fetch still needs a `network` grant.
 
 CrossHair confirms over all paths, for every kind and action and whether it is requested, granted and granted
 validly, that the action is allowed exactly when all three hold and the kind permits it

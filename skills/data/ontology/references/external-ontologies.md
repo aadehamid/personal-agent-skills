@@ -11,6 +11,8 @@ Serves Step 0, and the external mappings applied at later steps (Steps 5 and 7).
 
 Search the web for the domain plus "ontology", "OWL", "vocabulary" and "code list".
 
+**No permission is needed for these searches in new work.** Send only the general term ("invoice", "loan"), never text from a source or a name that a source restricts. When the owner said to stay offline, treat each registry as under "Offline" below, with that reason.
+
 ### The registries to search
 
 Search all four core registries for the domain's main nouns and record each search in the registry-search table of `templates/survey-register.md`: the registry, the date, the query terms, and the hits by name, or "no hits". Each hit worth assessing then gets its own row in the survey table. A registry's listing is a lead; assess the source itself (below).
