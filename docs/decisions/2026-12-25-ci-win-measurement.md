@@ -42,7 +42,7 @@ The question did not name these details, so they stay the agent's proposal, and 
 - The rule that a reviewer applies is in [REVIEW_STANDARDS.md](../../REVIEW_STANDARDS.md).
 - Pull request 262 stays merged. Nobody counts it as a speed gain.
 - A small gain can be real and still not show, because runs on `main` differ by more than 30 seconds.
-- `REVIEW_STANDARDS.md` cannot force the automation to follow it. Its instructions are in the Cursor dashboard, which only the owner can change.
+- `REVIEW_STANDARDS.md` cannot force the automation to follow it. Its instructions are in the Cursor dashboard, which only the owner can change. On 26 December 2026 the owner looked and found that they do not mention the file ([item f](2026-12-25-open-items-answers.md)). `AGENTS.md` points to the file, but nobody has confirmed that the automation follows that pointer.
 
 ## Alternatives considered
 

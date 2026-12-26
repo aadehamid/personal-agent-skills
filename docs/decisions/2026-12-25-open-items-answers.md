@@ -16,7 +16,9 @@ The agent's list and the owner's words are exact. The same message also held que
 
 > a. yes; b. yes it has shipped ; c. yes ; d. yes ;e. accepted ; f.  g. yes
 
-Item f has no answer.
+Item f had no answer that day. On 26 December 2026 the agent asked again whether the automation's instructions mention `REVIEW_STANDARDS.md`. The owner answered:
+
+> 2. it did not o not mention `REVIEW_STANDARDS.md` anywhere.
 
 ## What each answer settles
 
@@ -27,4 +29,5 @@ Item f has no answer.
 | c | [A "CI Win" pull request waits for a stated measurement](2026-12-25-ci-win-measurement.md) |
 | d | [Issue 266](https://github.com/aadehamid/personal-agent-skills/issues/266), which needs no record |
 | e | [Which of five older issues to act on](2026-12-25-older-issues.md), [Each repository names its gates](2026-12-25-gate-consistency.md) and [the quote checker](2026-12-25-quote-reader.md) |
+| f | [A "CI Win" pull request waits for a stated measurement](2026-12-25-ci-win-measurement.md), "Consequences" |
 | g | [Each repository names its gates](2026-12-25-gate-consistency.md), "GitHub requires the check" |
