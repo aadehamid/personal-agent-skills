@@ -3,7 +3,8 @@
 # `files` holds the SHA-256 of each hook and workflow that starts the gate. When one of them changes, the check fails
 # and prints the new value. Read the entry again, correct it if the gate changed, and then put the new value here.
 # The steps of the main check are not repeated here: `scripts/check.sh --list` prints them.
-# GitHub requires no result and no review before a merge into main. Where `stops` names a merge, a reviewer does it.
+# GitHub requires no result and no review before a merge into main. Where `stops` names a merge, the
+# reviewer does it, or the merge script of the way-of-working skill where someone uses that.
 #
 # class is one or more of: local, ci, release, conditional, scheduled, qualification, integration, advisory.
 
@@ -19,7 +20,7 @@ gates:
     applies: Every push from a clone that set the hooks path, every pull request, and every push to main.
     needs: uv, Git and python3. CI also installs Java and the pinned TLC jar.
     evidence: The output of the push, and the `check` result of the ci run.
-    stops: A push, by the hook. A merge, because the reviewer is told to wait for the `check` result.
+    stops: A push, by the hook. A merge, because the reviewer is told to wait for the `check` result, and the merge script does not merge when the check it was given fails.
     differs:
       - CI sets REQUIRE_TLC, so a missing TLC jar fails there. A local run without the jar skips the model checks.
       - CI splits the steps over several machines. Together they run each step once.

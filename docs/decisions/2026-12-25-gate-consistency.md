@@ -37,7 +37,7 @@ The first quotation is one sentence of a longer private answer, and its line bre
 
 ## Evidence
 
-- `gh api repos/aadehamid/personal-agent-skills/branches/main/protection` answered "Branch not protected" on 25 December 2026, and `gh api repos/aadehamid/personal-agent-skills/rulesets` answered `[]`. So GitHub does not hold back a merge when CI fails. Only the reviewer does, by instruction. `scripts/gates.yaml` says so.
+- `gh api repos/aadehamid/personal-agent-skills/branches/main/protection` answered "Branch not protected" on 25 December 2026, and `gh api repos/aadehamid/personal-agent-skills/rulesets` answered `[]`. So GitHub does not hold back a merge when CI fails. The reviewer does, by instruction, and so does the merge script of the way-of-working skill where someone uses it, for the one check it was given. `scripts/gates.yaml` says so.
 - The first version of `scripts/test_gates.py` read the settings of each workflow to judge them. A reviewer found 13 weakened copies that it did not report: ten changed a workflow, one the hook and two the list. The second version compares fingerprints. It weakens a copy of the hooks, the workflows and the list, 11 of the reviewer's and the agent's cases among them, and expects each to be reported.
 
 ## Consequences
