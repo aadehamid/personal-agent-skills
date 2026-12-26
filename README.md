@@ -188,7 +188,9 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   writes the prompts and tool calls, without replies, to `~/.cursor/projects/`.
   When the chat commits, it empties what Entire saved. After a commit from
   elsewhere, it waits for the chat's next command. Your next prompt in Cursor
-  also empties each record that has not changed for a week, saved or not.
+  also empties each record that has not changed for a week, saved or not. If files
+  stay uncommitted that long, their later commit does not show the older prompts
+  and tool calls.
   Entire can link a commit to another Cursor chat too, if that chat has
   uncommitted files in the same checkout and was active in the last 24 hours. Give
   each chat its own worktree, or commit its files first. A commit by hand can be
