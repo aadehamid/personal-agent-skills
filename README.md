@@ -138,8 +138,7 @@ the other.
 
 [Entire](https://github.com/entireio/cli) records an agent's session and links
 it to the commit that the session produced. This repository is set up for it.
-The owner set the goal. The design is the agent's and is Proposed until the
-owner confirms it. Both are in
+The owner set the goal and confirmed the design. Both are in
 [the record of 25 December 2026](docs/decisions/2026-12-25-entire.md).
 
 | Tracked path | What it is |
@@ -160,8 +159,8 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
 - **Leave Entire's files as Entire wrote them.** When a new version of Entire
   changes one, commit the changed file through a pull request.
 - **Transcripts stay on your machine.** `push_sessions` is false, because this
-  repository is public. The commit of a recorded session still carries an
-  `Entire-Checkpoint` trailer, which holds an ID.
+  repository is public. A commit that Entire links when it is made still
+  carries an `Entire-Checkpoint` trailer, which holds an ID.
 - **Trust the project in Codex, and approve its hooks once.** Start `codex` in
   the main checkout and approve them with `/hooks`. That also covers its
   worktrees. Entire records no Codex session in a project that Codex does not
@@ -169,6 +168,9 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   which holds up the review scripts that start it. `codex exec` does not stop,
   but until the approval Entire records it only if the run has
   `--dangerously-bypass-hook-trust`. After the approval it needs no flag.
+- **A commit can miss its ID after a goal sends Claude Code back to work.** How
+  to find and link such a commit is in the "Entire" part of
+  [the tools reference](skills/engineering/way-of-working/references/tools.md).
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:
