@@ -363,25 +363,48 @@ class Regression(Files):
         self.write("queries/make.rq", "CONSTRUCT { ?s <urn:has> [ <urn:type> ?o ] } WHERE { ?s a ?o }\n", False)
         self.write("queries/named.rq", "SELECT ?s ?p ?o WHERE { ?s ?p ?o }\n", False)
         self.write("queries/inner.rq", "SELECT ?s WHERE { { SELECT ?s WHERE { ?s ?p ?o } ORDER BY ?s LIMIT 9 } }\n", False)
-        runs = {self.printed(seed, "1,drafted,all.rq;make.rq;named.rq;inner.rq,") for seed in range(1, 7)}
+        self.write("queries/graph.rq", "CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o } ORDER BY ?s\n", False)
+        self.write("queries/about.rq", "DESCRIBE ?s WHERE { ?s a ?o } ORDER BY ?s\n", False)
+        runs = {self.printed(seed, "1,drafted,all.rq;make.rq;named.rq;inner.rq;graph.rq;about.rq,") for seed in range(1, 7)}
         self.assertEqual(len(runs), 1, runs)
         (code, out), = runs
         self.assertEqual(code, 0, out)
         self.assertRegex(out.decode(), r"DRAFT Q1 all\.rq: .*\n  \?o=.* \?p=.* \?s=")      # SELECT * has no order of its own
         self.assertRegex(out.decode(), r"DRAFT Q1 named\.rq: .*\n  \?s=.* \?p=.* \?o=")    # a named list has
 
-    def test_a_draft_reads_no_query_outside_the_query_folder(self):
+    def test_a_draft_runs_only_a_query_file_that_is_in_the_folder(self):
+        """Any other name is said to be none, stops nothing, and leaves an unlisted file in the folder a failure."""
         outside = self.write("outside.rq", "SELECT ?s WHERE { ?s ?p ?o }\n", False)
-        names = ["../outside.rq", outside]
-        if os.name != "nt":
-            os.symlink(outside, os.path.join(self.queries, "link.rq"))
-            names.append("link.rq")
-        for name in names:
-            with self.subTest(name=name):
-                code, out = self.run_rows(f"1,drafted,{name},", *(["2,drafted,link.rq,"] if os.name != "nt" and name != "link.rq" else []))
-                self.assertEqual(code, 0, out)
-                self.assertIn(f"DRAFT Q1 {name}: cannot run: the file is outside the query folder", out)
+        inside = self.write("queries/t.rq", "SELECT ?s WHERE { ?s ?p ?o }\n", False)
+        for name in ("../outside.rq", outside, inside, "missing/../t.rq", "./t.rq", "nul\0.rq", "x" * 5000 + ".rq", "."):
+            with self.subTest(name=name[:40]):
+                code, out = self.run_rows(f"1,drafted,{name},")
+                self.assertEqual(code, 1, out)
+                self.assertIn(": cannot run: no such query file in the query folder\n", out)
                 self.assertNotIn("?s=", out)
+                self.assertIn("FAIL t.rq: runnable query missing from the question inventory", out)
+        code, out = self.run_rows("1,drafted,t.rq,")
+        self.assertEqual(code, 0, out)
+
+    @unittest.skipIf(os.name == "nt", "an ordinary Windows account makes no links")
+    def test_a_draft_link_out_of_the_folder_or_to_itself_is_not_run(self):
+        os.symlink(self.write("outside.rq", "SELECT ?s WHERE { ?s ?p ?o }\n", False), os.path.join(self.queries, "link.rq"))
+        os.symlink(os.path.join(self.queries, "loop.rq"), os.path.join(self.queries, "loop.rq"))
+        self.write("queries/none.rq", "ASK { <urn:no> <urn:no> <urn:no> }\n", False)
+        code, out = self.run_rows("1,drafted,link.rq;loop.rq,", "2,answerable,none.rq,")
+        self.assertEqual(code, 1, out)
+        self.assertIn("DRAFT Q1 link.rq: cannot run: no such query file in the query folder", out)
+        self.assertIn("DRAFT Q1 loop.rq: cannot run: no such query file in the query folder", out)
+        self.assertEqual([line for line in out.splitlines() if line.startswith("FAIL")], ["FAIL Q2 none.rq: no rows"])
+        self.assertNotIn("?s=", out)
+
+    def test_a_draft_cannot_print_a_line_that_looks_like_a_failure(self):
+        for made_up in ("x\nFAIL Q2 fake.rq", "x\u2028FAIL Q2 fake.rq", "x\x85FAIL Q2 fake.rq"):
+            with self.subTest(made_up=made_up):
+                self.write("queries/q.rq", "SELECT ?x WHERE { BIND (" + json.dumps(made_up) + " AS ?x) }\n", False)
+                code, out = self.run_rows(f'"1{made_up}",drafted,"{made_up};q.rq",')
+                self.assertEqual(code, 0, out)
+                self.assertFalse([line for line in out.splitlines() if line.startswith("FAIL")], out)
 
     def test_a_draft_beside_a_failing_question_does_not_hide_the_failure(self):
         self.write("queries/none.rq", "SELECT ?m WHERE { ?m a <https://id.example.org/library/Magazine> }\n", False)

@@ -17,7 +17,7 @@ This changes one rule of [2026-12-21-ontology-request-routing.md](2026-12-21-ont
 ## How it is carried out
 
 - **Search.** The route of new work prints one `STANDING` permission: search public vocabularies online, and read the definitions and licences they publish. It is no action, so the rules for grants are unchanged, and a route that stops prints none. The agent sends only the general term, never text from a source or a name that a source restricts. An owner who says to stay offline is obeyed, and each search is recorded as not run.
-- **Draft questions.** A drafted row of `expected.csv` may list query files. `run_regression.py` runs them and prints up to ten rows of each as `DRAFT`. A draft never passes, never fails and never changes the exit code. A draft that calls another server is refused, like any other query, and so is a draft file outside the query folder.
+- **Draft questions.** A drafted row of `expected.csv` may list query files. `run_regression.py` runs them and prints up to ten rows of each as `DRAFT`. A draft never passes, never fails and never changes the exit code. A draft that calls another server is refused, like any other query, and a draft runs only when its name is that of a query file in the query folder.
 
 ## Limits
 

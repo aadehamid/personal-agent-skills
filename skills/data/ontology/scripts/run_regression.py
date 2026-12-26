@@ -4,16 +4,18 @@
 Run: uv run --no-project --with rdflib python run_regression.py --expected <expected.csv> --queries <dir> <file.ttl>...
 
 <file.ttl>... are the released packages the questions run on (each module's Turtle; the closure, not a
-working tree), plus the example graph of any module under new-module.md, rule 9. <expected.csv> has the columns question, status, queries, waits_for; one row per locked
-question. queries is a ";"-separated list of file names in <dir>. Each status (regression.md, rules 10
+working tree), plus the example graph of any module under new-module.md, rule 9; to try drafts, give the
+candidate's Turtle instead. <expected.csv> has the columns question, status, queries, waits_for; one row per question.
+queries is a ";"-separated list of file names in <dir>. Each status (regression.md, rules 10
 and 11) is one of:
   answerable          every listed query must satisfy its presence or absence check; waits_for is empty
   partial             the graph part's queries must pass; waits_for names the rest
   waiting:<what>      no query yet; <what> names the step, module or decision it waits for
   parked:<decision>   parked by a recorded decision, which counts as passing; no query
   drafted             written but not yet locked. It may list queries: each one runs and its result is printed as a
-                      DRAFT line with up to ten rows, so a question can be tried early. The files must be in <dir>. A draft neither passes nor
-                      fails, whatever its query does, and counts for no coverage
+                      DRAFT line with up to ten rows, so a question can be tried early. Its files must be in <dir>,
+                      named as they are there. A draft neither passes nor fails, whatever its query does, and counts
+                      for no coverage
 The marker sits in the query file itself: a query whose first non-blank line is a comment containing
 "(must be none)" must return no rows (rule 5); every other query must return at least one row. An ASK
 query counts as one row when it answers true and none when it answers false. A row counts even when none of its
@@ -89,8 +91,8 @@ def ask(graph, path):
 
 
 def one_line(text):
-    """Text on one line that prints anywhere: a lone surrogate has no UTF-8 form."""
-    return text.replace("\r", "\\r").replace("\n", "\\n").encode("utf-8", "backslashreplace").decode("utf-8")
+    """Text on one line that prints anywhere: a line end, a control character or a lone surrogate becomes its escape."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
 
 
 def shown(term):
@@ -104,7 +106,8 @@ def shown(term):
 
 
 def rows_of(query, result):
-    """The rows of a draft's result as text: in the query's order when it has one, otherwise sorted."""
+    """The rows of a draft's result as text: a SELECT's in its order when it has one, everything else sorted, because a
+    graph has no order."""
     if result.type == "ASK":
         return ["true"] if result.askAnswer else []
     if result.type == "SELECT":
@@ -113,22 +116,26 @@ def rows_of(query, result):
         rows = [" ".join(f"?{name}={shown(row[name])}" for name in names if row.get(name) is not None)
                 or "(a row with no values)" for row in result.bindings]
     else:
-        rows = [" ".join(shown(term) for term in triple) for triple in result]
+        return sorted(" ".join(shown(term) for term in triple) for triple in result)
     return rows if "orderby" in query else sorted(rows)
 
 
-def draft_lines(graph, queries_dir, name):
-    """Run a draft's query and say what it did, for a person to read. Nothing here is a pass or a failure."""
-    path = queries_dir / name
-    if not path.resolve().is_relative_to(queries_dir.resolve()):
-        return [f"{name}: cannot run: the file is outside the query folder"]
-    n, none, answer, problem = ask(graph, path)
-    if problem:
-        return [f"{name}: {one_line(problem)}"]
-    rows = rows_of(*answer)
+def draft_lines(graph, queries_dir, name, runnable):
+    """Run a draft's query and say what it did, for a person to read. Nothing here is a pass or a failure, and nothing
+    that goes wrong here may stop the run."""
+    try:
+        path = queries_dir / name
+        if name not in runnable or not path.resolve().is_relative_to(queries_dir.resolve()):
+            return ["cannot run: no such query file in the query folder"]
+        n, none, answer, problem = ask(graph, path)
+        if problem:
+            return [one_line(problem)]
+        rows = rows_of(*answer)
+    except Exception as exc:
+        return [f"cannot run: {one_line(str(exc))}"]
     said = f"{n} row(s){', expected none' if none else ''}" if n else f"no rows{', as marked' if none else ''}"
     more = [f"  and {len(rows) - SHOWN} more"] if len(rows) > SHOWN else []
-    return [f"{name}: {said}; a draft counts for nothing", *("  " + row for row in rows[:SHOWN]), *more]
+    return [f"{said}; a draft counts for nothing", *("  " + row for row in rows[:SHOWN]), *more]
 
 
 def check(graph, rows, queries_dir):
@@ -137,6 +144,7 @@ def check(graph, rows, queries_dir):
     failures, statuses, drafts = [], Counter(), []
     seen, registered = set(), set()
     queries_dir = Path(queries_dir)
+    runnable = {path.relative_to(queries_dir).as_posix() for path in queries_dir.rglob("*.rq") if path.is_file()}
     for row in rows:
         q, status = row["question"].strip(), row["status"].strip()
         kind, _, detail = status.partition(":")
@@ -159,12 +167,14 @@ def check(graph, rows, queries_dir):
             failures.append(f"Q{q}: partial must name what the rest waits for")
         if kind == "answerable" and waits:
             failures.append(f"Q{q}: answerable but names something it waits for")
-        if kind not in NO_QUERY:
+        if kind == "drafted":
+            registered.update(names)     # as written: only the exact name of a file in the folder runs
+        if kind in ("answerable", "partial"):
             registered.update(Path(os.path.normpath(name)).as_posix() for name in names)
         for name in names:
             if kind == "drafted":
-                first, *rest = draft_lines(graph, queries_dir, name)
-                drafts += [f"DRAFT Q{q} {first}", *rest]
+                first, *rest = draft_lines(graph, queries_dir, name, runnable)
+                drafts += [one_line(f"DRAFT Q{q} {name}: ") + first, *rest]
                 continue
             n, none, _, problem = ask(graph, queries_dir / name)
             if problem:
@@ -173,7 +183,6 @@ def check(graph, rows, queries_dir):
                 failures.append(f"Q{q} {name}: {n} row(s), expected none")
             elif not none and not n:
                 failures.append(f"Q{q} {name}: no rows")
-    runnable = {path.relative_to(queries_dir).as_posix() for path in queries_dir.rglob("*.rq") if path.is_file()}
     for name in sorted(runnable - registered):
         failures.append(f"{name}: runnable query missing from the question inventory")
     return failures, statuses, drafts
