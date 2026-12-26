@@ -186,8 +186,8 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   after each command.
   Without it, Entire linked some commits of the app to the wrong chat. The script
   writes the prompts and tool calls, without replies, to `~/.cursor/projects/`.
-  It empties them once Entire has saved them with a commit. Your next prompt in
-  Cursor also empties each record that has not changed for a week, saved or not.
+  When the chat commits, it empties what Entire saved. After a commit from
+  elsewhere, it waits for the chat's next command. Your next prompt in Cursor also empties each record that has not changed for a week, saved or not.
   If you commit by hand while Cursor chats are open, Entire can link that commit
   to them. It was tested on macOS only.
 - **Kimi is not set up.** Entire has no hooks for it.
