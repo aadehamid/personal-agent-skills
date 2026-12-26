@@ -40,7 +40,7 @@ such files: set `PYTHONDONTWRITEBYTECODE=1`, or check before the first use.
 ## Upgrade, go back, remove
 
 Keep each version in a folder of its own, with an environment of its own. The links or copies in your agent's skills
-folder decide which version is in use.
+folder decide which skills are in use, and `VIRTUAL_ENV` decides which packages.
 
 1. Unpack the new version beside the old one. Check it as in step 1 above, with its own digest. If `check` ends with
    `REFUSED`, stop: the old version is still in use, and nothing has changed.
@@ -63,4 +63,5 @@ that these steps read or change.
 
 Each optional profile is a candidate of its own, with its own folder. Install it the same way, with the tool in the
 core folder: `python3 -B tools/release_candidate.py check <profile folder> --reviewed <digest>`. To remove a profile,
-delete its links or copies, and its folder. The core does not read it, so it goes on working.
+delete its links or copies, its folder, and the environment that you made for it. If `VIRTUAL_ENV` names that
+environment, set it back to the core's. The core does not read the profile, so it goes on working.
