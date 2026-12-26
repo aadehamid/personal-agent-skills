@@ -1,8 +1,8 @@
 # A "CI Win" pull request waits for a stated measurement
 
-Status: Decided that the automation waits. How the time is measured is the agent's, Proposed.  
+Status: Decided, both that the automation waits and what counts as a gain. The details named below are the agent's.  
 Date: 2026-12-25  
-Answers: [2026-12-25-ci-win-measurement-answers.md](2026-12-25-ci-win-measurement-answers.md)
+Answers: [2026-12-25-ci-win-measurement-answers.md](2026-12-25-ci-win-measurement-answers.md), and item c of [2026-12-25-open-items-answers.md](2026-12-25-open-items-answers.md) for what counts as a gain
 
 ## Context
 
@@ -23,18 +23,23 @@ The owner answered on 25 December 2026:
 
 > yes to 1-3
 
-### How the time is measured (Proposed)
+### What counts as a gain
 
-The owner's answer does not cover these details. They are the agent's proposal, and no reviewer enforces them until the owner decides:
+The agent asked later that day:
+
+> **c.** Count a "CI Win" only when a run beats the fastest of the last five on `main`. I recommend yes.
+
+The owner answered "c. yes".
+
+The question did not name these details. They are how the agent reads the rule:
 
 - The measure is the seconds of a whole `ci` run.
-- The time before is the five newest successful runs on `main`. The time after is a finished, successful run of the head.
-- A gain is established only when the time after is below the fastest of the five.
-- Without an established gain, the pull request can still merge for another reason, without the label.
+- The five runs are the newest successful ones on `main`. The run that has to beat them is a finished, successful run of the pull request's head.
+- Without such a run, the pull request can still merge for another reason, without the label.
 
 ## Consequences
 
-- The decided rule is in [REVIEW_STANDARDS.md](../../REVIEW_STANDARDS.md). The proposed way to measure is only here.
+- The rule that a reviewer applies is in [REVIEW_STANDARDS.md](../../REVIEW_STANDARDS.md).
 - Pull request 262 stays merged. Nobody counts it as a speed gain.
 - A small gain can be real and still not show, because runs on `main` differ by more than 30 seconds.
 - `REVIEW_STANDARDS.md` cannot force the automation to follow it. Its instructions are in the Cursor dashboard, which only the owner can change.

@@ -31,6 +31,9 @@ These are the agent's choices, made under that request. They are not the owner's
 Note, 2026-11-22: [Antigravity is the first independent reviewer](2026-11-22-antigravity-first.md) extends the side-by-side
 choice to Antigravity, which also reviews in its own clone.
 
+Note, 2026-12-25: suggestion 4 is done. The owner approved the rule, and the record on
+[named gates](2026-12-25-gate-consistency.md) describes it.
+
 ## Evidence
 
 Wall times the working agent measured around each script run on the owner's Mac, 2026-11-22 (UTC):

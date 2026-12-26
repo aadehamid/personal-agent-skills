@@ -119,7 +119,9 @@ Without `--part`, the script checks every target.
 `scripts/gates.yaml` lists the gates of this repository: what each one
 protects, where it runs, what it stops, and where a local run differs from CI.
 When a hook or a workflow changes, `scripts/test_gates.py` fails until you read
-its entry again and record the new fingerprint, which the test prints. GitHub itself does not hold back a merge here.
+its entry again and record the new fingerprint, which the test prints. GitHub
+refuses a merge into `main` until the `check` result passes. It does not wait
+for the other gates.
 
 ## Check on Windows
 
@@ -169,7 +171,7 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   which holds up the review scripts that start it. `codex exec` does not stop,
   but until the approval Entire records it only if the run has
   `--dangerously-bypass-hook-trust`. After the approval it needs no flag.
-- **One hook in `.claude/settings.json` is this repository's own (Proposed).** It
+- **One hook in `.claude/settings.json` is this repository's own.** It
   starts `entire-resume.sh` before each tool. Without it, a commit made after a
   stop hook refused a stop had no ID in the tests, nor here while a goal was
   set. With it, such a commit had its ID, also with a real goal. A commit can

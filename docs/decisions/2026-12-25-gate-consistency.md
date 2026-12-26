@@ -1,8 +1,8 @@
 # Each repository names its gates, and a check keeps the list true
 
-Status: Decided. The wording in the skill and this repository's list are the agent's, Proposed.  
+Status: Decided, with the wording in the skill and the rule on GitHub.  
 Date: 2026-12-25  
-Answers: [2026-12-25-older-issues-answers.md](2026-12-25-older-issues-answers.md) for the permission to do the work. The answer of 23 December 2026 on the rule itself is saved privately.
+Answers: [2026-12-25-older-issues-answers.md](2026-12-25-older-issues-answers.md) for the permission to do the work, and items e and g of [2026-12-25-open-items-answers.md](2026-12-25-open-items-answers.md) for the wording and the rule on GitHub. The answer of 23 December 2026 on the rule itself is saved privately.
 
 ## Context
 
@@ -35,9 +35,19 @@ The first quotation is one sentence of a longer private answer, and its line bre
 | 17: its own record, review and pull request | this record |
 | 18: no change to other repositories | the last paragraph; none was changed |
 
+The agent wrote the wording in the skill. The owner accepted it on 25 December 2026: "e. accepted". The list in `scripts/gates.yaml` is the agent's description of what the repository does.
+
+### GitHub requires the check
+
+The agent asked:
+
+> **g.** Turn on the GitHub rule that blocks merges into `main` in `personal-agent-skills` until `check` passes. This changes a GitHub setting, so I need a clear yes.
+
+The owner answered "g. yes". The rule is a ruleset named "main needs a passing check". It asks for one result, `check` from GitHub Actions, on `main`. Nobody can bypass it, the owner included. It does not ask for a review, or for a branch that is up to date with `main`. To take it out, delete that ruleset in the settings of the repository.
+
 ## Evidence
 
-- `gh api repos/aadehamid/personal-agent-skills/branches/main/protection` answered "Branch not protected" on 25 December 2026, and `gh api repos/aadehamid/personal-agent-skills/rulesets` answered `[]`. So GitHub does not hold back a merge when CI fails. The reviewer does, by instruction, and so does the merge script of the way-of-working skill where someone uses it, for the one check it was given. `scripts/gates.yaml` says so.
+- `gh api repos/aadehamid/personal-agent-skills/branches/main/protection` answered "Branch not protected" on 25 December 2026, and `gh api repos/aadehamid/personal-agent-skills/rulesets` answered `[]`. So GitHub did not hold back a merge when CI failed. That evening the agent made the ruleset, and `gh api repos/aadehamid/personal-agent-skills/rules/branches/main` then named `check` as required.
 - The first version of `scripts/test_gates.py` read the settings of each workflow to judge them. A reviewer found 13 weakened copies that it did not report: ten changed a workflow, one the hook and two the list. The second version compares fingerprints. It weakens a copy of the hooks, the workflows and the list, 11 of the reviewer's and the agent's cases among them, and expects each to be reported.
 
 ## Consequences
@@ -47,7 +57,5 @@ The first quotation is one sentence of a longer private answer, and its line bre
 - The check does not see a review, or another gate that no file starts, being taken off the list.
 - The check does not show that a gate ran. It does not see a step taken out of `scripts/check.sh`, which a reviewer sees in the pull request.
 - Three more topics in the comments on issue 241 stay proposals: numerical contracts, whether a verified function is the one that runs, and whether a proof covers the case in question.
-
-## Not decided
-
-- Whether GitHub should require the `check` result before a merge. That is a setting of the repository, and the owner's to change.
+- The rule also covers a push straight to `main`. Nobody has tried one since.
+- The rule may not hold while the repository is private. On 22 November 2026 GitHub refused branch protection here for that reason ([the reading](2026-11-22-faster-checks.md)). Nobody has tried a ruleset on the private repository.
