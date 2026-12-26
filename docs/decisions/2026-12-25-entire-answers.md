@@ -99,3 +99,9 @@ The owner answered:
 > yes to the 7 day clean up. what are we cleaning up by the way?
 
 The agent told the owner what the cleanup empties, and that it leaves project files, commits, Cursor's own chats and Entire's history alone.
+
+The owner then asked:
+
+> can we just delete as soon as entie links to the chat instead of keeping it around
+
+The agent answered "Yes", said that the script empties the lines and does not delete the file, and that the cleanup after 7 days stays for chats without a commit.

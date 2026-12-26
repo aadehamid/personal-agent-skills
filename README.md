@@ -181,11 +181,13 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   still miss its ID after a rebase. The "Entire" part of
   [the tools reference](skills/engineering/way-of-working/references/tools.md)
   says how to find and link one.
-- **Two entries in `.cursor/hooks.json` are this repository's own.** They start
-  `entire-cursor-chat.py` for each prompt and tool call in the Cursor app.
+- **Three entries in `.cursor/hooks.json` are this repository's own.** They start
+  `entire-cursor-chat.py` for each prompt and tool call in the Cursor app, and
+  after each command.
   Without it, Entire linked some commits of the app to the wrong chat. The script
   writes the prompts and tool calls, without replies, to `~/.cursor/projects/`.
-  Your next prompt in Cursor empties each record that has not changed for a week.
+  It empties them once Entire has saved them with a commit. Your next prompt in
+  Cursor also empties each record that has not changed for a week.
   If you commit by hand while Cursor chats are open, Entire can link that commit
   to them. It was tested on macOS only.
 - **Kimi is not set up.** Entire has no hooks for it.
