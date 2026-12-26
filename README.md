@@ -162,10 +162,11 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   file, commit the changed file through a pull request. `.claude/settings.json`
   and `.cursor/hooks.json` also hold entries of this repository's own, named
   below. Keep them.
-- **Transcripts are not uploaded to GitHub.** `push_sessions` is false, because this
-  repository is public. Entire keeps them in the `.git` folder, so a checkout in
-  a folder that syncs, such as Dropbox, syncs them too. A commit that Entire links when it is made still
-  carries an `Entire-Checkpoint` trailer, which holds an ID.
+- **Transcripts are not uploaded to GitHub.** `push_sessions` is false, because
+  this repository is public. Entire keeps them in the `.git` folder, so a
+  checkout in a folder that syncs, such as Dropbox, syncs them too. A commit
+  that Entire links when it is made still carries an `Entire-Checkpoint`
+  trailer, which holds an ID.
 - **Trust the project in Codex, and approve its hooks once.** Start `codex` in
   the main checkout and approve them with `/hooks`. That also covers its
   worktrees. Entire records no Codex session in a project that Codex does not
@@ -186,8 +187,7 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   writes the prompts and tool calls, without replies, to `~/.cursor/projects/`.
   Your next prompt in Cursor empties each record that has not changed for a week.
   If you commit by hand while Cursor chats are open, Entire can link that commit
-  to them. It was tested on macOS only, and the owner has not yet decided
-  whether to keep it.
+  to them. It was tested on macOS only.
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:

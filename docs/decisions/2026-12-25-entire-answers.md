@@ -71,3 +71,31 @@ The agent answered:
 The agent put the last question once more, and the owner answered:
 
 > i confirm the entire design. i hope we tested all these cases to make sure ghey will work as advertised
+
+## 26 December 2026, on the script for the Cursor app
+
+The agent reported that tests 12 and 13 had passed, and named the limits of the script. One of them was:
+
+> - **There's a second copy of each chat on your Mac.** It holds your prompts and the content of files Cursor writes. Only your account can read it, but nothing deletes it automatically.
+
+The owner asked:
+
+> how do we resolve this  There's a second copy of each chat on your Mac.
+
+The agent answered, with a passage on where the owner's checkout is stored left out here:
+
+> We can resolve it by having the recorder empty its own old copies automatically. I tested this in the simulation, and it works.
+>
+> **How it would work:** whenever you send a prompt in Cursor, the recorder looks for copies in that project that haven't changed for 7 days. It wipes your prompts, the commands and the file contents from them, and leaves only blank lines. It only touches files it wrote itself.
+>
+> **Why 7 days:** Entire needs the copy until you commit. A week leaves room for work you haven't committed yet.
+
+The agent later said that the cleanup covers every project, and asked:
+
+> Do you want to keep the Cursor recorder in `personal-agent-skills`, with this 7-day cleanup?
+
+The owner answered:
+
+> yes to the 7 day clean up. what are we cleaning up by the way?
+
+The agent told the owner what the cleanup empties, and that it leaves project files, commits, Cursor's own chats and Entire's history alone.

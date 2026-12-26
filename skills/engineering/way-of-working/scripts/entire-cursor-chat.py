@@ -20,6 +20,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 # Ends every line, so that this script knows its own file from one that Cursor wrote.
@@ -70,20 +71,27 @@ def add(record, line):
     return True
 
 
-def empty_old_records(projects):
-    for record in projects.glob("*/agent-transcripts/*.jsonl"):
-        about = record.lstat()
-        if not stat.S_ISREG(about.st_mode) or about.st_mtime > time.time() - KEEP_SECONDS:
-            continue
-        lines = record.read_bytes().decode("utf-8", "replace").splitlines(keepends=True)
-        if not is_ours(lines):
-            continue
-        emptied = [written(json.loads(line)["role"]) for line in lines]
-        if emptied != lines:
-            part = record.with_suffix(f".{os.getpid()}.part")
-            part.write_bytes("".join(emptied).encode("utf-8"))
-            part.chmod(0o600)
-            part.replace(record)
+def empty_old(record):
+    """Empty the lines of a record that has not changed for a week, and keep their number."""
+    before = record.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_mtime > time.time() - KEEP_SECONDS:
+        return
+    lines = record.read_bytes().decode("utf-8", "replace").splitlines(keepends=True)
+    if not is_ours(lines):
+        return
+    emptied = [written(json.loads(line)["role"]) for line in lines]
+    if emptied == lines:
+        return
+    handle, part = tempfile.mkstemp(suffix=".part", dir=record.parent)  # A new file that only its owner can read.
+    try:
+        with open(handle, "wb") as file:
+            file.write("".join(emptied).encode("utf-8"))
+        now = record.lstat()
+        if (now.st_mtime_ns, now.st_size) == (before.st_mtime_ns, before.st_size):  # Its chat did not go on meanwhile.
+            os.replace(part, record)
+    finally:
+        if os.path.exists(part):
+            os.unlink(part)
 
 
 def main():
@@ -105,10 +113,14 @@ def main():
     if (folder / chat).is_dir():
         return  # Cursor keeps this chat's file here itself.
     folder.mkdir(parents=True, exist_ok=True)
-    if not add(record, line):
+    if event["hook_event_name"] == "beforeSubmitPrompt":
+        for old in projects.glob("*/agent-transcripts/*.jsonl"):  # Before the new line, which makes this record new.
+            try:
+                empty_old(old)
+            except (OSError, ValueError):
+                pass  # The next one can still be emptied.
+    if not add(record, line) or event["hook_event_name"] != "preToolUse":
         return
-    if event["hook_event_name"] != "preToolUse":
-        return empty_old_records(projects)
 
     # Cursor also starts the Claude Code hooks. When those come first, Entire knows the chat without a file.
     state = Path(git("--git-common-dir"), "entire-sessions", f"{chat}.json")

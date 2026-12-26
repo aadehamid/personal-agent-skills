@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for entire-cursor-chat.py: it writes a chat's prompts and tool calls where Entire looks for them, leaves a file
 that Cursor wrote alone, and never refuses a prompt or a tool. A stand-in for `entire` writes down what it was sent."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent / "entire-cursor-chat.py"
 ROOT = SCRIPT.parents[4]
@@ -87,6 +89,7 @@ class Recorder(unittest.TestCase):
                            "input": {"file_path": "/r/a.txt", "path": "/r/a.txt", "contents": "x"}}),
             ("assistant", {"type": "tool_use", "name": "Shell", "input": {"command": "git commit"}}),
             ("user", {"type": "text", "text": "and another"})])
+        self.assertEqual([path for path in self.home.rglob("*") if path.is_file()], [self.record], "no other copy")
 
     def test_only_the_owner_can_read_the_record(self):
         self.prompt()
@@ -147,9 +150,46 @@ class Recorder(unittest.TestCase):
         lines = [json.loads(line) for line in old.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([(line["role"], line["message"]) for line in lines], [("user", {"content": []}), ("assistant", {"content": []})])
         self.assertEqual(old.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(link.is_symlink())
         self.assertEqual([p.read_text(encoding="utf-8") for p in (new, cursors, mixed, target)], [ours, CURSORS, ours + CURSORS, ours])
         self.assertEqual(len(self.lines()), 4, "the chat in use keeps its record")
         self.assertEqual(sorted(p.name for p in old.parent.iterdir()), sorted(p.name for p in (old, new, cursors, mixed, link)))
+
+    def test_a_prompt_in_the_old_chat_itself_empties_what_came_before(self):
+        self.prompt("a secret")
+        self.tool()
+        os.utime(self.record, (time.time() - 8 * 86400,) * 2)
+        self.prompt("later")
+        self.assertNotIn("secret", self.record.read_text(encoding="utf-8"))
+        self.assertEqual([len(json.loads(line)["message"]["content"]) for line in self.record.read_text(encoding="utf-8").splitlines()], [0, 0, 1])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read every file")
+    def test_a_record_that_cannot_be_read_does_not_stop_the_others(self):
+        self.prompt("a secret")
+        shut, others = [self.old(name, 8) for name in "bdf"], [self.old(name, 8) for name in "aceg"]
+        for path in shut:
+            path.chmod(0)
+        self.prompt()
+        for path in others:
+            self.assertNotIn("secret", path.read_text(encoding="utf-8"))
+
+    def test_a_record_that_goes_on_meanwhile_is_left_alone(self):
+        self.prompt("a secret")
+        old = self.old("old", 8)
+        spec = importlib.util.spec_from_file_location("recorder", SCRIPT)
+        recorder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(recorder)
+        real, line = tempfile.mkstemp, recorder.written("assistant", {"type": "text", "text": "new"})
+
+        def meanwhile(**more):
+            recorder.add(old, line)
+            return real(**more)
+
+        text = old.read_text(encoding="utf-8")
+        with mock.patch.object(recorder.tempfile, "mkstemp", meanwhile):
+            recorder.empty_old(old)
+        self.assertEqual(old.read_text(encoding="utf-8"), text + line)
+        self.assertEqual(list(old.parent.iterdir()), [old])
 
     def test_a_chat_goes_on_after_its_record_was_emptied(self):
         self.prompt("a secret")
