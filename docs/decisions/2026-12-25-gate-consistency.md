@@ -1,8 +1,8 @@
 # Each repository names its gates, and a check keeps the list true
 
-Status: Decided, with the wording in the skill and the rule on GitHub. This repository's list of gates and two settings of that rule are the agent's, Proposed.  
+Status: Decided, with the wording in the skill and the rule on GitHub, its settings included. This repository's list of gates is the agent's, Proposed.  
 Date: 2026-12-25  
-Answers: [2026-12-25-older-issues-answers.md](2026-12-25-older-issues-answers.md) for the permission to do the work, and items e and g of [2026-12-25-open-items-answers.md](2026-12-25-open-items-answers.md) for the wording and the rule on GitHub. The answer of 23 December 2026 on the rule itself is saved privately.
+Answers: [2026-12-25-older-issues-answers.md](2026-12-25-older-issues-answers.md) for the permission to do the work, and items e and g of [2026-12-25-open-items-answers.md](2026-12-25-open-items-answers.md) for the wording and the rule on GitHub, and the follow-up of 26 December 2026 in the same file for two settings of that rule. The answer of 23 December 2026 on the rule itself is saved privately.
 
 ## Context
 
@@ -45,7 +45,15 @@ The agent asked:
 
 The owner answered "g. yes". The rule is a ruleset named "main needs a passing check". It asks for one result, `check` from GitHub Actions, on `main`. It does not ask for a review, or for a branch that is up to date with `main`.
 
-The agent chose two settings that the question did not name, so they stay Proposed: nobody can bypass the rule, the owner included, and it also covers a push straight to `main`. To take the rule out, delete that ruleset in the settings of the repository.
+The question did not name two settings that the agent chose. The agent asked about them on 26 December 2026. [The follow-up](2026-12-25-open-items-answers.md#the-follow-up-26-december-2026) has the whole question, with its recommendation and the downside. It ended:
+
+> Do you want to keep both GitHub settings: nobody can skip the check, and it also covers direct pushes to `main`?
+
+The owner answered under number 3, the number of this question:
+
+> 3. I am good with this
+
+To take the rule out, delete that ruleset in the settings of the repository.
 
 ## Evidence
 
