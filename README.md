@@ -181,13 +181,20 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   still miss its ID after a rebase. The "Entire" part of
   [the tools reference](skills/engineering/way-of-working/references/tools.md)
   says how to find and link one.
-- **Two entries in `.cursor/hooks.json` are this repository's own.** They start
-  `entire-cursor-chat.py` for each prompt and tool call in the Cursor app.
+- **Three entries in `.cursor/hooks.json` are this repository's own.** They start
+  `entire-cursor-chat.py` for each prompt and tool call in the Cursor app, and
+  after each command.
   Without it, Entire linked some commits of the app to the wrong chat. The script
   writes the prompts and tool calls, without replies, to `~/.cursor/projects/`.
-  Your next prompt in Cursor empties each record that has not changed for a week.
-  If you commit by hand while Cursor chats are open, Entire can link that commit
-  to them. It was tested on macOS only.
+  When the chat commits, it empties what Entire saved. After a commit from
+  elsewhere, it waits for the chat's next command. Your next prompt in Cursor
+  also empties each record that has not changed for a week, saved or not. If files
+  stay uncommitted that long, their later commit does not show the older prompts
+  and tool calls.
+  Entire can link a commit to another Cursor chat too, if that chat has
+  uncommitted files in the same checkout and was active in the last 24 hours. Give
+  each chat its own worktree, or commit its files first. A commit by hand can be
+  linked to open chats in the same way. It was tested on macOS only.
 - **Kimi is not set up.** Entire has no hooks for it.
 - **Entire's hook decides whether the gate starts.** It leaves the gate out in
   two cases, and says nothing about the gate in either:

@@ -18,6 +18,7 @@ SCRIPT = Path(__file__).resolve().parent / "entire-cursor-chat.py"
 ROOT = SCRIPT.parents[4]
 CHAT = "693f4a7f-31ad-4b20-abbe-80abd5c119c4"
 HOOKS = json.loads((ROOT / ".cursor" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+OURS = ("beforeSubmitPrompt", "preToolUse", "afterShellExecution")
 CURSORS = '{"role":"user","message":{"content":[]}}\n'  # A line that Cursor wrote.
 
 
@@ -52,7 +53,7 @@ class Recorder(unittest.TestCase):
             record = self.folder / f"{chat}.jsonl"
             transcript = str(record) if record.exists() else None
         event = {"conversation_id": chat, "hook_event_name": name, "transcript_path": transcript, **more}
-        command = HOOKS[name if name in ("beforeSubmitPrompt", "preToolUse") else "preToolUse"][0]["command"]
+        command = HOOKS[name if name in OURS else "preToolUse"][0]["command"]
         p = subprocess.run(command, shell=True, input=raw or json.dumps(event).encode(), capture_output=True,
                            cwd=self.repo, env=self.env, timeout=60)
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""), "Cursor must never notice this hook")
@@ -71,6 +72,7 @@ class Recorder(unittest.TestCase):
         before = self.files()
         self.prompt(**more)
         self.tool(**more)
+        self.send("afterShellExecution", **more)
         self.assertEqual(self.files(), before)
 
     def lines(self):
@@ -149,7 +151,6 @@ class Recorder(unittest.TestCase):
         self.prompt()
         lines = [json.loads(line) for line in old.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([(line["role"], line["message"]) for line in lines], [("user", {"content": []}), ("assistant", {"content": []})])
-        self.assertEqual(old.stat().st_mode & 0o777, 0o600)
         self.assertTrue(link.is_symlink())
         self.assertEqual([p.read_text(encoding="utf-8") for p in (new, cursors, mixed, target)], [ours, CURSORS, ours + CURSORS, ours])
         self.assertEqual(len(self.lines()), 4, "the chat in use keeps its record")
@@ -173,23 +174,75 @@ class Recorder(unittest.TestCase):
         for path in others:
             self.assertNotIn("secret", path.read_text(encoding="utf-8"))
 
-    def test_a_record_that_goes_on_meanwhile_is_left_alone(self):
+    def test_a_line_that_is_added_meanwhile_is_not_lost(self):
         self.prompt("a secret")
         old = self.old("old", 8)
         spec = importlib.util.spec_from_file_location("recorder", SCRIPT)
         recorder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(recorder)
-        real, line = tempfile.mkstemp, recorder.written("assistant", {"type": "text", "text": "new"})
+        real, line = recorder.emptied, recorder.written("assistant", {"type": "text", "text": "new"})
 
-        def meanwhile(**more):
+        def meanwhile(first):
             recorder.add(old, line)
-            return real(**more)
+            return real(first)
 
+        with mock.patch.object(recorder, "emptied", meanwhile):
+            recorder.empty(old)
         text = old.read_text(encoding="utf-8")
-        with mock.patch.object(recorder.tempfile, "mkstemp", meanwhile):
-            recorder.empty_old(old)
-        self.assertEqual(old.read_text(encoding="utf-8"), text + line)
-        self.assertEqual(list(old.parent.iterdir()), [old])
+        self.assertNotIn("secret", text)
+        self.assertEqual(text.splitlines(keepends=True)[1:], [line])
+
+        # The chat goes on after the cleanup chose its record and before it reads it.
+        woken = self.old("woken", 8)
+        recorder.add(woken, line)
+        text = woken.read_text(encoding="utf-8")
+        recorder.empty(woken)
+        self.assertEqual(woken.read_text(encoding="utf-8"), text)
+
+    def command(self, **more):
+        self.send("afterShellExecution", command="git commit -m x", **more)
+
+    def test_the_lines_that_entire_saved_are_emptied_after_a_command(self):
+        self.prompt("naïve “secret”")
+        self.tool()
+        self.tool("Shell", {"command": "git commit"})
+        before = self.record.read_bytes().splitlines(keepends=True)
+        self.state(transcript_path=str(self.record), checkpoint_transcript_start=2, checkpoint_transcript_size=len(b"".join(before[:2])))
+        self.command()
+        after = self.record.read_bytes().splitlines(keepends=True)
+        self.assertEqual([len(line) for line in after], [len(line) for line in before], "Entire remembers lines and bytes")
+        self.assertEqual([(json.loads(line)["role"], json.loads(line)["message"]) for line in after[:2]],
+                         [("user", {"content": []}), ("assistant", {"content": []})])
+        self.assertEqual(after[2:], before[2:], "Entire has not saved this line")
+        self.tool()
+        self.assertEqual(len(self.record.read_bytes().splitlines()), 4, "the chat goes on")
+
+    def test_a_command_empties_nothing_that_entire_has_not_saved(self):
+        self.prompt()
+        self.tool()
+        size = self.record.stat().st_size
+        everything = {"transcript_path": str(self.record), "checkpoint_transcript_start": 2, "checkpoint_transcript_size": size}
+        for state in ({}, {**everything, "checkpoint_transcript_start": 0}, {**everything, "checkpoint_transcript_start": -1},
+                      {**everything, "transcript_path": "/another.jsonl"},
+                      {**everything, "checkpoint_transcript_size": size + 1}):  # An earlier file of this name.
+            with self.subTest(state):
+                self.state(**state)
+                before = self.files()
+                self.command()
+                self.assertEqual(self.files(), before)
+        self.state(**everything)
+        with self.record.open("a", encoding="utf-8") as file:
+            file.write(CURSORS)
+        before = self.files()
+        self.command()
+        self.assertEqual(self.files(), before, "Cursor wrote in this file too")
+
+    def test_a_tool_is_recorded_when_the_state_of_entire_cannot_be_read(self):
+        self.prompt()
+        self.state()
+        (self.repo / ".git" / "entire-sessions" / f"{CHAT}.json").write_text("{", encoding="utf-8")
+        self.tool()
+        self.assertEqual(len(self.lines()), 2)
 
     def test_a_chat_goes_on_after_its_record_was_emptied(self):
         self.prompt("a secret")
@@ -244,7 +297,7 @@ class Wiring(unittest.TestCase):
     """The entries in .cursor/hooks.json."""
 
     def setUp(self):
-        self.ours = {name: HOOKS[name][0]["command"] for name in ("beforeSubmitPrompt", "preToolUse")}
+        self.ours = {name: HOOKS[name][0]["command"] for name in OURS}
 
     def test_each_event_starts_the_recorder_before_entire(self):
         path = SCRIPT.relative_to(ROOT).as_posix()
