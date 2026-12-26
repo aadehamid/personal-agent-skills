@@ -15,6 +15,7 @@ with evidence of that defect.
   run that would measure it was still going. That run took 297 seconds, and the
   five newest on `main` took 226 to 270. Decision:
   [2026-12-25-ci-win-measurement.md](docs/decisions/2026-12-25-ci-win-measurement.md).
-  The label counts only when a finished, successful `ci` run of the head takes
-  less time than the fastest of the five newest successful runs on `main`.
-  HOLD until there is such a run or the label is gone.
+  The label counts only when a run beats the fastest of the last five on `main`.
+  HOLD until a run does, or until the label is gone. The record lists details
+  that the owner has not decided, such as whether a failed run on `main` counts.
+  They are advice and no reason to HOLD.

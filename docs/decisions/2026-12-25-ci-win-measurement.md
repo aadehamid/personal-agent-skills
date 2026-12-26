@@ -1,6 +1,6 @@
 # A "CI Win" pull request waits for a stated measurement
 
-Status: Decided, both that the automation waits and what counts as a gain. The details named below are the agent's.  
+Status: Decided, both that the automation waits and what counts as a gain. Three details are Proposed.  
 Date: 2026-12-25  
 Answers: [2026-12-25-ci-win-measurement-answers.md](2026-12-25-ci-win-measurement-answers.md), and item c of [2026-12-25-open-items-answers.md](2026-12-25-open-items-answers.md) for what counts as a gain
 
@@ -31,7 +31,7 @@ The agent asked later that day:
 
 The owner answered "c. yes".
 
-The question did not name these details. They are how the agent reads the rule:
+The question did not name these details, so they stay the agent's proposal, and no reviewer enforces them:
 
 - The measure is the seconds of a whole `ci` run.
 - The five runs are the newest successful ones on `main`. The run that has to beat them is a finished, successful run of the pull request's head.
