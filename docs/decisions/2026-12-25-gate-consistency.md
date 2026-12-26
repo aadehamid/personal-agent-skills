@@ -1,6 +1,6 @@
 # Each repository names its gates, and a check keeps the list true
 
-Status: Decided, with the wording in the skill and the rule on GitHub.  
+Status: Decided, with the wording in the skill and the rule on GitHub. This repository's list of gates is the agent's, Proposed.  
 Date: 2026-12-25  
 Answers: [2026-12-25-older-issues-answers.md](2026-12-25-older-issues-answers.md) for the permission to do the work, and items e and g of [2026-12-25-open-items-answers.md](2026-12-25-open-items-answers.md) for the wording and the rule on GitHub. The answer of 23 December 2026 on the rule itself is saved privately.
 
@@ -35,7 +35,7 @@ The first quotation is one sentence of a longer private answer, and its line bre
 | 17: its own record, review and pull request | this record |
 | 18: no change to other repositories | the last paragraph; none was changed |
 
-The agent wrote the wording in the skill. The owner accepted it on 25 December 2026: "e. accepted". The list in `scripts/gates.yaml` is the agent's description of what the repository does.
+The agent wrote the wording in the skill. The owner accepted it on 25 December 2026: "e. accepted". The question did not name the list in `scripts/gates.yaml`, so the list stays Proposed.
 
 ### GitHub requires the check
 
