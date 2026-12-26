@@ -1,8 +1,8 @@
 # The quote checker reads text with a Markdown parser and an HTML parser
 
-Status: Decided. The details listed as the agent's are Proposed.  
+Status: Decided, with the agent's details.  
 Date: 2026-12-25  
-Answers: [2026-12-25-quote-reader-answers.md](2026-12-25-quote-reader-answers.md)
+Answers: [2026-12-25-quote-reader-answers.md](2026-12-25-quote-reader-answers.md), and item e of [2026-12-25-open-items-answers.md](2026-12-25-open-items-answers.md) for the details
 
 ## Context
 
@@ -23,7 +23,9 @@ So:
 1. The visible text comes from the CommonMark parser (markdown-it-py) and an HTML parser.
 2. `<code>` holds text as written.
 
-### The agent's details (Proposed)
+### The agent's details
+
+The owner accepted these on 25 December 2026: "e. accepted".
 
 - The HTML parser is Python's own `html.parser`. It adds no dependency.
 - `<pre>` follows the same rule as `<code>`.
