@@ -411,7 +411,7 @@ class Places(Base):
 
     def test_a_quoted_field_keeps_its_lines_in_one_record(self):
         for name, sep in (("rules.csv", ","), ("rules.csv", ";"), ("rules.tsv", "\t")):
-            desk = Desk(self, f'one{sep}"File ""now""', f'unless{sep} waived"{sep}x', f"two{sep}Require a receipt", name=name)
+            desk = Desk(self, f'one{sep}"File ""now""', f'unless{sep} waived"{sep}x', f"two{sep}Require a receipt{sep}y", name=name)
             report = desk.claim("File.", 'File ""now""', (1, 1))[2]
             self.assertEqual([e["lines"] for e in report["claims"]], [[1, 2]])
             self.assertEqual([q["kind"] for q in report["claims"][0]["qualifiers"]], ["exception"])
@@ -421,11 +421,11 @@ class Places(Base):
             desk = Desk(self, bad, "two,Require a receipt", 'three,"Must be signed"', name="rules.csv")
             code, out, report = desk.claim("File when due.", "when due", (1, 1))
             self.assertEqual([e["lines"] for e in report["claims"]], [[1, 1]], out)
-            self.assertIn("quotation marks of this table do not pair up", out)
+            self.assertIn("do not show where each record ends", out)
         for plain in ('one,5" pipe,"a, b"', 'one, "a pipe" x, "now'):       # these marks open no quoted field
             desk = Desk(self, plain, "two,Must sign", name="rules.csv")
             self.assertEqual(desk.claim("A pipe.", "pipe", (1, 1))[2]["claims"][0]["lines"], [1, 1])
-            self.assertNotIn("pair up", desk.claim("A pipe.", "pipe", (1, 1))[1])
+            self.assertNotIn("each line was read as a record", desk.claim("A pipe.", "pipe", (1, 1))[1])
 
     def test_one_character_separates_the_fields_of_a_table(self):
         for name, sep, other in (("rules.csv", ",", ";"), ("rules.tsv", "\t", ","), ("rules.csv", ";", ",")):
@@ -440,6 +440,21 @@ class Places(Base):
         self.assertEqual([e["lines"] for e in report["claims"]], [[2, 2]])
         self.assertNotIn("leave out", out)
         self.assertEqual(desk.claim("Pay.", "Pay", (4, 4))[2]["claims"][0]["lines"], [4, 5])
+
+    def test_the_separator_gives_every_record_as_many_fields(self):
+        desk = Desk(self, 'id;code;size,5" pipe,tag,status', '1,x,y,File when due;"open', '2,x,y,Must sign;"', '3,"File provided',
+                    'that the clerk signs",x,y', name="rules.csv")
+        code, out, report = desk.claim("File.", "when due", (2, 2))
+        self.assertEqual([e["lines"] for e in report["claims"]], [[2, 2]])
+        self.assertNotIn("each line was read as a record", out)
+        self.assertEqual(desk.claim("File.", "File", (4, 4))[2]["claims"][0]["lines"], [4, 5])
+
+    def test_records_that_are_not_certain_are_told(self):
+        for lines, want in ((["a,b", '1,"x', 'y"'], ([(1, 1), (2, 3)], True)), (["a", '"x', 'y"'], ([(1, 1), (2, 3)], True)),
+                            (["a,b,c", '1,"x', 'y"'], ([(1, 1), (2, 2), (3, 3)], False)),       # no even separator
+                            (['1,2;"a', 'b";3,4'], ([(1, 1), (2, 2)], False)), (["a,b,c", "1,x"], ([(1, 1), (2, 2)], True)), ([], ([], True))):
+            self.assertEqual(ex.records(lines, ",;\t"), want, lines)
+        self.assertEqual(ex.records(["a\tb\tc", '1\t"x', 'y"'], "\t"), ([(1, 1), (2, 3)], True))
 
     def test_a_withheld_word_does_not_change_what_is_found(self):
         for word in ("File", "Pay"):
@@ -459,7 +474,7 @@ class Places(Base):
                 lines = ["one,File when due", "two,Must sign"]
                 lines.insert(at - 1, hidden)
                 out = Desk(self, *lines, name="rules.csv", restricted_lines=[[at, at]]).claim("File when due.", "when due", (3 - at, 3 - at))[1]
-                self.assertNotIn("pair up", out)
+                self.assertNotIn("each line was read as a record", out)
                 self.assertNotIn("leave out", out)
 
     def test_a_large_table_is_read_in_time(self):

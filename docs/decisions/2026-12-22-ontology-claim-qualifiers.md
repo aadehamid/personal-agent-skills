@@ -66,8 +66,8 @@ This is the agent's account. A project that uses the skill reported two faults i
 The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
 
 - In a file named `.csv` or `.tsv`, each record is a block of its own, also when a quoted field runs over several lines, a blank one included. A table has no headings, so a row that starts with `#` is a row. The rule is in `extract.py`, so `terms.py`, `find_exceptions.py` and `qualifiers.py` follow it too. The other rows still stand beside the claim, for a person to judge.
-- A `.csv` file is separated by commas, or by semicolons or tabs when its first line has more of those outside quotation marks.
-- When the quotation marks do not pair up, each line is read as a record, and the report says so. A guess about where a field ends could join rows again.
+- The fields of a `.csv` file may be separated by commas, semicolons or tabs. The separator is not guessed: it is one that gives every record the same number of fields. When several do, or none does, they must agree on where the records end.
+- Otherwise each line is read as a record, and the report says so. The independent review showed three times that a guess can join rows again.
 - Only lines that may be read decide all this. Otherwise the report could show what a withheld line holds.
 - A quotation over several blocks is read block by block. The report says so, and asks a person whether a limit in one block reaches the others.
 - When one line of the quotation is withheld, nothing of it is read, as before. The message then names no place.

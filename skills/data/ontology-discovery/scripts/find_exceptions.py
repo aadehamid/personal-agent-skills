@@ -89,7 +89,7 @@ def sentences(doc, parts):
             words = unicodedata.normalize("NFC", " ".join(doc.text[a:b].split()))
             out.append({"span": (a, b), "words": words, "heading": heading, "before": before})
             before = words
-        if len(spans) == 1 and is_heading(before):
+        if len(spans) == 1 and is_heading(before) and not doc.table:
             heading = before.lstrip("# ")
     return out, too_long
 

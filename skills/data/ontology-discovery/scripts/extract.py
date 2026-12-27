@@ -29,8 +29,9 @@ match maps back to the original text. Where that cannot give the NFC form of a w
 one), the block is matched as written, and the report lists it for review. Blocks of text are processed apart: a
 blank line ends a block, and a heading line (starting with #) is a block of its own. A file named .csv or .tsv is a
 table: each record is a block of its own, also when a quoted field runs over several lines, because rows are not
-sentences. A .csv file is separated by commas, or by semicolons or tabs when its first line has more of those outside quotation marks. Where the
-quotation marks do not pair up, each line is read as a record, and the report says so.
+sentences. The fields of a .csv file may be separated by commas, semicolons or tabs. The separator is one that gives
+every record as many fields. Where that and the quotation marks do not show where the records end, each line is read as
+a record, and the report says so.
 
 spaCy runs as spacy.blank(language) with a sentencizer and a span ruler, and nothing else: no trained component,
 model download or network. Each match is kept, including nested and competing ones:
@@ -82,8 +83,8 @@ LABELS = ("term", "claim", "exception")
 PIPELINE = ("sentencizer", "span_ruler")
 LANGUAGE = re.compile(r"[a-z]{2,3}")
 HEADING = re.compile(r"\s*#")
-BROKEN_NOTE = ("the quotation marks of this table do not pair up, so each line was read as a record; a person must say where a "
-               "record runs over several lines")
+BROKEN_NOTE = ("the quotation marks and separators of this table do not show where each record ends, so each line was read as "
+               "a record; a person must say where one runs over several lines")
 REPORT_LIMIT = 64 << 20
 MANUAL = ("record the source in the sources record, write the claim by hand from templates/claim.toml and check it "
           "with trace_claim.py, which needs no spaCy")
@@ -253,7 +254,7 @@ class Text:
             previous = start
         # The separators that a table may have, or none for a text. A table has records, and no headings.
         self.table = "" if self.document else {".csv": ",;\t", ".tsv": "\t"}.get(source["path"].lower()[-4:], "")
-        self.broken = False         # blocks() sets it: the quotation marks of a table did not show where its records end
+        self.broken = False         # blocks() sets it: a table does not show where its records end
 
     def heading(self, n):
         return not self.table and HEADING.match(self.line(n))
@@ -296,37 +297,47 @@ def repeating_lines(doc, first, last, runs, names=()):
     return found
 
 
-def records(lines, separator):
-    """The records in the lines of a table, as (first, last) from 1, and whether the quotation marks tell where they end.
-    A quoted field may run over several lines. When the marks do not pair up, each line counts as a record."""
-    before, out, done = csv.field_size_limit(tc.SOURCE_LIMIT), [], 0
+def parsed(lines, separator):
+    """The records in the lines of a table with this separator, as (first, last) from 1, and whether they all have the same
+    number of fields, at least two. None when the quotation marks do not fit."""
+    before, out, widths = csv.field_size_limit(tc.SOURCE_LIMIT), [], set()
     try:
         reader = csv.reader((line + "\n" for line in lines), delimiter=separator, strict=True)
-        for _ in reader:
-            out.append((done + 1, reader.line_num))
-            done = reader.line_num
-        return out, True
+        for row in reader:
+            out.append((out[-1][1] + 1 if out else 1, reader.line_num))
+            widths |= {len(row)} if row else set()      # a blank line is no record
     except csv.Error:
-        return [(n, n) for n in range(1, len(lines) + 1)], False
+        return None
     finally:
         csv.field_size_limit(before)
+    return out, len(widths) == 1 and min(widths) > 1
+
+
+def records(lines, separators):
+    """The records in the lines of a table, as (first, last) from 1, and whether that is certain. A quoted field may run
+    over several lines, and which marks quote a field depends on the separator. The separator is not guessed: it is one
+    that gives every record as many fields, and when several do, or none does, they must agree on the records. If not,
+    each line counts as a record."""
+    found = [parsed(lines, separator) for separator in separators]
+    even = [p for p in found if p and p[1]]
+    if (even or None not in found) and len({tuple(p[0]) for p in even or found}) == 1:
+        return (even or found)[0][0], True
+    return [(n, n) for n in range(1, len(lines) + 1)], False
 
 
 def table_blocks(doc, source, runs, names):
-    """blocks() for a table: each record is a block. Only lines that may be read say where a record ends and what
-    separates its fields, so that nothing shows what a withheld line holds."""
+    """blocks() for a table: each record is a block. Only lines that may be read say where a record ends, so that nothing
+    shows what a withheld line holds."""
     withheld, seen = set(), []
     for first, last in permitted_runs(len(doc.starts), source["ranges"]):
         repeating = repeating_lines(doc, first, last, runs, names)
         withheld |= repeating
         seen += [n for n in range(first, last + 1) if n not in repeating]
-    top = re.sub(r'"[^"]*("|\Z)', "", next((doc.line(n) for n in seen if doc.line(n).strip()), ""))
-    separator = max(doc.table, key=top.count)       # the first of them when the first line has as many of each
     out, start = [], 0
     for i in range(1, len(seen) + 1):
         if i == len(seen) or seen[i] != seen[i - 1] + 1:
-            found, paired = records([doc.line(n) for n in seen[start:i]], separator)
-            doc.broken |= not paired
+            found, certain = records([doc.line(n) for n in seen[start:i]], doc.table)
+            doc.broken |= not certain
             out += [(seen[start + a - 1], seen[start + b - 1]) for a, b in found]
             start = i
     return [(a, b) for a, b in out if any(doc.line(n).strip() for n in range(a, b + 1))], withheld
