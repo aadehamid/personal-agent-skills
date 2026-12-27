@@ -78,7 +78,7 @@ import stat
 import sys
 import tomllib
 import unicodedata
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 if str(Path(__file__).parent) not in sys.path:     # also when this file is run or loaded by its path
     sys.path.insert(0, str(Path(__file__).parent))
@@ -279,11 +279,11 @@ def table_list(value, where, nonempty=True):
 
 
 def inside(base, relative, where):
-    """The real path of a relative path that stays inside base, after following links. A root or a drive by Windows'
-    rules, or a backslash, is refused on every host, so a path is good for all of them or for none."""
-    if (not isinstance(relative, str) or not relative or PureWindowsPath(relative).anchor or "\\" in relative
-            or ONE_LINE_BREAKERS.search(relative)):
-        raise Invalid(f"{where} must be a relative path written with '/'")
+    """The real path of a relative path that stays inside base, after following links. A root, a backslash and a
+    colon in the first part (a drive on Windows) are refused on every host, so a path is good for all or for none."""
+    if (not isinstance(relative, str) or not relative or relative.startswith("/") or "\\" in relative
+            or ":" in relative.split("/")[0] or ONE_LINE_BREAKERS.search(relative)):
+        raise Invalid(f"{where} must be a relative path written with '/', without a colon in its first part")
     real = os.path.realpath(os.path.join(base, relative))
     if os.path.commonpath([real, base]) != base:
         raise Invalid(f"{where} leaves its folder")

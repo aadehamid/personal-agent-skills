@@ -51,7 +51,7 @@ import re
 import subprocess
 import sys
 import tomllib
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 
 VERSION = "verified-properties/1"
 CONFIRMED = ("PROVED", "VERIFIED_WITHIN_BOUNDS", "TESTED")
@@ -82,9 +82,10 @@ def is_text(value):
 
 
 def inside(name):
-    """Whether a path stays below the root it is relative to. Windows' rules find a root or a drive on every host."""
+    """Whether a path stays below the root it is relative to. A colon in the first part is a drive on
+    Windows, so it is outside on every host."""
     parts = name.split("/")
-    return not (PureWindowsPath(name).anchor or "\\" in name or "\0" in name or any(p in ("", ".", "..") for p in parts))
+    return not (":" in parts[0] or "\\" in name or "\0" in name or any(p in ("", ".", "..") for p in parts))
 
 
 def read_map(data, where):

@@ -336,7 +336,7 @@ class Input(Checkout):
     def test_a_path_with_a_root_or_a_drive_is_outside_on_every_host(self):
         for name in ("src", "src/orders.py", "src/a:b.py"):
             self.assertTrue(assurance.inside(name), name)
-        for name in ("C:src", "C:/src", "/src", "//host/share/src", "../src", "src\\orders.py"):
+        for name in ("C:src", "1:src", "notes:1.py", "C:/src", "/src", "//host/share/src", "../src", "src\\orders.py"):
             self.assertFalse(assurance.inside(name), name)
 
     def test_a_map_that_is_not_valid_is_refused(self):

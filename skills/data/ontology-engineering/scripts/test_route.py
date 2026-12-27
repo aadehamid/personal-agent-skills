@@ -412,8 +412,8 @@ class InvalidInput(RouteCase):
                 self.assertIn("ERROR", coordinator[1])
 
     def test_a_target_path_is_read_the_same_way_as_in_a_project_record(self):
-        """A project record (resume.py) and a request name the same files, so roots, drives, backslashes and odd
-        parts get the same answer in both, whatever the host. Only resume.py also limits how long a name is."""
+        """A project record (resume.py) and a request name the same files, so they agree on roots, drives,
+        backslashes and dots, whatever the host."""
         for path, good in (("files/a.md", True), ("a.md", True), ("files/a:b.md", True), ("C:/files/a.md", False),
                            ("C:files/a.md", False), ("c:a.md", False), ("notes:1.md", False), ("/files/a.md", False),
                            ("//host/share/a.md", False), ("files\\a.md", False), ("../a.md", False), ("./a.md", False)):

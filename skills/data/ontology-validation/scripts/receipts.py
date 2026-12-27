@@ -59,7 +59,7 @@ import tomllib
 from bisect import bisect_right
 from datetime import date
 from decimal import Context, Decimal, Inexact, InvalidOperation, localcontext
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 VERSION, REPORT = "receipt-evidence/1", "receipt-evidence-report/1"
 KINDS = ("invoice", "order", "receipt", "threshold", "unit", "authority", "exception", "hold")
@@ -439,8 +439,8 @@ def rows_of(value, where):
 def pinned(folder, entry, where):
     """The bytes of a file inside the setup's folder, when they are the ones that the setup names."""
     name = words(entry["path"], f"{where}: path")
-    if PureWindowsPath(name).anchor or "\\" in name:   # by Windows' rules, so every host gives the same answer
-        raise Invalid(f"{where}: path must stay in the setup's folder and be written with '/'")
+    if name.startswith("/") or "\\" in name or ":" in name.split("/")[0]:   # a drive on Windows; the same on every host
+        raise Invalid(f"{where}: path must stay in the setup's folder, with '/' and no colon in its first part")
     try:
         real = (folder / name).resolve()
     except (OSError, ValueError, RuntimeError) as exc:   # a link that leads to itself is a RuntimeError before 3.13

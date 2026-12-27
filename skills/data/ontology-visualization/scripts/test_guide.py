@@ -749,7 +749,7 @@ class Wrong(Case):
                                ("model", "assumptions = ['The ledger is one file.']", "assumptions = []"),
                                ("model", "gaps = ['Power cuts.']\n", ""), ("run", "'the agent'", "''"), ("run", "'run.txt'", "'/etc/hosts'"),
                                ("run", "'run.txt'", "'C:run.txt'"), ("run", "'run.txt'", "'C:/run.txt'"),
-                               ("run", "'run.txt'", "'docs\\run.txt'"),
+                               ("run", "'run.txt'", "'1:run.txt'"), ("run", "'run.txt'", "'docs\\run.txt'"),
                                ("head", "made =", "terms = { digest = 1 }\nmade ="), ("head", "made =", "terms = 1\nmade ="),
                                ("source", "id = 'D1'", "id = 'D1'\nid = 'D1'")):
             with self.subTest(new):
