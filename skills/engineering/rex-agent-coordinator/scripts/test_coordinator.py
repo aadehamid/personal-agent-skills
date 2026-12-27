@@ -38,7 +38,11 @@ if name == "rex":
         assert args[-2:] == ["program_status", "{}"]
         show("status-" + args[args.index("-b") + 1][-4:])
     elif args[0] == "events":
-        path, at = home / "events", 0
+        while (home / "late").exists() and home.exists():
+            time.sleep(0.02)
+        path = home / "events"
+        at = path.stat().st_size if path.exists() else 0            # like Rex: no event from before the connection
+        print(json.dumps({"type": "session_event", "payload": {"event": {"type": "client_connected"}}}), flush=True)
         ends = (home / "cuts").read_text() if (home / "cuts").exists() else ""
         while ((home / "cuts").read_text() if (home / "cuts").exists() else "") == ends and home.exists():
             data = path.read_bytes() if path.exists() else b""
@@ -287,7 +291,7 @@ class Configuration(Case):
         self.folder.chmod(0o755)
         self.assertIn("mode 700", self.call("status")[1]["refused"])
         self.folder.chmod(0o700)
-        self.call("claim")
+        self.call("claim", "--by", "event")
         for path in self.folder.rglob("*"):
             self.assertEqual(path.stat().st_mode & 0o077, 0, path)
 
@@ -298,6 +302,9 @@ class Configuration(Case):
         with mock.patch.object(c, "WINDOWS", True), mock.patch.object(c.shutil, "which", return_value=elsewhere), self.assertRaises(c.Refused):
             c.program("rex")
         with mock.patch.object(c, "WINDOWS", True), mock.patch.object(c.shutil, "which", return_value=str(Path.cwd() / "rex.exe")), self.assertRaises(c.Refused):
+            c.program("rex")
+        around = os.path.join(str(Path.cwd()), "sub", "..", "rex.exe")
+        with mock.patch.object(c, "WINDOWS", True), mock.patch.object(c.shutil, "which", return_value=around), self.assertRaises(c.Refused):
             c.program("rex")
         with mock.patch.object(c, "WINDOWS", True), mock.patch.object(c.shutil, "which", return_value=str(self.home / "rex.exe")):
             self.assertEqual(c.program("rex"), [str(self.home / "rex.exe")])
@@ -351,6 +358,9 @@ class Check(Case):
         self.assertEqual([p["self"] for p in report["panes"]], [False, False, True])
         self.assertNotIn("SECRET", json.dumps(report))
         self.assertEqual(self.call("discover", "--session", "last")[0], 2)
+        for sessions in (["bad"], [None], [{"session_id": SECRET}], "x"):
+            self.put("sessions", {"sessions": sessions})
+            self.assertEqual(self.call("discover"), (2, {"refused": "Rex does not list its sessions"}))
 
 
 class Status(Case):
@@ -485,7 +495,7 @@ class Running(Case):
         config = self.config()
         self.assertEqual(self.sends(), [["computer", "exec", "--resume", RECIPIENT["url"], "--non-interactive", "--on-interaction",
                                          "fail", "--no-save-assets", "--no-mark-viewed", c.notice_text(config)]])
-        self.assertIn(f"{c.own_command(config, 'claim')} .", c.notice_text(config))
+        self.assertIn(f"{c.own_command(config, 'claim', '--by', 'event')} .", c.notice_text(config))
         self.assertEqual(self.told(), [("one", "done")])
         self.end()
         self.start()                      # a new monitor does not send the same notice again
@@ -504,14 +514,42 @@ class Running(Case):
         self.wait(self.told)
         self.assertEqual(self.told(), [("two", "error")])
 
+    def test_the_same_state_after_a_removed_status_is_news(self):
+        self.start(reconcile=60, tick=1)
+        self.emit(self.report(ONE, "done", 5))
+        self.wait(lambda: len(self.told()) == 1)
+        self.emit(self.event(ONE, "program_status_removed", ids=[""]), self.report(ONE, "done", 7))
+        self.wait(lambda: len(self.told()) == 2)
+        self.assertEqual(self.told(), [("one", "done"), ("one", "done")])
+
     def test_a_lost_stream_starts_again_and_looks_at_once(self):
+        def count(word):
+            return sum(word in args for args in self.calls("rex"))
         self.start(reconcile=60)
+        # The check asks once, the baseline twice, and the look for the first stream twice. That look must be over.
+        self.wait(lambda: count("program_status") >= 5)
+        time.sleep(0.3)
         (self.home / "cuts").write_text("1")
         self.status(ONE, record("done", 5))              # missed by the events
         self.wait(self.told)
-        self.assertGreater(sum("events" in args for args in self.calls("rex")), 1)
+        self.wait(lambda: count("events") > 1)
         self.emit(self.report(TWO, "blocked", 6))        # the new stream works
         self.wait(lambda: len(self.told()) == 2)
+
+    def test_a_change_before_the_stream_delivers_is_found_at_once(self):
+        (self.home / "late").touch()
+
+        def change():       # after the baseline, and before Rex delivers the first event
+            self.wait(lambda: sum("events" in args for args in self.calls("rex")) == 1)
+            time.sleep(0.5)
+            self.status(ONE, record("done", 5))
+            (self.home / "late").unlink()
+        side = threading.Thread(target=change)
+        side.start()
+        self.start(reconcile=60)
+        side.join()
+        self.wait(self.told)
+        self.assertEqual(self.told(), [("one", "done")])
 
     def test_a_very_long_line_is_skipped_and_the_next_one_is_read(self):
         self.start(reconcile=60)
@@ -639,7 +677,7 @@ class Sending(Case):
             "an unknown session state": lambda: self.session(status="new"),
             "another session": lambda: self.session(id=uuid("cc03")),
             "no session": lambda: (self.home / "session").unlink(),
-            "a coordinator turn holds the lease": lambda: self.call("claim"),
+            "a coordinator turn holds the lease": lambda: self.call("claim", "--by", "event"),
             "STOP": lambda: self.box.stop.touch(),
             "the monitor is stopping": self.stopping.set,
             "expired": lambda: setattr(self.config_now, "expires", c.now()),
@@ -696,6 +734,17 @@ class Sending(Case):
                 mock.patch.object(c.Perplexity, "look", return_value=(True, True)), mock.patch.object(c.subprocess, "Popen", popen):
             self.assertEqual(self.delivery.once(), "last send: not started")
 
+    def test_what_happens_during_the_last_question_to_rex_still_stops_the_send(self):
+        lease = {"token": "t", "by": "fallback", "until": time.time() + 60}
+        for name, words, happens in (("stop", "stopped or expired", self.box.stop.touch), ("stopping", "stopped or expired", self.delivery.stopping.set),
+                                     ("lease", "holds the lease", lambda: c.write_json(self.folder / "lease.json", lease))):
+            answers = iter([lambda: None, happens])
+            with self.subTest(name), mock.patch.object(self.delivery, "at_rest", side_effect=lambda: next(answers)() or True):
+                self.assertIn(words, self.delivery.once())
+            self.assertEqual(self.sends(), [])
+            self.box.stop.unlink(missing_ok=True)
+            self.delivery.stopping.clear()
+
     def test_a_busy_coordinator_is_asked_less_often(self):
         waits = []
         answers = iter([c.NOT_AT_REST] * 4 + [c.TURN_RUNS] * 8 + ["nothing to send"] * 2)
@@ -728,6 +777,7 @@ class Sending(Case):
 
 class Turns(Case):
     def test_two_turns_do_not_overlap(self):
+        self.store()
         code, first = self.call("claim", "--by", "event")
         self.assertEqual(code, 0)
         code, second = self.call("claim", "--by", "fallback")
@@ -738,17 +788,34 @@ class Turns(Case):
 
     def test_a_claim_that_fails_leaves_no_lease(self):
         config, store = self.config(), self.store()
-        options = c.parser().parse_args(["claim", "--config", "x"])
+        options = c.parser().parse_args(["claim", "--by", "event", "--config", "x"])
         for name in ("collect_for_claim", "summary"):
             with self.subTest(name), mock.patch.object(c, "collect_for_claim", return_value=""), \
                     mock.patch.object(c, name, side_effect=OSError), self.assertRaises(OSError):
                 c.cmd_claim(options, config, None, TIMES, store)
             self.assertIsNone(store.lease(config.lease_minutes))
 
+    def test_a_late_failure_does_not_take_the_lease_of_the_next_turn(self):
+        config, store = self.config(), self.store()
+        other = {"token": "other", "by": "event", "until": time.time() + 60}
+
+        def fails(*_):
+            c.write_json(self.folder / "lease.json", other)
+            raise OSError
+        with mock.patch.object(c, "collect_for_claim", fails), self.assertRaises(OSError):
+            c.cmd_claim(c.parser().parse_args(["claim", "--by", "event", "--config", "x"]), config, None, TIMES, store)
+        self.assertEqual(store.lease(60), other)
+
+    def test_a_claim_that_looks_is_not_taken_for_a_monitor(self):
+        with self.store().collecting():
+            self.assertFalse(self.store().monitor_runs())
+            self.assertIn("no monitor runs", self.call("probe", "--send")[1]["refused"])
+            self.assertIn("uses this state_dir", self.call("run")[1]["refused"])
+
     def test_many_claims_at_the_same_time_give_one_lease(self):
         config, store, codes = self.config(), self.store(), []
         store.stop.touch()                          # so that no claim spends time on Rex
-        options = c.parser().parse_args(["claim", "--config", "x"])
+        options = c.parser().parse_args(["claim", "--by", "event", "--config", "x"])
         threads = [threading.Thread(target=lambda: codes.append(c.cmd_claim(options, config, None, TIMES, store)[0])) for _ in range(8)]
         for thread in threads:
             thread.start()
@@ -775,22 +842,22 @@ class Turns(Case):
         before = len(self.calls("rex"))
         self.status(ONE, record("blocked", 5))
         self.store().stop.touch()
-        code, report = self.call("claim")
+        code, report = self.call("claim", "--by", "event")
         self.assertEqual((code, report["collected"], report["pending"]), (0, "no: stopped or expired", []))
         self.store().stop.unlink()
         self.call("release", report["claimed"])
         with mock.patch.object(c.shutil, "which", return_value=None):
-            code, report = self.call("claim", tools=False)
+            code, report = self.call("claim", "--by", "event", tools=False)
         self.assertEqual((code, report["collected"]), (0, "no: rex is not installed"))
         self.call("release", report["claimed"])
         self.raw["expires"] = "2020-01-01T00:00:00Z"
-        self.assertEqual(self.call("claim")[1]["collected"], "no: stopped or expired")
+        self.assertEqual(self.call("claim", "--by", "event")[1]["collected"], "no: stopped or expired")
         self.assertEqual(len(self.calls("rex")), before)
 
     def test_an_acknowledged_notice_is_no_longer_open(self):
         self.collector().reconcile()
         self.status(ONE, record("done", 5))
-        key = self.call("claim")[1]["pending"][0]["id"]
+        key = self.call("claim", "--by", "event")[1]["pending"][0]["id"]
         self.assertEqual(self.call("ack", "f" * 16, "--as", "handled")[0], 2)
         self.assertEqual(self.call("ack", "../../x", "--as", "handled")[0], 2)
         self.assertEqual(self.call("ack", key, "--as", "probe")[0], 2)
@@ -801,21 +868,27 @@ class Turns(Case):
     def test_a_file_that_is_no_notice_is_counted_and_never_shown(self):
         store = self.store()
         for name, text in (("a", "no json"), ("b", "[]"), ("c", json.dumps({"id": "0" * 16, "worker": "one", "state": SECRET, "at": at(1)})),
-                           ("d", json.dumps({"id": "0" * 16, "worker": SECRET, "state": "done", "at": at(1)}))):
+                           ("d", json.dumps({"id": "0" * 16, "worker": SECRET, "state": "done", "at": at(1)})),
+                           ("e", json.dumps({"id": "0" * 16, "worker": "one", "state": "done", "at": at(1), "code": SECRET})),
+                           ("f", json.dumps({"id": "0" * 16, "worker": "probe", "state": "probe", "at": at(1), "code": SECRET})),
+                           ("g", json.dumps({"id": "0" * 16, "worker": "probe", "state": "probe", "at": at(1)})),
+                           ("h", json.dumps({"id": 10 ** 15, "worker": "one", "state": "done", "at": at(1)})),
+                           ("i", json.dumps({"id": "0" * 16, "worker": "probe", "state": "done", "at": at(1), "code": "0" * 8}))):
             (store.inbox / f"{name}.json").write_text(text, encoding="utf-8")
         report = self.call("status")[1]
-        self.assertEqual((report["unreadable_inbox_files"], report["pending"]), (4, []))
+        self.assertEqual((report["unreadable_inbox_files"], report["pending"]), (9, []))
         self.assertNotIn("SECRET", json.dumps(report))
 
 
 class Proof(Case):
     def test_a_new_monitor_is_healthy_at_once(self):
         started = time.monotonic()
-        self.start(reconcile=300, tick=1)
+        self.start(reconcile=300, tick=3)
         self.wait(lambda: self.call("status")[0] == 0)
-        self.assertLess(time.monotonic() - started, 4)      # not only after 5 ticks, when event looks are spaced
+        self.assertLess(time.monotonic() - started, 14)     # not only after 5 ticks, when event looks are spaced
 
     def test_only_an_acknowledged_probe_proves_the_wake_up(self):
+        self.store()
         self.assertIn("no monitor runs", self.call("probe", "--send")[1]["refused"])
         self.start()
         self.assertIn("--send", self.call("probe")[1]["refused"])
@@ -828,11 +901,20 @@ class Proof(Case):
         self.assertIn("not tested", report["coordinator_wake"])          # sent, and a status is seen: still no proof
         self.assertIn("code", self.call("ack", key, "--as", "probe", "--code", "guess")[1]["refused"])
         self.assertEqual(self.call("ack", key, "--as", "handled")[0], 2)
-        code = self.call("claim")[1]["pending"][0]["code"]
+        code = self.call("claim", "--by", "event")[1]["pending"][0]["code"]
         self.assertEqual(self.call("ack", key, "--as", "probe", "--code", code)[0], 0)
         self.assertTrue(self.call("status")[1]["coordinator_wake"].startswith("tested"))
         self.raw["coordinator"]["recipient"]["id"] = uuid("cc05")
         self.assertIn("not tested", self.call("status")[1]["coordinator_wake"])     # another recipient
+
+    def test_a_failed_send_or_another_turn_proves_no_wake_up(self):
+        config, store = self.config(), self.store()
+        for outcome, by, words in (("not started", "event", "not tested"), ("exit 3", "event", "not tested"), ("finished", "fallback", "not tested"),
+                                   ("finished", "", "not tested"), ("finished", "event", "tested: ")):
+            with self.subTest(outcome=outcome, by=by):
+                store.record({"attempt": "a", "at": c.stamp(c.now()), "recipient": config.recipient_mark, "notices": ["0" * 16], "outcome": outcome})
+                c.write_json(store.acks / f"{'0' * 16}.json", {"disposition": "probe", "at": c.stamp(c.now()), "by": by})
+                self.assertTrue(c.wake_evidence(config, store).startswith(words))
 
     def test_the_health_of_a_running_and_of_a_silent_monitor(self):
         self.start()
@@ -878,6 +960,25 @@ class Cleanup(Case):
         self.assertEqual(self.call("cleanup", "--yes")[0], 0)
         self.assertFalse(self.folder.exists())
         self.assertTrue(self.path.exists())
+        for command in (("status",), ("claim", "--by", "fallback"), ("stop",)):      # a schedule that was left behind makes nothing new
+            self.assertIn("cleanup removed it", self.call(*command)[1]["refused"])
+        self.assertFalse(self.folder.exists())
+
+    def test_it_waits_for_no_live_turn(self):
+        self.store()
+        self.assertEqual(self.call("claim", "--by", "person")[0], 0)
+        self.assertIn("holds the lease", self.call("cleanup", "--yes")[1]["refused"])
+        self.assertTrue((self.folder / "lease.json").exists())
+
+
+class Files(Case):
+    def test_files_have_the_same_line_ends_everywhere(self):
+        store = self.store()
+        store.record({"attempt": "a"})
+        store.add({"id": "0" * 16, "worker": "one", "state": "done", "at": at(1)})
+        for path in (self.folder / "ledger.jsonl", *store.inbox.iterdir()):
+            self.assertNotIn(b"\r", path.read_bytes())
+            self.assertTrue(path.read_bytes().endswith(b"\n"))
 
 
 class Source(unittest.TestCase):

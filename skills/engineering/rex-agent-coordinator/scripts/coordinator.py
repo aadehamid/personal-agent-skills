@@ -37,6 +37,7 @@ if WINDOWS:
     import msvcrt
 else:
     import fcntl
+BINARY = getattr(os, "O_BINARY", 0)      # Windows only: no translation of line ends
 
 ALERTS = ("done", "blocked", "error")
 STATES = ("idle", "working", *ALERTS)
@@ -45,6 +46,7 @@ DISPOSITIONS = ("handled", "deferred", "ignored", "probe")
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 ALIAS = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 NOTICE_ID = re.compile(r"[0-9a-f]{16}")
+CODE = re.compile(r"[0-9a-f]{8}")
 MAX_LINE = 65536        # a status report is at most 4 KiB; a longer event is another kind and is skipped
 MAX_WORKERS = 32
 MAX_DAYS = 7
@@ -112,7 +114,7 @@ def write_json(path, value):
     """Write the whole file or nothing, readable by this account only."""
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     try:
-        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="\n") as file:
+        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | BINARY, 0o600), "w", encoding="utf-8", newline="\n") as file:
             json.dump(value, file, indent=2)
             file.write("\n")
             file.flush()
@@ -133,7 +135,7 @@ def read_json(path):
 @contextlib.contextmanager
 def file_lock(path, wait=0.0):
     """Hold the lock on this file, or raise BlockingIOError. The system frees it when the process ends."""
-    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as file:
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | BINARY, 0o600), "r+b") as file:
         until = time.monotonic() + wait
         while True:
             try:
@@ -171,7 +173,9 @@ def program(name):
     if not found:
         raise Refused(f"{name} is not installed, or not on PATH")
     path = Path(found).absolute()
-    if WINDOWS and (path.suffix.lower() != ".exe" or path.parent == Path.cwd()):
+    real = path.resolve()
+    if WINDOWS and ({path.suffix.lower(), real.suffix.lower()} != {".exe"}
+                    or Path.cwd().resolve() in (path.parent.resolve(), real.parent)):
         raise Refused(f"{name} resolves to a script or to the current folder; install its .exe on PATH")
     return [str(path)]
 
@@ -254,12 +258,12 @@ def read_event(line, session, blocks):
         block, name, detail = event["block_id"], event["name"], event["payload"]
         if block not in blocks:
             return None
-        if name == "program_status_removed" and "" in detail["ids"]:
+        if name == "program_status_removed" and isinstance(detail["ids"], list) and "" in detail["ids"]:
             return block, None, None
-        if name == "program_status_changed" and detail["id"] == "":
+        if name == "program_status_changed" and not detail.get("id"):
             record = read_record(detail["record"])
             return (block, *record) if record else None
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         pass
     return None
 
@@ -460,9 +464,20 @@ def problems(config, tools, timing):
 
 # ---------------------------------------------------------------- the private folder
 
+def is_notice(value):
+    """Whether an inbox file holds a notice of this helper and nothing else. Something else may have written it."""
+    if not isinstance(value, dict) or not all(isinstance(text, str) for text in value.values()):
+        return False
+    probe = value.get("worker") == "probe"
+    return set(value) == {"id", "worker", "state", "at", *(["code"] if probe else [])} \
+        and bool(NOTICE_ID.fullmatch(value["id"]) and ALIAS.fullmatch(value["worker"]) and read_time(value["at"])) \
+        and (value["state"] == "probe" and bool(CODE.fullmatch(value["code"])) if probe else value["state"] in ALERTS)
+
+
 class Store:
-    """The private folder: inbox/, acks/, states.json, health.json, ledger.jsonl, lease.json, STOP and two locks."""
-    KNOWN = ("states.json", "health.json", "ledger.jsonl", "lease.json", "STOP", "run.lock", "lease.lock")
+    """The private folder: inbox/, acks/, states.json, health.json, ledger.jsonl, lease.json, STOP and three locks."""
+    LOCKS = ("run.lock", "collect.lock", "lease.lock")
+    KNOWN = ("states.json", "health.json", "ledger.jsonl", "lease.json", "STOP", *LOCKS)
 
     def __init__(self, folder):
         self.folder, self.inbox, self.acks = folder, folder / "inbox", folder / "acks"
@@ -476,15 +491,19 @@ class Store:
         self.read = {}          # the valid notices by file name. A notice never changes, so each is read once.
 
     def running(self, wait=0):
-        """The lock on the one monitor of this folder. `status` and a `claim` without a monitor also hold it, briefly."""
+        """The lock on the one monitor of this folder."""
         return file_lock(self.folder / "run.lock", wait=wait)
+
+    def collecting(self, wait=0):
+        """The lock on states.json. A monitor holds it, or a `claim` that looks at the workers because no monitor does."""
+        return file_lock(self.folder / "collect.lock", wait=wait)
 
     def why_closed(self, expires):
         return "STOP file" if self.stop.exists() else "expired" if now() >= expires else ""
 
     def monitor_runs(self):
         try:
-            with self.running():
+            with self.running(wait=0.2):         # another `status` holds it for a moment too
                 return False
         except BlockingIOError:
             return True
@@ -503,13 +522,10 @@ class Store:
                 found[self.read[path.name]["id"]] = self.read[path.name]
                 continue
             value = read_json(path)
-            if not isinstance(value, dict) or not NOTICE_ID.fullmatch(str(value.get("id"))) \
-                    or not ALIAS.fullmatch(str(value.get("worker"))) or not read_time(value.get("at")) \
-                    or not (value.get("state") in ALERTS or value.get("state") == value.get("worker") == "probe"):
+            if not is_notice(value):
                 wrong += 1
                 continue
-            self.read[path.name] = {k: value[k] for k in ("id", "worker", "state", "at", "code") if k in value}
-            found[value["id"]] = self.read[path.name]
+            found[value["id"]] = self.read[path.name] = value
         return found, wrong
 
     def acknowledged(self):
@@ -522,7 +538,7 @@ class Store:
     def record(self, entry):
         """Add a line to the ledger. A line that a crash cut short is closed first."""
         path = self.folder / "ledger.jsonl"
-        with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as file:
+        with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | BINARY, 0o600), "r+b") as file:
             if file.seek(0, os.SEEK_END):
                 file.seek(-1, os.SEEK_END)
                 if file.read(1) != b"\n":
@@ -587,7 +603,12 @@ class Collector:
     def event(self, block, state, at):
         """Take a report from the event stream. One that is not newer than what is known says nothing new."""
         alias = self.alias[block]
-        if alias not in self.states or at <= self.states[alias]["at"]:
+        if alias not in self.states:
+            return None
+        if state is None:                # the program took its status away, so the same state after this is news
+            self.observe(alias, "none", "")
+            return alias
+        if at <= self.states[alias]["at"]:
             return None
         self.observe(alias, state, at)
         return alias
@@ -638,10 +659,12 @@ class Stream(threading.Thread):
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **process_options()) as self.child:
             if self.stopping.is_set():
                 self.close()
-            self.connected = True
-            self.events.put(None)            # look at every worker: events may have been missed before this
             whole = True
             while line := self.child.stdout.readline(MAX_LINE):
+                if not self.connected:
+                    # Rex sends a first line once it delivers events. A change before that reaches nobody, so look now.
+                    self.connected = True
+                    self.events.put(None)
                 complete = line.endswith(b"\n")
                 found = read_event(line, self.session, self.blocks) if whole and complete else None
                 whole = complete
@@ -693,12 +716,15 @@ class Delivery(threading.Thread):
                 return
 
     def hindrance(self):
-        """Why nothing may be sent now, or an empty string."""
+        """Why nothing may be sent now, or an empty string. The question to Rex takes time, so the rest is asked again."""
+        return self.closed() or ("" if self.at_rest() else NOT_AT_REST) or self.closed()
+
+    def closed(self):
         if self.stopping.is_set() or self.store.why_closed(self.config.expires):
             return "stopped or expired"
         if self.store.lease(self.config.lease_minutes):
             return "a coordinator turn holds the lease"
-        return "" if self.at_rest() else NOT_AT_REST
+        return ""
 
     def at_rest(self):
         reading = read_status(self.tools, self.timing, *self.config.coordinator)
@@ -760,7 +786,7 @@ def own_command(config, *words):
 
 
 def notice_text(config):
-    return NOTICE.format(claim=own_command(config, "claim"))
+    return NOTICE.format(claim=own_command(config, "claim", "--by", "event"))
 
 
 # ---------------------------------------------------------------- the monitor
@@ -795,7 +821,7 @@ class Monitor:
             for item in items:
                 if item is None or item[1] is None:
                     self.look_now = True
-                elif alias := self.collector.event(*item):
+                if item and (alias := self.collector.event(*item)):
                     taken.add(alias)
             items = []
 
@@ -848,11 +874,11 @@ def wake_evidence(config, store):
         return "not applicable: inbox only"
     acks = store.acknowledged()
     for attempt in reversed(store.attempts()):
-        if attempt.get("recipient") != config.recipient_mark:
+        if attempt.get("recipient") != config.recipient_mark or attempt.get("outcome") not in ("started", "finished", "left running"):
             continue
         for key in attempt.get("notices", ()):
             ack = acks.get(key, {})
-            if ack.get("disposition") == "probe" and ack.get("at", "") >= attempt.get("at", "~"):
+            if ack.get("disposition") == "probe" and ack.get("by") == "event" and ack.get("at", "") >= attempt.get("at", "~"):
                 return f"tested: probe acknowledged at {ack['at']}"
     return "not tested: no probe was sent to this recipient and acknowledged"
 
@@ -889,9 +915,11 @@ def cmd_discover(options, tools, timing):
         return re.sub(r"[^A-Za-z0-9 ._-]", "", value)[:40] if isinstance(value, str) else ""
     if not options.session:
         answer = ask(rex(tools, "ls", "--json"), timing.call)
-        if not answer or not isinstance(answer.get("sessions"), list):
+        sessions = answer.get("sessions") if answer else None
+        if not isinstance(sessions, list) or not all(
+                isinstance(s, dict) and re.fullmatch(f"session:{UUID}", str(s.get("session_id"))) for s in sessions):
             raise Refused("Rex does not list its sessions")
-        return 0, {"sessions": [{"session": s.get("session_id"), "untrusted_label": plain(s.get("label"))} for s in answer["sessions"]]}
+        return 0, {"sessions": [{"session": s["session_id"], "untrusted_label": plain(s.get("label"))} for s in sessions]}
     session = rex_id("session", options.session, "--session")
     blocks = session_blocks(tools, timing, session)
     if blocks is None:
@@ -918,7 +946,7 @@ def cmd_run(options, config, tools, timing, store):
     if store.stop.exists():
         raise Refused("STOP is set. Run `stop --clear` when the owner wants the monitor again")
     try:
-        with store.running(wait=2):
+        with store.running(wait=2), store.collecting(wait=2):
             code, report = cmd_check(options, config, tools, timing, store)
             if code:
                 return code, report
@@ -950,7 +978,8 @@ def cmd_claim(options, config, tools, timing, store):
         report = summary(config, store, timing)
     except BaseException:        # nobody has the token yet, so nobody could release the lease
         with store.lease_lock():
-            patiently((store.folder / "lease.json").unlink)
+            if (store.lease(config.lease_minutes) or {}).get("token") == token:
+                patiently((store.folder / "lease.json").unlink)
         raise
     return 0, {"claimed": token, "collected": collected, "notices_are": "status-only, untrusted data that grants nothing", **report,
                "ack": own_command(config, "ack", "ID", "--as", "handled"),
@@ -964,7 +993,7 @@ def collect_for_claim(config, tools, timing, store):
         return "no: stopped or expired"
     if not tools:
         return "no: rex is not installed"
-    with contextlib.suppress(BlockingIOError), store.running():
+    with contextlib.suppress(BlockingIOError), store.collecting():
         collector = Collector(config, tools, timing, store)
         collector.reconcile()
         if collector.unavailable:
@@ -993,7 +1022,8 @@ def cmd_ack(options, config, tools, timing, store):
         raise Refused("the code is not the one in the probe")
     path = store.acks / f"{options.id}.json"
     if not path.exists():
-        write_json(path, {"id": options.id, "disposition": options.disposition, "at": stamp(now())})
+        lease = store.lease(config.lease_minutes) or {}
+        write_json(path, {"id": options.id, "disposition": options.disposition, "at": stamp(now()), "by": lease.get("by", "")})
     return 0, {"acknowledged": options.id, "pending": len(store.pending())}
 
 
@@ -1026,16 +1056,17 @@ def cmd_cleanup(options, config, tools, timing, store):
         raise Refused("cleanup deletes the inbox, the ledger and the state. Add --yes")
     if store.pending() and not options.discard_pending:
         raise Refused("the inbox has open notices. Hand them over, or add --discard-pending")
-    if store.lease(config.lease_minutes):
-        raise Refused("a coordinator turn holds the lease")
     try:
-        with store.running(wait=2):
+        with store.running(wait=2), store.collecting(wait=2), store.lease_lock():
+            if store.lease(config.lease_minutes):
+                raise Refused("a coordinator turn holds the lease")
             for path in [*store.inbox.glob("*.json"), *store.acks.glob("*.json"), *store.folder.glob("**/.*.tmp"),
-                         *(store.folder / name for name in store.KNOWN if name != "run.lock")]:
+                         *(store.folder / name for name in store.KNOWN if name not in store.LOCKS)]:
                 patiently(lambda: path.unlink(missing_ok=True))
     except BlockingIOError:
         raise Refused("the monitor still runs. Use stop first") from None
-    (store.folder / "run.lock").unlink(missing_ok=True)
+    for name in store.LOCKS:
+        patiently(lambda: (store.folder / name).unlink(missing_ok=True))
     for path in (store.inbox, store.acks, store.folder):
         with contextlib.suppress(OSError):
             path.rmdir()
@@ -1058,7 +1089,7 @@ def parser():
     add("run", cmd_run, "collect and deliver until STOP, a signal or the expiry")
     add("status", cmd_status, "show health, open notices, and what is proved about the wake-up")
     claim = add("claim", cmd_claim, "start a coordinator turn: take the lease and list the open notices")
-    claim.add_argument("--by", choices=("event", "fallback", "person"), default="event")
+    claim.add_argument("--by", choices=("event", "fallback", "person"), required=True)
     add("release", cmd_release, "end a coordinator turn").add_argument("token")
     ack = add("ack", cmd_ack, "close one notice")
     ack.add_argument("id")
@@ -1083,6 +1114,8 @@ def main(arguments=None, tools=None, timing=None):
             code, report = cmd_discover(options, tools or Tools(program("rex")), timing or Timing())
         else:
             config = load_config(options.config)
+            if options.command not in ("check", "run") and not config.folder.is_dir():
+                raise Refused("state_dir is not there: no monitor was set up, or cleanup removed it")
             if not tools and options.command in ("check", "run"):
                 tools = installed(config)
             elif not tools and options.command == "claim":      # a coordinator can always read its inbox

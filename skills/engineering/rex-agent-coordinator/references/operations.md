@@ -37,7 +37,7 @@ JSON. An unknown field or a short ID is refused.
 | `states.json`, `health.json` | The last status of each worker, and the monitor's last sign of life |
 | `lease.json` | The coordinator turn that is at work |
 | `STOP` | Ends the monitor and refuses a new one. `stop` makes it, and `stop --clear` removes it. An empty file made by hand works too. |
-| `run.lock`, `lease.lock` | Held by one monitor and by one claim. The system frees them when a process ends. |
+| `run.lock`, `collect.lock`, `lease.lock` | Held by the one monitor, by whoever looks at the workers, and by one claim for a moment. The system frees them when a process ends. |
 
 ## When `status` exits 1
 

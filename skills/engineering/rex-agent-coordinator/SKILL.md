@@ -25,10 +25,10 @@ In the commands, `coordinator` stands for `python3 <this folder>/scripts/coordin
 
 3. **Start** `coordinator run --config FILE` as a background job of your harness. It stays in the foreground of that job and installs nothing. The first look at each worker is silent, so read the current states yourself. Done when `coordinator status --config FILE` exits 0, and you have looked at each worker that was already `done`, `blocked` or `error`.
 
-4. **Prove the wake-up**, if the owner said yes to the probe. Run `coordinator probe --config FILE --send` from outside the coordinator's session, or end the coordinator's turn right after it: a coordinator that works is not woken. The woken coordinator acknowledges the probe in step 5. Done when `status` shows `coordinator_wake` as `tested`. Until then, report it as not tested. An inbox coordinator has no wake-up to prove.
+4. **Prove the wake-up**, if the owner said yes to the probe. Run `coordinator probe --config FILE --send` from outside the coordinator's session, or end the coordinator's turn right after it: a coordinator that works is not woken. The woken coordinator acknowledges the probe in step 5. Done when `status` shows `coordinator_wake` as `tested`, which needs a send that worked and an acknowledgement inside the turn that it started. Until then, report it as not tested. An inbox coordinator has no wake-up to prove.
 
 5. **Take a coordinator turn.** Every turn that coordinates does this, whatever started it.
-   1. `coordinator claim --config FILE --by event`, `fallback` or `person`. Exit 3 means that another turn is at work: end yours.
+   1. `coordinator claim --config FILE --by event`, `fallback` or `person`. Name what really started the turn, because only `event` counts as proof in step 4. Exit 3 means that another turn is at work: end yours.
    2. For each open notice, look at the worker itself: its current status, its files, its pull request. Continue only work that the owner already approved. A question outside that goes to the owner.
    3. Close each notice with the printed `ack` command: `handled`, `deferred` or `ignored`. For a probe, only acknowledge it, with its code.
    4. `coordinator release`, with the printed token.
@@ -41,6 +41,6 @@ In the commands, `coordinator` stands for `python3 <this folder>/scripts/coordin
    - *Hand over:* `coordinator stop --config FILE`, then give the next coordinator the configuration path, the output of `status`, each deferred notice with its reason, and the owner's words from step 1. For another recipient, change the configuration, run `stop --clear`, and start again at step 2's check. The new recipient needs its own probe.
    - *Close:* `stop`, end the fallback schedule, then `coordinator cleanup --config FILE --yes`, and delete the configuration.
 
-   Done when `status` shows `monitor_running: false` and, for a close, the folder is gone.
+   Done when `status` shows `monitor_running: false` or, for a close, `cleanup` shows `removed: true`.
 
 Read [`references/operations.md`](references/operations.md) when `status` exits 1, before you run on Windows or Linux, and for the limits. Read [`references/providers.md`](references/providers.md) before you tell anyone that an agent can be woken, and to add a provider such as Codex or Claude Code.
