@@ -17,7 +17,7 @@ limit. Give at least one of
                 also for the claim's exception, and what limits it and is missing from the claim's own words is listed.
                 A passage over several blocks (paragraphs, headings, or records of a .csv or .tsv file) is read block by
                 block, and the report says so
-  --claims      many claims about this source, as files and folders. The document is read once, and what stands in no
+  --claims      many claims about this source, as files and folders. The document is read for all of them together, and what stands in no
                 claim is listed once for all of them. quoted_by names the claims behind each sentence, and a limit that
                 only some of them quote is listed for the others. Give only claims that one route allows: the
                 report shows them side by side. Nothing is kept from one run for the next
@@ -493,9 +493,15 @@ def digest(report):
     return hashlib.sha256(json.dumps(report, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def claims_from(paths, sources, chosen, many):
-    """The claims to read, of which at least one quotes the source."""
+def claims_from(paths, sources, chosen, many, page):
+    """The claims to read, of which at least one quotes the source. None may repeat restricted material in its own
+    words, also in those that the report leaves out."""
     files, claims, errors, wrong = tc.read_claims(paths, sources, many)
+    for i, claim in claims:
+        try:
+            tc.refuse_words(claim, page.names, page.runs)
+        except Invalid as exc:
+            errors.append((i, exc))
     if errors and not many:
         raise errors[0][1]
     if errors or wrong:
@@ -547,7 +553,7 @@ def unlinked(limits, spans, owners):
         by = [cid for cid, places in owners.items() if any(span in places for span in held)]
         if not held:
             where = "in no claim that was read"
-        elif by and len(by) < len(owners) and not any(n.startswith("candidate ") for span in held for n in spans[span]):
+        elif by and len(by) < len(owners):
             where = f"quoted by {', '.join(by)} and by no other claim that was read"
         else:
             continue
@@ -592,7 +598,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
                 for at in page.around(*i["chars"]):   # a candidate may stop before the end of its sentence
                     spans.setdefault(at, []).append(f"candidate {i['n']}")
         origin["candidates"] = seal
-    claims, notes_of, quotes = claims_from(claim_paths, sources, chosen, many), {}, {}
+    claims, notes_of, quotes = claims_from(claim_paths, sources, chosen, many, page), {}, {}
     if many:
         about = [c for c in claims if cites(c, chosen)]
         skipped += [f"the claim {c['id']} quotes nothing from this source, so it was not read" for c in claims if c not in about]
@@ -720,9 +726,10 @@ def one_claim(path, number, sources, which):
     source = ex.permitted_original(sources, report["source"]["id"], "read")
     if ex.check_items(source, report["source"]["sha256"], [entry, *entry["qualifiers"]], sources)[0]:
         raise Invalid(f"the {which} report does not replay against its source; run the tool again")
-    if Page(source, sources).read_sha256 != report["source"].get("read_sha256"):
+    page = Page(source, sources)
+    if page.read_sha256 != report["source"].get("read_sha256"):
         raise Invalid(f"what may be read of the source has changed since the {which} report; run the tool again")
-    return entry, report
+    return entry, report, page
 
 
 def compare(args):
@@ -732,8 +739,8 @@ def compare(args):
     except ValueError:
         raise Invalid("--on must be a day, such as 2026-01-31") from None
     sources = tc.read_sources(args.sources)
-    first, second = (one_claim(args.compare[i], args.compare[i + 1], sources, w)
-                     for i, w in ((0, "first"), (2, "second")))
+    (*first, page), (*second, other_page) = (one_claim(args.compare[i], args.compare[i + 1], sources, w)
+                                             for i, w in ((0, "first"), (2, "second")))
     lines, code, found, outside = [], 0, [], []
     for name, (entry, report) in (("FIRST", first), ("SECOND", second)):
         near = beside(entry, report["sentences"])
@@ -785,6 +792,9 @@ def compare(args):
             code = 1
             lines.append(f"{name} on {args.on}, by the dates found in it: {state}; a person confirms" + (
                 ", with the effective date outside the claim" if apart else ""))
+    # What is restricted may have grown since the reports were written.
+    for p in (page, other_page):
+        tc.refuse_repeats("comparison", lines, p.names, p.runs)
     return code, "".join(tc.visible(line) + "\n" for line in lines)
 
 

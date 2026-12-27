@@ -608,6 +608,24 @@ class Many(Base):
         code, out, _ = desk.read("--claims", "claims")
         self.assertEqual(code, 2)
         self.assertNotIn("zebra", out)
+        self.assertIn("ERROR claim 4 of 4: the claim's statement repeats restricted text", out)
+        secret = "The zebra tariff applies to seven named partner banks only."
+        for statement, more, field in ((secret, "", "statement"), ("Fees.", f'inference = "{secret}"\n', "inference"),
+                                       ("Fees.", f'open_points = ["Who?", "{secret}"]\n', "open point 2")):
+            self.put(desk, "C4", statement, "A fee is due", 5, more=more)
+            for args, who in ((("--claims", "claims"), "claim 4 of 4: "), (("--claim", "claims/C4.toml"), "")):
+                with self.subTest(field, args=args):
+                    code, out, _ = desk.read(*args)
+                    self.assertEqual((code, out.splitlines()[0]), (2, f"ERROR {who}the claim's {field} repeats restricted text; rewrite it without the restricted material"))
+
+    def test_a_comparison_repeats_nothing_that_was_restricted_later(self):
+        desk = self.desk()
+        self.put(desk, "C2", "The form is blue.", "form is blue", 3, more='open_points = ["Zebra tariffs apply to seven overseas partner banks."]\n')
+        desk.read("--claims", "claims", report="many.json")
+        self.assertIn("Zebra", desk.compare("many.json", "2", "many.json", "2")[1])
+        desk.source("R1", "closed.md", "Zebra tariffs apply to seven overseas partner banks.\n", access="restricted")
+        code, out = desk.compare("many.json", "2", "many.json", "2")
+        self.assertEqual((code, out), (2, "ERROR the comparison would repeat restricted text; nothing was written\n"))
 
     def test_a_candidate_is_read_with_the_claims(self):
         desk = self.desk("# Loans", "> The clerk must sign the form.", *self.LINES[2:])
@@ -615,6 +633,12 @@ class Many(Base):
         self.assertEqual(report["claims"][0]["from"], ["candidate 1", "claim C1 passage 1"])
         self.assertEqual([x.split(": ")[0] for x in report["to_review"] if x.startswith("line ")], [
             "line 3, quoted by C2 and by no other claim that was read", "line 5, in no claim that was read", "line 6, in no claim that was read"])
+
+    def test_a_limit_that_a_candidate_holds_is_still_asked_for_the_other_claims(self):
+        desk = self.desk(*self.LINES[:2], "> " + self.LINES[2], *self.LINES[3:])
+        report = desk.read("--claims", "claims/C1.toml", "claims/C2.toml", "--candidates", "S1.json")[2]
+        self.assertEqual(next(e["from"] for e in report["claims"] if e["lines"][0] == 3), ["candidate 1", "claim C2 passage 1"])
+        self.assertTrue(any(x.startswith("line 3, quoted by C2 and by no other claim that was read") for x in report["to_review"]))
 
 
 class Dates(Base):

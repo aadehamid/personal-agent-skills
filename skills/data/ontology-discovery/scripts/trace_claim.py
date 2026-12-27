@@ -1121,8 +1121,8 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
     return (1 if any(unverified(p) if quotations else p["to_review"] for p in packets) else 0), text
 
 
-def examine(claim, sources, docs, names, runs):
-    """The packet of one claim, once nothing in it or in its summary repeats restricted material."""
+def refuse_words(claim, names, runs):
+    """Refuse a claim whose own words repeat restricted material, and name the field."""
     own = [("id", claim["id"]), ("statement", claim["statement"]), ("inference", claim["inference"]),
            ("glossary link", claim["glossary"]), ("decision link", claim["decision"]),
            ("exception statement", claim["exception"]["statement"] if claim["exception"] else None)]
@@ -1133,6 +1133,11 @@ def examine(claim, sources, docs, names, runs):
         hit = value and repeated(value, names, runs)
         if hit:
             raise Invalid(f"the claim's {where} repeats {hit}; rewrite it without the restricted material")
+
+
+def examine(claim, sources, docs, names, runs):
+    """The packet of one claim, once nothing in it or in its summary repeats restricted material."""
+    refuse_words(claim, names, runs)
     packet = build(claim, sources, docs, runs)
     # The full summary, also when a shorter one is printed: a run of many refuses what a run of one refuses.
     refuse_repeats("packet", [*strings(packet), console(packet)], names, runs)

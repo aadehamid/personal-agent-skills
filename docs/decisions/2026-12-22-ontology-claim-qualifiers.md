@@ -81,7 +81,8 @@ This is the agent's account. A project that uses the skill ran the tool once for
 
 The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
 
-- `--claims` takes many claims about one source, as files and folders. The document is read once. Each sentence names the claims that quote it, and each limit that no claim quotes is listed once.
-- Nothing that a run of one claim asks is lost. A limit that only some of the claims quote is listed for the others.
-- The checks are those of a run of one claim: the version of the source, the lines that may be read, and the search of the whole report for restricted text. One claim that is wrong stops the run, and the error lists all that are.
+- `--claims` takes many claims about one source, as files and folders. The document is read for all of them together, not once for each. Each sentence names the claims that quote it, and each limit that no claim quotes is listed once.
+- Nothing that a run of one claim asks is lost. A limit that only some of the claims quote is listed for the others, also when a candidate holds it.
+- The checks are those of a run of one claim: the version of the source, the lines that may be read, and the search of the whole report for restricted text. One claim that is wrong stops the run, and the error lists all that are. A claim that quotes nothing from this source is not wrong, because a folder often holds claims about several sources. The report names each one as skipped and does not read it.
+- A claim whose own words repeat restricted material is now refused, with the name of the field, as `trace_claim.py` does. A comparison is refused when it would repeat what was restricted after its reports were written. Both hold for one claim too.
 - Nothing is kept from one run for the next. A stored index of a document could outlive a change in what may be read. It could also carry text from one route to another, so only claims that one route allows belong in one run.
