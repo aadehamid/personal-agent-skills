@@ -151,21 +151,25 @@ set `UV_PYTHON` to a compatible version for this session.
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
 8. **Draft one claim.** Copy `templates/claim.toml`, and start from the draft claim when step 2 wrote one. Before you
    write the statement, read around each passage it will rely on, in the lines you may read:
-   - the ten lines before it and the fifteen after it, and the first paragraph of its section when it has one;
+   - the ten lines before it and the fifteen after it, the headings above it, and the first paragraph of its section;
    - in a table, the column headings, the whole row and the notes under the table. The reading of a PDF can list a table
-     column by column. When it does not show which heading or row a value belongs to, compare it with the page. Until
-     somebody has, leave that link out of the statement and write the question in `open_points`;
+     column by column. When it does not show which heading or row a value belongs to, compare it with the page. While
+     the page does not settle it either, or nobody has looked, leave that link out of the statement and write the
+     question in `open_points`;
    - the footnotes and endnotes that belong to these lines. The reading of a Word file lists them after the text and
-     shows no mark where they belong, so read them all.
+     shows no mark where they belong. Read them all, and look in the file itself for the mark of each one that could
+     limit the claim. While nobody has, ask in `open_points` whether it does.
+   When a line there is withheld or cannot be read, write in `open_points` that not all of the text around the passage
+   was read. Never say which line.
    Look for a condition, an exception, a step that must come first, a choice, and a list that is not complete.
    Then write the statement in your own words, so that it says no more than the source does with those limits. For each
    passage it relies on, each limit included, give the lines and copy the words exactly. Put what you conclude beyond
    those words in `inference`. Record the exception the source states, if it states one, with its own passages, and each
    passage that contradicts the claim under `contrary` with a note. Cite the original document; cite a compiled copy
    only when you have no original to open.
-   Done when every quotation is copied from the lines you cite, each limit you found around them is in the statement or
-   in `[exception]` with a passage of its own, and nothing in the claim's own words repeats a restricted passage, title
-   or path.
+   Done when you have read all of this for every passage, or `open_points` says that you have not, every quotation is
+   copied from the lines you cite, each limit you found around them is in the statement or in `[exception]` with a
+   passage of its own, and nothing in the claim's own words repeats a restricted passage, title or path.
 9. **Check what limits the claim.** Copy `templates/cues.toml`, replace the examples with the words this kind of
    document uses, and have the person who approves them sign it: their id goes in `approved_by`, and the roster must let
    them approve. While nobody has signed, leave `approved_by` out and run it as a draft. Run
