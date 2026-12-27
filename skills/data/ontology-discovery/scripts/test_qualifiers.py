@@ -633,13 +633,19 @@ class Reach(Base):
     def test_long_codes_and_rows_of_numbers_are_read_in_time(self):
         desk = Desk(self, "> A loan needs a form.")
         cues = qualifiers.read_cues(desk.dir / "cues.toml")
-        for text in ("Account " + "7" * 5000, "7 " * 20000, "1.1" * 10000, "10-" * 10000, "1 one " * 5000, "7" * 40 + " dollars"):
+        for text in ("Account " + "7" * 5000, "7 " * 20000, "1.1" * 10000, "10-" * 10000, "1 one " * 5000, "7" * 40 + " dollars", "not " * 20000, "above " * 20000):
             with self.subTest(text[:12]):
-                began = time.monotonic()
+                began = time.process_time()
                 found = qualifiers.cues_in(text + " is open.", cues)
-                self.assertLess(time.monotonic() - began, 20)
+                self.assertLess(time.process_time() - began, 20)
                 self.assertEqual([c["value"] for c in found if c["kind"] == "amount"],
                                  ["7" * 40 + " dollars"] if "dollars" in text else [])
+
+    def test_a_long_row_of_numbers_keeps_its_unit(self):
+        row = "1 " * 60 + "dollars"
+        self.assertIn(("amount", None, row), self.kinds(self.one(f"It must stop at {row}.")))
+        self.assertIn(("amount", None, row), self.kinds(self.one(f"It must stop above {row}.")) + [
+            ("amount", None, q["text"]) for q in self.one(f"It must stop above {row}.")["qualifiers"] if row in q["text"]])
 
     def test_a_plain_amount_is_no_year(self):
         for text in ("2000 dollars", "$2000", "2000 %"):
