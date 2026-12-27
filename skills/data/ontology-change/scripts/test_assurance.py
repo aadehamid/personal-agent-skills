@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 import assurance
 
@@ -346,7 +347,10 @@ class Input(Checkout):
                 self.assess(self.fill(evidence=f"{{ '{name}' = '{pin}' }}"))
         for name in ("saved/x", "../saved/x", "saved/a:b"):
             with self.subTest(name):
-                self.assess(self.fill(evidence=f"{{ '{name}' = '{pin}' }}"))
+                self.assertUnknown("cannot be read", self.fill(evidence=f"{{ '{name}' = '{pin}' }}"))
+        # Windows resolves saved/a:b to drive A:, and no relative path leads there
+        with unittest.mock.patch.object(os.path, "relpath", side_effect=ValueError("path is on mount 'A:'")):
+            self.assertUnknown("cannot be read", self.fill(evidence=f"{{ 'saved/a:b' = '{pin}' }}"))
 
     def test_a_map_that_is_not_valid_is_refused(self):
         for changes in (

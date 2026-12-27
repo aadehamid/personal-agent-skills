@@ -326,7 +326,10 @@ def compare(prop, checkout, folder):
     if prop["outcome"] not in CONFIRMED:
         stale.append(f"its check gave {prop['outcome']}, which confirms nothing")
     for name, pin in prop["evidence"].items():
-        found = checkout.now(Path(os.path.relpath((Path(folder) / name).resolve(), checkout.root.resolve())).as_posix())
+        try:
+            found = checkout.now(Path(os.path.relpath((Path(folder) / name).resolve(), checkout.root.resolve())).as_posix())
+        except ValueError:   # on another Windows drive, where saved/a:b leads too
+            found = None
         if found is None:
             unknown.append(f"the saved output {name} cannot be read")
         elif hashlib.sha256(found).hexdigest() != pin:

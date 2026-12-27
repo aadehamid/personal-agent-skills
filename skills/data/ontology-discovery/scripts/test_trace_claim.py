@@ -803,6 +803,12 @@ class Inputs(unittest.TestCase):
         claim.write_text(claim.read_text(encoding="utf-8").replace("ontology-claim/1", "ontology-claim/2"), encoding="utf-8", newline="\n")
         self.refused(p, "ontology-claim/1")
 
+    def test_a_path_that_resolves_to_another_drive_leaves_its_folder(self):
+        # Windows resolves docs/a:b to drive A:, which has no path in common with the folder
+        with unittest.mock.patch.object(os.path, "commonpath", side_effect=ValueError("different drives")):
+            with self.assertRaisesRegex(tracer.Invalid, "leaves its folder"):
+                tracer.inside(os.path.realpath(str(HERE)), "docs/a:b", "path")
+
     def test_a_source_path_that_leaves_the_project(self):
         p = Project(self)
         p.source("S1", "policy.md", POLICY)
