@@ -13,7 +13,7 @@ The index is Markdown. It gives:
   - the number of claims with each disposition, and which they are;
   - each claim with its disposition, who marked it, the sources it cites, whether it has an exception, and the number of
     contrary passages and of passages that are not verified, with how many of these are withheld;
-  - each source with the claims that cite it, and the claims that cite it as contrary evidence. For a PDF and a
+  - each source with all the claims that cite it, and those among them that cite it as contrary evidence. For a PDF and a
     PowerPoint file it gives the pages or slides that hold a cited passage. The file's chapters are not in the report.
 A compiled copy also names its original. A withheld passage names no source, here as in the packet. A mark that is not
 for what the packet shows is given as out of date, and one for another disposition gives that disposition.
@@ -105,7 +105,9 @@ def index(packets):
             loc, against = item["locator"], where.startswith("contrary")
             source = sources.setdefault(loc["source"], {"for": {}, "against": {}, "places": {}})
             source |= {"title": loc["title"], "version": loc["version"], "from": item.get("compiled_from", {}).get("source")}
-            source["against" if against else "for"][cid] = cited[loc["source"]] = True
+            source["for"][cid] = cited[loc["source"]] = True
+            if against:
+                source["against"][cid] = True
             for place in loc.get("places", ()):
                 for kind, numbers in PAGE.findall(place):
                     source["places"].setdefault(kind, set()).update(map(int, numbers.split(", ")))
@@ -156,6 +158,7 @@ def read_packets(path):
 def write(path, text):
     """Replace an unedited index of this tool, or make a new file. A failed write leaves the earlier index as it was. It
     expects that nothing else writes the file meanwhile."""
+    path = os.path.realpath(path)       # a link stays, and the file it leads to is the index
     new = not os.path.lexists(path)
     if not new:
         old = tc.split_lines(read(path, "index"))
@@ -163,6 +166,8 @@ def write(path, text):
             raise tc.Invalid("the file to write exists and is not an index as this tool wrote it: it is another file, or "
                              "somebody edited it; move what you want to keep, delete the file and run this again; "
                              "nothing is replaced")
+        if not os.access(path, os.W_OK):
+            raise tc.Invalid("the index is read-only; nothing is replaced")
     made, begun = None, False
     try:
         if new:

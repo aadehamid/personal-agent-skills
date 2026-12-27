@@ -42,7 +42,7 @@ class Index(unittest.TestCase):
         for line in ("3 claims. This index approves none of them.", "| open | 1 | C1 |", "| accepted-for-review | 0 | - |",
                      "| C1 | open | - | S1 | yes | 0 | 0 | 0 |", "| C2 | disputed | - | S2, S1 | no | 1 | 1 | 1 |",
                      "| C3 | rejected | - | S1 | no | 0 | 1 | 0 |",
-                     r"| S1 | Loans \| \*the\* rule | S1 version 4 | C1, C3 | C2 | - |",
+                     r"| S1 | Loans \| \*the\* rule | S1 version 4 | C1, C2, C3 | C2 | - |",
                      "| S2 (a copy of S1) | S2 title | S2 version 4 | C2 | - | - |"):
             self.assertIn(line, out.splitlines())
         self.assertNotIn("R1", out)
@@ -92,7 +92,7 @@ class Index(unittest.TestCase):
         self.assertEqual(len(seen), 4)
 
     @unittest.skipIf(sys.platform == "win32", "Windows files have no such permissions")
-    def test_an_index_keeps_its_permissions(self):
+    def test_an_index_keeps_its_permissions_and_a_link_stays(self):
         target = self.p.dir / "INDEX.md"
         self.add("C1")
         self.trace()
@@ -100,6 +100,17 @@ class Index(unittest.TestCase):
         target.chmod(0o600)
         self.assertEqual(self.call("--write", target)[0], 0)
         self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        link = self.p.dir / "alias.md"
+        link.symlink_to(target.name)
+        self.add("C2")
+        self.trace()
+        self.assertEqual(self.call("--write", link)[0], 0)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(self.call("--check", target)[0], 0)
+        target.chmod(0o400)
+        before = sorted(self.p.dir.iterdir())
+        self.assertEqual(self.call("--write", target)[:2], (2, ""))
+        self.assertEqual(sorted(self.p.dir.iterdir()), before)
 
     def test_an_id_keeps_its_characters(self):
         self.add("C-__ONE__")
