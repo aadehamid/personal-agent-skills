@@ -740,10 +740,14 @@ class Intake(unittest.TestCase):
 
     def test_a_cell_with_text_that_cannot_be_read_whole_is_unresolved(self):
         for cell in (*(f'<c r="B2" t="inlineStr"><is>{runs}</is></c>' for runs in (
-                "<r><t>visible</t></r><r/>", "<t>visible</t><other/>", "<r><t>visible<other/>more</t></r>")),
+                "<r><t>visible</t></r><r/>", "<t>visible</t><other/>", "<r><t>visible<other/>more</t></r>",
+                "<r><rPr>lost</rPr><t>visible</t></r>", '<t xmlns="">visible</t>')),
                      '<c r="B2"><v>5<other/>6</v></c>'):
             code, out, entry, _ = self.one(cell)
             self.assertEqual((code, entry["type"], entry["value"]), (1, "unresolved", None), out)
+        for cell in ('<c r="B2">5</c>', '<c r="B2"><v xmlns="">5</v></c>', '<c r="B2"><f>1<other/>+1</f><v>2</v></c>'):
+            code, out, _, _ = self.one(cell)
+            self.assertEqual(code, 2, out)
 
     def test_an_escape_does_not_reach_over_two_runs(self):
         runs = "<r><t>_x00</t></r><r><t>41_</t></r><r><t> _x0042_ secret</t></r>"
@@ -798,11 +802,23 @@ class Intake(unittest.TestCase):
         self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"], {"type": "unresolved", "value": None})
         self.assertIn("cell B2: the comment cannot be read", out)
         for text in (b"<r><t>hello</t></r><r/>", b"<t>hello</t><other/>", b"<r><t>hello</t><other/></r>",
-                     b"<r><t>hello<other/>world</t></r>", b"<r><t>hello</t>world</r>", b"<t>hello</t>world"):
+                     b"<r><t>hello<other/>world</t></r>", b"<r><t>hello</t>world</r>", b"<t>hello</t>world",
+                     b"<r><rPr>lost</rPr><t>hello</t></r>", b"<r><t>hello</t></r>&#160;<r><t>world</t></r>",
+                     b'<t xmlns="">hello</t>', b"<t>hello</t></text>world<text><t>x</t>"):
             report = self.commented({"B2": "hello"}, change=swap(b"<t>hello</t>", text))[3]
             self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], "unresolved", text)
-        for old, new in ((b"</commentList>", b"<other/></commentList>"), (b"<commentList>", b"<other/><commentList>")):
+        for old, new in ((b"</commentList>", b"<other/></commentList>"), (b"<commentList>", b"<other/><commentList>"),
+                         (b"</commentList>", b"words</commentList>"),
+                         (b"</comment>", b'<comment ref="B3"><text><t>other</t></text></comment></comment>')):
             self.assertEqual(self.commented({"B2": "x"}, change=swap(old, new))[1], 2, new)
+        # The look of a comment's box is no part of its text; anything else beside the text could be.
+        look = (b'<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+                b"<mc:Choice><commentPr><anchor>7</anchor></commentPr></mc:Choice></mc:AlternateContent></comment>")
+        for beside, kind in ((look, "text"), (b"<other>words</other></comment>", "unresolved"),
+                             (b"<extLst><t>words</t></extLst></comment>", "unresolved"),
+                             (b"words</comment>", "unresolved")):
+            report = self.commented({"B2": "hello"}, change=swap(b"</comment>", beside))[3]
+            self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], kind, beside)
         for wrap in (b"extLst", b"authors"):
             def wrapped(parts):
                 inside = b"<%s>\\1</%s>" % (wrap, wrap)
@@ -814,6 +830,22 @@ class Intake(unittest.TestCase):
             _, code, out, _ = self.commented({"B2": "hello", "B3": "there"}, change=swap(old, new))
             self.assertEqual(code, 2, out)
             self.assertIn(why, out)
+
+    def test_a_comment_in_the_form_spreadsheet_programs_write_is_read_whole(self):
+        form = '<rPr>{}<sz val="9"/><color indexed="81"/><rFont val="Tahoma"/><family val="2"/></rPr>'
+        body = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
+                '<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="xr" '
+                'xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision"><authors><author>Ann Author'
+                '</author></authors><commentList><comment ref="B1" authorId="0" shapeId="0" '
+                'xr:uid="{00000000-0006-0000-0000-000001000000}"><text><r>' + form.format("<b/>") +
+                '<t>Steward:</t></r><r>' + form.format("") + '<t xml:space="preserve">\nTechnical name: LIMIT_AMT </t></r>'
+                '</text></comment></commentList></comments>')
+        _, code, out, report = self.commented({"B1": "x"}, protected=(), change=lambda parts: {
+            n: body.encode() if "comments/" in n else d for n, d in parts.items()})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(report["columns"][1]["header"]["comment"],
+                         {"type": "text", "value": "Steward:\nTechnical name: LIMIT_AMT "})
 
     def test_a_threaded_comment_is_read_from_its_plain_copy_and_listed(self):
         link = ('<Relationship Id="t1" Type="http://schemas.microsoft.com/office/2017/10/relationships/'

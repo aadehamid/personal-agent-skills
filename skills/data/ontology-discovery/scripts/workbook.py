@@ -366,39 +366,53 @@ RANGE = re.compile(r"\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})(?::\$?([A-Za-z]{1,3}
 
 def loose_text(element):
     """Whether the element has words of its own between its children, where the format allows none."""
-    return any((s or "").strip() for s in (element.text, *(child.tail for child in element)))
+    return any((s or "").strip(" \t\r\n") for s in (element.text, *(child.tail for child in element)))
+
+
+def run_text(element):
+    """The text of a t element, or of a run with one t element and its formatting; None for anything else."""
+    if element.tag == MAIN + "r":
+        texts = element.findall(MAIN + "t")
+        others = [e for e in element if e.tag != MAIN + "t"]
+        if len(texts) != 1 or loose_text(element) or any(
+                e.tag != MAIN + "rPr" or "".join(e.itertext()).strip(" \t\r\n") for e in others):
+            return None
+        element = texts[0]
+    return element.text or "" if element.tag == MAIN + "t" and not len(element) else None
 
 
 def rich_text(element):
     """The texts of a string item, one for each run, or None when it holds something that could be text and cannot be
     read. How to pronounce it is left out."""
-    parts = []
-    if loose_text(element):
-        return None
-    for child in element:
-        name = child.tag.removeprefix(MAIN)
-        texts = [child] if name == "t" else child.findall(MAIN + "t") if name == "r" else []
-        known = name == "t" or (name == "r" and not loose_text(child)
-                                and {e.tag for e in child} <= {MAIN + "rPr", MAIN + "t"})
-        if known and len(texts) == 1 and not len(texts[0]):
-            parts.append(texts[0].text or "")
-        elif name not in ("rPh", "phoneticPr"):
-            return None
-    return parts
+    parts = [run_text(child) for child in element if child.tag not in (MAIN + "rPh", MAIN + "phoneticPr")]
+    return None if None in parts or loose_text(element) else parts
+
+
+# What a comment may hold beside its text: how its box looks, which some programs wrap in a choice of two forms.
+BESIDE_TEXT = (MAIN + "commentPr", MAIN + "extLst",
+               "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent")
 
 
 def comment_text(comment):
-    """A comment's text, or None when it has no text that can be read."""
-    texts = [] if comment is None else comment.findall(MAIN + "text")
-    runs = rich_text(texts[0]) if len(texts) == 1 else None
+    """A comment's text, or None when it has no text that can be read or holds something that could be more of it."""
+    if comment is None or loose_text(comment):
+        return None
+    texts = comment.findall(MAIN + "text")
+    others = [e for e in comment if e.tag != MAIN + "text"]
+    if len(texts) != 1 or any(e.tag not in BESIDE_TEXT or any(inner.tag in (MAIN + "t", MAIN + "text")
+                                                              for inner in e.iter()) for e in others):
+        return None
+    runs = rich_text(texts[0])
     return None if runs is None else plain_text(*runs)
 
 
 def children(element, allowed):
     """The element's children by name. One it may not have, or has twice, refuses the file: it could hide a cell."""
     found = {}
+    if loose_text(element):
+        raise Invalid("the sheet holds markup this tool does not read")
     for child in element:
-        name = child.tag.removeprefix(MAIN)
+        name = child.tag.removeprefix(MAIN) if child.tag.startswith(MAIN) else None
         if name not in allowed or name in found:
             raise Invalid("the sheet holds markup this tool does not read")
         found[name] = child
@@ -559,7 +573,9 @@ class Sheet:
             items = [e for e in lists[0] if e.tag.endswith(item)] if len(lists) == 1 else []
             # Beside the comments, only the authors and one kind of extension may stand, with no comment inside.
             aside = {*top, *(lists[0] if lists else ())} - {*lists, *items}
-            if not top.tag.endswith(root) or len(lists) != 1 or any(
+            # No comment may stand inside another one.
+            nested = any(inner is not e and inner.tag.endswith(item) for e in items for inner in e.iter())
+            if not top.tag.endswith(root) or len(lists) != 1 or nested or any(map(loose_text, {top, *lists})) or any(
                     not (e.tag == MAIN + "authors" or e.tag.endswith("}extLst")) or
                     any(inner.tag.endswith(item) for inner in e.iter()) for e in aside):
                 raise Invalid("the sheet holds comments in markup this tool does not read")
@@ -641,6 +657,8 @@ class Sheet:
         """The formula's text as this cell has it. The cells an array formula or a data table fills are noted: only its
         first cell says so, and the rest look like plain values."""
         kind, text = f.get("t", "normal"), f.text or ""
+        if len(f):
+            raise Invalid("the sheet holds markup this tool does not read")
         if kind in ("array", "dataTable"):
             left, top, right, bottom = self.box(f.get("ref"))
             for n in self.filled:
