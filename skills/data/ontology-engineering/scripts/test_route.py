@@ -299,8 +299,8 @@ class NoAuthorityYet(RouteCase):
                           (HERE.parent / "templates" / name).read_text(encoding="utf-8"))
 
 
-class Sources(RouteCase):
-    """Two sources with a steward each. A route is ready only when every action is granted on every source."""
+class TwoSources(RouteCase):
+    """New work on two sources with a steward each, who granted everything it needs."""
 
     NEED = ("read", "extract", "draft")
 
@@ -314,6 +314,10 @@ class Sources(RouteCase):
 
     def give(self, who, *targets, actions=NEED):
         return [{**grant(a, who), "targets": list(targets)} for a in actions]
+
+
+class Sources(TwoSources):
+    """A route is ready only when every action is granted on every source."""
 
     def test_both_stewards_grant_everything(self):
         code, report = self.route()
@@ -339,7 +343,28 @@ class Sources(RouteCase):
         self.stopped("grant 1 names no targets: say on which of the 2 targets steward-a grants read")
         for holder in self.roster["holder"]:
             del holder["targets"]
-        self.assertEqual(len(self.stopped("grant 1 names no targets")["notes"]), 1)   # a stopped route says so too
+        self.assertEqual(len(self.stopped("grant 1 names no targets")["notes"]), 2)   # a stopped route says so too
+
+    def test_a_request_from_before_the_rule_learns_what_changed(self):
+        """The owner granted all three. The route asks for the targets, and does not say that authority is missing."""
+        self.roster["holder"] = [{"who": "lead", "may_grant": list(self.NEED)}]
+        self.request["grant"] = [grant(a) for a in self.NEED]
+        report = self.stopped("grant 1 names no targets")
+        self.assertEqual(report["stops"], [f"grant {i} names no targets: say on which of the 2 targets lead grants {a}"
+                                           for i, a in enumerate(self.NEED, 1)])
+        self.assertEqual(len(report["notes"]), 1)
+        self.assertIn("since 26 December 2026", report["notes"][0])
+        self.assertIn("targets = ['path', ...]", report["notes"][0])
+        del self.request["grant"][2]            # draft: nobody granted it
+        self.assertEqual(self.stopped("missing authority: draft")["stops"][-1], "missing authority: draft")
+        self.request["grant"][0]["targets"] = ["a/terms.md"]      # read is named for one, and missing on the other
+        self.assertEqual(self.route()[1]["stops"], [
+            "grant 2 names no targets: say on which of the 2 targets lead grants extract",
+            "missing authority: read on b/terms.md", "missing authority: draft"])
+        for g in self.request["grant"]:
+            g["targets"] = ["a/terms.md", "b/terms.md"]
+        self.request["grant"].append({**grant("draft"), "targets": ["a/terms.md", "b/terms.md"]})
+        self.assertEqual((self.route()[0], self.route()[1]["notes"], self.route()[1]["limits"]), (0, [], []))
 
     def test_a_request_split_by_source_with_the_roster_of_both(self):
         self.request["target"] = self.request["target"][1:]
@@ -378,6 +403,84 @@ class Sources(RouteCase):
         self.stopped("missing authority: paid-call on b/terms.md")
 
 
+class ClearOfTargets(TwoSources):
+    """An action such as opening a web page touches no source. Its grant says so, and the route keeps every source out."""
+
+    def setUp(self):
+        super().setUp()
+        self.roster["holder"].append({"who": "owner", "may_grant": list(request.OPTIONAL) + ["read"], "targets": "all"})
+        self.request["actions"] = ["network"]
+        self.request["grant"].append({**grant("network", "owner"), "targets": "none"})
+
+    def test_it_is_allowed_with_a_limit_for_each_source(self):
+        code, report = self.route()
+        self.assertEqual((code, report["allowed"]), (0, ["draft", "extract", "network", "read"]))
+        self.assertEqual(report["limits"], [{"action": "network", "without": ["a/terms.md", "b/terms.md"]}])
+        req, roster, tools = self.write()
+        out = run([req, "--authority", roster, "--tools", tools])[1]
+        for path in ("a/terms.md", "b/terms.md"):
+            self.assertIn(f"LIMIT network may use or send nothing from {path}\n", out)
+
+    def test_every_optional_action_may_have_it_and_no_other(self):
+        for name in request.ACTIONS:
+            with self.subTest(name):
+                self.request["actions"] = [name] if name in request.OPTIONAL else []
+                self.request["grant"][-1]["action"] = name
+                code, report = self.route()
+                if name in request.OPTIONAL:
+                    self.assertEqual((code, report["limits"][0]["action"]), (0, name))
+                else:
+                    self.assertEqual(code, 2)
+                    self.assertIn("targets = 'none' fits only an action that can run without a target", report)
+
+    def test_a_grant_on_one_source_lifts_the_limit_for_that_source_alone(self):
+        self.request["grant"].append({**grant("network", "owner"), "targets": ["a/terms.md"]})
+        self.assertEqual(self.route()[1]["limits"], [{"action": "network", "without": ["b/terms.md"]}])
+        self.request["grant"].append({**grant("network", "owner"), "targets": ["b/terms.md"]})
+        self.assertEqual((self.route()[0], self.route()[1]["limits"]), (0, []))
+
+    def test_one_source_has_the_same_limit(self):
+        self.request["target"] = self.request["target"][:1]
+        self.request["grant"] = self.give("steward-a", "a/terms.md") + self.request["grant"][-1:]
+        self.assertEqual(self.route()[1]["limits"], [{"action": "network", "without": ["a/terms.md"]}])
+
+    def test_a_holder_limited_to_a_source_cannot_give_it(self):
+        self.roster["holder"][0]["may_grant"].append("network")
+        self.request["grant"][-1]["granted_by"] = "steward-a"
+        report = self.stopped("unknown authority: steward-a may not grant network with targets = 'none'")
+        self.assertEqual(report["limits"], [])
+
+    def test_a_grant_without_targets_says_that_none_is_a_choice(self):
+        del self.request["grant"][-1]["targets"]
+        self.assertEqual(self.stopped("write targets = 'none'")["stops"],
+                         ["grant 7 names no targets: say on which of the 2 targets owner grants network, or write "
+                          "targets = 'none' if nothing from them goes into it"])
+
+    def test_a_limited_holder_is_not_told_to_write_what_the_roster_forbids(self):
+        self.roster["holder"][0]["may_grant"].append("network")
+        self.request["grant"][-1] = grant("network", "steward-a")
+        self.assertEqual(self.route()[1]["stops"], [
+            "grant 7 names no targets: say on which of the 2 targets steward-a grants network",
+            "missing authority: network on b/terms.md"])
+        self.roster["holder"][0]["targets"] = ["c/"]
+        stops = self.route()[1]["stops"]
+        self.assertIn("unknown authority: steward-a may not grant network on any of the 2 targets", stops)
+        self.assertIn("missing authority: network", stops)
+
+    def test_with_one_source_a_grant_without_targets_covers_it(self):
+        self.request["target"] = self.request["target"][:1]
+        del self.request["grant"][-1]["targets"]
+        self.request["grant"] = self.give("steward-a", "a/terms.md") + self.request["grant"][-1:]
+        code, report = self.route()
+        self.assertEqual((code, "network" in report["allowed"], report["limits"]), (0, True, []))
+
+    def test_other_words_and_an_empty_list_are_refused(self):
+        for value in ("None", "all", "", []):
+            with self.subTest(value):
+                self.request["grant"][-1]["targets"] = value
+                self.assertEqual(self.route()[0], 2)
+
+
 class Permission(unittest.TestCase):
     def test_every_set_of_up_to_three_actions(self):
         """For every kind and every set of up to three actions, each requested or not, granted or not, and
@@ -414,6 +517,17 @@ class Permission(unittest.TestCase):
                     ok = all(n in permitted and n in held["a"] and n in held["b"] for n in requested)
                     self.assertEqual((allowed, bool(stops)), (sorted(requested) if ok else [], not ok), (kind, pair, flags))
         self.assertEqual(cases, 4 * 91 * 64)
+
+    def test_every_action_granted_clear_of_two_targets(self):
+        """For every kind and action, granted on neither, one or both of two targets and granted clear of them or not:
+        a grant clear of the targets allows an optional action and no other."""
+        for kind, name in itertools.product(request.KINDS, request.ACTIONS):
+            for a, b, clear in itertools.product((False, True), repeat=3):
+                held = {"a": {name} if a else set(), "b": {name} if b else set()}
+                allowed, stops = request.decide(kind, [name], held, [], {name} if clear else set())
+                ok = name in request.PERMITS[kind] + request.OPTIONAL and (a and b or clear and name in request.OPTIONAL)
+                self.assertEqual((allowed, bool(stops)), ([name] if ok else [], not ok), (kind, name, a, b, clear))
+                self.assertEqual(request.decide(kind, [name], held, ["refused"], {name})[0], [])
 
     def test_no_target_allows_nothing(self):
         self.assertEqual(request.decide("review", ["read"], {}, []), ([], ["missing authority: read"]))
@@ -728,6 +842,17 @@ def each_target_needs_its_own_grant(kind: int, index: int, first: bool, second: 
     name = request.ACTIONS[index]
     held = {"a": {name} if first else set(), "b": {name} if second else set()}
     return name in request.decide(request.KINDS[kind], [name], held, [])[0]
+
+
+def only_an_optional_action_runs_clear_of_the_targets(kind: int, index: int, first: bool, second: bool) -> bool:
+    """
+    pre: 0 <= kind < 4
+    pre: 0 <= index < 14
+    post: __return__ == (request.ACTIONS[index] in request.OPTIONAL or (first and second and request.ACTIONS[index] in request.PERMITS[request.KINDS[kind]]))
+    """
+    name = request.ACTIONS[index]
+    held = {"a": {name} if first else set(), "b": {name} if second else set()}
+    return name in request.decide(request.KINDS[kind], [name], held, [], {name})[0]
 
 
 class Contracts(unittest.TestCase):

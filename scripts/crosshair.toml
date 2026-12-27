@@ -82,6 +82,12 @@ each_target_needs_its_own_grant = [
     'pre: 0 <= index < 14',
     'post: __return__ == (first and second and request.ACTIONS[index] in request.PERMITS[request.KINDS[kind]] + request.OPTIONAL)',
 ]
+only_an_optional_action_runs_clear_of_the_targets = [
+    '(kind: int, index: int, first: bool, second: bool) -> bool',
+    'pre: 0 <= kind < 4',
+    'pre: 0 <= index < 14',
+    'post: __return__ == (request.ACTIONS[index] in request.OPTIONAL or (first and second and request.ACTIONS[index] in request.PERMITS[request.KINDS[kind]]))',
+]
 new_work_never_widens = [
     '(index: int, requested: bool, granted: bool, valid: bool) -> bool',
     'pre: 0 <= index < 14',
