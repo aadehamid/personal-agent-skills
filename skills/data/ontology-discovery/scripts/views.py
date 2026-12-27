@@ -24,8 +24,9 @@ VIEWS (ontology-views/1, templates/views.toml):
                 which the word means it. Optionally [[term.counterexample]]: statement, fits and fails (items) and
                 basis passages; and [[term.exception]]: statement, state (open or settled), affects (uses) and basis
                 passages.
-  [[omission]]  what is left out: what, kind (excluded on purpose, or uncovered), reason, review_when (what brings it
-                back), affects (uses), and optionally the item and the view where it has no place.
+  [[omission]]  what is left out: what, kind ('excluded', left out on purpose, or 'uncovered', not looked at yet),
+                reason, review_when (what brings it back), affects (uses; an uncovered part blocks them), and optionally
+                the item and the view where it has no place.
   [[use]]       what the model is for: id, statement, needs (items) and views.
   [[phrase]]    the item that an approved pattern of extract.py stands for: pattern (its id) and item. Two patterns may
                 stand for one item, and one phrase for two items when two patterns hold it.
