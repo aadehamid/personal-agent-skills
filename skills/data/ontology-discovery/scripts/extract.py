@@ -27,9 +27,10 @@ material from other sources, the report says that a person with access must chec
 shared. The text is matched in its NFC form, built one character and its combining marks at a time so that every
 match maps back to the original text. Where that cannot give the NFC form of a whole block (decomposed Hangul, for
 one), the block is matched as written, and the report lists it for review. Blocks of text are processed apart: a
-blank line ends a block, and a heading line (starting with #) is a block of its own. In a file named .csv or .tsv each
-record is a block of its own, also when a quoted field runs over several lines, because rows are not sentences. When the
-quotation marks of such a file do not pair up, each line is read as a record, and the report says so.
+blank line ends a block, and a heading line (starting with #) is a block of its own. A file named .csv or .tsv is a
+table: each record is a block of its own, also when a quoted field runs over several lines, because rows are not
+sentences. A .csv file is separated by commas, or by semicolons or tabs when its first line has more of those. Where the
+quotation marks do not pair up, each line is read as a record, and the report says so.
 
 spaCy runs as spacy.blank(language) with a sentencizer and a span ruler, and nothing else: no trained component,
 model download or network. Each match is kept, including nested and competing ones:
@@ -56,6 +57,7 @@ written and lists what to settle (to_review); 2 invalid input or an existing out
 Replay: 0 every item replays, 1 some do not, or what may be read has changed since; 2 invalid input.
 """
 import bisect
+import csv
 import hashlib
 import json
 import os
@@ -80,8 +82,6 @@ LABELS = ("term", "claim", "exception")
 PIPELINE = ("sentencizer", "span_ruler")
 LANGUAGE = re.compile(r"[a-z]{2,3}")
 HEADING = re.compile(r"\s*#")
-# A quoted field of a table, and its closing mark when a separator or the end of a line follows it.
-QUOTED = re.compile(r'(?:\A\ufeff?|(?<=[,;\t|\r\n]))[ \t]*"[^"]*(?:""[^"]*)*("(?=[ \t]*(?:[,;\t|\r\n]|\Z)))?')
 BROKEN_NOTE = ("the quotation marks of this table do not pair up, so each line was read as a record; a person must say where a "
                "record runs over several lines")
 REPORT_LIMIT = 64 << 20
@@ -251,18 +251,12 @@ class Text:
             byte += len(self.text[previous:start].encode("utf-8"))
             self.byte_starts.append(byte)
             previous = start
-        self.broken = False         # whether the records of a table could not be told from its quotation marks
-        self.records = self.record_starts() if source["path"].lower().endswith((".csv", ".tsv")) and not self.document else set()
+        # The separators that a table may have, or none for a text. A table has records, and no headings.
+        self.table = "" if self.document else {".csv": ",;\t", ".tsv": "\t"}.get(source["path"].lower()[-4:], "")
+        self.broken = False         # blocks() sets it: the quotation marks of a table did not show where its records end
 
-    def record_starts(self):
-        """The lines at which a record of a table starts: all but those that a quoted field has run on to."""
-        inside = set()
-        for m in QUOTED.finditer(self.text):
-            if m[1] is None:
-                self.broken = True
-                return set(range(1, len(self.starts) + 1))
-            inside.update(range(self.line_of(m.start()) + 1, self.line_of(m.end() - 1) + 1))
-        return set(range(1, len(self.starts) + 1)) - inside
+    def heading(self, n):
+        return not self.table and HEADING.match(self.line(n))
 
     def line(self, n):
         """Line n (from 1) without its line break, or the byte-order mark in front of the file."""
@@ -302,10 +296,48 @@ def repeating_lines(doc, first, last, runs, names=()):
     return found
 
 
+def records(lines, separator):
+    """The records in the lines of a table, as (first, last) from 1, and whether the quotation marks tell where they end.
+    A quoted field may run over several lines. When the marks do not pair up, each line counts as a record."""
+    before, out, done = csv.field_size_limit(tc.SOURCE_LIMIT), [], 0
+    try:
+        reader = csv.reader((line + "\n" for line in lines), delimiter=separator, strict=True)
+        for _ in reader:
+            out.append((done + 1, reader.line_num))
+            done = reader.line_num
+        return out, True
+    except csv.Error:
+        return [(n, n) for n in range(1, len(lines) + 1)], False
+    finally:
+        csv.field_size_limit(before)
+
+
+def table_blocks(doc, source, runs, names):
+    """blocks() for a table: each record is a block. Only lines that may be read say where a record ends and what
+    separates its fields, so that nothing shows what a withheld line holds."""
+    withheld, seen = set(), []
+    for first, last in permitted_runs(len(doc.starts), source["ranges"]):
+        repeating = repeating_lines(doc, first, last, runs, names)
+        withheld |= repeating
+        seen += [n for n in range(first, last + 1) if n not in repeating]
+    top = next((doc.line(n) for n in seen if doc.line(n).strip()), "")
+    separator = max(doc.table, key=top.count)       # the first of them when the first line has as many of each
+    out, start = [], 0
+    for i in range(1, len(seen) + 1):
+        if i == len(seen) or seen[i] != seen[i - 1] + 1:
+            found, paired = records([doc.line(n) for n in seen[start:i]], separator)
+            doc.broken |= not paired
+            out += [(seen[start + a - 1], seen[start + b - 1]) for a, b in found]
+            start = i
+    return [(a, b) for a, b in out if any(doc.line(n).strip() for n in range(a, b + 1))], withheld
+
+
 def blocks(doc, source, runs, names=()):
     """The blocks of lines spaCy may read, as (first, last), and the lines withheld for repeating restricted words.
-    A blank line ends a block, a heading line is a block of its own, a withheld line ends a block, and so does the end
-    of a table's record."""
+    A blank line ends a block, a heading line is a block of its own, and a withheld line ends a block. In a table each
+    record is a block."""
+    if doc.table:
+        return table_blocks(doc, source, runs, names)
     out, withheld = [], set()
     for first, last in permitted_runs(len(doc.starts), source["ranges"]):
         repeating = repeating_lines(doc, first, last, runs, names)
@@ -315,7 +347,7 @@ def blocks(doc, source, runs, names=()):
             line = doc.line(n) if n <= last else ""
             heading = HEADING.match(line)
             stop = n > last or n in repeating or not line.strip() or heading
-            if (stop or n in doc.records) and start is not None:
+            if stop and start is not None:
                 out.append((start, n - 1))
                 start = None
             if n <= last and heading and n not in repeating:

@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import tomllib
 import unittest
 import unittest.mock
@@ -416,12 +417,45 @@ class Places(Base):
             self.assertEqual([q["kind"] for q in report["claims"][0]["qualifiers"]], ["exception"])
 
     def test_a_table_whose_quotation_marks_do_not_pair_up_is_read_by_line(self):
-        for bad in ('one,"File when due', 'one,"File" when due', 'one, "File" when due, "now'):
+        for bad in ('one,"File when due', 'one,"File" when due'):
             desk = Desk(self, bad, "two,Require a receipt", 'three,"Must be signed"', name="rules.csv")
             code, out, report = desk.claim("File when due.", "when due", (1, 1))
             self.assertEqual([e["lines"] for e in report["claims"]], [[1, 1]], out)
             self.assertIn("quotation marks of this table do not pair up", out)
-        self.assertNotIn("pair up", Desk(self, 'one,5" pipe,"a, b"', name="rules.csv").claim("A pipe.", "pipe", (1, 1))[1])
+        for plain in ('one,5" pipe,"a, b"', 'one, "a pipe" x, "now'):       # these marks open no quoted field
+            desk = Desk(self, plain, "two,Must sign", name="rules.csv")
+            self.assertEqual(desk.claim("A pipe.", "pipe", (1, 1))[2]["claims"][0]["lines"], [1, 1])
+            self.assertNotIn("pair up", desk.claim("A pipe.", "pipe", (1, 1))[1])
+
+    def test_one_character_separates_the_fields_of_a_table(self):
+        for name, sep, other in (("rules.csv", ",", ";"), ("rules.tsv", "\t", ","), ("rules.csv", ";", ",")):
+            desk = Desk(self, sep.join(("id", "what", "by")), f'one{sep}File when due{other}"now', f'two{sep}Must sign"{sep}ok', name=name)
+            code, out, report = desk.claim("File when due.", "when due", (2, 2))
+            self.assertEqual([e["lines"] for e in report["claims"]], [[2, 2]])
+            self.assertNotIn("leave out", out)
+
+    def test_a_quoted_field_may_hold_a_blank_line_or_a_number_sign(self):
+        for middle in ("", "# Explanation"):
+            desk = Desk(self, "#,what", 'one,"File when due', middle, 'unless waived"', "", "two,Must sign", name="rules.csv")
+            code, out, report = desk.claim("File when due.", "when due", (2, 2))
+            self.assertEqual([(e["lines"], e["headings"]) for e in report["claims"]], [([2, 4], [])])
+            self.assertIn("leave out what its source says in claim 1: exception", out)
+
+    def test_what_is_said_of_a_table_does_not_depend_on_a_withheld_line(self):
+        for hidden in ("X,secret", 'X,"secret', 'X;Y;Z;"secret"'):
+            for at in (1, 2):
+                lines = ["one,File when due", "two,Must sign"]
+                lines.insert(at - 1, hidden)
+                out = Desk(self, *lines, name="rules.csv", restricted_lines=[[at, at]]).claim("File when due.", "when due", (3 - at, 3 - at))[1]
+                self.assertNotIn("pair up", out)
+                self.assertNotIn("leave out", out)
+
+    def test_a_large_table_is_read_in_time(self):
+        began = time.monotonic()
+        for row in ("a" + "\t" * 1000000 + "b", '"' * 1000000, 'a,"' + "x" * 200000 + '"'):
+            self.assertTrue(ex.records([row, "c"], "\t")[0])
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertEqual(ex.records(['a,"' + "x" * 200000, 'y"', "b"], ","), ([(1, 2), (3, 3)], True))
 
     def test_a_quotation_over_several_blocks_is_read_block_by_block(self):
         lines = ("The clerk must sign", "the form", "", "if the loan is new. Fees apply.")
