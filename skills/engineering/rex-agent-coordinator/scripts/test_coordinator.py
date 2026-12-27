@@ -929,6 +929,7 @@ class Proof(Case):
         store = self.store()
         for path in (self.folder / "health.json", self.folder / "states.json", store.acks / f"{'0' * 16}.json"):
             path.write_text("[1]", encoding="utf-8")
+        store.record({"attempt": "a", "at": c.stamp(c.now()), "recipient": self.config().recipient_mark, "notices": ["0" * 16], "outcome": "finished"})
         self.assertEqual(self.call("status")[0], 1)
         self.assertEqual(self.call("check")[0], 0)
 
@@ -986,6 +987,26 @@ class Cleanup(Case):
         self.assertTrue(self.path.exists())
         for command in (("status",), ("claim", "--by", "fallback"), ("stop",)):      # a schedule that was left behind makes nothing new
             self.assertIn("cleanup removed it", self.call(*command)[1]["refused"])
+        self.assertFalse(self.folder.exists())
+
+    def test_a_folder_that_is_in_use_is_not_called_removed(self):
+        self.store()
+        with mock.patch.object(c.Path, "rmdir", side_effect=PermissionError):
+            code, report = self.call("cleanup", "--yes")
+        self.assertEqual((code, report["removed"]), (1, False))
+        self.assertIn("STOP", report["left"])
+        self.assertIn("STOP is set", self.call("run")[1]["refused"])
+        real, calls = c.Path.rmdir, []
+
+        def last_one_fails(path):
+            calls.append(path)
+            if path == self.folder:
+                raise PermissionError
+            real(path)
+        with mock.patch.object(c.Path, "rmdir", last_one_fails):
+            code, report = self.call("cleanup", "--yes")
+        self.assertEqual((code, report["removed"], report["left"], self.folder in calls), (1, False, ["STOP"], True))
+        self.assertEqual(self.call("cleanup", "--yes")[0], 0)
         self.assertFalse(self.folder.exists())
 
     def test_a_claim_at_work_or_a_notice_that_just_came_stops_it(self):

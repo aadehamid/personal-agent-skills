@@ -1076,7 +1076,7 @@ def cmd_cleanup(options, config, tools, timing, store):
                 raise Refused("a coordinator turn holds the lease")
             if store.pending() and not options.discard_pending:
                 raise Refused("a notice came in just now. Hand it over, or add --discard-pending")
-            store.stop.touch()           # stays to the end, so that nothing starts here meanwhile
+            store.stop.touch()           # stays to the end, so that no monitor starts here meanwhile
             for path in [*store.inbox.glob("*.json"), *store.acks.glob("*.json"), *store.folder.glob("**/.*.tmp"),
                          *(store.folder / name for name in store.KNOWN if name not in ("STOP", *store.LOCKS))]:
                 patiently(lambda: path.unlink(missing_ok=True))
@@ -1089,9 +1089,12 @@ def cmd_cleanup(options, config, tools, timing, store):
     if [p.name for p in store.folder.iterdir()] == ["STOP"]:
         with contextlib.suppress(OSError):
             patiently(store.stop.unlink)
-            store.folder.rmdir()
-    left = sorted(p.name for p in store.folder.iterdir()) if store.folder.exists() else []
-    return (1 if left else 0), {"removed": not left, "left": left, "configuration": "still there: delete it yourself"}
+            patiently(store.folder.rmdir)
+    removed = not store.folder.exists()
+    if not removed:              # on Windows, a sent turn that still runs keeps the folder in use
+        store.stop.touch()
+    left = [] if removed else sorted(p.name for p in store.folder.iterdir())
+    return (0 if removed else 1), {"removed": removed, "left": left, "configuration": "still there: delete it yourself"}
 
 
 def parser():
