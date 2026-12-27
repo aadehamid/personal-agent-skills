@@ -1,37 +1,38 @@
 #!/usr/bin/env python3
 """Compare a project's tools profile with the skills installed on this host.
 
-    uv run --no-project --python=">=3.11" python check_tools.py TOOLS.toml [--skills FOLDER]
+    uv run --no-project --python=">=3.11" python check_tools.py TOOLS.toml --skills FOLDER
 
 A route prints the skill versions that the tools profile records, and reads nothing else. When a skill is updated, the
 profile stays as it was, and so a newer rule can stop a request without warning. This check finds that before a
 route does. It changes nothing and opens no network connection.
 
-TOOLS is the profile that route.py reads (ontology-tools/1). FOLDER holds one folder for each installed skill; without
-it, the check looks where this copy of ontology-engineering is installed.
+TOOLS is the profile that route.py reads (ontology-tools/1). FOLDER is where the agent finds its skills, with one folder
+or link for each.
 
 One line for each skill, checker, companion and workflow in the profile:
   SAME         the installed version is the one recorded
   MOVED        the commit is another one, but the skill's own files are as they were at the recorded commit
   CHANGED      the installed skill differs from the one recorded. For a skill in a git checkout, the line counts the
-               files that differ, and up to ten commit subjects say what happened
+               files that differ, and up to ten commit subjects on each side say what happened
   MISSING      no such skill is installed there
   UNKNOWN      the installed copy has no version, or the recorded one names no single commit there: compare by hand
   NOT CHECKED  a checker, companion or workflow: this check reads skills only
 and NOT LISTED for an installed skill that routes or serves requests and that the profile leaves out.
 
-A skill's version is the commit of its git checkout. A skill linked from a staged package has the version in the
-package's candidate.json. A skill that was copied out of either has neither, and is UNKNOWN.
+A skill's version is the commit of its git checkout, or the commit in candidate.json when it is linked from a staged
+package. Two packages may have the same version number, so that number is not enough. A skill that was copied out of
+either has no version, and is UNKNOWN.
 
-The installed files are read here and compared by content with the recorded commit, or with the package's list. Git only
-reads its own record of commits, so no setting of the checkout runs a program, fetches, or hides an edited or absent
-file. A file that no commit holds and that git is told to ignore, such as a local copy of a licensed document, is not a
-change of the skill: the line gives the number of them. Folders named __pycache__ and .DS_Store files are left out. Line endings that git changed for Windows and
-file modes do not count.
+The installed files are read here and compared byte for byte with the recorded commit, or with the package's list. Git
+only reads its own record of commits, so no setting of the checkout runs a program, fetches, or hides an edited or
+absent file. A file that no commit holds and that git is told to ignore, such as a local copy of a licensed document,
+is not a change of the skill: the line gives the number of them. Folders named __pycache__, .DS_Store files and git's
+own .git are left out, and file modes do not count.
 
 Exit 0: every listed skill is SAME or MOVED. Exit 1: at least one is CHANGED, MISSING or UNKNOWN: read what changed,
-        route each open request again, and then record the installed versions. Exit 2: the profile is not valid, or
-        the folder cannot be read.
+        route each open request again, and then record the installed versions. An edit that is not committed has no
+        version to record: commit it or undo it first. Exit 2: the profile is not valid, or the folder cannot be read.
 """
 import argparse
 import hashlib
@@ -50,6 +51,7 @@ import request  # noqa: E402
 COMMIT = re.compile(r"[0-9a-f]{7,64}")
 SUBJECTS = 10
 PACKAGE = "ontology-candidate/1"
+NOT_COMMITTED = "with changes that are not committed"
 
 
 def git(folder, *args, give=b""):
@@ -76,9 +78,9 @@ def commit_of(folder, recorded):
 
 
 def compared(path):
-    """Whether a file counts. Python and the Finder write the others beside any copy."""
+    """Whether a file counts. Python, the Finder and git write the others beside any copy."""
     parts = path.split("/")
-    return "__pycache__" not in parts[:-1] and parts[-1] != ".DS_Store"
+    return "__pycache__" not in parts[:-1] and parts[-1] != ".DS_Store" and parts[0] != ".git"
 
 
 def files_at(folder, commit, prefix):
@@ -103,9 +105,11 @@ def files_in(folder):
         links = [name for name in folders if os.path.islink(os.path.join(at, name))]
         for name in names + links:
             path = os.path.join(at, name)
-            data = os.fsencode(os.readlink(path).replace(os.sep, "/")) if os.path.islink(path) else Path(path).read_bytes()
-            out[os.path.relpath(path, folder).replace(os.sep, "/")] = data
-    return {path: data for path, data in out.items() if compared(path)}
+            short = os.path.relpath(path, folder).replace(os.sep, "/")
+            if compared(short):
+                out[short] = (os.fsencode(os.readlink(path).replace(os.sep, "/")) if os.path.islink(path)
+                              else Path(path).read_bytes())
+    return out
 
 
 def stop(error):
@@ -113,9 +117,9 @@ def stop(error):
 
 
 def is_blob(data, oid):
-    """Whether git would store this content under this id, before or after it changed the line endings for Windows."""
+    """Whether git stores this content under this id."""
     make = hashlib.sha1 if len(oid) == 40 else hashlib.sha256
-    return any(make(b"blob %d\0" % len(d) + d).hexdigest() == oid for d in (data, data.replace(b"\r\n", b"\n")))
+    return make(b"blob %d\0" % len(data) + data).hexdigest() == oid
 
 
 def differing(installed, wanted, same):
@@ -129,17 +133,19 @@ def files_differ(count):
 
 
 def packaged(folder):
-    """The version of the staged package that lists this skill, and its digest of each file of the skill, or None."""
+    """The version and the commit of the staged package that lists this skill, and its digest of each file of the skill,
+    or None."""
     try:
         lock = json.loads((folder.parent.parent / "candidate.json").read_text(encoding="utf-8"))
-        if lock["format"] != PACKAGE or folder.name not in lock["skills"] or not isinstance(lock["version"], str):
+        if lock["format"] != PACKAGE or folder.name not in lock["skills"] or not (
+                isinstance(lock["version"], str) and COMMIT.fullmatch(lock["commit"])):
             return None
         prefix = f"skills/{folder.name}/"
         listed = {path.removeprefix(prefix): about["sha256"] for part in ("files", "external_files")
                   for path, about in lock[part].items() if path.startswith(prefix)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
-    return lock["version"], {path: sha256 for path, sha256 in listed.items() if compared(path)}
+    return lock["version"], lock["commit"], {path: sha256 for path, sha256 in listed.items() if compared(path)}
 
 
 def compare(folder, recorded):
@@ -172,7 +178,7 @@ def compare(folder, recorded):
             "MOVED", [f"{between}; the skill's files are the same{beside}"])
     what = f"{between}; {files_differ(count)}"
     if differing(installed, now, is_blob):
-        what += ", with changes that are not committed"
+        what += f", {NOT_COMMITTED}"
     return "CHANGED", [what + beside, *subjects(folder, commit, head, ""), *subjects(folder, head, commit, "not in the installed copy: ")]
 
 
@@ -194,12 +200,15 @@ def compare_package(folder, recorded, installed):
     package = packaged(folder)
     if package is None:
         return "UNKNOWN", ["the installed copy is in no git checkout and no staged package, so it has no version to compare"]
-    version, listed = package
+    version, commit, listed = package
     count = differing(installed, listed, lambda data, sha256: hashlib.sha256(data).hexdigest() == sha256)
     edited = f"{files_differ(count)} from the package's own list"
-    if version != recorded:
-        return "CHANGED", [f"recorded {recorded}, installed {version}" + (f"; {edited}" if count else "")]
-    return ("CHANGED", [f"installed {version}; {edited}"]) if count else ("SAME", [version])
+    this = f"{version} from commit {commit[:12]}"
+    if recorded == version:
+        return "UNKNOWN", [f"installed {this}; another package may have the same version, so record the commit"]
+    if not (COMMIT.fullmatch(recorded) and commit.startswith(recorded)):
+        return "CHANGED", [f"recorded {recorded}, installed {this}" + (f"; {edited}" if count else "")]
+    return ("CHANGED", [f"installed {this}; {edited}"]) if count else ("SAME", [this])
 
 
 def check(tools, skills):
@@ -216,6 +225,8 @@ def check(tools, skills):
             out.append(f"NOT LISTED {name}: installed, and the profile does not name it")
     for section in ("checker", "companion", "workflow"):
         out += [f"NOT CHECKED {section} {name}: recorded {version}" for name, version in tools[section].items()]
+    if any(NOT_COMMITTED in line for line in out):
+        out.append("NEXT commit or undo the changes that are not committed: they have no version to record")
     if not good:
         out.append("NEXT read what changed, route each open request again, and then record the installed versions")
     return out, good
@@ -224,12 +235,12 @@ def check(tools, skills):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("tools", help="the project's tools profile (ontology-tools/1)")
-    parser.add_argument("--skills", type=Path, help="the folder that holds the installed skills")
+    parser.add_argument("--skills", type=Path, required=True, help="the folder in which the agent finds its skills")
     for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors=errors)
     args = parser.parse_args(argv)
-    skills = args.skills or Path(os.path.abspath(__file__)).parents[2]
+    skills = args.skills
     try:
         tools = request.read_tools(request.read_toml(args.tools, "tools profile")[1])
         if not skills.is_dir():
