@@ -25,7 +25,9 @@ sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
 # grant that action; otherwise the grant is unknown authority and the route stops. New work needs three grants: read,
 # extract (take terms and claims out of the documents) and draft. Ask the owner for all of a kind's needs at once.
 # With more than one [[target]], each grant names the ones it covers, by path: targets = ['release/loans.ttl'].
-# The route is ready only when every action is granted on every target.
+# The route is ready only when every action is granted on every target. A grant for something that uses no target,
+# such as opening web pages, says targets = 'none'. It fits install, network, tracker-write, delegate and paid-call.
+# The route then prints a LIMIT for each target: nothing from it may go into that action.
 # Nobody has granted anything yet? Delete the [[grant]] tables and write grant = [] above the first [[target]].
 # The route then stops with exit 1 and names each action to ask for. Never write a grant that nobody gave.
 [[grant]]

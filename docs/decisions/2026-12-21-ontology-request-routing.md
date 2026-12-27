@@ -87,3 +87,20 @@ The owner approved the fixes on 26 December 2026. [The answers file](2026-12-21-
 - A ruling on a term (`reuse.py`) and a vocabulary profile (`terms.py`) need an approver whom the roster does not limit to named files.
 - `grant = []` and `holder = []` are valid. Without grants, the route stops with exit 1, allows nothing and names each permitted action that is missing. Exit 2 always means that a file is not valid.
 - The formats keep their names, `ontology-request/1` and `ontology-authority/1`. An older copy of `request.py` refuses the new field with exit 2, so it cannot misread it.
+
+## Amendment, 27 December 2026: a grant for an action that uses no target
+
+This is the agent's account. A project that uses the skills reported two effects of the amendment above, and the agent reproduced both:
+
+- Two requests that were ready before stopped, and nothing said that the rule was new. After each stop about targets, the route also printed `missing authority`, although the owner had granted the action.
+- The owner had granted opening web pages. The route asked on which of five local files they granted it, which means nothing for a web page.
+
+These details are the agent's, under the owner's standing approval to fix reported problems. The rule that the owner approved stays: a request with several sources stops unless its grants name the sources they cover.
+
+- A grant to install, use the network, write to a tracker, delegate or make a paid call may say `targets = 'none'`. The route then allows the action and prints a `LIMIT` for each target that the action has no grant on: nothing from that target may go into it. A person or an agent keeps to the limit; the tool cannot enforce it.
+- The grant has to say `'none'`. A grant without `targets` still stops the route, because the tool cannot know whether the giver meant that a source may be sent out.
+- Only a holder whom the roster does not limit to named files can give such a grant. No other action may have one, since reading, drafting and the rest act on targets.
+- When a grant names no targets, the route no longer adds `missing authority` for the same action. A `NOTE` says when the rule came in and how to correct the request.
+- The report is now `ontology-route/2`, because a program that reads the allowed actions has to read the limits too. `ontology-request/1` keeps its name: every request that was valid is still valid, and an older copy of `request.py` refuses `'none'` with exit 2.
+
+Not chosen: reading a grant without targets as covering every target when the roster has one holder. That holder may have said yes to one source only, and the request would not show it.

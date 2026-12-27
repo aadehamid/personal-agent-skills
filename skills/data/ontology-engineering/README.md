@@ -41,9 +41,9 @@ documents. If you want none of that, add: "Stay offline."
 | `SKILL.md` | The steps and rules an agent follows. |
 | `README.md` | This file: what each file does, and the skill's status. |
 | `SOURCES.md` | The decisions, companions, checkers and workflows the skill names, their versions, and how to check for updates. |
-| `scripts/route.py` | The coordinator's entry: routes a request (`ontology-request/1`) against an authority roster (`ontology-authority/1`) and a tools profile (`ontology-tools/1`), and prints the route (`ontology-route/1`). |
+| `scripts/route.py` | The coordinator's entry: routes a request (`ontology-request/1`) against an authority roster (`ontology-authority/1`) and a tools profile (`ontology-tools/1`), and prints the route (`ontology-route/2`). |
 | `scripts/request.py` | The routing rules and formats, shared byte for byte with each specialist that can start directly; `scripts/test_shared_request.py` at the repository root keeps the copies equal. Its docstring holds the formats and exit codes. |
-| `scripts/test_route.py` | The routing tests, and five bounded contracts CrossHair checks: one per kind (`new_work_never_widens` and the like), and one for two targets. |
+| `scripts/test_route.py` | The routing tests, and six bounded contracts CrossHair checks: one per kind (`new_work_never_widens` and the like), one for two targets, and one for a grant without a target. |
 | `templates/request.toml` | A commented request to copy. |
 | `templates/authority.toml` | A commented authority roster: who may grant which actions. |
 | `templates/tools.toml` | A commented tools profile: the skills, checkers, companions and workflows a host has installed. |
@@ -78,10 +78,13 @@ a review needs read and test and permits nothing else; a change needs read, draf
 approve, release and deploy; an incident needs read, test and contain, and may approve and release. Installing,
 network fetches, tracker writes, delegation and paid calls are never needed, and any kind may have them only
 when asked for and granted. An action is allowed only when the request asks for it, the kind permits it, and
-someone the roster lets grant it did, on every target. A grant from anyone else is unknown authority. Any stop, a
+someone the roster lets grant it did, on every target or with `targets = 'none'`. A grant from anyone else is unknown authority. Any stop, a
 missing entry skill included, allows nothing.
 
-With more than one target, each grant names the targets it covers. The roster can limit a holder to files and
+With more than one target, each grant names the targets it covers. An action that needs no target, such as opening
+web pages, may be granted with `targets = 'none'`. The route then allows it and prints a `LIMIT` for each target that
+the action has no grant on: nothing from that target may go into it. Only a holder whom the roster does not limit to
+named files can give such a grant, and it fits only the five actions that a kind never needs. The roster can limit a holder to files and
 folders, so that the steward of one source cannot grant on another's. The tool cannot know that a limit was
 forgotten: when the roster has several holders and the entry of one named in a grant has no
 `targets`, the route prints a `NOTE`.
@@ -102,7 +105,8 @@ CrossHair confirms over all paths, for every kind and action and whether it is r
 validly, that the action is allowed exactly when all three hold and the kind permits it
 (one contract per kind, such as `test_route.review_never_widens`, run by `scripts/check.sh`). A fifth contract,
 `each_target_needs_its_own_grant`, confirms for two targets that an action is allowed exactly when the kind permits it and
-it is granted on both. A test enumerates every set of up to three
+it is granted on both. A sixth, `only_an_optional_action_runs_clear_of_the_targets`, confirms that a grant with
+`targets = 'none'` allows an optional action and no other. A test enumerates every set of up to three
 actions with every combination of those flags, 769,216 cases, and checks that any stop allows nothing. Another does the same for every pair of actions
 on two targets, 23,296 cases.
 

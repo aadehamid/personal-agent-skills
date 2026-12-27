@@ -32,6 +32,8 @@ set `UV_PYTHON` to a compatible version for this session.
    coordinator's own checks: a review allows only reading and testing, and any other kind of request goes back to
    ontology-engineering's `route.py`.
    A `NOTE` names a holder whose reach the roster does not state: ask the owner, record the answer there and run again.
+   When a grant names no targets, a `NOTE` says how to correct it: take the targets from the giver's recorded words.
+   A `LIMIT` names a target that must stay out of an allowed action: nothing taken from it goes into that action.
    Done when it exits 0 without a `NOTE` and allows read and test, or you have reported each STOP line to the owner and stopped.
 1. **Pin the candidate.** List every RDF file the questions run on: the released packages, or the files the
    reviewer was handed. Treat them as read-only.
