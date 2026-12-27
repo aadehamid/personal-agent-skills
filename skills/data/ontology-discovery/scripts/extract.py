@@ -146,7 +146,7 @@ def approvers(path):
 def approval(approved_by, authority_path, what):
     """What is known of the approval of a file: none, when it names nobody; not checked, without a roster; or checked,
     when the roster lets that person approve. The roster cannot say that they did."""
-    allowed = approvers(authority_path) if authority_path else None
+    allowed = approvers(authority_path) if authority_path is not None else None
     if approved_by is None:
         return "none"
     if allowed is None:
@@ -166,13 +166,6 @@ def is_draft(report):
     return unnamed or report.get("approval", "not checked") not in ("not checked", "checked")
 
 
-def read_words(path, what):
-    """A file of words and its digest, both from one state of the file."""
-    tc.read_toml(path, what)   # says what is wrong with a file that cannot be read
-    sha256 = hashlib.sha256(tc.read_regular(path, tc.INPUT_LIMIT)).hexdigest()
-    return tc.read_toml(path, what, sha256), sha256
-
-
 def unapproved(what):
     return f"a draft: nobody has approved the {what}; a person who may approve it signs it before anyone relies on this"
 
@@ -184,7 +177,7 @@ APPROVAL = {"none": "none: this is a draft", "not checked": "not checked: give -
 # Reading inputs.
 
 def read_patterns(path):
-    data, sha256 = read_words(path, "patterns file")
+    data, sha256 = tc.toml_and_digest(path, "patterns file")
     tc.fields(data, "the patterns file", ("patterns", "language", "pattern"), ("approved_by",))
     if data["patterns"] != PATTERNS_VERSION:
         raise Invalid(f"the patterns file must say patterns = \"{PATTERNS_VERSION}\"")
@@ -567,8 +560,7 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None, autho
             raise Invalid(f"pattern {k} repeats restricted material; ask the steward to remove it; nothing was "
                           "written")
     skipped, to_review = withheld_notes(source, sources, withheld_lines, elsewhere)
-    if state == "none":
-        to_review.insert(0, unapproved("patterns file"))
+    first_line = [unapproved("patterns file")] if state == "none" else []
     report = {"candidates": CANDIDATES_VERSION, "approval": state,
               "source": {"id": source["id"], "title": source["title"], "version": source["version"],
                          "sha256": doc.sha256, "read_sha256": read_sha256(doc, parts)}}
@@ -581,8 +573,9 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None, autho
         version, nlp = pipeline(patterns)
     except Skipped as exc:
         report.update({"extraction": "skipped", "reason": str(exc), "profile": None, "skipped": skipped,
-                       "items": [], "to_review": [f"local extraction was skipped ({exc}): {MANUAL}"] + to_review})
+                       "items": [], "to_review": first_line + [f"local extraction was skipped ({exc}): {MANUAL}"] + to_review})
         return finish(report, names, runs, report_path, None, 3)
+    to_review = first_line + to_review
     found, ambiguous, too_long, unmapped = {}, [], [], 0
     for first, last in parts:
         result = extract_block(nlp, doc, first, last)

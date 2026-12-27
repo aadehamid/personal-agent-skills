@@ -961,17 +961,21 @@ class Approval(Base):
         self.assertIsNone(qualifiers.read_cues(TEMPLATE)["approved_by"])
 
     def test_the_digest_is_of_the_words_that_were_read(self):
-        path, real, reads = self.desk.dir / "cues.toml", ex.tc.read_regular, []
+        path, real = self.desk.file("cues.toml", CUES), ex.tc.read_regular
 
-        def swapped(name, limit):   # the file changes after each of its first two readings
+        def once(name, limit):   # the file is gone after its first reading
             raw = real(name, limit)
-            if str(name) == str(path) and len(reads) < 2:
-                reads.append(raw)
-                path.write_text(CUES.replace("approved_by = 'credit-policy-steward'\n", "") if len(reads) == 1 else CUES, encoding="utf-8")
+            path.unlink()
             return raw
-        self.desk.file("cues.toml", CUES)
-        with unittest.mock.patch.object(ex.tc, "read_regular", swapped), self.assertRaisesRegex(ex.Invalid, "not the version"):
-            qualifiers.read_cues(path)
+        with unittest.mock.patch.object(ex.tc, "read_regular", once):
+            cues = qualifiers.read_cues(path)
+        self.assertEqual((cues["approved_by"], cues["sha256"]), ("credit-policy-steward", sha(CUES.encode())))
+
+    def test_an_empty_roster_path_is_no_way_around_the_check(self):
+        for by in (None, "reader", "steward"):
+            code, out, _ = self.signed(by, "--authority", "")
+            self.assertEqual(code, 2, out)
+            self.assertIn("authority roster", out)
 
 
 if __name__ == "__main__":

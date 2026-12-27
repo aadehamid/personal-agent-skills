@@ -145,7 +145,7 @@ def either(phrases):
 
 
 def read_cues(path):
-    data, sha256 = ex.read_words(path, "cues file")
+    data, sha256 = tc.toml_and_digest(path, "cues file")
     tc.fields(data, "the cues file", ("cues", "language", *PLAIN, *GROUPS, "number_words", "units", "months"),
               ("approved_by",))
     if data["cues"] != CUES_VERSION:

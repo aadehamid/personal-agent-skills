@@ -208,8 +208,15 @@ class Approval(unittest.TestCase):
         path.write_text(path.read_text(encoding="utf-8").replace('approved_by = "credit steward"\n', ""), encoding="utf-8")
         code, out, report = self.p.extract()
         self.assertEqual((code, report["extraction"], report["approval"]), (3, "skipped", "none"))
-        self.assertIn("nobody has approved the patterns file", " ".join(report["to_review"]))
+        self.assertIn("nobody has approved the patterns file", report["to_review"][0])
+        self.assertIn("local extraction was skipped", report["to_review"][1])
         self.assertIn("APPROVAL none", out)
+
+    def test_an_empty_roster_path_is_no_way_around_the_check(self):
+        for by in (None, "reader", "steward"):
+            code, out, _ = self.signed(by, "--authority", "")
+            self.assertEqual(code, 2, out)
+            self.assertIn("authority roster", out)
 
 
 @NEEDS_SPACY
