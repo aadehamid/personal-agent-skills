@@ -63,7 +63,7 @@ class Case(unittest.TestCase):
         path = self.dir / "glossary.toml"
         path.write_text(head + "".join(entries), encoding="utf-8")
         cmd = [sys.executable, "-B", str(HERE / "glossary.py"), "--glossary", str(path), "--traces", str(traces)]
-        r = subprocess.run(cmd + (["--write", str(self.dir / write)] if write else []), capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run(cmd + (["--write", str(self.dir / write) if write else ""] if write is not None else []), capture_output=True, text=True, encoding="utf-8")
         return r.returncode, r.stdout, r.stderr
 
     def told(self, *entries, traces):
@@ -104,10 +104,10 @@ class Order(Case):
         traces, now = self.traces()
         self.assertEqual(self.told(self.entry(now), traces=traces), ["T1: it rests on C1, which cites a passage that is not verified"])
 
-    def test_a_withheld_passage_is_left_to_a_person_with_access(self):
+    def test_a_withheld_passage_is_not_verified(self):
         self.source(POLICY, restricted_lines=[[1, 1]])
         traces, now = self.traces()
-        self.assertEqual(self.told(self.entry(now), traces=traces), [])
+        self.assertEqual(self.told(self.entry(now), traces=traces), ["T1: it rests on C1, which cites a passage that is withheld"])
 
     def test_a_claim_that_a_text_names_is_one_that_the_entry_rests_on_or_waits_for(self):
         traces, now = self.traces()
@@ -159,7 +159,8 @@ T1. Kind: rule. Other names: dual approval.
 - first approval: no claim states the difference yet.
 - renewal: One is a loan.
 """)
-        self.assertEqual(self.check(entry, traces=traces, write="page.md")[0], 2)       # nothing is replaced
+        self.assertEqual(self.check(entry, traces=traces, write="page.md"), (2, "", "ERROR the page path already exists; nothing is replaced\n"))
+        self.assertEqual(self.check(entry, traces=traces, write="")[0], 2)
 
     def test_no_page_when_an_entry_is_out_of_order(self):
         traces = self.traces()[0]
@@ -186,7 +187,10 @@ class Input(Case):
         whole = json.loads(traces.read_text(encoding="utf-8"))
         broken = json.loads(json.dumps(whole))
         del broken["claims"][0]["claim"]["content_sha256"]
-        for n, content in enumerate(("", "[]", "{}", "null", json.dumps(whole["claims"][0]), json.dumps(broken), '{"report": "ontology-traces/1"}',
+        twice = {**whole, "claims": whole["claims"] + whole["claims"][:1]}
+        empty = json.loads(json.dumps(whole))
+        empty["claims"][0]["basis"] = []
+        for n, content in enumerate(("", "[]", "{}", "null", json.dumps(whole["claims"][0]), json.dumps(broken), json.dumps(twice), json.dumps(empty), '{"report": "ontology-traces/1"}',
                                      '{"report": "ontology-traces/1", "claims": [1]}', "[" * 100000)):
             path = self.dir / f"bad{n}.json"
             path.write_text(content, encoding="utf-8")
@@ -194,6 +198,13 @@ class Input(Case):
             self.assertEqual((code, out), (2, ""), content[:60])
             self.assertIn("must be a report that trace_claim.py wrote", err)
         self.assertEqual(self.check(self.entry(now), traces=self.dir / "none.json")[0], 2)
+
+    def test_a_report_may_be_larger_than_a_source(self):
+        traces, now = self.traces()
+        whole = json.loads(traces.read_text(encoding="utf-8"))
+        whole["note"] = "x" * (tc.SOURCE_LIMIT + 1)
+        traces.write_text(json.dumps(whole), encoding="utf-8")
+        self.assertEqual(self.told(self.entry(now), traces=traces), [])
 
     def test_the_template_filled_in_as_its_comments_say_is_in_order(self):
         traces, now = self.traces()

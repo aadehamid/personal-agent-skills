@@ -17,7 +17,8 @@ GLOSSARY (ontology-glossary/1, templates/glossary.toml) holds a title and one or
 
 An entry is out of order when
   - it rests on a claim that the report does not hold, that is not accepted-for-review, whose mark is out of date, or
-    that cites a passage which is not verified (a withheld passage is for a person with access to judge)
+    that cites a passage which is not verified. A withheld passage is not: trace with a sources record for people who
+    may read it
   - a claim that it rests on has another content_sha256 now: read the claim again, then the entry, then record the digest
   - its definition or a difference names a claim that it does not rest on, or a limit names one that it neither rests on
     nor waits for. A claim is named by its id, when that id holds a digit
@@ -27,7 +28,7 @@ The tool cannot tell whether a definition says what its claims say, and it appro
 It has no access to the sources record, so it does not screen your words for restricted material.
 
 Exit codes: 0 every entry is in order; 1 the console lists what is not; 2 invalid input or an existing page: nothing is
-written. The page is written with exit 0 only. The console names entries and claims by id, and never repeats a text.
+written. A report may have 256 MiB. The page is written with exit 0 only. The console names entries and claims by id, and never repeats a text.
 """
 import json
 import re
@@ -38,6 +39,7 @@ from trace_claim import Invalid
 
 GLOSSARY_VERSION = "ontology-glossary/1"
 ACCEPTED = "accepted-for-review"
+REPORT_LIMIT = 256 << 20       # the traces of many claims, with every passage
 REPORT_NEEDED = "the traces must be a report that trace_claim.py wrote with --claims"
 
 
@@ -91,12 +93,16 @@ def listed(table, key, where):
 
 
 def read_traces(path):
-    """The claims of a report: each id with its disposition, digest, whether its mark is out of date and how many of its
-    passages are not verified."""
+    """The claims of a report: each id with its disposition, digest, whether its mark is out of date, and the status of
+    each passage that is not verified."""
     try:
-        report = json.loads(tc.read_regular(path, tc.SOURCE_LIMIT).decode("utf-8"))
+        raw = tc.read_regular(path, REPORT_LIMIT)
     except OSError:
         raise Invalid("cannot read the traces: the file is missing or cannot be opened") from None
+    except ValueError:
+        raise Invalid(f"the traces must be a regular file of at most {REPORT_LIMIT >> 20} MiB") from None
+    try:
+        report = json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError):
         raise Invalid(REPORT_NEEDED) from None
     try:
@@ -105,10 +111,12 @@ def read_traces(path):
         claims = {}
         for packet in report["claims"]:
             c = packet["claim"]
-            claims[tc.ident(c["id"], "a claim's id in the traces")] = {
+            if tc.ident(c["id"], "a claim's id in the traces") in claims or not packet["basis"]:
+                raise Invalid(REPORT_NEEDED)
+            claims[c["id"]] = {
                 "disposition": c["disposition"], "digest": c["content_sha256"],
                 "old_mark": "mark" in c and c["mark"]["current"] is not True,
-                "unverified": sum(item["status"] != "withheld" for _, item in tc.unverified(packet))}
+                "unverified": {item["status"] for _, item in tc.unverified(packet)}}
         return claims
     except (KeyError, TypeError, AttributeError):
         raise Invalid(REPORT_NEEDED) from None
@@ -132,7 +140,8 @@ def problems(entry, claims):
         if now["old_mark"]:
             out.append(f"it rests on {claim}, whose mark is out of date")
         if now["unverified"]:
-            out.append(f"it rests on {claim}, which cites a passage that is not verified")
+            out.append(f"it rests on {claim}, which cites a passage that is "
+                       + ("withheld" if now["unverified"] == {"withheld"} else "not verified"))
         if now["digest"] != digest:
             out.append(f"{claim} is not as it was when the entry was written: read both again")
     texts = [("the definition", entry["definition"], ())]
@@ -172,11 +181,11 @@ def run(glossary_path, traces_path, page_path=None):
     found = [(e["id"], problems(e, claims)) for e in glossary["entries"]]
     lines = [f"OUT OF ORDER {eid}: {why}" for eid, whys in found for why in whys]
     bad = sum(bool(whys) for _, whys in found)
-    if page_path and not bad:
-        tc.write_file(page_path, page(glossary).encode("utf-8"))
+    if page_path is not None and not bad:
+        tc.write_file(page_path, page(glossary).encode("utf-8"), "page")
     lines.append(f"TOTAL {len(found)} entries: {len(found) - bad} in order, {bad} not. Whether a definition says what its "
                  "claims say is for the reviewer.")
-    if page_path and bad:
+    if page_path is not None and bad:
         lines.append("No page was written.")
     return int(bad > 0), "".join(tc.visible(line) + "\n" for line in lines)
 

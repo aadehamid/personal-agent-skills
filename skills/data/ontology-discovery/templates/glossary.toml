@@ -1,7 +1,7 @@
 # A proposed glossary for scripts/glossary.py: what each term means, by the claims that were accepted for review.
 # Copy this file, one [[entry]] for each term. Trace the claims, check the glossary, and give the page to the reviewer:
-#   trace_claim.py --sources sources.toml --claims claims/ --report traces.json
-#   glossary.py --glossary glossary.toml --traces traces.json --write glossary.md
+#   uv run --no-project --python=">=3.11" python scripts/trace_claim.py --sources sources.toml --claims claims/ --report traces.json
+#   uv run --no-project --python=">=3.11" python scripts/glossary.py --glossary glossary.toml --traces traces.json --write glossary.md
 glossary = 'ontology-glossary/1'
 title = 'Proposed glossary: loans'
 

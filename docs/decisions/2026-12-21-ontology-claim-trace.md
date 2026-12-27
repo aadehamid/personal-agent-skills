@@ -99,7 +99,7 @@ The owner's standing approval to fix reported problems covers the fix. The detai
 
 ## Amendment, 27 December 2026: a claim records who marked it, and what they read
 
-This is the agent's account. A project that uses the skill had its claims marked by a reviewer and kept the marks in a separate file. A claim that was redrafted after its mark looked like one that nobody had touched. A claim that was edited after it was accepted kept `accepted-for-review`, with no sign of the edit. The fix, under the owner's standing approval to fix reported problems, is the agent's design:
+This is the agent's account. A project that uses the skill had its claims marked by a reviewer and kept the marks in a separate file. A claim that was redrafted after its mark looked like one that nobody had touched. A claim that was edited after it was accepted kept `accepted-for-review`, with no sign of the edit. The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
 
 - A claim may hold a `[mark]`: who gave the disposition, the date, the disposition and `content_sha256`, the digest of the content that they read. The packet prints that digest for each claim.
 - The digest covers what the packet shows, because that is what a reviewer reads: the id, the statement, the inference, the exception, the open points, and each passage with its status, lines, words and note. It leaves out the disposition, the links and the mark, so recording a mark does not make it out of date.
@@ -112,10 +112,10 @@ This is the agent's account. A project that uses the skill had its claims marked
 
 ## Amendment, 27 December 2026: a glossary built from claims
 
-This is the agent's account. The skill lets a claim link a glossary entry, but did not say what an entry holds. A project that uses the skill made its own format and its own check for 70 terms. The fix, under the owner's standing approval to fix reported problems, is the agent's design:
+This is the agent's account. The skill lets a claim link a glossary entry, but did not say what an entry holds. A project that uses the skill made its own format and its own check for 70 terms. The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
 
 - `templates/glossary.toml` gives the format `ontology-glossary/1`: a term, its kind, a definition, the claims it rests on, its limits, and the terms it is confused with.
-- `scripts/glossary.py` checks it against a report of `trace_claim.py --claims`. An entry may rest only on claims that are accepted for review, whose marks are current and whose passages are verified. It keeps the digest of each claim as it was read, so a claim that changes later puts the entry out of order.
+- `scripts/glossary.py` checks it against a report of `trace_claim.py --claims`. An entry may rest only on claims that are accepted for review, whose marks are current and whose passages are all verified. A withheld passage is not: the glossary is then traced with a sources record for people who may read it. It keeps the digest of each claim as it was read, so a claim that changes later puts the entry out of order.
 - A limit that names a claim which the entry does not rest on must say that it waits for it. When that claim is accepted, the check says so, because the limit may be out of date.
 - It reads the report and not the claim files. So it needs no second reader for claims and sources, and never sees restricted evidence. The report has to be made in the same sitting, and the skill says so.
 - It writes the page for the reviewer only when every entry is in order.
