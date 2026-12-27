@@ -54,8 +54,9 @@ set `UV_PYTHON` to a compatible version for this session.
    unresolved until a person has compared it with the page.
    Done when every file you will cite has an entry, and each permitted one names who permitted it in the request
    or the project record.
-2. **Optionally, find candidates locally.** When the owner has approved patterns, copy `templates/patterns.toml`
-   and run
+2. **Optionally, find candidates locally.** Copy `templates/patterns.toml` and give it the project's own patterns. When a
+   person has approved them, write that person's id in `approved_by` and add `--authority authority.toml`. Until then,
+   leave `approved_by` out: the report and the drafted claim then say that nobody approved the patterns. Run
    `uv run --no-project --python=">=3.11" --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --report <new-file>.json --draft-claim <new-file>.toml` (PDF: add `--with pypdf==7.4.2`)
    on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
    against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
@@ -150,12 +151,14 @@ set `UV_PYTHON` to a compatible version for this session.
    Done when every quotation is copied from the lines you cite, and nothing in the claim's own words repeats a
    restricted passage, title or path.
 9. **Check what limits the claim.** Copy `templates/cues.toml`, replace the examples with the words this kind of
-   document uses, and have the person who approves them sign it. Run
-   `uv run --no-project --python=">=3.11" python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source <id> --claim claim.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
+   document uses, and have the person who approves them sign it: their id goes in `approved_by`, and the roster must let
+   them approve. While nobody has signed, leave `approved_by` out and run it as a draft. Run
+   `uv run --no-project --python=">=3.11" python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source <id> --claim claim.toml --authority authority.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    and add `--candidates <candidates>.json` to read every claim that step 2 found. The tool reads the whole sentence
    around each quotation. When it says that your words leave something out, put it back: a condition, an exception, an
    amount or a date belongs in the statement, or in `[exception]`. The tool settles no limit, and neither do you:
-   take each one, and what stands beside the claim, to a person. For two versions of a rule, run it with `--compare`
+   take each one, and what stands beside the claim, to a person. Put each sign-off that is still missing in the claim's
+   `open_points`, so that the trace repeats it. For two versions of a rule, run it with `--compare`
    and show each line that differs.
    Done when the report exists, no `leave out` line remains without a person's reason, and every other `to_review` line
    is confirmed by a person or carried into your summary.
@@ -179,6 +182,11 @@ set `UV_PYTHON` to a compatible version for this session.
 
 ## Rules
 
+- **One sign-off never stands for another.** Approving the cue words or the patterns says which words to look for.
+  Confirming a limit says what it applies to and where it ends. Approving the claim is its owner's act, outside this
+  skill. Read, extract and draft include none of these. A delegate gives only the sign-offs that the owner's written
+  delegation names, and needs `approve` in the roster to sign words or patterns. An agent proposes and never signs: write
+  no name that did not sign, and no placeholder.
 - **A quotation is the source's words, at the lines you cite.** Copy it character for character; spacing may
   differ. When the check reports a mismatch, fix the quote or the lines from the source. Never edit the source to
   match the quote.

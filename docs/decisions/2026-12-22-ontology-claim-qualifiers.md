@@ -43,3 +43,15 @@ The design below is the agent's, made under a standing delegation from the owner
 
 Note, 2026-12-24: [Quoting a Word, PowerPoint, email or PDF file itself](2026-12-24-document-evidence.md) lets `qualifiers.py` read these files. For a PDF it needs pypdf 7.4.2 besides Python's standard
 library.
+
+## Amendment, 26 December 2026: words that nobody has approved
+
+This is the agent's account. A project that uses the skill reported that it had no way to work on a draft while nobody had approved the cue words. `qualifiers.py` refused a cues file without `approved_by`, and it accepted any text there. The agent found that `PENDING`, or a person who may only read, was recorded as the approver. `extract.py` did the same for its patterns.
+
+The owner has approved fixing reported problems. [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- `approved_by` may be left out of a cues file or a patterns file. The report is then a draft: that is its first line to review, and the exit code is never 0. A claim that `extract.py` drafts from such patterns carries an open point, and `score.py` refuses to measure them.
+- With `--authority`, both tools check the name against the authority roster. A person who may not approve, or whom the roster limits to named files, is refused. `terms.py` and `reuse.py` already worked this way.
+- Without `--authority`, a name still works and the report says that it was not checked. Existing commands therefore keep their exit codes. Requiring the roster would be stricter, and it would stop every existing command.
+- The roster says who may approve. It cannot say that they did, or for which kind of sign-off. The skill therefore separates three sign-offs, on the words, on each limit and on the claim, and says that a delegate gives only those that the owner's written delegation names.
+- A claim may list `open_points`. `trace_claim.py` repeats each one for review, so a trace with a missing sign-off does not end with exit 0.

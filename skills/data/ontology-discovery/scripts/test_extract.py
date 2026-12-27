@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unicodedata
 import unittest
 from pathlib import Path
@@ -150,6 +151,56 @@ def policy_project(case, **extra):
 
 def items(report, label):
     return [i for i in report["items"] if i["label"] == label]
+
+
+@NEEDS_SPACY
+class Approval(unittest.TestCase):
+    """Patterns that nobody approved, or that the wrong person signed, never count as approved."""
+
+    def setUp(self):
+        self.p = policy_project(self)
+        self.p.file("authority.toml", "authority = 'ontology-authority/1'\n[[holder]]\nwho = 'steward'\n"
+                  "may_grant = ['read', 'approve']\n[[holder]]\nwho = 'reader'\nmay_grant = ['read', 'draft']\n"
+                  "[[holder]]\nwho = 'other-steward'\nmay_grant = ['approve']\ntargets = ['other/']\n")
+
+    def signed(self, by, *more):
+        path = self.p.dir / "patterns.toml"
+        self.p.patterns()
+        line = 'approved_by = "credit steward"\n'
+        path.write_text(path.read_text(encoding="utf-8").replace(line, f'approved_by = "{by}"\n' if by else ""), encoding="utf-8")
+        for name in ("c.json", "claim.toml"):
+            (self.p.dir / name).unlink(missing_ok=True)
+        code, out = self.p.run("--sources", self.p.write_sources(), "--patterns", path, "--source", "S1", "--report",
+                               self.p.dir / "c.json", "--draft-claim", self.p.dir / "claim.toml", *more)
+        return code, out, json.loads((self.p.dir / "c.json").read_text(encoding="utf-8")) if code != 2 else None
+
+    def test_patterns_that_nobody_approved_give_a_draft_and_the_claim_says_so(self):
+        code, out, report = self.signed(None)
+        patterns = report["profile"]["patterns"]
+        self.assertEqual((code, patterns["approved_by"], patterns["approval"]), (1, None, "none"))
+        self.assertIn("nobody has approved the patterns file", report["to_review"][0])
+        self.assertEqual(self.p.replay("c.json")[0], 0)
+        claim = tomllib.loads((self.p.dir / "claim.toml").read_text(encoding="utf-8"))
+        self.assertEqual(claim["open_points"], ["nobody has approved the patterns that found this claim"])
+        done = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(self.p.dir / "sources.toml"),
+                               "--claim", str(self.p.dir / "claim.toml"), "--report", str(self.p.dir / "t.json")],
+                              capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("TO REVIEW open point 1: nobody has approved the patterns", done.stdout)
+
+    def test_only_a_person_whom_the_roster_lets_approve_counts_as_approver(self):
+        roster = ("--authority", self.p.dir / "authority.toml")
+        for name in ("PENDING", "reader", "other-steward"):
+            with self.subTest(name):
+                code, out, _ = self.signed(name, *roster)
+                self.assertEqual(code, 2)
+                self.assertIn("does not let the person in the patterns file's approved_by approve", out)
+        code, out, report = self.signed("steward", *roster)
+        self.assertEqual((code, report["profile"]["patterns"]["approval"]), (0, "checked"), out)
+        self.assertNotIn("open_points", (self.p.dir / "claim.toml").read_text(encoding="utf-8"))
+        code, out, report = self.signed("PENDING")
+        self.assertEqual(report["profile"]["patterns"]["approval"], "not checked")
+        self.assertIn("APPROVAL not checked", out)
 
 
 @NEEDS_SPACY
@@ -551,7 +602,7 @@ class Template(unittest.TestCase):
         code, out, report = p.extract()
         self.assertEqual(code, 0, out)
         self.assertEqual(sorted({i["label"] for i in report["items"]}), ["claim", "exception", "term"])
-        self.assertEqual(report["profile"]["patterns"]["approved_by"], "the credit policy steward")
+        self.assertEqual(report["profile"]["patterns"]["approved_by"], "credit-policy-steward")
 
 
 class WithoutSpacy(unittest.TestCase):

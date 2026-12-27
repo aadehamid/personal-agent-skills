@@ -5,6 +5,7 @@ Run from this folder: uv run --no-project --python=">=3.11" python -m unittest t
 """
 import datetime
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -674,7 +675,7 @@ class Protected(Base):
         (desk.dir / "cues.toml").write_text(cues, encoding="utf-8", newline="\n")
         code, out, _ = desk.read()
         self.assertEqual((code, "chairman" in out), (2, False), out)
-        cues = TEMPLATE.read_text(encoding="utf-8").replace("'the credit policy steward'", json.dumps(self.SECRET))
+        cues = TEMPLATE.read_text(encoding="utf-8").replace("'credit-policy-steward'", json.dumps(self.SECRET))
         (desk.dir / "cues.toml").write_text(cues, encoding="utf-8", newline="\n")
         code, out, _ = desk.read()
         self.assertEqual((code, "chairman" in out), (2, False), out)
@@ -866,6 +867,68 @@ class Rules(unittest.TestCase):
                 ([b], [a], a, False, "cannot be said")):
             self.assertEqual(qualifiers.coverage(starts, ends, day, unsure), want)
         self.assertEqual(reading_rule(0, 0), "no limit found")
+
+
+class Approval(Base):
+    """Words that nobody approved, or that the wrong person signed, never count as approved."""
+
+    def setUp(self):
+        self.desk = Desk(self, f"> {RULE}", "> A loan is a contract.")
+        self.desk.file("authority.toml", "authority = 'ontology-authority/1'\n[[holder]]\nwho = 'steward'\n"
+                  "may_grant = ['read', 'approve']\n[[holder]]\nwho = 'reader'\nmay_grant = ['read', 'draft']\n"
+                  "[[holder]]\nwho = 'other-steward'\nmay_grant = ['approve']\ntargets = ['other/']\n")
+
+    def signed(self, by, *more, first="q.json"):
+        """The run with this person in approved_by, or with nobody."""
+        words = re.sub(r"(?m)^approved_by = .*\n", f"approved_by = '{by}'\n" if by else "",
+                       TEMPLATE.read_text(encoding="utf-8"))
+        self.desk.file("cues.toml", words)
+        (self.desk.dir / first).unlink(missing_ok=True)
+        return self.desk.read("--candidates", "S1.json", *more, report=first)
+
+    def test_words_that_nobody_approved_give_a_draft(self):
+        for more in ((), ("--authority", "authority.toml")):
+            code, out, report = self.signed(None, *more)
+            self.assertEqual((code, report["cues"]["approved_by"], report["cues"]["approval"]), (1, None, "none"))
+            self.assertIn("nobody has approved the cues file", report["to_review"][0])
+            self.assertIn("TO REVIEW a draft", out)
+            self.assertEqual(report["claims"][0]["reading"], "to confirm")
+
+    def test_only_a_person_whom_the_roster_lets_approve_counts_as_approver(self):
+        for name in ("PENDING", "reader", "other-steward"):
+            with self.subTest(name):
+                code, out, _ = self.signed(name, "--authority", "authority.toml")
+                self.assertEqual(code, 2)
+                self.assertIn("does not let the person in the cues file's approved_by approve", out)
+                self.assertNotIn(name, out)
+        code, out, report = self.signed("steward", "--authority", "authority.toml")
+        self.assertEqual((code, report["cues"]["approval"]), (1, "checked"))
+        self.assertIn("a person confirms", " ".join(report["to_review"]))   # approved words confirm no limit
+
+    def test_a_name_without_a_roster_is_not_checked(self):
+        code, out, report = self.signed("PENDING")
+        self.assertEqual(report["cues"]["approval"], "not checked")
+        self.assertIn("APPROVAL not checked", out)
+
+    def test_a_roster_that_is_not_valid_is_refused_also_for_a_draft(self):
+        self.desk.file("authority.toml", "authority = 'x'\n")
+        for by in (None, "steward"):
+            self.assertEqual(self.signed(by, "--authority", "authority.toml")[0], 2)
+
+    def test_a_comparison_says_which_report_is_a_draft(self):
+        self.signed("steward", "--authority", "authority.toml", first="a.json")
+        self.signed(None, first="b.json")
+        code, out = self.desk.compare("b.json", 2, "b.json", 2)
+        self.assertEqual(code, 1)
+        self.assertIn("nobody has approved the cues", out)
+        self.assertNotIn("nobody has approved", self.desk.compare("a.json", 2, "a.json", 2)[1])
+
+    def test_candidates_from_a_draft_are_named(self):
+        path = self.desk.dir / "S1.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**data, "profile": {"patterns": {"approved_by": None, "approval": "none"}}}), encoding="utf-8")
+        report = self.signed("steward", "--authority", "authority.toml")[2]
+        self.assertIn("nobody has approved the patterns", " ".join(report["to_review"]))
 
 
 if __name__ == "__main__":

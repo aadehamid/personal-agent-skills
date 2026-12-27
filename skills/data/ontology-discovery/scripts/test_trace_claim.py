@@ -803,6 +803,37 @@ class Inputs(unittest.TestCase):
         claim.write_text(claim.read_text(encoding="utf-8").replace("ontology-claim/1", "ontology-claim/2"), encoding="utf-8", newline="\n")
         self.refused(p, "ontology-claim/1")
 
+    def test_each_open_point_of_a_claim_is_left_to_review(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        claim = p.claim([basis()])
+        plain = claim.read_text(encoding="utf-8")
+        points = ["nobody has approved the cue words", "the steward confirms \"above\""]
+        claim.write_text(plain.replace("disposition", f"open_points = {json.dumps(points)}\ndisposition"), encoding="utf-8")
+        code, out, packet = p.run()
+        self.assertEqual((code, packet["to_review"]), (1, [f"open point {i}: {t}" for i, t in enumerate(points, 1)]))
+        self.assertIn("TO REVIEW open point 1: nobody has approved the cue words", out)
+        self.assertEqual(packet["claim"]["status"], "proposed")
+        for bad in ("[]", '"one"', '["one", "one"]', "[1]", '[""]', '["two\\nlines"]'):
+            with self.subTest(bad):
+                (p.dir / "packet.json").unlink(missing_ok=True)
+                claim.write_text(plain.replace("disposition", f"open_points = {bad}\ndisposition"), encoding="utf-8")
+                code, out, _ = p.run()
+                self.assertEqual(code, 2)
+                self.assertIn("open_points" if bad[0] != "[" or bad in ("[]", '["one", "one"]') else "open point", out)
+
+    def test_an_open_point_may_not_repeat_restricted_material(self):
+        p = Project(self)
+        p.source("S1", "policy.md", POLICY)
+        p.source("S2", "secret.md", "The takeover of Example Bank closes in the third week of May.\n", access="restricted")
+        claim = p.claim([basis()])
+        claim.write_text(claim.read_text(encoding="utf-8").replace("disposition", 'open_points = ["The takeover of Example '
+                         'Bank closes in the third week of May."]\ndisposition'), encoding="utf-8")
+        code, out, _ = p.run()
+        self.assertEqual(code, 2)
+        self.assertIn("the claim's open point 1 repeats", out)
+        self.assertNotIn("takeover", out)
+
     def test_a_path_that_resolves_to_another_drive_leaves_its_folder(self):
         # Windows resolves docs/a:b to drive A:, which has no path in common with the folder
         with unittest.mock.patch.object(os.path, "commonpath", side_effect=ValueError("different drives")):

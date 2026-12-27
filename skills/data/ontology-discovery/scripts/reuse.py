@@ -81,7 +81,6 @@ import re
 import sys
 
 import extract
-import request
 import trace_claim as tc
 from trace_claim import Invalid
 
@@ -274,16 +273,6 @@ def read_question(path, sources):
             "ruling": read_ruling(data["ruling"], sources) if "ruling" in data else None,
             "asked": {k: v for k, v in data.items() if k != "ruling"},
             "folder": os.path.realpath(os.path.dirname(os.path.abspath(path)))}
-
-
-def approvers(path):
-    """The people whom the authority roster lets approve. One whom it limits to named files is not among them: a
-    ruling or a profile is not one of those files."""
-    try:
-        roster = request.read_roster(tc.read_toml(path, "authority roster"))
-        return {who for who, may in roster.items() if "approve" in may["actions"] and may["targets"] is None}
-    except request.Invalid:   # its message can repeat a name
-        raise Invalid("the authority roster is not valid; check_request.py says what is wrong with it") from None
 
 
 # Comparing.
@@ -525,7 +514,7 @@ def examine(sources_path, question_path, authority_path):
     q = read_question(question_path, sources)
     if q["ruling"] and authority_path is None:
         raise Invalid("a ruling needs the authority roster: give --authority")
-    approving = approvers(authority_path) if authority_path else set()
+    approving = extract.approvers(authority_path) if authority_path else set()
     # Each file is read once; a workbook only when it is restricted, to check that it is the version recorded.
     docs = {sid: tc.Document(s) for sid, s in sources.items()
             if s["kind"] != "workbook" or tc.withheld_whole(s, sources)}

@@ -43,3 +43,11 @@ Recommendation: Yes. Preserve effective time and recorded time separately from r
 > Approve Round 9 Q43 to Q50 as recommended and update the architecture and graph. Comments below
 
 The comments concern other questions of that round, on change intake and on the register of consumers. They are not copied here.
+
+## The owner, 26 December 2026, on reported problems
+
+The agent had asked for approval to fix three problems that a project reported in the request intake of ontology-engineering. The owner answered:
+
+> please you have my approval to always fix issues reported. Switch the repo public if needed to ensure CI works
+
+The report on words that nobody has approved came later the same day. The agent acts on it under "always fix issues reported".

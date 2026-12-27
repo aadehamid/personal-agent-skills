@@ -9,7 +9,9 @@
 # pattern marks from its match to the end of the sentence. Every match is a candidate for review, never a fact.
 patterns = 'ontology-patterns/1'
 language = 'en'
-approved_by = 'the credit policy steward'
+# Who approved the patterns: their id in the authority roster, where they may grant approve. Take the line out while nobody
+# has approved them. The report is then a draft and says so. Never write a placeholder such as 'pending'.
+approved_by = 'credit-policy-steward'
 
 [[pattern]]
 id = 'term-secured-loan'

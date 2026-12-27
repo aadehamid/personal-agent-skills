@@ -10,7 +10,9 @@
 # When no date or amount can be read beside a phrase, its other words still count: 'effective upon approval'.
 cues = 'ontology-cues/1'
 language = 'en'
-approved_by = 'the credit policy steward'
+# Who approved the words: their id in the authority roster, where they may grant approve. Take the line out while nobody
+# has approved them. The report is then a draft and says so. Never write a placeholder such as 'pending'.
+approved_by = 'credit-policy-steward'
 negation = ['not', 'no', 'never', 'none', 'nobody', 'no one', 'neither', 'nor', 'without', 'cannot']
 condition = ['if', 'when', 'where', 'provided that', 'as long as', 'only', 'subject to', 'until', 'before', 'after']
 exception = ['unless', 'except', 'except for', 'other than', 'with the exception of', 'does not apply', 'is exempt',
