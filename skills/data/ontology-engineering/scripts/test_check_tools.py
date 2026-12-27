@@ -196,6 +196,23 @@ class Checkout(Host):
         os.mkfifo(self.skills / "ontology" / "rule.md")
         self.assertEqual(self.check(self.profile(ontology=now))[1][0], "UNKNOWN ontology: a file of the installed copy cannot be read")
 
+    def test_a_folder_that_holds_another_skill_is_not_the_same(self):
+        self.put("skills/ontology/SKILL.md", "---\nname: ontology-validation\n---\n")
+        now = self.commit("Put another skill there")
+        self.assertEqual(self.check(self.profile(ontology=now))[1][0], "UNKNOWN ontology: its SKILL.md is that of another skill, ontology-validation")
+        self.put("skills/ontology/SKILL.md", "---\ndescription: x\nname: 'ontology'\n---\n")
+        self.assertEqual(self.check(self.profile(ontology=self.commit("Put it back")))[1][0].split(" ")[0], "SAME")
+
+    def test_an_odd_name_does_not_hide_which_files_git_ignores(self):
+        self.put(".gitignore", "local/\n")
+        now = self.commit("Ignore local files")
+        for name in ("[x", "ordinary"):
+            self.put(f"skills/ontology/local/{name}", "x")
+        if os.name != "nt":
+            self.put("skills/ontology/local/:(literal)foo", "x")
+        code, out, _ = self.check(self.profile(ontology=now))
+        self.assertEqual((code, out[0].split(";")[0].split(" ")[0]), (0, "SAME"), out)
+
     def test_a_commit_subject_gives_no_advice(self):
         self.put("skills/ontology/SKILL.md", "Newer.\n")
         self.commit("Differ from the package's own list, with changes that are not committed")
@@ -339,6 +356,24 @@ class Package(Host):
                 "external_files": {}, **changes}
         (package / "candidate.json").write_text(json.dumps(lock), encoding="utf-8")
         return package
+
+    def test_a_copy_beside_a_package_record_has_no_version(self):
+        package = self.package()
+        shutil.copytree(package / "skills", self.dir / "alone" / "other")
+        shutil.copy(package / "candidate.json", self.dir / "alone")
+        self.assertTrue(self.check(self.profile(ontology="c" * 40), self.dir / "alone" / "other")[1][0].startswith("UNKNOWN ontology: "))
+
+    def test_the_words_of_a_version_give_no_advice(self):
+        package = self.package(version="with changes that are not committed")
+        code, out, _ = self.check(self.profile(ontology="c" * 40), package / "skills")
+        self.assertEqual((code, [line for line in out if line.startswith("NEXT")]), (0, []))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a system with named pipes")
+    def test_a_pipe_in_place_of_the_record_does_not_keep_the_check_waiting(self):
+        package = self.package()
+        (package / "candidate.json").unlink()
+        os.mkfifo(package / "candidate.json")
+        self.assertTrue(self.check(self.profile(ontology="c" * 40), package / "skills")[1][0].startswith("UNKNOWN ontology: "))
 
     def test_a_record_that_does_not_list_the_skill_or_cannot_be_read_is_no_version(self):
         for changes in ({"skills": []}, {"format": "x"}, {"version": 1}, {"files": []}, {"commit": 1}, {"commit": "main"}):

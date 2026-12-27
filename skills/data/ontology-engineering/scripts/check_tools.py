@@ -32,7 +32,8 @@ __pycache__, .DS_Store files and git's own .git are left out, and file modes do 
 
 Exit 0: every listed skill is SAME or MOVED. Exit 1: at least one is CHANGED, MISSING or UNKNOWN: read what changed,
         route each open request again, and then record the installed versions. An edit that is not committed has no
-        version to record: commit it or undo it first, or install the package again. Exit 2: the profile is not valid, or the folder cannot be read.
+        version to record: commit it or undo it first, or install the package again.
+Exit 2: the profile is not valid, or the folder cannot be read.
 """
 import argparse
 import hashlib
@@ -54,9 +55,10 @@ SUBJECTS = 10
 PACKAGE = "ontology-candidate/1"
 NOT_COMMITTED = "with changes that are not committed"
 OWN_LIST = "from the package's own list"
+NAMED = re.compile(rb"\A---\r?\n(?:.*\n)*?name:[ \t]*[\"']?([a-z0-9-]+)")
 
 
-def git(folder, *args, give=b""):
+def git(folder, *args):
     """The output of a git command that only reads its record of commits, or None when it fails or git is not there."""
     # A variable such as GIT_DIR, set by a git hook, would point git at another repository. The ones set here stop a
     # partial clone from fetching what it lacks.
@@ -64,7 +66,7 @@ def git(folder, *args, give=b""):
     env |= {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_OPTIONAL_LOCKS": "0"}
     try:
         done = subprocess.run(["git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-C", str(folder), *args],
-                              input=give, capture_output=True, env=env, timeout=60)
+                              stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=60)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
     return done.stdout.decode("utf-8", "surrogateescape") if done.returncode == 0 else None
@@ -146,9 +148,11 @@ def files_differ(count):
 
 def packaged(folder):
     """The version and the commit of the staged package that lists this skill, and its digest of each file of the skill,
-    or None."""
+    or None. A package keeps its skills in its folder skills, so a copy that stands elsewhere is none of them."""
+    if folder.parent.name != "skills":
+        return None
     try:
-        lock = json.loads((folder.parent.parent / "candidate.json").read_text(encoding="utf-8"))
+        lock = json.loads(content(folder.parent.parent, "candidate.json")[1].decode("utf-8"))
         if lock["format"] != PACKAGE or folder.name not in lock["skills"] or not (
                 isinstance(lock["version"], str) and WHOLE_COMMIT.fullmatch(lock["commit"])):
             return None
@@ -161,8 +165,12 @@ def packaged(folder):
 
 
 def compare(folder, recorded):
-    """The state of one installed skill against its recorded version, and lines on what a person needs to know of it."""
+    """The state of one installed skill against its recorded version, lines on what a person needs to know of it, and,
+    when it was edited, which kind of edit."""
     try:
+        named = NAMED.search(content(folder.resolve(), "SKILL.md")[1])
+        if named and named[1].decode("ascii") != folder.name:
+            return "UNKNOWN", [f"its SKILL.md is that of another skill, {named[1].decode('ascii')}"]
         return compare_files(folder.resolve(), recorded)
     except OSError:
         return "UNKNOWN", ["a file of the installed copy cannot be read"]
@@ -192,16 +200,17 @@ def compare_files(folder, recorded):
     count = differing(folder, installed, then, is_blob)
     if not count and head == commit:
         return "SAME", [head[:12] + beside]
-    edits = f", {NOT_COMMITTED}" if differing(folder, installed, now, is_blob) else ""
+    edited = differing(folder, installed, now, is_blob) > 0
+    edits = f", {NOT_COMMITTED}" if edited else ""
     if not count:
-        return "MOVED", [f"{between}; the skill's files are the same{edits}{beside}"]
-    return "CHANGED", [f"{between}; {files_differ(count)}{edits}{beside}", *subjects(folder, commit, head, ""), *subjects(folder, head, commit, "not in the installed copy: ")]
+        return "MOVED", [f"{between}; the skill's files are the same{edits}{beside}"], edited and NOT_COMMITTED
+    return "CHANGED", [f"{between}; {files_differ(count)}{edits}{beside}", *subjects(folder, commit, head, ""),
+                       *subjects(folder, head, commit, "not in the installed copy: ")], edited and NOT_COMMITTED
 
 
 def ignored(folder, paths):
     """The files among these that the checkout's rules tell git to ignore."""
-    given = "\0".join(sorted(paths)).encode("utf-8", "surrogateescape")
-    return set((git(folder, "check-ignore", "-z", "--stdin", give=given) or "").split("\0")) & paths if paths else set()
+    return set((git(folder, "ls-files", "-z", "--others", "--ignored", "--exclude-standard") or "").split("\0")) & paths
 
 
 def subjects(folder, before, after, note):
@@ -223,8 +232,8 @@ def compare_package(folder, recorded, installed):
     if not WHOLE_COMMIT.fullmatch(recorded):
         return "UNKNOWN", [f"installed {this}; another package may have the same version, so record the whole commit"]
     if recorded != commit:
-        return "CHANGED", [f"recorded {recorded}, installed {this}" + (f"; {edited}" if count else "")]
-    return ("CHANGED", [f"installed {this}; {edited}"]) if count else ("SAME", [this])
+        return "CHANGED", [f"recorded {recorded}, installed {this}" + (f"; {edited}" if count else "")], count and OWN_LIST
+    return ("CHANGED", [f"installed {this}; {edited}"], OWN_LIST) if count else ("SAME", [this])
 
 
 def check(tools, skills):
@@ -232,10 +241,10 @@ def check(tools, skills):
     out, good, told = [], True, set()
     for name, recorded in tools["skill"].items():
         folder = skills / name
-        state, why = compare(folder, recorded) if (folder / "SKILL.md").is_file() else (
+        state, why, *edit = compare(folder, recorded) if (folder / "SKILL.md").is_file() else (
             "MISSING", [f"recorded {recorded}"])
         good = good and state in ("SAME", "MOVED")
-        told |= {edit for edit in (NOT_COMMITTED, OWN_LIST) if edit in why[0]}
+        told |= set(edit)
         out += [f"{state} {name}: {why[0]}", *(f"  {line}" for line in why[1:])]
     for name in (*request.SERVES, "ontology-engineering"):
         if name not in tools["skill"] and (skills / name / "SKILL.md").is_file():
