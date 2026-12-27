@@ -85,7 +85,7 @@ With --claims, one run traces many claims against one reading of the sources. Ea
 whose .toml files are all claims (its subfolders and hidden files are not read). The report is {"report":
 "ontology-traces/1", "claims": [...]}, with the packet that a run of its own gives for each claim, in the order given,
 the files of a folder by name. The console prints one line for each claim, one for
-each passage that is not verified, one for each claim that is named and not in the run, and a total; what a person must settle is in the report. If any claim is not
+each passage that is not verified, one for each claim that is named and not in the run (left out when these lines would repeat restricted material), and a total; what a person must settle is in the report. If any claim is not
 valid, the errors of all of them are listed and nothing is written.
 
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
@@ -1136,9 +1136,11 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
               for other in p["names_claims"] if other not in ids]
     lines, last = [*map(line_for if many else console, packets)], total(packets) if many or quotations else ""
     refuse_repeats("report", [*strings(report), "".join(lines) + last], names, runs)      # as a whole, with what stands around the packets
-    # The absent claims are left out of that check: their ids are in the packets, which passed it, and the rest is the
-    # tool's own wording. So a claim that is not in the run never decides whether the report is written.
+    # The absent claims never decide whether the report is written: when their lines would repeat restricted material, they
+    # are not printed. The report names these claims all the same.
     text = "".join([*lines, *absent]) + last
+    if repeated(text, names, runs):
+        text = "".join(lines) + last
     write_new(report_path, report)
     return (1 if any(unverified(p) if quotations else p["to_review"] for p in packets) else 0), text
 

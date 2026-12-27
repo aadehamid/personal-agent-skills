@@ -337,7 +337,8 @@ class Many(unittest.TestCase):
         self.add("claims/a.toml", "C1", inference="C2 says yes.")
         code, out, err, report = self.trace(self.p.dir / "claims", flags=["--quotations"])
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("NOT IN THIS RUN C1 names the claim C2\n", out)
+        self.assertNotIn("NOT IN THIS RUN", out)
+        self.assertEqual(report["claims"][0]["names_claims"], ["C2"])
 
     def test_each_packet_is_the_one_a_run_of_its_own_gives(self):
         files = [self.add("a.toml", "C1"), self.add("b.toml", "C2", basis(lines=(40, 41)), disposition="disputed")]
