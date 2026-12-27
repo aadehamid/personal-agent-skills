@@ -149,18 +149,21 @@ set `UV_PYTHON` to a compatible version for this session.
    When a strict view has a second parent, show the steward both. Never drop one, relax the view or duplicate the item
    to get past it. Start formal modeling only for a use that is `ready to model`.
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
-8. **Draft one claim.** Copy `templates/claim.toml`. Before you write the statement, read around each passage it will
-   rely on: about ten lines before it and fifteen after it, further when the section goes on, and in a table the column
-   headings, the whole row and the notes under the table. Most limits that a first draft loses stand there: a condition,
-   an exception, a step that must come first, a choice, or a list that is not complete. Leave out lines you may not read.
-   Then write the statement in your own words, and make it say no more than the source does with those limits. For each
-   passage it relies on, give the lines and copy the words exactly, and cite each limit with a passage of its own. Put what you conclude beyond those words in `inference`.
-   Record the exception the source states, if it states one, with its own passages, and each passage that
-   contradicts the claim under `contrary` with a note. Cite the original document; cite a compiled copy only when
-   you have no original to open.
-   Start from the draft claim when step 2 wrote one, and put it in your own words.
+8. **Draft one claim.** Copy `templates/claim.toml`, and start from the draft claim when step 2 wrote one. Before you
+   write the statement, read around each passage it will rely on, in the lines you may read:
+   - the ten lines before it and the fifteen after it, and the first paragraph of its section when it has one;
+   - in a table, the column headings, the whole row and the notes under the table. The reading of a PDF can list a table
+     column by column. When it does not show which heading or row a value belongs to, compare it with the page, or say
+     so in `open_points`.
+   Look for a condition, an exception, a step that must come first, a choice, and a list that is not complete.
+   Then write the statement in your own words, so that it says no more than the source does with those limits. For each
+   passage it relies on, each limit included, give the lines and copy the words exactly. Put what you conclude beyond
+   those words in `inference`. Record the exception the source states, if it states one, with its own passages, and each
+   passage that contradicts the claim under `contrary` with a note. Cite the original document; cite a compiled copy
+   only when you have no original to open.
    Done when every quotation is copied from the lines you cite, each limit you found around them is in the statement or
-   in `[exception]`, and nothing in the claim's own words repeats a restricted passage, title or path.
+   in `[exception]` with a passage of its own, and nothing in the claim's own words repeats a restricted passage, title
+   or path.
 9. **Check what limits the claim.** Copy `templates/cues.toml`, replace the examples with the words this kind of
    document uses, and have the person who approves them sign it: their id goes in `approved_by`, and the roster must let
    them approve. While nobody has signed, leave `approved_by` out and run it as a draft. Run
