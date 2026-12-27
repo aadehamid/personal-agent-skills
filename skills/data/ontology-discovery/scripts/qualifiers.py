@@ -757,7 +757,11 @@ def compare(args):
         lines += [f"   {said(q)}" for q in entry["qualifiers"]]
         lines += [f"   beside it: \"{tc.spaced(s['text'])}\"" for s in near]
         lines += [f"   elsewhere, with an effective date: \"{tc.spaced(s['text'])}\"" for s in dated]
-        own = [n for c in entry.get("quoted_by", ()) for n in report["notes_of"][c]]
+        by = entry.get("quoted_by", ())
+        if not by:      # no claim quotes it: those of which nothing could be read may have meant it
+            placed = {c for e in report["claims"] for c in e.get("quoted_by", ())}
+            by = [c for c in report.get("notes_of", ()) if c not in placed]
+        own = [n for c in by for n in report["notes_of"][c]]
         lines += [f"   note: {n}" for n in (*report["skipped"], *report["notes"], *own)]
         if report["cues"].get("approval") == "none":
             code = 1
@@ -836,6 +840,8 @@ def main(argv=None):
     if args.claim and len(args.claim) > 1:
         parser.error("")
     try:
+        if args.compare and any((args.cues, args.source, args.report, args.candidates, args.claim, args.claims, args.authority)):
+            raise Invalid("--compare reads two reports; besides --sources and --on, give nothing else with it")
         if args.compare:
             code, summary = compare(args)
         elif args.cues and args.source and args.report and (args.candidates or args.claim or args.claims) and args.on is None:

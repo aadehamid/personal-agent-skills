@@ -629,6 +629,21 @@ class Many(Base):
         code, out = desk.compare("many.json", "1", "many.json", "2")
         self.assertIn("on the second report would repeat", out)
 
+    def test_a_comparison_keeps_the_notes_of_a_claim_that_could_not_be_read(self):
+        desk = self.desk("> The form is blue.")
+        self.put(desk, "C1", "The form is blue.", "not here", 1, more='open_points = ["Which form?"]\n')
+        for flag, name in (("--claim", "one.json"), ("--claims", "many.json")):
+            desk.read(flag, "claims/C1.toml", "--candidates", "S1.json", report=name)
+            code, out = desk.compare(name, "1", name, "1")
+            self.assertEqual((code, out.count("Which form?"), out.count("was not read")), (1, 2, 2), flag)
+
+    def test_a_comparison_takes_no_claims(self):
+        desk = self.desk()
+        desk.read("--claims", "claims", report="many.json")
+        for more in (("--claims", "claims"), ("--claim", "claims/C1.toml"), ("--report", "new.json")):
+            code, out = desk.compare("many.json", "1", "many.json", "1", *more)
+            self.assertEqual((code, out), (2, "ERROR --compare reads two reports; besides --sources and --on, give nothing else with it\n"))
+
     def test_a_comparison_is_searched_as_it_would_be_printed(self):
         for points, secret in (('["Zebra tariffs apply", "seven overseas partner banks"]', "Zebra tariffs apply\n   note: the claim"),
                                ('["Zebra\\u200b tariff"]', "Zebra\\u200b tariff")):
