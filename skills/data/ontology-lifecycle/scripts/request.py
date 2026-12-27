@@ -12,6 +12,9 @@ Three files go in, all TOML, and nothing is written:
              incident), who asks and who owns the outcome, the scope, the pinned targets (path and sha256), the
              actions asked for, the grants held, and optionally an interview and properties to verify. A grant
              names its action, who gave it and the targets it covers. With one target, the names may be left out.
+             An action that can run without a target (install, network, tracker-write, delegate, paid-call) may be
+             granted with targets = 'none': the action is allowed, and nothing may go into it from a target on
+             which nobody granted it.
   AUTHORITY  (ontology-authority/1, templates/authority.toml) who may grant which actions, and optionally on
              which targets (files, or folders that end in '/'; 'all' says that the owner means every one). A
              grant from someone outside this roster, or for an action or a target its giver may not grant, is
@@ -21,10 +24,11 @@ Three files go in, all TOML, and nothing is written:
              workflows installed on this host, each with the version the route pins.
 
 The route names the entry point (the skill that serves the kind, with its pinned version and first step), the
-allowed actions, every stop, the owner, scope, risk and prerequisites, an interview companion to offer, and a
+allowed actions, the limit on each action that is not granted on every target, every stop, the owner, scope, risk and prerequisites, an interview companion to offer, and a
 verifier for each property. A route allows nothing while any stop stands. Each kind permits a fixed set of
-actions: a review only reads and tests, so it never allows an edit, a release or a deployment, whatever is
-granted. Every action must be granted on every target, by someone the roster lets grant it there: drafting
+actions: a review reads and tests the ontology and does nothing else to it, so it never allows an edit, a release or a deployment, whatever is
+granted. Every action must be granted on every target, by someone the roster lets grant it there, or be granted
+with 'none' by someone whom the roster does not limit to named targets: drafting
 permission never grants approval, and a holder limited to one source cannot answer for another. A request may
 hold no grants yet (grant = []), and a roster no holders (holder = []): the route stops and names each missing
 action. Installing, fetching from the network, writing to a tracker, delegating and paid calls are never needed
@@ -54,7 +58,7 @@ LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the v
 REQUEST_VERSION = "ontology-request/1"
 AUTHORITY_VERSION = "ontology-authority/1"
 TOOLS_VERSION = "ontology-tools/1"
-ROUTE_VERSION = "ontology-route/1"
+ROUTE_VERSION = "ontology-route/2"
 INPUT_LIMIT = 1 << 20
 
 KINDS = ("new-work", "review", "change", "incident")
@@ -115,15 +119,17 @@ class Invalid(Exception):
     """An input that is not valid or cannot be read: exit 2."""
 
 
-def decide(kind, requested, held, refused):
+def decide(kind, requested, held, refused, clear=()):
     """The allowed actions and the stops, from the kind, the actions requested, the actions validly granted on each
-    target and the messages for refused grants. An action must be granted on every target. Allows nothing while any
-    stop stands."""
+    target, the messages for refused grants, and the actions validly granted clear of every target. An action must be
+    granted on every target, or be an optional one granted clear of them. Allows nothing while any stop stands."""
     stops = list(refused)
     permitted = set(PERMITS[kind]) | set(OPTIONAL)
     for action in sorted(set(requested), key=ACTIONS.index):
         if action not in permitted:
             stops.append(f"{NOUN[kind]} never allows {action}")
+            continue
+        if action in OPTIONAL and action in clear:
             continue
         without = [target for target in held if action not in held[target]]
         if len(without) == len(held):       # on no target at all, or there is no target
@@ -247,7 +253,13 @@ def read_request(data):
     for i, g in enumerate(rows(data["grant"], "the request's grant", nonempty=False)):
         where = f"grant {i + 1}"
         fields(g, where, ("action", "granted_by"), ("targets",))
-        named = paths(g["targets"], f"{where}'s targets") if "targets" in g else None
+        if g.get("targets") == "none":
+            if action(g["action"], where) not in OPTIONAL:
+                raise Invalid(f"{where}: targets = 'none' fits only an action that can run without a target: "
+                              f"{', '.join(OPTIONAL)}")
+            named = ()
+        else:
+            named = paths(g["targets"], f"{where}'s targets") if "targets" in g else None
         for path in named or ():
             if all(path != t["path"] for t in req["targets"]):
                 raise Invalid(f"{where}: {path} is not a target of this request")
@@ -329,6 +341,7 @@ def assess(req, roster, tools, serving=None):
     only its own kinds, and sends any other request back to the coordinator."""
     kind = req["kind"]
     refused, notes, held = [], [], {t["path"]: set() for t in req["targets"]}
+    unnamed, clear = False, set()
     for i, (act, giver, named) in enumerate(req["grants"], 1):
         if giver in roster and not roster[giver]["stated"] and len(roster) > 1:
             note = (f"{giver} may grant on every target, because the roster names no targets for them; ask the owner, "
@@ -339,7 +352,23 @@ def assess(req, roster, tools, serving=None):
         elif act not in roster[giver]["actions"]:
             refused.append(f"unknown authority: {giver} may not grant {act}")
         elif named is None and len(held) > 1:
-            refused.append(f"grant {i} names no targets: say on which of the {len(held)} targets {giver} grants {act}")
+            reach = roster[giver]["targets"]
+            may = [path for path in held if reaches(reach, path)]
+            if not may:
+                refused.append(f"unknown authority: {giver} may not grant {act} on any of the {len(held)} targets")
+                continue
+            unnamed = True
+            refused.append(f"grant {i} names no targets: say on which of the {len(held)} targets {giver} grants {act}"
+                           + (", or write targets = 'none' if nothing from them goes into it"
+                              if act in OPTIONAL and reach is None else ""))
+            for path in may:        # this stop asks for the targets, so no other stop says that the action is missing there
+                held[path].add(act)
+        elif named == ():
+            if roster[giver]["targets"] is None:
+                clear.add(act)
+            else:
+                refused.append(f"unknown authority: {giver} may not grant {act} with targets = 'none', because the "
+                               "roster limits them to named files and folders")
         else:
             for path in held if named is None else named:
                 if reaches(roster[giver]["targets"], path):
@@ -347,7 +376,11 @@ def assess(req, roster, tools, serving=None):
                 else:
                     refused.append(f"unknown authority: {giver} may not grant {act} on {path}")
     requested = set(NEEDS[kind]) | set(req["actions"])
-    allowed, stops = decide(kind, requested, held, refused)
+    allowed, stops = decide(kind, requested, held, refused, clear)
+    if unnamed:
+        notes.append("since 26 December 2026, each grant in a request with several targets names the ones it covers, so a "
+                     "request that was ready before can stop now: add targets = ['path', ...] to the grant, with the "
+                     "targets that its giver meant, or what the stop offers instead")
     if serving is not None and kind not in SERVES.get(serving, ()):
         stops.append(f"{serving} does not serve {NOUN[kind]}; send it through ontology-engineering's route.py")
     installed = [s for s in ENTRIES[kind] if s in tools["skill"]]
@@ -360,13 +393,23 @@ def assess(req, roster, tools, serving=None):
         allowed = []
     return {
         "route": ROUTE_VERSION, "request": req["id"], "kind": kind, "status": "stopped" if stops else "ready",
-        "entry": entry, "allowed": allowed,
+        "entry": entry, "allowed": allowed, "limits": limits(allowed, held),
         "standing": [] if stops else list(STANDING.get(kind, ())), "stops": stops, "notes": notes,
         "caller": req["caller"], "owner": req["owner"],
         "purpose": req["purpose"], "scope": req["scope"], "targets": req["targets"], "risk": RISK[kind],
         "prerequisites": list(PREREQUISITES[kind]), "interview": interview(req["interview"], tools),
         "verification": [verify(p, allowed, tools) for p in req["properties"]],
     }
+
+
+def limits(allowed, held):
+    """For each allowed action that is not granted on every target, the targets that must stay out of it."""
+    out = []
+    for act in allowed:
+        without = [path for path in held if act not in held[path]]
+        if without:
+            out.append({"action": act, "without": without})
+    return out
 
 
 def interview(wanted, tools):
@@ -415,6 +458,9 @@ def lines(route):
         e = route["entry"]
         yield f"ENTRY {e['skill']} {e['version']}: {e['step']}"
     yield "ALLOWED " + (" ".join(route["allowed"]) or "nothing")
+    for limit in route["limits"]:
+        for path in limit["without"]:
+            yield f"LIMIT {limit['action']} may use or send nothing from {path}"
     for item in route["standing"]:
         yield f"STANDING {item}"
     for stop in route["stops"]:

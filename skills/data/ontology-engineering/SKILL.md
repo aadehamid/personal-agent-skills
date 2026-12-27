@@ -32,6 +32,9 @@ set `UV_PYTHON` to a compatible version for this session.
    work needs. Ask once, in plain words, for every action of the kind: new work needs read, extract (take terms and
    claims out of the documents) and draft, and test to try its queries; a review needs read and test; a change read,
    draft and test; an incident read, test and contain. Write down only what the owner grants.
+   Installing, network fetches, tracker writes, delegation and paid calls can run without a target. When the owner
+   grants one of them for work that uses no target, such as opening web pages, write `targets = 'none'` in its grant.
+   Ask the owner about a target only when something from it will go into the action.
    When sources have different stewards, ask each one, name in each grant the targets it covers, and give each
    steward's roster entry its files and folders. A steward's no is a missing grant: never fill it with a grant from
    another holder; report it to the owner. List each target by its own path, not through a link, because the route
@@ -43,16 +46,20 @@ set `UV_PYTHON` to a compatible version for this session.
    `uv run --no-project --python=">=3.11" python scripts/route.py request.toml --authority authority.toml --tools tools.toml`
    It reads the three files and nothing else, and writes nothing. Its docstring, in
    `scripts/request.py`, holds the formats, the rules and the exit codes.
-   Done when you can name the entry point and its version, the allowed actions, any `STANDING` permission, and each stop.
+   Done when you can name the entry point and its version, the allowed actions, each `LIMIT`, any `STANDING` permission, and each stop.
 3. **Stop on a stop.** Exit 1 lists each reason: an action the kind never allows (a review never edits,
    releases or deploys), missing authority, unknown authority (a giver outside the roster, or one who may not
    grant that action or on that target), a grant that does not name its targets, or no installed skill for the
    kind. Report each to the owner; never work around one. Exit 2 means that a file is not valid, and nothing was
-   routed: correct the file. A `NOTE` names a holder whom the roster lets grant on every target: ask the owner
-   whether that is right, record the answer in the roster (`targets = 'all'`, or their files and folders), and
+   routed: correct the file. When a request has several targets and a grant names none, take them from the giver's recorded words (or
+   write `'none'`, as step 1 says) and
+   ask only if those leave it open. A `NOTE` names a rule that changed, or a holder whom the roster lets grant on
+   every target: for a holder, ask the owner whether that is right, record the answer in the roster (`targets = 'all'`, or their files and folders), and
    route again.
    Done when the route exits 0 without a `NOTE`, or the owner has each stop with its reason.
-4. **Hand over the route.** Start the entry point's first step with the allowed actions and any `STANDING` permission only. Offer the interview
+4. **Hand over the route.** Start the entry point's first step with the allowed actions and any `STANDING` permission only.
+   Pass each `LIMIT` on: nothing taken from that target goes into that action, not even one term. Take
+   the words you search for from the request or from a person. Offer the interview
    companion or pstack workflow the route names, say why, and invoke it only after the caller says yes. If it is
    not installed, say so and keep a manual record from `templates/interview-record.md`. A blocked verification
    claim stays blocked: a fallback test is not a formal pass.
@@ -147,7 +154,7 @@ holds the record format, the report format and the exit codes.
 ## Rules for routing
 
 - **Authority never widens.** Every allowed action is one the request asks for, the kind permits and someone
-  in the roster may grant and did, on every target. Drafting permission never grants approval; a route allows nothing while any
+  in the roster may grant and did: on every target, or with a `LIMIT` for each target left out. Drafting permission never grants approval; a route allows nothing while any
   stop stands.
 - **The same checks, whoever starts.** A specialist that starts directly runs a byte-identical copy of
   `request.py` and gives a request it serves the same route; any other request goes back to `route.py`.
