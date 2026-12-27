@@ -39,10 +39,11 @@ A proposed correspondence has one standing:
 A shared label is reported and counts for nothing. A search counts when its result can be read and is not hearsay: an
 interview shows only what a local or owner search returned. A definition is a lead, and a licence is not read, unless
 each of its sources was saved by a search outside a registry that counts and found the alternative. A source that a
-registry returned, or that was saved there, never qualifies, and neither does a copy of it.
+registry returned, or that was saved there, never qualifies. Neither does a copy that the tool can see:
+a file with the same bytes, or a source recorded as compiled from it. An edited copy recorded as an original is not seen.
 Where a search found a term says nothing about who wrote it: a project's own documents quote other people's words. An
-alternative's ownership is "evidence cited" when all its ownership passages were read and none comes from a registry, and
-"not established" otherwise.
+alternative's ownership is "evidence cited" when all its ownership passages were read and none comes from a registry,
+"withheld" when one is restricted, and "not established" otherwise.
 
 The report offers every possible ruling as a line, such as "R1 map 1 <digest>" or "R1 gap <digest>", with what each one
 still lacks. The digest covers the question, everything the report shows and the content of every source it cites, so
