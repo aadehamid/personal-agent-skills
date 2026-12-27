@@ -491,6 +491,100 @@ class Places(Base):
         self.assertIn("fits 2 places in its lines", same.claim("It must pay.", "must pay", (1, 1))[1])
 
 
+class Many(Base):
+    """Many claims about one document in one run."""
+
+    LINES = ("# Loans", "The clerk must sign the form.", "The form is blue unless the loan is new.", "# Fees",
+             "A fee is due within 30 days.", "Nobody may waive a fee.")
+
+    def desk(self, *lines, **extra):
+        desk = Desk(self, *(lines or self.LINES), **extra)
+        self.put(desk, "C1", "The clerk signs.", "clerk must sign", 2)
+        self.put(desk, "C2", "The form is blue.", "form is blue", 3)
+        self.put(desk, "C3", "The clerk signs a blue form.", "The clerk must sign the form. The form is blue", 2, 3)
+        return desk
+
+    def put(self, desk, cid, statement, words, first, last=None, source="S1", more=""):
+        (desk.dir / "claims").mkdir(exist_ok=True)
+        desk.file(f"claims/{cid}.toml", f'claim = "ontology-claim/1"\nid = "{cid}"\nstatement = "{statement}"\ndisposition = "open"\n{more}'
+                  f'[[basis]]\nsource = "{source}"\nlines = [{first}, {last or first}]\nquote = "{words}"\n')
+
+    def test_the_document_is_listed_once_and_no_prompt_of_a_claim_is_lost(self):
+        desk = self.desk()
+        code, out, many = desk.read("--claims", "claims")
+        self.assertEqual((code, many["origin"]), (1, {"claims": ["C1", "C2", "C3"]}))
+        self.assertEqual([(e["lines"][0], e["quoted_by"], e["from"]) for e in many["claims"]], [
+            (2, ["C1", "C3"], ["claim C1 passage 1", "claim C3 passage 1"]), (3, ["C2", "C3"], ["claim C2 passage 1", "claim C3 passage 1"])])
+        self.assertIn("   quoted by C1, C3\n", out)
+        for cid in ("C1", "C2", "C3"):
+            alone = desk.read("--claim", f"claims/{cid}.toml")[2]
+            self.assertEqual(alone["sentences"], many["sentences"])
+            entries = {tuple(e["chars"]): e for e in many["claims"] if cid in e["quoted_by"]}
+            self.assertEqual({k: {x: v for x, v in e.items() if x not in ("n", "from", "quoted_by")} for k, e in entries.items()},
+                             {tuple(e["chars"]): {x: v for x, v in e.items() if x not in ("n", "from")} for e in alone["claims"]})
+            for line in alone["to_review"]:
+                if ", in no claim that was read: " in line:
+                    at, text = line.split(", in no claim that was read: ")
+                    text = text.split("; a person says")[0]
+                    told = [x for x in many["to_review"] if x.startswith(f"{at}, ") and text in x]
+                    self.assertEqual(len(told), 1, line)
+                    self.assertNotIn(cid, told[0].split(": ")[0])
+                elif "own words" in line:
+                    self.assertTrue(any(x.startswith(f"the claim {cid}: the claim's own words") and x.split("claim's own words")[1].split(" in claim ")[0]
+                                        == line.split("claim's own words")[1].split(" in claim ")[0] for x in many["to_review"]), line)
+        told = [x for x in many["to_review"] if x.startswith("line ")]
+        self.assertEqual([x.split(": ")[0] for x in told], [
+            "line 3, quoted by C2, C3 and by no other claim that was read", "line 5, in no claim that was read",
+            "line 6, in no claim that was read"])
+
+    def test_a_note_names_its_claim_and_stays_with_it(self):
+        desk = self.desk()
+        self.put(desk, "C4", "Fees.", "not there", 5, more='open_points = ["Who pays?"]\n')
+        self.put(desk, "C5", "Fees are due.", "A fee is due", 5, more='open_points = ["Which fee?"]\n')
+        code, out, report = desk.read("--claims", "claims", report="many.json")
+        self.assertIn("the claim C4's open point 1: Who pays?", report["to_review"])
+        self.assertIn("passage 1 of the claim C4 was not read", out)
+        n = next(e["n"] for e in report["claims"] if e["quoted_by"] == ["C5"])
+        code, out = desk.compare("many.json", n, "many.json", n)
+        self.assertIn("Which fee?", out)
+        self.assertNotIn("Who pays?", out)
+
+    def test_a_claim_about_another_source_is_named_and_not_read(self):
+        desk = self.desk()
+        desk.add("A note.", name="note.md", sid="S2")
+        self.put(desk, "C9", "A note.", "A note", 1, source="S2")
+        report = desk.read("--claims", "claims")[2]
+        self.assertEqual((report["origin"]["claims"], report["skipped"][-1]),
+                         (["C1", "C2", "C3"], "the claim C9 quotes nothing from this source, so it was not read"))
+        code, out, _ = desk.read("--claims", "claims/C9.toml")
+        self.assertEqual((code, out), (2, "ERROR no claim quotes anything from this source\n"))
+
+    def test_every_claim_that_is_wrong_is_told_and_nothing_is_written(self):
+        desk = self.desk()
+        desk.file("claims/C2.toml", "claim = 1\n")
+        desk.file("claims/C4.toml", (desk.dir / "claims" / "C1.toml").read_text(encoding="utf-8"))
+        code, out, _ = desk.read("--claims", "claims")
+        self.assertEqual([line.split(":")[0] for line in out.splitlines()][:2], ["ERROR claim 2 of 4", "ERROR claim 4 of 4"])
+        self.assertIn("nothing was written", out)
+        for args in (("--claims", "claims", "--claim", "claims/C1.toml"), ("--claim", "claims/C1.toml", "--claim", "claims/C3.toml")):
+            self.assertEqual(desk.read(*args)[0], 2)
+
+    def test_a_restricted_text_in_one_claim_stops_the_run(self):
+        desk = self.desk()
+        desk.source("R1", "closed.md", "The zebra tariff applies to seven named partner banks only.\n", access="restricted")
+        self.put(desk, "C4", "The zebra tariff applies to seven named partner banks only.", "A fee is due", 5, more='open_points = ["The zebra tariff applies to seven named partner banks only."]\n')
+        code, out, _ = desk.read("--claims", "claims")
+        self.assertEqual(code, 2)
+        self.assertNotIn("zebra", out)
+
+    def test_a_candidate_is_read_with_the_claims(self):
+        desk = self.desk("# Loans", "> The clerk must sign the form.", *self.LINES[2:])
+        report = desk.read("--claims", "claims/C1.toml", "claims/C2.toml", "--candidates", "S1.json")[2]
+        self.assertEqual(report["claims"][0]["from"], ["candidate 1", "claim C1 passage 1"])
+        self.assertEqual([x.split(": ")[0] for x in report["to_review"] if x.startswith("line ")], [
+            "line 3, quoted by C2 and by no other claim that was read", "line 5, in no claim that was read", "line 6, in no claim that was read"])
+
+
 class Dates(Base):
     def day(self, text):
         q = next(q for q in self.one(f"It must hold until {text}.")["qualifiers"] if q["kind"] == "date")

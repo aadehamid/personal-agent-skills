@@ -1065,12 +1065,11 @@ def claim_files(given):
     return files, wrong
 
 
-def run(sources_path, claim_paths, report_path, many=False, quotations=False):
-    """Trace one claim, or with many the claims of a list of files and folders, and write the report: the exit code
-    and the console text. With many, the error lists what is wrong with every claim."""
-    sources = read_sources(sources_path)
-    files, wrong = claim_files(claim_paths) if many else (claim_paths, [])
-    claims, packets, errors, first = [], [], [], {}
+def read_claims(given, sources, many):
+    """The claim files that were given, the claims in them, each with its number, what is wrong with a claim, and what is
+    wrong with the paths. Two claims with one id are wrong."""
+    files, wrong = claim_files(given) if many else (given, [])
+    claims, errors, first = [], [], {}
     for i, path in enumerate(files, 1):
         try:
             claim = read_claim(path, sources)
@@ -1080,6 +1079,22 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
         claims.append((i, claim))
         if first.setdefault(claim["id"], i) != i:
             errors.append((i, f"it has the same id as claim {first[claim['id']]}"))
+    return files, claims, errors, wrong
+
+
+def all_wrong(files, errors, wrong):
+    """One error that lists what is wrong with every claim of a run."""
+    told = [f"claim {i} of {len(files)}: {why}" for i, why in sorted(errors, key=lambda e: e[0])]
+    return Invalid("\n".join([*wrong, *told, "claims are counted in the order given, the files of a folder by name; "
+                                             "nothing was written"]))
+
+
+def run(sources_path, claim_paths, report_path, many=False, quotations=False):
+    """Trace one claim, or with many the claims of a list of files and folders, and write the report: the exit code
+    and the console text. With many, the error lists what is wrong with every claim."""
+    sources = read_sources(sources_path)
+    files, claims, errors, wrong = read_claims(claim_paths, sources, many)
+    packets = []
     if errors and not many:
         raise errors[0][1]
     try:
@@ -1098,9 +1113,7 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
                 raise
             errors.append((i, exc))
     if errors or wrong:
-        told = [f"claim {i} of {len(files)}: {why}" for i, why in sorted(errors, key=lambda e: e[0])]
-        raise Invalid("\n".join([*wrong, *told, "claims are counted in the order given, the files of a folder by name; "
-                                                "nothing was written"]))
+        raise all_wrong(files, errors, wrong)
     report = {"report": PACKETS_VERSION, "claims": packets} if many else packets[0]
     text = "".join(map(line_for if many else console, packets)) + (total(packets) if many or quotations else "")
     refuse_repeats("report", [*strings(report), text], names, runs)      # as a whole, with what stands around the packets

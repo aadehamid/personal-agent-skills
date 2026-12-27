@@ -3,7 +3,7 @@
 each with its place in the original file. It finds approved words. It settles nothing: a person confirms every limit.
 
     uv run --no-project --python=">=3.11" python qualifiers.py --sources SOURCES.toml --cues CUES.toml --source ID --report NEW.json \\
-        [--candidates CANDIDATES.json] [--claim CLAIM.toml] [--authority AUTHORITY.toml]
+        [--candidates CANDIDATES.json] [--claim CLAIM.toml | --claims PATH...] [--authority AUTHORITY.toml]
     uv run --no-project --python=">=3.11" python qualifiers.py --compare FIRST.json N SECOND.json M --sources SOURCES.toml [--on DAY]
     a PDF source also needs: --with pypdf==7.4.2
 
@@ -17,6 +17,10 @@ limit. Give at least one of
                 also for the claim's exception, and what limits it and is missing from the claim's own words is listed.
                 A passage over several blocks (paragraphs, headings, or records of a .csv or .tsv file) is read block by
                 block, and the report says so
+  --claims      many claims about this source, as files and folders. The document is read once, and what stands in no
+                claim is listed once for all of them. quoted_by names the claims behind each sentence, and a limit that
+                only some of them quote is listed for the others. Give only claims that one route allows: the
+                report shows them side by side. Nothing is kept from one run for the next
 The tool needs no spaCy. Restricted lines, and lines that repeat restricted material, are not read, as in extract.py.
 
 For each claim the report gives its text and place, the headings above it, and the approved words in it (qualifiers):
@@ -455,7 +459,72 @@ def digest(report):
     return hashlib.sha256(json.dumps(report, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def examine(sources_path, cues_path, chosen, candidates_path, claim_path, authority_path=None):
+def claims_from(paths, sources, chosen, many):
+    """The claims to read, of which at least one quotes the source."""
+    files, claims, errors, wrong = tc.read_claims(paths, sources, many)
+    if errors and not many:
+        raise errors[0][1]
+    if errors or wrong:
+        raise tc.all_wrong(files, errors, wrong)
+    claims = [c for _, c in claims]
+    if claims and not any(cites(c, chosen) for c in claims):
+        raise Invalid("no claim quotes anything from this source" if many else "the claim quotes nothing from this source")
+    return claims
+
+
+def passages(claim):
+    """The passages behind a claim and behind its exception, in the order of their numbers."""
+    return [("basis", p) for p in claim["basis"]] + [
+        ("exception basis", p) for p in (claim["exception"] or {"basis": []})["basis"]]
+
+
+def cites(claim, chosen):
+    return any(p["source"] == chosen for _, p in passages(claim))
+
+
+def read_quotes(page, claim, chosen, who):
+    """Each sentence that a claim's quotations touch, as (number of the passage, what it stands behind, place), and what
+    a person must know of the claim before its limits."""
+    quotes, notes = [], [f"{who}'s open point {i}: {p}" for i, p in enumerate(claim["open_points"], 1)]
+    for k, (what, p) in enumerate(passages(claim), 1):
+        if p["source"] != chosen:
+            continue
+        places = quoted(page, p)
+        if not places:
+            notes.append(f"passage {k} of {who} was not read: its quotation is not at its lines, or the "
+                         "lines are withheld; run trace_claim.py")
+            continue
+        if len(places) > 1:
+            notes.append(f"passage {k} of {who} fits {len(places)} places in its lines, and each was "
+                         "read; a person says which one the claim rests on")
+        if any(blocks > 1 for _, blocks in places):
+            notes.append(f"passage {k} of {who} runs over several blocks of text (paragraphs, headings or "
+                         "records), and each was read by itself; a person says whether a limit in one reaches the others")
+        quotes += [(k, what, at) for at in dict.fromkeys(s for place, _ in places for s in place)]
+    return quotes, notes
+
+
+def unlinked(limits, spans, owners):
+    """A line for each sentence with a limit that some claim does not quote. A sentence that a candidate holds is read
+    with it. owners: for each claim of a run of many, the places that it quotes."""
+    out = []
+    for s in limits:
+        held = [span for span in spans if touches(s, span)]
+        by = [cid for cid, places in owners.items() if any(span in places for span in held)]
+        if not held:
+            where = "in no claim that was read"
+        elif by and len(by) < len(owners) and not any(n.startswith("candidate ") for span in held for n in spans[span]):
+            where = f"quoted by {', '.join(by)} and by no other claim that was read"
+        else:
+            continue
+        out.append(f"line {s['lines'][0]}, {where}: \"{tc.spaced(s['text'])}\"; a person "
+                   f"says which {'other ' if held else ''}claims it limits")
+    return out
+
+
+def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, authority_path=None, many=False):
+    """The report on one document. With many, claim_paths names files and folders, and what stands in the document is
+    listed once for all their claims."""
     sources = tc.read_sources(sources_path)
     cues = read_cues(cues_path)
     cues["approval"] = ex.approval(cues["approved_by"], authority_path, "cues file")
@@ -489,33 +558,20 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path, author
                 for at in page.around(*i["chars"]):   # a candidate may stop before the end of its sentence
                     spans.setdefault(at, []).append(f"candidate {i['n']}")
         origin["candidates"] = seal
-    claim, quotes = None, []
-    if claim_path:
-        claim = tc.read_claim(claim_path, sources)
-        to_review += [f"the claim's open point {i}: {p}" for i, p in enumerate(claim["open_points"], 1)]
-        passages = [("basis", p) for p in claim["basis"]]
-        passages += [("exception basis", p) for p in (claim["exception"] or {"basis": []})["basis"]]
-        for k, (what, p) in enumerate(passages, 1):
-            if p["source"] != chosen:
-                continue
-            places = quoted(page, p)
-            if not places:
-                to_review.append(f"passage {k} of the claim was not read: its quotation is not at its lines, or the "
-                                 "lines are withheld; run trace_claim.py")
-                continue
-            if len(places) > 1:
-                to_review.append(f"passage {k} of the claim fits {len(places)} places in its lines, and each was "
-                                 "read; a person says which one the claim rests on")
-            if any(blocks > 1 for _, blocks in places):
-                to_review.append(f"passage {k} of the claim runs over several blocks of text (paragraphs, headings or "
-                                 "records), and each was read by itself; a person says whether a limit in one reaches the others")
-            for at in dict.fromkeys(s for place, _ in places for s in place):
-                if f"claim passage {k}" not in spans.setdefault(at, []):
-                    spans[at].append(f"claim passage {k}")
-                quotes.append((what, at))
-        if not any(p["source"] == chosen for _, p in passages):
-            raise Invalid("the claim quotes nothing from this source")
-        origin["claim"] = claim["id"]
+    claims, notes_of, quotes = claims_from(claim_paths, sources, chosen, many), {}, {}
+    if many:
+        about = [c for c in claims if cites(c, chosen)]
+        skipped += [f"the claim {c['id']} quotes nothing from this source, so it was not read" for c in claims if c not in about]
+        claims, origin["claims"] = about, [c["id"] for c in about]
+    elif claims:
+        origin["claim"] = claims[0]["id"]
+    for c in claims:
+        quotes[c["id"]], notes_of[c["id"]] = read_quotes(page, c, chosen, f"the claim {c['id']}" if many else "the claim")
+        for k, _, at in quotes[c["id"]]:
+            name = f"claim {c['id']} passage {k}" if many else f"claim passage {k}"
+            if name not in spans.setdefault(at, []):
+                spans[at].append(name)
+        to_review += notes_of[c["id"]]
     limits, entries = page.sentences(), []
     for n, (span, names) in enumerate(sorted(spans.items()), 1):
         first = page.part_of(*span)[0]
@@ -524,11 +580,14 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path, author
                  "headings": [page.doc.line(h).strip() for h in sections], "qualifiers": page.read(*span)}
         own = limiting(entry["qualifiers"]) or len(forces(entry)) > 1
         entry["reading"] = reading(bool(own), len(beside(entry, limits)))
+        if many:
+            entry["quoted_by"] = [c for c, found in quotes.items() if any(at == span for *_, at in found)]
         entries.append(entry)
     # Never where: the place of withheld text stays out of the report.
     if page.hidden:
         to_review.append("text of this document was withheld, and may limit a claim; a person with access must check")
-    notes = list(to_review)
+    told = {line for lines in notes_of.values() for line in lines}
+    notes = [line for line in to_review if not (many and line in told)]
     for e in entries:
         near = beside(e, limits)
         if e["reading"] == "to confirm":
@@ -538,16 +597,14 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path, author
         if near:
             to_review.append(f"claim {e['n']}: a person says whether what stands beside it limits it: "
                              + some(near, "line {}", "sentence"))
-    for s in limits:
-        if not any(touches(s, span) for span in spans):
-            to_review.append(f"line {s['lines'][0]}, in no claim that was read: \"{tc.spaced(s['text'])}\"; a person "
-                             "says which claims it limits")
-    if claim:
-        number = {tuple(e["chars"]): e["n"] for e in entries}
-        exception = claim["exception"] if any(what != "basis" for what, _ in quotes) else None
-        to_review += left_out([(number[span], page.read(*span)) for span in dict.fromkeys(at for _, at in quotes)],
-                              own_words(claim["statement"], cues),
-                              own_words(exception["statement"], cues) if exception else None)
+    to_review += unlinked(limits, spans, {c: {at for *_, at in found} for c, found in quotes.items()} if many else {})
+    number = {tuple(e["chars"]): e["n"] for e in entries}
+    for c in claims:
+        found = quotes[c["id"]]
+        exception = c["exception"] if any(what != "basis" for _, what, _ in found) else None
+        to_review += [f"the claim {c['id']}: {line}" if many else line for line in left_out(
+            [(number[span], page.read(*span)) for span in dict.fromkeys(at for *_, at in found)],
+            own_words(c["statement"], cues), own_words(exception["statement"], cues) if exception else None)]
     if not entries:
         to_review.append("no claim was read; this does not show that the source makes none")
     report = {"qualifiers": REPORT_VERSION,
@@ -555,7 +612,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path, author
                          "sha256": page.doc.sha256, "read_sha256": page.read_sha256},
               "cues": {k: cues[k] for k in ("file", "sha256", "approved_by", "approval", "language")}, "origin": origin,
               "parser": "none was run", "note": NOTE, "skipped": skipped, "claims": entries, "sentences": limits,
-              "notes": notes, "to_review": list(dict.fromkeys(to_review))}
+              "notes": notes, **({"notes_of": notes_of} if many else {}), "to_review": list(dict.fromkeys(to_review))}
     report["digest"] = digest(report)
     return report, page
 
@@ -594,6 +651,7 @@ def console(report):
              f"APPROVAL {ex.APPROVAL[report['cues']['approval']]}"]
     for e in report["claims"]:
         lines.append(f"{e['n']}. {e['reading'].upper()} lines {e['lines'][0]}-{e['lines'][1]}: \"{e['text']}\"")
+        lines += [f"   quoted by {', '.join(e['quoted_by'])}"] if e.get("quoted_by") else []
         lines += [f"   {said(q)}" for q in e["qualifiers"]]
     lines += [f"SKIPPED {line}" for line in report["skipped"]]
     lines += [f"TO REVIEW {line}" for line in report["to_review"]]
@@ -603,7 +661,8 @@ def console(report):
 def run(args):
     if os.path.lexists(args.report):
         raise Invalid("the report path already exists; nothing is replaced")
-    report, page = examine(args.sources, args.cues, args.source, args.candidates, args.claim, args.authority)
+    report, page = examine(args.sources, args.cues, args.source, args.candidates, args.claims or args.claim or [],
+                           args.authority, bool(args.claims))
     summary = console(report)
     tc.refuse_repeats("report", [*tc.strings(report), summary], page.names, page.runs)
     ex.write_report(report, args.report, "--compare reads", "read fewer claims at once")
@@ -653,14 +712,15 @@ def compare(args):
         lines += [f"   {said(q)}" for q in entry["qualifiers"]]
         lines += [f"   beside it: \"{tc.spaced(s['text'])}\"" for s in near]
         lines += [f"   elsewhere, with an effective date: \"{tc.spaced(s['text'])}\"" for s in dated]
-        lines += [f"   note: {n}" for n in (*report["skipped"], *report["notes"])]
+        own = [n for c in entry.get("quoted_by", ()) for n in report["notes_of"][c]]
+        lines += [f"   note: {n}" for n in (*report["skipped"], *report["notes"], *own)]
         if report["cues"].get("approval") == "none":
             code = 1
             lines.append("   note: a draft: nobody has approved the cues that this report used")
         if apart > 0:
             lines.append(f"   its document holds {ex.plural(apart, 'more sentence', 'more sentences')} with a limit; "
                          "the report lists them")
-        code |= entry["reading"] != "no limit found" or bool(rest or report["notes"])
+        code |= entry["reading"] != "no limit found" or bool(rest or report["notes"] or own)
         # Two claims of one document may stand beside each other, which is no difference between them.
         other = [e for e, r in (first, second) if r["source"]["id"] == report["source"]["id"]]
         found.append({**aspects(entry["qualifiers"]), "beside the claim": {
@@ -705,28 +765,34 @@ def listed(values):
 
 
 class Arguments(tc.Arguments):
-    needs = "--sources with --cues, --source, --report and --candidates or --claim, or with --compare"
+    needs = "--sources with --cues, --source, --report and --candidates, --claim or --claims, or with --compare"
 
 
 def main(argv=None):
     parser = Arguments(description=__doc__.splitlines()[0])
     parser.add_argument("--sources", required=True)
-    for name in ("--cues", "--source", "--report", "--candidates", "--claim", "--on", "--authority"):
+    for name in ("--cues", "--source", "--report", "--candidates", "--on", "--authority"):
         parser.add_argument(name)
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--claim", action="append")
+    which.add_argument("--claims", nargs="+", action="extend")
     parser.add_argument("--compare", nargs=4, metavar=("FIRST", "N", "SECOND", "M"))
     for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors=errors)
     args = parser.parse_args(argv)
+    if args.claim and len(args.claim) > 1:
+        parser.error("")
     try:
         if args.compare:
             code, summary = compare(args)
-        elif args.cues and args.source and args.report and (args.candidates or args.claim) and args.on is None:
+        elif args.cues and args.source and args.report and (args.candidates or args.claim or args.claims) and args.on is None:
             code, summary = run(args)
         else:
-            raise Invalid("give --cues, --source, --report and --candidates or --claim; or --compare")
+            raise Invalid("give --cues, --source, --report and --candidates, --claim or --claims; or --compare")
     except Invalid as exc:
-        print(f"ERROR {tc.visible(str(exc))}", file=sys.stderr)
+        for line in str(exc).split("\n"):
+            print(f"ERROR {tc.visible(line)}", file=sys.stderr)
         return 2
     sys.stdout.write(summary)
     return code
