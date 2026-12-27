@@ -561,8 +561,10 @@ def named_claims(claim, contrary):
     span = re.compile(f"({form})(?:-({form}))?")        # C3-C5 names both ends
 
     def ids(text):
-        whole = (span.fullmatch(token.strip("-_")) for token in re.findall(r"[\w-]+", text or ""))
-        return dict.fromkeys(one for found in whole if found for one in found.groups() if one and one != claim["id"])
+        tokens = re.findall(r"[\w-]+", text or "")          # whole, because an id may hold and end in "-" or "_"
+        whole = (span.fullmatch(t) or span.fullmatch(re.sub(r"^(_+)(.*)\1$", r"\2", t)) for t in tokens)    # _C3_ is emphasis
+        return dict.fromkeys(one for found in whole if found for one in found.groups()
+                             if one and one != claim["id"] and ID.fullmatch(one))
 
     words = [("statement", claim["statement"]), ("inference", claim["inference"]),
              ("exception's statement", claim["exception"] and claim["exception"]["statement"]),
@@ -1132,8 +1134,11 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
     ids = {p["claim"]["id"] for p in packets}
     absent = [f"NOT IN THIS RUN {p['claim']['id']} names the claim {other}\n" for p in packets if many
               for other in p["names_claims"] if other not in ids]
-    text = "".join([*map(line_for if many else console, packets), *absent]) + (total(packets) if many or quotations else "")
-    refuse_repeats("report", [*strings(report), text], names, runs)      # as a whole, with what stands around the packets
+    lines, last = [*map(line_for if many else console, packets)], total(packets) if many or quotations else ""
+    refuse_repeats("report", [*strings(report), "".join(lines) + last], names, runs)      # as a whole, with what stands around the packets
+    # The absent claims are left out of that check: their ids are in the packets, which passed it, and the rest is the
+    # tool's own wording. So a claim that is not in the run never decides whether the report is written.
+    text = "".join([*lines, *absent]) + last
     write_new(report_path, report)
     return (1 if any(unverified(p) if quotations else p["to_review"] for p in packets) else 0), text
 

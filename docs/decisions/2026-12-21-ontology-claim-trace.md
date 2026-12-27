@@ -119,4 +119,4 @@ The owner has approved fixing reported problems: "please you have my approval to
 - The packet lists each other claim that a claim's own words name, and where, for a person to compare. The tool cannot judge whether the sentence is right.
 - An id counts when it has the form of the claim's own id with other digits. The tool knows no other form, and a claim traced alone then gives the same packet as in a run of many. An id without a digit is not found, because it could be any word. Of a range such as C3-C5, the two ends are listed.
 - A run of many also prints each named claim that is not in the run. That is no error, because a project may trace one batch at a time.
-- A claim that names another now exits 1 where it exited 0 before. With `--quotations` the exit code still depends on the quotations alone. The new lines are screened for restricted text like every other line.
+- A claim that names another now exits 1 where it exited 0 before. With `--quotations` the exit code still depends on the quotations alone. A named claim that is not in the run never decides whether the report is written.

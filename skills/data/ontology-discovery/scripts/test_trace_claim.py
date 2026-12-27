@@ -324,6 +324,21 @@ class Many(unittest.TestCase):
             f"NOT IN THIS RUN LO-C1 names the claim LO-C{n}" for n in (31, 40, 42, 7, 8)])
         self.assertNotIn("LO-C9", out + json.dumps(report))
 
+    def test_the_form_of_an_id_is_the_whole_id(self):
+        for own, words, named in (("C1_", "C2_ and _C3__ and C4 say", ["C2_", "C3_"]), ("C1-", "C2- and C3 say", ["C2-"]),
+                                  ("C1", "C2_ and C3- and _C4_ and C" + "5" * 128 + " say", ["C4"])):
+            self.add("claims/a.toml", own, inference=words)
+            _, out, err, report = self.trace(self.p.dir / "claims", report=f"{own}.json")
+            self.assertEqual((err, report["claims"][0]["names_claims"]), ("", named), own)
+
+    def test_a_claim_outside_the_run_never_stops_the_report(self):
+        self.p.source("R1", "closed.md", "NOT IN THIS RUN C1 names\n", access="restricted")
+        self.sources = self.p.write_sources()
+        self.add("claims/a.toml", "C1", inference="C2 says yes.")
+        code, out, err, report = self.trace(self.p.dir / "claims", flags=["--quotations"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("NOT IN THIS RUN C1 names the claim C2\n", out)
+
     def test_each_packet_is_the_one_a_run_of_its_own_gives(self):
         files = [self.add("a.toml", "C1"), self.add("b.toml", "C2", basis(lines=(40, 41)), disposition="disputed")]
         packets = self.trace(*files)[3]["claims"]
