@@ -206,9 +206,15 @@ class Input(Case):
         bare["claims"][0]["exception"] = {"statement": "Renewals.", "basis": []}
         hollow = json.loads(json.dumps(whole))
         hollow["claims"][0]["exception"] = {}
-        odd = json.loads(json.dumps(whole))
-        odd["claims"][0]["contrary"] = {}
-        for n, content in enumerate((json.dumps(odd), json.dumps(hollow), "", "[]", "{}", "null", json.dumps(whole["claims"][0]), json.dumps(broken), json.dumps(twice), json.dumps(empty), json.dumps(bare), '{"report": "ontology-traces/1"}',
+        changed = []
+        for drop in (lambda p: p["basis"][0].pop("original_wording"), lambda p: p["basis"][0].pop("locator"),
+                     lambda p: p["claim"].pop("statement"), lambda p: p["claim"].update(content_sha256=None),
+                     lambda p: p["claim"].update(statement="Other."), lambda p: p["basis"][0].update(status="mismatch"),
+                     lambda p: p.update(contrary=p["basis"])):
+            other = json.loads(json.dumps(whole))
+            drop(other["claims"][0])
+            changed.append(json.dumps(other))
+        for n, content in enumerate((*changed, json.dumps(hollow), "", "[]", "{}", "null", json.dumps(whole["claims"][0]), json.dumps(broken), json.dumps(twice), json.dumps(empty), json.dumps(bare), '{"report": "ontology-traces/1"}',
                                      '{"report": "ontology-traces/1", "claims": [1]}', "[" * 100000)):
             path = self.dir / f"bad{n}.json"
             path.write_text(content, encoding="utf-8")

@@ -897,6 +897,7 @@ def build(claim, sources, docs, runs):
         "packet": PACKET_VERSION,
         "claim": {"id": claim["id"], "status": "proposed", "statement": claim["statement"],
                   "statement_is": "proposed wording, not a quotation", "inference": claim["inference"],
+                  "open_points": claim["open_points"],
                   "disposition": claim["disposition"], "glossary": claim["glossary"], "decision": claim["decision"],
                   "content_sha256": digest,
                   # Without the mark's own digest: one that is out of date may be of words that are withheld now.
