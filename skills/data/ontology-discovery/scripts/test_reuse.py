@@ -727,9 +727,36 @@ class Licence(Base):
         self.assertEqual(self.rights(p)[0], "not established")
 
     def test_the_definition_itself_is_no_evidence_of_who_wrote_it(self):
-        code, out, _ = self.unlicensed(("local",), passage("V1", 2, OWED)).check()
-        self.assertEqual(code, 2)
-        self.assertIn("ownership must cite words that say who wrote the definition, not the definition", out)
+        for quote in (OWED, f"Exposure: {OWED}.", "amount a borrower owes the bank today", "a borrower owes"):
+            with self.subTest(quote):
+                code, out, _ = self.unlicensed(("local",), passage("V1", 2, quote)).check()
+                self.assertEqual(code, 2)
+                self.assertIn("ownership must cite only the words that say who wrote the definition, and none of the "
+                              "definition", out)
+
+    def test_a_copy_of_a_copy_of_a_registry_source_is_no_evidence(self):
+        for key in ("ownership", "licence_basis"):
+            for sid in ("K1", "K2", "K3"):
+                with self.subTest(key=key, sid=sid):
+                    p = self.unlicensed(("local",))
+                    text = f"{self.WROTE}\n{LICENCE}\n"
+                    p.source("K1", "k1.md", text)
+                    p.source("K2", "k2.md", text + "\n", kind="compiled", compiled_from="K1", method="by hand")
+                    p.source("K3", "k3.md", text + "\n")
+                    p.q["search"][PLACES.index("registry")]["saved"] = ["K1"]
+                    p.q["search"][PLACES.index("local")]["saved"] += [sid]
+                    a = p.q["alternative"][0]
+                    a[key] = [passage(sid, 1, self.WROTE) if key == "ownership" else passage(sid, 2, LICENCE)]
+                    if key == "licence_basis":
+                        a.update(licence="CC BY 4.0", allows=["map", "import"])
+                    status, to_map, to_import = self.rights(p)
+                    self.assertEqual(status, "not established")
+                    self.assertTrue(to_map and to_import)
+
+    def test_the_report_says_that_its_format_changed(self):
+        report = Project(self).check()[2]
+        self.assertEqual(report["reuse"], "ontology-reuse-report/2")
+        self.assertNotIn("own", report["alternatives"][0])
 
     def test_restricted_evidence_of_who_wrote_it_is_withheld_and_gives_nothing(self):
         p = self.unlicensed(("local",), passage("P1", 2, "The board wrote the secret glossary"))

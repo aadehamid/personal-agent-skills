@@ -41,7 +41,8 @@ interview shows only what a local or owner search returned. A definition is a le
 each of its sources was saved by a search outside a registry that counts and found the alternative. A source that a
 registry returned, or that was saved there, never qualifies, and neither does a copy of it.
 Where a search found a term says nothing about who wrote it: a project's own documents quote other people's words. An
-alternative's ownership is "not established" until its ownership passages are read, and "evidence cited" after that.
+alternative's ownership is "evidence cited" when all its ownership passages were read and none comes from a registry, and
+"not established" otherwise.
 
 The report offers every possible ruling as a line, such as "R1 map 1 <digest>" or "R1 gap <digest>", with what each one
 still lacks. The digest covers the question, everything the report shows and the content of every source it cites, so
@@ -51,7 +52,7 @@ conflict record when an alternative shares the term's label and is not a standin
   map     the alternative is no lead, was read, stands as exact, close, broader, narrower or related, and its licence
           was read and allows mapping (or its ownership has evidence cited, which needs no
           licence)
-  import  the same, with a standing exact match and a licence that allows import
+  import  the same, with a standing exact match, and a licence that allows import (or ownership evidence)
   reject  the alternative is no lead and was read
   gap     a search of each of the five places counts and none is left to run, every alternative is no lead, was read
           and stands, and none is exact
@@ -70,9 +71,10 @@ that the project wrote the wording, and that the expert wrote the ruling. An emp
 nothing else missing. It is not a permission to use the term.
 
 An alternative that rests on restricted evidence appears as its number and nothing else. A search that found one, or
-whose result is restricted, shows its place, its date and a count, and a licence or an ownership that
-rests on restricted evidence is withheld with its text. No other words may repeat a withheld alternative's label or publisher, unless the term or
-another alternative has the same one. The restricted-material rules, the screen and its limits are trace_claim.py's.
+whose result is restricted, shows its place, its date and a count, and a licence or an ownership that rests on
+restricted evidence is withheld with its text. No other words may repeat a withheld alternative's label or publisher,
+unless the term or another alternative has the same one. The restricted-material rules, the screen and its limits are
+trace_claim.py's.
 
 Exit codes: 0 the decision is recorded and nothing is left to settle; 1 the report is written and lists what is left;
 2 invalid input, an existing report, or restricted material repeated or unable to be checked: nothing is written.
@@ -91,7 +93,7 @@ from trace_claim import Invalid
 LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
 
 QUESTION_VERSION = "ontology-reuse/1"
-REPORT_VERSION = "ontology-reuse-report/1"
+REPORT_VERSION = "ontology-reuse-report/2"
 KINDS = ("concept", "class", "property", "individual")
 PLACES = ("local", "owner", "industry", "registry", "publisher")
 OWN = ("local", "owner")                 # where an interview can show what a search returned
@@ -195,6 +197,11 @@ def read_term(table, sources):
             "definition": passages(table, "definition", where, sources)}
 
 
+def within(part, whole):
+    """Whether the words of one text stand together in the other."""
+    return f" {' '.join(tc.words(part))} " in f" {' '.join(tc.words(whole))} "
+
+
 def read_alternative(table, where, sources):
     tc.fields(table, where, ("id", "label", "kind", "publisher", "scope", "scope_is", "correspondence"),
               ("difference", "consequences", "licence", "licence_basis", "allows", "ownership", "definition",
@@ -215,8 +222,10 @@ def read_alternative(table, where, sources):
         raise Invalid(f"{where} must give either definition passages or unread, why nobody could read it")
     for key in ("definition", "licence_basis", "ownership"):
         a[key] = passages(table, key, where, sources) if key in table else []
-    if {tuple(tc.words(p["quote"])) for p in a["ownership"]} & {tuple(tc.words(p["quote"])) for p in a["definition"]}:
-        raise Invalid(f"{where} ownership must cite words that say who wrote the definition, not the definition")
+    pairs = [(p["quote"], d["quote"]) for p in a["ownership"] for d in a["definition"]]
+    if any(within(*pair) or within(*reversed(pair)) for pair in pairs):
+        raise Invalid(f"{where} ownership must cite only the words that say who wrote the definition, and none of the "
+                      "definition")
     return a
 
 
@@ -311,7 +320,12 @@ def from_registry(items, q, sources):
     """Whether any passage comes from what a registry returned or was saved there, or from a copy of it."""
     held = [{"source": sid} for s in q["searches"] if s["where"] == "registry" for sid in s["saved"]]
     held += [p for s in q["searches"] if s["where"] == "registry" for p in s["result"]]
-    return not origins(held, sources).isdisjoint(origins(items, sources))
+    tainted, size = origins(held, sources), -1
+    while size != len(tainted):   # a compiled copy carries what it was made from, and so does each copy of that copy
+        size = len(tainted)
+        tainted |= {s["sha256"] for s in sources.values()
+                    if s["kind"] == "compiled" and sources[s["compiled_from"]]["sha256"] in tainted}
+    return not tainted.isdisjoint(origins(items, sources))
 
 
 def firsthand(items, a, q, sources, counted):
