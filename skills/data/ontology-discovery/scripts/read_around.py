@@ -8,7 +8,8 @@ the files, writes none, and judges nothing.
 SOURCES and the claims are those of trace_claim.py. For each claim it prints the statement, the inference and the
 exception, then each passage with its status and these lines of its source:
   - the ten lines before the passage, the passage (marked >) and the fifteen lines after it;
-  - in a text file, the headings above it (lines that start with #) and the first paragraph of its section;
+  - in a text file, the headings above it (lines that start with #) and the first paragraph of its section, or
+    of the file when no heading stands above it;
   - in a table, the first row, the whole row, and the paragraph under the table. A table is one in a Word or PowerPoint
     file, or lines of a text file that start with |.
 Blank lines are not printed. What it cannot find is left to the reader: the headings and tables of a PDF, the headings of
@@ -77,7 +78,8 @@ def paragraph(lines, n):
 
 
 def section(lines, first):
-    """The headings above a line, the first paragraph under the nearest one, and each unknown line that may be one."""
+    """The headings above a line, the first paragraph under the nearest one or, without one, of the file, and
+    each unknown line that may be a heading."""
     out, level = [], None
     for n in range(first, 0, -1):
         line = lines[n - 1]
@@ -90,7 +92,7 @@ def section(lines, first):
                 level = depth
         if level == 1:
             break
-    return out
+    return out if level else [*out, *paragraph(lines, 1)]
 
 
 def sections(lines, first, last):
@@ -100,6 +102,11 @@ def sections(lines, first, last):
         if lines[n - 1] is not None and ex.HEADING.match(lines[n - 1]):
             out.update(paragraph(lines, n + 1))
     return out
+
+
+def number(cell):
+    """The number of a cell's table. A table within a cell has a higher one than the table around it."""
+    return int(cell[0].rsplit(" ", 1)[1])
 
 
 def tables(lines, places, first, last):
@@ -125,10 +132,19 @@ def tables(lines, places, first, last):
         after = within[-1] + 1
         while after <= len(lines) and (after in cells or lines[after - 1] == ""):     # a table within the last cell
             after += 1
-        starts = [n for i, n in enumerate(within) if i == 0 or cells[n][1] != cells[within[i - 1]][1]]
-        for start, end in zip(starts, [*starts[1:], after]):
-            if start == starts[0] or cells[start][1] == row:
-                out.update(range(start, end))
+        before = within[0] - 1
+        while before and (lines[before - 1] == "" or before in cells and number(cells[before]) > number((table,))):
+            before -= 1                                                              # a table within the first cell
+        rows = []           # [row, its first line, its last line]
+        for n in within:
+            if rows and rows[-1][0] == cells[n][1]:
+                rows[-1][2] = n
+            else:
+                rows.append([cells[n][1], n, n])
+        # The places do not say to which of two rows a table between them belongs, so it is printed with either.
+        for i, (name, _, _) in enumerate(rows):
+            if i == 0 or name == row:
+                out.update(range(rows[i - 1][2] + 1 if i else before + 1, rows[i + 1][1] if i + 1 < len(rows) else after))
         out.update(paragraph(lines, after))
     return out
 

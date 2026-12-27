@@ -37,10 +37,10 @@ class Around(unittest.TestCase):
 
     def test_a_text_table_gives_its_headings_and_its_note(self):
         rows = "".join(f"| r{n} | {n} |\n" for n in range(40))
-        self.p.source("S1", "t.md", "| Name | Days |\n| --- | --- |\n" + rows + "\nWorking days only.\n\nLater.\n")
-        code, out, _ = self.read(self.cite(18, "| r15 | 15 |"))
+        self.p.source("S1", "t.md", "Intro.\n\n| Name | Days |\n| --- | --- |\n" + rows + "\nWorking days only.\n\nLater.\n")
+        code, out, _ = self.read(self.cite(20, "| r15 | 15 |"))
         self.assertEqual(code, 0)
-        self.assertIn("      1  | Name | Days |", out)
+        self.assertIn("      3  | Name | Days |", out)
         self.assertIn("Working days only.", out)
         self.assertNotIn("Later.", out)
         self.assertNotIn("| r39 |", out)
@@ -143,6 +143,24 @@ class Around(unittest.TestCase):
                               restricted_lines=limits or None)
                 got, out, _ = self.read(self.cite(reading.lines.index("Release") + 1, "Release"))
                 self.assertEqual((got, "Only in May" in out, "After" in out), (code, code == 0, True), name)
+
+    def test_a_table_at_the_start_of_a_row(self):
+        inner = table([["Only in May"]] + [["pad"]] * 12)
+        row = "<w:tr><w:tc>{}</w:tc></w:tr>".format
+        for rows in (row(para("Head")) + row(para("Other")) + row(inner + para("Release")), row(inner) + row(para("Release")),
+                     row(inner) + row(para("Other")) * 12 + row(para("Release"))):
+            raw = word(para("Before") + "<w:tbl>" + rows + "</w:tbl>" + para("After"))
+            reading = documents.read(raw, "docx")
+            limit = reading.lines.index("Only in May") + 1
+            for limits, code in (([], 0), ([[limit, limit]], 1)):
+                self.p.sources.clear()
+                self.p.source("S1", "t.docx", raw, format="docx", reading=reading.digest(), restricted_lines=limits or None)
+                got, out, _ = self.read(self.cite(reading.lines.index("Release") + 1, "Release"))
+                self.assertEqual((got, "Only in May" in out, "After" in out), (code, code == 0, True))
+
+    def test_a_file_without_a_heading_gives_its_first_paragraph(self):
+        self.p.source("S1", "a.md", "Only in May\n\n" + "pad\n" * 11 + "Release\n")
+        self.assertIn("      1  Only in May\n", self.read(self.cite(14, "Release"))[1])
 
     def test_a_quotation_over_two_sections(self):
         self.p.source("S1", "a.md", "# Old\nRelease\n# New\n\n" + "pad\n" * 16 + "Only in May\n")
