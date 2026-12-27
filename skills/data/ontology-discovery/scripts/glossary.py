@@ -21,7 +21,8 @@ An entry is out of order when
     may read it
   - a claim that it rests on has another content_sha256 now: read the claim again, then the entry, then record the digest
   - its definition or a difference names a claim that it does not rest on, or a limit names one that it neither rests on
-    nor waits for. A claim is named by its id, when that id holds a digit
+    nor waits for. A claim is named by its id, when that id holds a letter and a digit. Words of the same form, such as
+    C9 beside C1, name a claim that the report does not hold
   - a limit waits for a claim that is accepted by now, or that the report does not hold
 
 The tool cannot tell whether a definition says what its claims say, and it approves nothing: both are for the reviewer.
@@ -31,6 +32,7 @@ Exit codes: 0 every entry is in order; 1 the console lists what is not; 2 invali
 written. A report may have 256 MiB. The page is written with exit 0 only. The console names entries and claims by id, and never repeats a text.
 """
 import json
+import os
 import re
 import sys
 
@@ -111,7 +113,8 @@ def read_traces(path):
         claims = {}
         for packet in report["claims"]:
             c = packet["claim"]
-            if tc.ident(c["id"], "a claim's id in the traces") in claims or not packet["basis"]:
+            if tc.ident(c["id"], "a claim's id in the traces") in claims or not packet["basis"] or (
+                    packet["exception"] and not packet["exception"]["basis"]):
                 raise Invalid(REPORT_NEEDED)
             claims[c["id"]] = {
                 "disposition": c["disposition"], "digest": c["content_sha256"],
@@ -123,8 +126,10 @@ def read_traces(path):
 
 
 def named(text, claims):
-    """The claims that a text names by id. An id without a digit could be a plain word, so it does not count."""
-    return {c for c in claims if re.search(r"\d", c) and re.search(rf"(?<![\w-]){re.escape(c)}(?![\w-])", text)}
+    """The claims that a text names: each word of the form of an id, whatever its numbers. An id without a digit could be
+    a plain word, and one without a letter a plain number, so they do not count."""
+    forms = {re.sub(r"\d+", r"\\d+", re.escape(c)) for c in claims if re.search(r"\d", c) and re.search(r"[^\W\d_]", c)}
+    return set(re.findall(rf"(?<![\w-])(?:{'|'.join(sorted(forms, key=len, reverse=True))})(?![\w-])", text)) if forms else set()
 
 
 def problems(entry, claims):
@@ -148,7 +153,7 @@ def problems(entry, claims):
     texts += [(f"difference {i}", d, ()) for i, (_, d) in enumerate(entry["confused_with"], 1) if d]
     texts += [(f"limit {i}", t, waits) for i, (t, waits) in enumerate(entry["limits"], 1)]
     for where, text, waits in texts:
-        for claim in sorted(named(text, claims) - set(entry["rests_on"]) - set(waits)):
+        for claim in sorted(named(text, {*claims, *entry["rests_on"], *waits}) - set(entry["rests_on"]) - set(waits)):
             out.append(f"{where} names {claim}, which the entry "
                        + ("neither rests on nor waits for" if where.startswith("limit") else "does not rest on"))
         for claim in waits:
@@ -177,6 +182,8 @@ def page(glossary):
 
 
 def run(glossary_path, traces_path, page_path=None):
+    if page_path is not None and (not page_path or os.path.lexists(page_path)):
+        raise Invalid("the page path is empty or already exists; nothing is replaced")
     glossary, claims = read_glossary(glossary_path), read_traces(traces_path)
     found = [(e["id"], problems(e, claims)) for e in glossary["entries"]]
     lines = [f"OUT OF ORDER {eid}: {why}" for eid, whys in found for why in whys]

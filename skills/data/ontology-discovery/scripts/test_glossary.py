@@ -112,11 +112,18 @@ class Order(Case):
     def test_a_claim_that_a_text_names_is_one_that_the_entry_rests_on_or_waits_for(self):
         traces, now = self.traces()
         texts = {"definition": "Two (C1), and one for renewals (C2)."}
-        limits = [{"text": "C2 is not settled."}, {"text": "C2 is not settled.", "waits_for": ["C2"]}, {"text": "C22, XC2 and C2-b are no claims."}]
+        limits = [{"text": "C2 is not settled."}, {"text": "C2 is not settled.", "waits_for": ["C2"]}, {"text": "XC2, C2-b, c2 and 2 are no claims."}]
         confused = [{"term": "first approval"}, {"term": "renewal", "difference": "See C2."}]
         self.assertEqual(self.told(self.entry(now, limits=limits, confused=confused, **texts), traces=traces), [
             "T1: the definition names C2, which the entry does not rest on", "T1: difference 2 names C2, which the entry does not rest on",
             "T1: limit 1 names C2, which the entry neither rests on nor waits for"])
+
+    def test_a_text_that_names_a_claim_the_traces_do_not_hold_is_told(self):
+        traces, now = self.traces()
+        self.assertEqual(self.told(self.entry(now, definition="Two (C1, C9).", limits=[{"text": "C10 is open."}], confused=[
+            {"term": "renewal", "difference": "See C11."}]), traces=traces), [
+                "T1: the definition names C9, which the entry does not rest on", "T1: difference 1 names C11, which the entry does not rest on",
+                "T1: limit 1 names C10, which the entry neither rests on nor waits for"])
 
     def test_a_limit_waits_only_for_a_claim_that_is_not_accepted_yet(self):
         traces, now = self.traces()
@@ -159,8 +166,9 @@ T1. Kind: rule. Other names: dual approval.
 - first approval: no claim states the difference yet.
 - renewal: One is a loan.
 """)
-        self.assertEqual(self.check(entry, traces=traces, write="page.md"), (2, "", "ERROR the page path already exists; nothing is replaced\n"))
-        self.assertEqual(self.check(entry, traces=traces, write="")[0], 2)
+        self.assertEqual(self.check(entry, traces=traces, write="page.md"), (2, "", "ERROR the page path is empty or already exists; nothing is replaced\n"))
+        for one in (entry, self.entry({})):     # in order or not
+            self.assertEqual([self.check(one, traces=traces, write=w)[0] for w in ("", "page.md")], [2, 2])
 
     def test_no_page_when_an_entry_is_out_of_order(self):
         traces = self.traces()[0]
@@ -190,7 +198,9 @@ class Input(Case):
         twice = {**whole, "claims": whole["claims"] + whole["claims"][:1]}
         empty = json.loads(json.dumps(whole))
         empty["claims"][0]["basis"] = []
-        for n, content in enumerate(("", "[]", "{}", "null", json.dumps(whole["claims"][0]), json.dumps(broken), json.dumps(twice), json.dumps(empty), '{"report": "ontology-traces/1"}',
+        bare = json.loads(json.dumps(whole))
+        bare["claims"][0]["exception"] = {"statement": "Renewals.", "basis": []}
+        for n, content in enumerate(("", "[]", "{}", "null", json.dumps(whole["claims"][0]), json.dumps(broken), json.dumps(twice), json.dumps(empty), json.dumps(bare), '{"report": "ontology-traces/1"}',
                                      '{"report": "ontology-traces/1", "claims": [1]}', "[" * 100000)):
             path = self.dir / f"bad{n}.json"
             path.write_text(content, encoding="utf-8")
