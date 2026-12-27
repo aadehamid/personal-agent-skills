@@ -701,7 +701,8 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None, autho
                                           + ("reading of the file (documents.py), one line feed after each line; "
                                              if doc.document else "original file; ")
                                           + "start included, end excluded",
-                               "blocks": "a blank line ends a block and a heading line is a block of its own; a "
+                               "blocks": "a blank line ends a block and a heading line is a block of its own; in a .csv or "
+                                         ".tsv file that shows where its records end, each record is a block instead; a "
                                          "sentence ends at spaCy's sentencizer punctuation"},
                    "note": NOTE, "skipped": skipped, "items": items, "to_review": to_review})
     return finish(report, names, runs, report_path, (draft_path, draft) if draft else None,
