@@ -55,7 +55,7 @@ RULE = "A demonstration order is held when eight units arrive"
 INTEGER = "http://www.w3.org/2001/XMLSchema#integer"
 
 
-DRIVE = ("C:records.ttl", "C:/records.ttl") if os.name == "nt" else ()   # a drive leaves the folder without "/" or ".."
+DRIVE = ("C:records.ttl", "C:/records.ttl", "1:records.ttl")   # a drive leaves the folder without "/" or "..", and is refused on every host
 
 
 def sha(text):

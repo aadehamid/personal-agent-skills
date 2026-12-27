@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 import assurance
 
@@ -333,6 +334,24 @@ class States(Checkout):
 
 
 class Input(Checkout):
+    def test_a_path_with_a_root_or_a_drive_is_outside_on_every_host(self):
+        for name in ("src", "src/orders.py", "src/a:b.py"):
+            self.assertTrue(assurance.inside(name), name)
+        for name in ("C:src", "1:src", "notes:1.py", "C:/src", "/src", "//host/share/src", "../src", "src\\orders.py"):
+            self.assertFalse(assurance.inside(name), name)
+
+    def test_a_saved_output_is_named_from_the_folder_of_the_map_on_every_host(self):
+        pin = "a" * 64
+        for name in ("/x", "\\x", "saved\\x", "C:/x", "C:x", "1:x", "notes:1.md"):
+            with self.subTest(name), self.assertRaisesRegex(assurance.BadInput, "relative to the map"):
+                self.assess(self.fill(evidence=f"{{ '{name}' = '{pin}' }}"))
+        for name in ("saved/x", "../saved/x", "saved/a:b"):
+            with self.subTest(name):
+                self.assertUnknown("cannot be read", self.fill(evidence=f"{{ '{name}' = '{pin}' }}"))
+        # Windows resolves saved/a:b to drive A:, and no relative path leads there
+        with unittest.mock.patch.object(os.path, "relpath", side_effect=ValueError("path is on mount 'A:'")):
+            self.assertUnknown("cannot be read", self.fill(evidence=f"{{ 'saved/a:b' = '{pin}' }}"))
+
     def test_a_map_that_is_not_valid_is_refused(self):
         for changes in (
             {"symbols": '["src/orders.py"]'},
@@ -340,7 +359,8 @@ class Input(Checkout):
             {"scope": "[]"},
             {"scope": '["../src"]'},
             {"scope": '["/src"]'},
-            *([{"scope": '["C:src"]'}] if os.name == "nt" else []),   # a drive leaves the root too
+            {"scope": '["C:src"]'},   # a drive leaves the root too, and is refused on every host
+            {"scope": '["C:/src"]'},
             {"inputs": '["/etc/hosts"]'},
             {"touches": '["self._rows"]'},
             {"revision": '"abc"'},

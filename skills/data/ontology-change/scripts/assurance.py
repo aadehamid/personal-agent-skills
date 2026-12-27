@@ -82,9 +82,10 @@ def is_text(value):
 
 
 def inside(name):
-    """Whether a path stays below the root it is relative to."""
+    """Whether a path stays below the root it is relative to. A colon in the first part can name a drive on
+    Windows, so it is refused on every host."""
     parts = name.split("/")
-    return not (Path(name).anchor or "\\" in name or "\0" in name or any(p in ("", ".", "..") for p in parts))
+    return not (":" in parts[0] or "\\" in name or "\0" in name or any(p in ("", ".", "..") for p in parts))
 
 
 def read_map(data, where):
@@ -131,6 +132,10 @@ def read_map(data, where):
         if not isinstance(evidence, dict) or not evidence or not all(
                 isinstance(v, str) and SHA256.fullmatch(v) for v in evidence.values()):
             raise BadInput(f"{name}: evidence must name at least one file and its SHA-256")
+        for path in evidence:       # ../ is allowed: the saved output may lie beside the folder of the map
+            if path.startswith("/") or "\\" in path or ":" in path.split("/")[0]:
+                raise BadInput(f"{name}: evidence {path} must be a path relative to the map, with forward slashes and no "
+                               "colon in its first part")
     ids = [p["id"] for p in found]
     if len(set(ids)) != len(ids):
         raise BadInput(f"{where}: two properties have the same id")
@@ -321,7 +326,10 @@ def compare(prop, checkout, folder):
     if prop["outcome"] not in CONFIRMED:
         stale.append(f"its check gave {prop['outcome']}, which confirms nothing")
     for name, pin in prop["evidence"].items():
-        found = checkout.now(Path(os.path.relpath((Path(folder) / name).resolve(), checkout.root.resolve())).as_posix())
+        try:
+            found = checkout.now(Path(os.path.relpath((Path(folder) / name).resolve(), checkout.root.resolve())).as_posix())
+        except ValueError:   # on another Windows drive, where saved/a:b leads too
+            found = None
         if found is None:
             unknown.append(f"the saved output {name} cannot be read")
         elif hashlib.sha256(found).hexdigest() != pin:

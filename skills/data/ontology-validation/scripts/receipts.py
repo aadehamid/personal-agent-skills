@@ -439,11 +439,13 @@ def rows_of(value, where):
 def pinned(folder, entry, where):
     """The bytes of a file inside the setup's folder, when they are the ones that the setup names."""
     name = words(entry["path"], f"{where}: path")
+    if name.startswith("/") or "\\" in name or ":" in name.split("/")[0]:   # it can name a drive on Windows
+        raise Invalid(f"{where}: path must stay in the setup's folder, with '/' and no colon in its first part")
     try:
         real = (folder / name).resolve()
     except (OSError, ValueError, RuntimeError) as exc:   # a link that leads to itself is a RuntimeError before 3.13
         raise Invalid(f"{where}: cannot read {name!r}: {type(exc).__name__}") from None
-    if Path(name).anchor or not real.is_relative_to(folder):
+    if not real.is_relative_to(folder):
         raise Invalid(f"{where}: path must stay in the setup's folder")
     try:
         with open(real, "rb") as f:

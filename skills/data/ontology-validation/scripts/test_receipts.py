@@ -815,7 +815,7 @@ class Inputs(Base):
         setup = (self.dir / "setup.toml").read_text(encoding="utf-8")
         (self.dir / "policy.md").write_text("other", encoding="utf-8", newline="\n")
         self.assertEqual(receipts_exit(self.dir), (2, "ERROR policy: policy.md is not the file that the setup names (sha256)\n"))
-        for path in ("../policy.md", "/etc/hosts", *(("C:policy.md",) if os.name == "nt" else ())):
+        for path in ("../policy.md", "/etc/hosts", "C:policy.md", "C:/policy.md", "1:policy.md", "..\\policy.md", "docs\\policy.md"):
             (self.dir / "setup.toml").write_text(setup.replace("'policy.md'", f"'{path}'"), encoding="utf-8", newline="\n")
             self.assertIn("must stay in the setup's folder", receipts_exit(self.dir)[1])
 
