@@ -727,6 +727,21 @@ class Intake(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("pivot table", out)
 
+        def renamed(parts):
+            return {n.replace("_rels/sheet1", "_rels/Sheet1"): d for n, d in parts.items()}
+        report = self.commented({"B2": "Set in March"}, change=renamed)[3]
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["value"], "Set in March")
+        self.assertIn("pivot table", self.commented({"B2": "x"}, change=lambda parts: renamed(pivot(parts)))[2])
+
+        def outside(parts):
+            return {**parts, rels: parts[rels].replace(b'comments/comment1.xml"', b'c.xml" TargetMode="External"')}
+        self.assertEqual(self.commented({"B2": "x"}, change=outside)[1], 2)
+
+    def test_a_cell_with_text_that_cannot_be_read_whole_is_unresolved(self):
+        for runs in ("<r><t>visible</t></r><r/>", "<t>visible</t><other/>"):
+            code, out, entry, _ = self.one(f'<c r="B2" t="inlineStr"><is>{runs}</is></c>')
+            self.assertEqual((code, entry["type"], entry["value"]), (1, "unresolved", None), out)
+
     def test_an_escape_does_not_reach_over_two_runs(self):
         runs = "<r><t>_x00</t></r><r><t>41_</t></r><r><t> _x0042_ secret</t></r>"
         self.assertEqual(self.one(f'<c r="B2" t="inlineStr"><is>{runs}</is></c>')[2]["value"], "_x0041_ B secret")
@@ -779,6 +794,11 @@ class Intake(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"], {"type": "unresolved", "value": None})
         self.assertIn("cell B2: the comment cannot be read", out)
+        for text in (b"<r><t>hello</t></r><r/>", b"<t>hello</t><other/>", b"<r><t>hello</t><other/></r>"):
+            report = self.commented({"B2": "hello"}, change=swap(b"<t>hello</t>", text))[3]
+            self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], "unresolved", text)
+            _, code, out, _ = self.commented({"B2": "x"}, change=swap(b"</commentList>", b"<other/></commentList>"))
+            self.assertEqual(code, 2, out)
         for old, new, why in ((b'ref="B3"', b'ref="B2"', "two comments"), (b'ref="B3"', b'ref="B"', "cannot find"),
                               (b"spreadsheetml/2006/main", b"spreadsheetml/2006/other", "markup")):
             _, code, out, _ = self.commented({"B2": "hello", "B3": "there"}, change=swap(old, new))
@@ -789,11 +809,12 @@ class Intake(unittest.TestCase):
         link = ('<Relationship Id="t1" Type="http://schemas.microsoft.com/office/2017/10/relationships/'
                 'threadedComment" Target="/xl/threadedComments/threadedComment1.xml"/>')
 
-        def thread(parts):
+        def thread(parts, extra=""):
             rels = "xl/worksheets/_rels/sheet1.xml.rels"
             parts[rels] = parts[rels].replace(b"</Relationships>", link.encode() + b"</Relationships>")
-            return {**parts, "xl/threadedComments/threadedComment1.xml": 
-                    b'<ThreadedComments xmlns="urn:t"><threadedComment ref="B2"/></ThreadedComments>'}
+            body = ('<ThreadedComments xmlns="urn:t"><threadedComment ref="B2"/><threadedComment ref="B2"/>{}'
+                    '</ThreadedComments>')
+            return {**parts, "xl/threadedComments/threadedComment1.xml": body.format(extra).encode()}
 
         def only_thread(parts):
             rels = "xl/worksheets/_rels/sheet1.xml.rels"
@@ -802,15 +823,27 @@ class Intake(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["value"],
                          "[Threaded comment] Set in March")
-        self.assertIn("compare it with its thread", out)
+        self.assertIn("cell B2: the comment is the plain copy of a thread", out)
         # Nothing is said of a thread when no comment is shown.
         _, code, out, report = self.commented({"B2": "x"}, [*ROWS[:1], ("00123", "=E2", True, None, 91000, "")],
                                               change=thread)
         self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], "withheld", out)
         self.assertNotIn("thread", out)
-        _, code, out, _ = self.commented({"B2": "x"}, change=only_thread)
-        self.assertEqual(code, 2, out)
-        self.assertIn("no plain copy", out)
+        # A thread without a plain copy cannot be read, whatever other cells have.
+        _, code, out, report = self.commented({"B2": "x"}, protected=(), change=only_thread)
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"], {"type": "unresolved", "value": None})
+        _, code, out, report = self.commented({"B2": "x"}, protected=(),
+                                              change=lambda parts: thread(parts, '<threadedComment ref="B3"/>'))
+        self.assertEqual(code, 1, out)
+        self.assertIn("cell B3: the comment cannot be read", out)
+        self.assertEqual(record(report, "00456")["cells"]["limit"]["comment"]["type"], "unresolved")
+
+        def unknown(parts):
+            return {n: b"<unknown/>" if "threadedComments/" in n else d for n, d in only_thread(parts).items()}
+        plain = [(*c, False) for c in COLUMNS]
+        _, code, out, report = self.commented({"B2": "x"}, protected=(), change=unknown, columns=plain)
+        self.assertEqual((code, report["sheet_has_comments"]), (0, None), out)
+        self.assertEqual(self.commented({"B2": "x"}, change=unknown)[1], 2)
 
     def test_a_macro_enabled_workbook_is_read_and_its_macros_are_left_alone(self):
         plain, macro = (b"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
