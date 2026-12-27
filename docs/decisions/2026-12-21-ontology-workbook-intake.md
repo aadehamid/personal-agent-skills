@@ -32,6 +32,19 @@ The design below is the agent's, made under a standing delegation from the owner
 - **openpyxl is optional.** Without it the tool writes a report saying the workbook was not read, with the manual route.
 - The rule for what becomes of a cell is a pure function, confirmed with CrossHair and enumerated over all 64 combinations of its facts.
 
+## Amendment, 27 December 2026: comments on cells
+
+This is the agent's account. A project that uses the skill had a publisher's template in the .xlsm format. The comment on each heading gave the column's technical name, and the tool could not read it. The tool's text also named only .xlsx, and nothing said whether a claim can rest on a cell.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- A column of the profile can set `comments = true`. The report then gives the comment beside its cell, the header included. A profile without it reads as before, and the report says whether the sheet has comments.
+- A comment on a protected column is not decoded. One that repeats restricted material, or whose cell is withheld, is withheld.
+- A comment on a row that is not recorded is listed by its cell and not shown. The author that the file names is not shown. The text itself can still hold a name.
+- A threaded comment is read from the plain copy that the file keeps for older programs, and a person is asked to compare it with the thread.
+- .xlsm files are read like .xlsx files. No macro runs.
+- `trace_claim.py` still cites lines only. The skill now says that no claim can rest on a cell, and where to state what only a cell says.
+
 ## Consequences
 
 - CI fetches openpyxl 3.1.5 and et-xmlfile 2.0.0 for the workbook tests. The tests that need them fail rather than skip when `REQUIRE_OPENPYXL=1`.

@@ -84,7 +84,10 @@ set `UV_PYTHON` to a compatible version for this session.
    column and the columns to read, and have someone who knows the sheet review it. Then run
    `uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/workbook.py --sources sources.toml --profile workbook-profile.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    Each value keeps its cell, type, number format and unit. Give each value with its cell reference, exactly as the
-   report has it: an `empty` cell is empty, not zero, and a `held` record is not one row or the other. Exit 3 means
+   report has it: an `empty` cell is empty, not zero, and a `held` record is not one row or the other. When the
+   comments on cells explain them, set `comments = true` on those columns of the profile. No claim can rest on a cell
+   or a comment, because `trace_claim.py` cites lines: give what only a cell says from this report, with the
+   workbook, sheet and cell, as proposed, and compare it with a document's clause in step 4. Exit 3 means
    openpyxl is missing: say so, and record the cells by hand as the report describes.
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
 4. **Compare a clause with a cell, when a document and a workbook speak of the same thing.** Copy

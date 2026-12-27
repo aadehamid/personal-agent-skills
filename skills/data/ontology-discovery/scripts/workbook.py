@@ -1,4 +1,4 @@
-"""Read one sheet of a permitted workbook (.xlsx) as typed evidence, each value with its cell, and approve nothing.
+"""Read one sheet of a permitted workbook (.xlsx, .xlsm) as typed evidence, value by cell, and approve nothing.
 
   uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python workbook.py --sources sources.toml \\
       --profile workbook-profile.toml --report cells.json
@@ -21,16 +21,22 @@ same identifiers. Each cell keeps its reference, type, value, number format and 
 Values are read from the file itself by strict rules and never guessed. A date, time or duration kept as a day count
 is shown with that count (serial). A cell of another type than the profile expects is kept as it is and listed in
 to_review. A formula's value is the result saved in the file; nothing is recalculated. Hidden rows and columns are
-read like any other. Rows that share an identifier are held, not merged.
+read like any other. Rows that share an identifier are held, not merged. No macro of an .xlsm file is run or read.
+
+A column of the profile with comments = true also gives the comment on each of its cells, the header included: the
+cell's entry then has a comment with a type (text, unresolved or withheld) and a value. The text is as the file stores
+it, without the author that the file names beside it. A comment is withheld when it repeats restricted material or
+when its cell is withheld. One on a row that the report does not record is listed by its cell. sheet_has_comments
+says whether the sheet has any, asked for or not.
 
 Guaranteed: a restricted workbook is not read into a report. A protected column's cells are skipped when the sheet
-is read, and nothing of it is shown: not its values, its header or the name the profile gives it. A formula can
-carry a protected value into any cell, directly, through other cells or across an array, so in a workbook with
-protected columns no formula and no formula's result is shown, and a sheet with a pivot table is refused. What a
+is read, and nothing of it is shown: not its values, its header, its comments or the name the profile gives it. A
+formula can carry a protected value into any cell, directly, through other cells or across an array, so in a workbook
+with protected columns no formula and no formula's result is shown, and a sheet with a pivot table is refused. What a
 formula fills is what the file says it fills. Screened, best effort: a cell that repeats another source's restricted
 text or name is withheld, and the report asks a person with access to check. A protected value that a person, a
-macro or a query put in an unprotected column as a plain value is shown: the owner who protects a column must
-protect every column that holds it.
+macro or a query put in an unprotected column as a plain value or a comment is shown: the owner who protects a column
+must protect every column that holds it.
 
 The limits on size and rows stop a workbook too large to read; they do not make a hostile file safe to open.
 
@@ -271,7 +277,7 @@ def read_profile(path):
     columns, letters, names = [], set(), set()
     for i, c in enumerate(tc.table_list(data["column"], "column"), 1):
         where = f"profile column {i}"
-        tc.fields(c, where, ("column", "name", "type"), ("unit",))
+        tc.fields(c, where, ("column", "name", "type"), ("unit", "comments"))
         if not isinstance(c["column"], str) or not tc.COLUMN.fullmatch(c["column"]):
             raise Invalid(f"{where}: column must be a column letter, such as 'B'")
         name = tc.text(c["name"], f"{where} name")
@@ -281,8 +287,11 @@ def read_profile(path):
         names.add(name)
         if c["type"] not in TYPES:
             raise Invalid(f"{where}: type must be one of {', '.join(TYPES)}")
+        if type(c.get("comments", False)) is not bool:
+            raise Invalid(f"{where}: comments must be true or false")
         unit = {"unit": tc.text(c["unit"], f"{where} unit")} if "unit" in c else {}
-        columns.append({"column": c["column"], "name": name, "type": c["type"], **unit})
+        comments = {"comments": True} if c.get("comments") else {}
+        columns.append({"column": c["column"], "name": name, "type": c["type"], **unit, **comments})
     if data["key"] not in letters:
         raise Invalid("the workbook profile's key must be the letter of one of its columns")
     canonical = json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")
@@ -313,7 +322,7 @@ def read_bytes(source):
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             names = [name.casefold() for name in z.namelist()]
     except (zipfile.BadZipFile, ValueError, NotImplementedError):
-        raise Invalid("the file is not a workbook (.xlsx)") from None
+        raise Invalid("the file is not a workbook (.xlsx or .xlsm)") from None
     if len(set(names)) != len(names):
         raise Invalid("the workbook holds two parts with one name, so which one holds is unknown")
     if size > UNPACKED_LIMIT:
@@ -447,7 +456,7 @@ class Sheet:
     """One sheet's cells in the wanted columns, decoded from the file itself. Cells of other columns are skipped, except
     that a formula of theirs can fill or be shared with a wanted cell."""
 
-    def __init__(self, openpyxl, raw, name, wanted, protects):
+    def __init__(self, openpyxl, raw, name, wanted, protects, commented=()):
         self.index = openpyxl.utils.cell.column_index_from_string
         self.translator = openpyxl.formula.translate.Translator
         self.package = Package(openpyxl, raw)
@@ -480,6 +489,37 @@ class Sheet:
             raise Invalid(f"the sheet reaches past {ROW_LIMIT} rows; split it, or remove the formatting below its data")
         self.filled = {n: merged_spans(s) for n, s in self.filled.items()}
         self.merged = {n: merged_spans((a, b) for a, b in s if a <= b) for n, s in self.merged.items()}
+        links = self.package.dependents(part)
+        parts = [rel.target for rel in links if rel.Type.endswith("/comments")]
+        self.threaded = any(rel.Type.endswith("/threadedComment") for rel in links)
+        self.has_comments = bool(parts) or self.threaded
+        self.comments = self.read_comments(parts, commented) if commented else {}
+
+    def read_comments(self, parts, commented):
+        """The comments on the cells of these columns, or None for one that cannot be read. Others are not decoded."""
+        if len(parts) > 1:
+            raise Invalid("the sheet has two parts of comments, so which one holds is unknown")
+        if self.threaded and not parts:
+            raise Invalid("the sheet's threaded comments have no plain copy, which is what this tool reads")
+        out, seen = {}, set()
+        for part in parts:
+            with self.package.archive.open(part) as f:
+                for _, element in ET.iterparse(f):
+                    if element.tag != MAIN + "comment":
+                        continue
+                    m = CELL.fullmatch(element.get("ref", ""))
+                    if not m:
+                        raise Invalid("the sheet holds a comment on a cell this tool cannot find")
+                    at = int(m[2]), self.index(m[1].upper())
+                    if at in seen:
+                        raise Invalid("the sheet gives one cell two comments, so which one holds is unknown")
+                    seen.add(at)
+                    if at[1] in commented:
+                        texts = element.findall(MAIN + "text")
+                        out[at] = plain_text(rich_text(texts[0])) if len(texts) == 1 else None
+            if element.tag != MAIN + "comments":
+                raise Invalid("the sheet holds comments in markup this tool does not read")
+        return out
 
     def box(self, ref):
         """A range as (left, top, right, bottom), whichever corner it starts from."""
@@ -606,7 +646,24 @@ class Intake:
         self.found.setdefault((order, reason), []).append(ref)
 
     def cell(self, row, column):
-        """The report's entry for one cell."""
+        """The report's entry for one cell, with its comment when the profile asks for it."""
+        entry = self.value(row, column)
+        at = row, column["n"]
+        if at not in self.sheet.comments:
+            return entry
+        text = self.sheet.comments[at]
+        repeats = entry["type"] == "withheld" or bool(text and self.repeats(text))
+        outcome = treatment(False, False, False, repeats, False, text is not None)
+        if outcome == "withheld":
+            self.note(7, "the comment repeats restricted material, or its cell is withheld, so it is withheld too; a "
+                         "person with access must check it", entry["cell"])
+        elif outcome == "unresolved":
+            self.note(8, "the comment cannot be read", entry["cell"])
+        return {**entry, "comment": {"type": "text", "value": text} if outcome == "shown" else
+                {"type": outcome, "value": None}}
+
+    def value(self, row, column):
+        """The entry for the cell itself."""
         kind, value, serial, number_format, formula = self.sheet.read(row, column["n"])
         ref = f"{column['column']}{row}"
         repeats = any(self.repeats(s) for s in (value, formula, number_format) if isinstance(s, str) and s)
@@ -670,6 +727,15 @@ class Intake:
                 self.shared.append([r["row"] for r in same])
         return rows
 
+    def stray_comments(self, records):
+        """List the comments on rows that the report does not record."""
+        recorded = {self.profile["header_row"], *(r["row"] for r in records)}
+        letters = {c["n"]: c["column"] for c in self.columns}
+        for row, n in sorted(self.sheet.comments):
+            if row not in recorded:
+                self.note(9, "holds a comment on a row that is not recorded, so the comment is not shown",
+                          f"{letters[n]}{row}")
+
     def to_review(self):
         out = [f"{'cell' if len(refs) == 1 else 'cells'} {listed(refs)}: {reason}"
                for (_, reason), refs in sorted(self.found.items())]
@@ -687,6 +753,8 @@ def console(report):
         held = sum(r["status"] == HELD for r in report["records"])
         lines.append(f"sheet {report['sheet']}: {extract.plural(len(report['records']), 'record', 'records')}, "
                      f"{held} held")
+        if report["sheet_has_comments"] and not any("comments" in c for c in report["columns"]):
+            lines.append("the sheet has comments, and the profile asks for none of them")
     lines += [f"to review: {line}" for line in report["to_review"]]
     lines.append("Nothing here is approved: a record is what the workbook says, for a person to review.")
     return "".join(tc.visible(line) + "\n" for line in lines)
@@ -747,18 +815,24 @@ def take_in(sources, profile):
     # From here on only these columns are read, so a protected one reaches nothing below.
     allowed = [{**c, "n": index(c["column"])} for c in profile["columns"] if c["column"] not in source["protected"]]
     with reader_errors():
-        sheet = Sheet(openpyxl, raw, profile["sheet"], [c["n"] for c in allowed], bool(source["protected"]))
+        sheet = Sheet(openpyxl, raw, profile["sheet"], [c["n"] for c in allowed], bool(source["protected"]),
+                      {c["n"] for c in allowed if "comments" in c})
     intake = Intake(sheet, source, profile, allowed, names, runs)
-    columns = [{key: c[key] for key in ("column", "name", "type", "unit") if key in c}
+    columns = [{key: c[key] for key in ("column", "name", "type", "unit", "comments") if key in c}
                | {"header": intake.cell(profile["header_row"], c)} for c in allowed]
     records = intake.records()
+    intake.stray_comments(records)
     seen = {index(c) for c in source["protected"]} | {index(c["column"]) for c in profile["columns"]}
     unread = sum(n not in seen for n in range(1, sheet.last_column + 1))
     to_review = intake.to_review()
     if not records:
         to_review.append("no record was read below the header row; this does not show that the sheet holds none")
+    if sheet.threaded and sheet.comments:
+        to_review.append("the sheet has threaded comments: each is shown as the plain copy that the file keeps for "
+                         "older programs; a person must compare it with the thread")
     report.update({"intake": "done", "tool": {"openpyxl": openpyxl.__version__}, "columns": columns,
-                   "denied_columns": len(source["protected"]), "unread_columns": unread, "records": records,
+                   "denied_columns": len(source["protected"]), "unread_columns": unread,
+                   "sheet_has_comments": sheet.has_comments, "records": records,
                    "to_review": to_review + notes})
     return report, names, runs, 1 if report["to_review"] else 0, {"restyled": sheet.restyled,
                                                                   "all_known": intake.all_known}
