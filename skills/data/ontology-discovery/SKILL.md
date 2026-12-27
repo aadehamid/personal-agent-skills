@@ -158,7 +158,8 @@ set `UV_PYTHON` to a compatible version for this session.
      question in `open_points`;
    - the footnotes and endnotes that belong to these lines. The reading of a Word file lists them after the text and
      shows no mark where they belong. Read them all, and look in the file itself for the mark of each one that could
-     limit the claim. While nobody has, ask in `open_points` whether it does.
+     limit the claim. While the file does not settle which passage a note belongs to, or nobody has looked, leave that link
+     out of the statement and write the question in `open_points`.
    When a line there is withheld or cannot be read, write in `open_points` that not all of the text around the passage
    was read. Never say which line.
    Look for a condition, an exception, a step that must come first, a choice, and a list that is not complete.
