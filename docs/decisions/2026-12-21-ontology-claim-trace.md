@@ -99,7 +99,7 @@ The owner's standing approval to fix reported problems covers the fix. The detai
 
 ## Amendment, 27 December 2026: a claim records who marked it, and what they read
 
-This is the agent's account. A project that uses the skill had its claims marked by a reviewer and kept the marks in a separate file. A claim that was redrafted after its mark looked like one that nobody had touched. A claim that was edited after it was accepted kept `accepted-for-review`, with no sign of the edit. The fix, under the owner's standing approval to fix reported problems, is the agent's design:
+This is the agent's account. A project that uses the skill had its claims marked by a reviewer and kept the marks in a separate file. A claim that was redrafted after its mark looked like one that nobody had touched. A claim that was edited after it was accepted kept `accepted-for-review`, with no sign of the edit. The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
 
 - A claim may hold a `[mark]`: who gave the disposition, the date, the disposition and `content_sha256`, the digest of the content that they read. The packet prints that digest for each claim.
 - The digest covers what the packet shows, because that is what a reviewer reads: the id, the statement, the inference, the exception, the open points, and each passage with its status, lines, words and note. It leaves out the disposition, the links and the mark, so recording a mark does not make it out of date.
