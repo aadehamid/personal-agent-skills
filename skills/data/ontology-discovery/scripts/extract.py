@@ -29,7 +29,7 @@ match maps back to the original text. Where that cannot give the NFC form of a w
 one), the block is matched as written, and the report lists it for review. Blocks of text are processed apart: a
 blank line ends a block, and a heading line (starting with #) is a block of its own. A file named .csv or .tsv is a
 table: each record is a block of its own, also when a quoted field runs over several lines, because rows are not
-sentences. A .csv file is separated by commas, or by semicolons or tabs when its first line has more of those. Where the
+sentences. A .csv file is separated by commas, or by semicolons or tabs when its first line has more of those outside quotation marks. Where the
 quotation marks do not pair up, each line is read as a record, and the report says so.
 
 spaCy runs as spacy.blank(language) with a sentencizer and a span ruler, and nothing else: no trained component,
@@ -320,7 +320,7 @@ def table_blocks(doc, source, runs, names):
         repeating = repeating_lines(doc, first, last, runs, names)
         withheld |= repeating
         seen += [n for n in range(first, last + 1) if n not in repeating]
-    top = next((doc.line(n) for n in seen if doc.line(n).strip()), "")
+    top = re.sub(r'"[^"]*("|\Z)', "", next((doc.line(n) for n in seen if doc.line(n).strip()), ""))
     separator = max(doc.table, key=top.count)       # the first of them when the first line has as many of each
     out, start = [], 0
     for i in range(1, len(seen) + 1):
@@ -839,7 +839,8 @@ def not_read_now(entry, doc, parts):
     """Why an item that replays may not stand: with the sources record as it is now, extraction would not read its
     lines. They are restricted, repeat what another source restricts, or are not in one block."""
     first, last = entry_lines(entry, doc)
-    if any(a <= first and last <= b for a, b in parts):
+    i = bisect.bisect_right(parts, first, key=lambda p: p[0]) - 1
+    if i >= 0 and last <= parts[i][1]:
         return None
     return "its lines are restricted now, or extraction does not read them as one block"
 
