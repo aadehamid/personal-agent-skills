@@ -174,9 +174,13 @@ set `UV_PYTHON` to a compatible version for this session.
    Done when the transcript is recorded as a source and the claim names both links.
 11. **Trace the claim.**
    `uv run --no-project --python=">=3.11" python scripts/trace_claim.py --sources sources.toml --claim claim.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
-   Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read its ERROR line, correct the
+   To trace many claims in one run, give `--claims` with files and folders in place of `--claim`. It prints one line
+   for each claim and a total, and the report holds every packet. To gate on the quotations alone, add `--quotations`:
+   exit 0 then means that every cited passage is verified. It does not mean that a claim is accepted, and what a person
+   must settle is still in the report.
+   Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read each ERROR line, correct the
    record or the claim, and run again with a new report path.
-12. **Hand over the packet.** Give the reviewer the report path and, from it: the claim as proposed, each verified
+12. **Hand over the packet.** Give the reviewer the report path and, from it, for each claim: the claim as proposed, each verified
    quotation with its locator, the inference, the exception, each unresolved or rejected passage with its reason,
    the number withheld, and every `to_review` line.
    If the record holds restricted material, say that a person with access must confirm the claim's own wording

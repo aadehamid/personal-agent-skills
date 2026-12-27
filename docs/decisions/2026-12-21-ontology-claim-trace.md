@@ -81,3 +81,16 @@ These are the agent's summary, not the owner's words.
 - **Hide only the restricted source's text.** Its title or path can reveal as much, and question 60 forbids exposing restricted information.
 
 Note, 2026-12-24: [Quoting a Word, PowerPoint, email or PDF file itself](2026-12-24-document-evidence.md) adds these files and WebVTT to the text files that a claim can cite.
+
+## Amendment, 27 December 2026: many claims in one run, and an exit code for the quotations
+
+This is the agent's account. A project that uses the skill traces its claims before each pull request, and it reported two gaps:
+
+- The tool took one claim for each run. The project wrote its own loop.
+- Exit 1 means that something waits for a person. A disputed claim, contrary evidence and a PDF each cause it, so most of the project's claims exit 1 with every quotation right. The project ignored the exit code and read each report with a script of its own.
+
+The owner's standing approval to fix reported problems covers the fix. The details are the agent's:
+
+- `--claims` takes claim files and folders. One run reads the sources once, prints one line for each claim and a total, and writes one report (`ontology-traces/1`) with the same packets that single runs give. If one claim is not valid, the run lists every error and writes nothing. An error gives the claim's number, not its file name, because no error repeats a name from the inputs.
+- `--quotations` changes the exit code and nothing in the packets. Exit 0 then means that every cited passage is verified: the basis, the exception and the contrary evidence. A withheld passage is not verified, because this reader cannot check it.
+- Without `--quotations`, the exit codes stay as they were. The total says how many claims wait for a person, so exit 0 is not read as an approval.
