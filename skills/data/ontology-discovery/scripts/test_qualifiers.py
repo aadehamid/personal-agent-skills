@@ -394,6 +394,55 @@ class Places(Base):
         self.assertEqual((code, report["claims"]), (1, []))
         self.assertIn("passage 1 of the claim was not read", out)
 
+    def test_a_row_of_a_table_is_no_part_of_the_next_row(self):
+        rows = ("id,what", "one,File when due", "two,Require a receipt", "three,Must be signed")
+        for end in ("\n", "\r\n", "\r"):
+            desk = Desk(self, *rows, name="rules.CSV", end=end)
+            code, out, report = desk.claim("File when due.", "one,File when due", (2, 2))
+            self.assertEqual([e["text"] for e in report["claims"]], ["one,File when due"], out)
+            self.assertNotIn("leave out", out)
+            self.assertEqual(report["claims"][0]["reading"], "to confirm")
+        self.assertIn("leave out what its source says in claim 1: modality", Desk(self, *rows).claim(
+            "File when due.", "one,File when due", (2, 2))[1])      # running text still joins its lines
+        both = Desk(self, *rows, name="rules.csv").claim("File when due.", "one,File when due two,Require a receipt", (2, 3))
+        self.assertEqual([e["text"] for e in both[2]["claims"]], ["one,File when due", "two,Require a receipt"])
+        self.assertIn("in claim 2: modality: \"obligation\"", both[1])
+
+    def test_a_quoted_field_keeps_its_lines_in_one_record(self):
+        for name, sep in (("rules.csv", ","), ("rules.csv", ";"), ("rules.tsv", "\t")):
+            desk = Desk(self, f'one{sep}"File ""now""', f'unless{sep} waived"{sep}x', f"two{sep}Require a receipt", name=name)
+            report = desk.claim("File.", 'File ""now""', (1, 1))[2]
+            self.assertEqual([e["lines"] for e in report["claims"]], [[1, 2]])
+            self.assertEqual([q["kind"] for q in report["claims"][0]["qualifiers"]], ["exception"])
+
+    def test_a_table_whose_quotation_marks_do_not_pair_up_is_read_by_line(self):
+        for bad in ('one,"File when due', 'one,"File" when due', 'one, "File" when due, "now'):
+            desk = Desk(self, bad, "two,Require a receipt", 'three,"Must be signed"', name="rules.csv")
+            code, out, report = desk.claim("File when due.", "when due", (1, 1))
+            self.assertEqual([e["lines"] for e in report["claims"]], [[1, 1]], out)
+            self.assertIn("quotation marks of this table do not pair up", out)
+        self.assertNotIn("pair up", Desk(self, 'one,5" pipe,"a, b"', name="rules.csv").claim("A pipe.", "pipe", (1, 1))[1])
+
+    def test_a_quotation_over_several_blocks_is_read_block_by_block(self):
+        lines = ("The clerk must sign", "the form", "", "if the loan is new. Fees apply.")
+        quote = "sign the form if the loan is new"
+        desk = Desk(self, *lines)
+        code, out, report = desk.claim("The clerk must sign the form.", quote, (1, 4))
+        self.assertEqual([(e["text"], e["lines"]) for e in report["claims"]],
+                         [("The clerk must sign\nthe form", [1, 2]), ("if the loan is new.", [4, 4])])
+        self.assertIn("passage 1 of the claim runs over several blocks of text", out)
+        self.assertIn("leave out what its source says in claim 2: condition", out)
+        self.assertNotIn("was not read", out)
+        self.assertNotIn("several blocks", desk.claim("The clerk must sign.", "must sign the form", (1, 2))[1])
+
+    def test_a_quotation_over_several_blocks_with_a_withheld_line_is_not_read(self):
+        lines = ("The clerk must sign the form", "", "code zebra seven", "", "if the loan is new.")
+        for hidden in ([[3, 3]], [[5, 5]], [[1, 1]]):
+            code, out, report = Desk(self, *lines, restricted_lines=hidden).claim(
+                "The clerk must sign.", "sign the form code zebra seven if the loan", (1, 5))
+            self.assertEqual(report["claims"], [], out)
+            self.assertIn("passage 1 of the claim was not read", out)
+            self.assertNotIn("several blocks", out)
 
     def test_a_quotation_that_fits_two_sentences_reads_both(self):
         quote = "The manager must approve the order"

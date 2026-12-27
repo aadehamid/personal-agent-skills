@@ -27,7 +27,9 @@ material from other sources, the report says that a person with access must chec
 shared. The text is matched in its NFC form, built one character and its combining marks at a time so that every
 match maps back to the original text. Where that cannot give the NFC form of a whole block (decomposed Hangul, for
 one), the block is matched as written, and the report lists it for review. Blocks of text are processed apart: a
-blank line ends a block, and a heading line (starting with #) is a block of its own.
+blank line ends a block, and a heading line (starting with #) is a block of its own. In a file named .csv or .tsv each
+record is a block of its own, also when a quoted field runs over several lines, because rows are not sentences. When the
+quotation marks of such a file do not pair up, each line is read as a record, and the report says so.
 
 spaCy runs as spacy.blank(language) with a sentencizer and a span ruler, and nothing else: no trained component,
 model download or network. Each match is kept, including nested and competing ones:
@@ -78,6 +80,10 @@ LABELS = ("term", "claim", "exception")
 PIPELINE = ("sentencizer", "span_ruler")
 LANGUAGE = re.compile(r"[a-z]{2,3}")
 HEADING = re.compile(r"\s*#")
+# A quoted field of a table, and its closing mark when a separator or the end of a line follows it.
+QUOTED = re.compile(r'(?:\A\ufeff?|(?<=[,;\t|\r\n]))[ \t]*"[^"]*(?:""[^"]*)*("(?=[ \t]*(?:[,;\t|\r\n]|\Z)))?')
+BROKEN_NOTE = ("the quotation marks of this table do not pair up, so each line was read as a record; a person must say where a "
+               "record runs over several lines")
 REPORT_LIMIT = 64 << 20
 MANUAL = ("record the source in the sources record, write the claim by hand from templates/claim.toml and check it "
           "with trace_claim.py, which needs no spaCy")
@@ -245,6 +251,18 @@ class Text:
             byte += len(self.text[previous:start].encode("utf-8"))
             self.byte_starts.append(byte)
             previous = start
+        self.broken = False         # whether the records of a table could not be told from its quotation marks
+        self.records = self.record_starts() if source["path"].lower().endswith((".csv", ".tsv")) and not self.document else set()
+
+    def record_starts(self):
+        """The lines at which a record of a table starts: all but those that a quoted field has run on to."""
+        inside = set()
+        for m in QUOTED.finditer(self.text):
+            if m[1] is None:
+                self.broken = True
+                return set(range(1, len(self.starts) + 1))
+            inside.update(range(self.line_of(m.start()) + 1, self.line_of(m.end() - 1) + 1))
+        return set(range(1, len(self.starts) + 1)) - inside
 
     def line(self, n):
         """Line n (from 1) without its line break, or the byte-order mark in front of the file."""
@@ -286,7 +304,8 @@ def repeating_lines(doc, first, last, runs, names=()):
 
 def blocks(doc, source, runs, names=()):
     """The blocks of lines spaCy may read, as (first, last), and the lines withheld for repeating restricted words.
-    A blank line ends a block, a heading line is a block of its own, and a withheld line ends a block."""
+    A blank line ends a block, a heading line is a block of its own, a withheld line ends a block, and so does the end
+    of a table's record."""
     out, withheld = [], set()
     for first, last in permitted_runs(len(doc.starts), source["ranges"]):
         repeating = repeating_lines(doc, first, last, runs, names)
@@ -296,7 +315,7 @@ def blocks(doc, source, runs, names=()):
             line = doc.line(n) if n <= last else ""
             heading = HEADING.match(line)
             stop = n > last or n in repeating or not line.strip() or heading
-            if stop and start is not None:
+            if (stop or n in doc.records) and start is not None:
                 out.append((start, n - 1))
                 start = None
             if n <= last and heading and n not in repeating:
@@ -524,9 +543,10 @@ def named(value, names):
     return bool(words) and any(words == tc.words(name) for _, name in names)
 
 
-def withheld_notes(source, sources, withheld_lines, elsewhere):
-    """What was skipped as restricted, and what a person with access must check."""
-    skipped, to_review = [], []
+def withheld_notes(source, sources, withheld_lines, elsewhere, broken=False):
+    """What was skipped as restricted, and what a person with access must check. broken: the document is a table whose
+    records could not be told apart."""
+    skipped, to_review = [], [BROKEN_NOTE] if broken else []
     if source["ranges"]:
         skipped.append(plural(len(source["ranges"]), "restricted passage was", "restricted passages were")
                        + " withheld before processing")
@@ -559,7 +579,7 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None, autho
         if hit(pattern["phrase"]) or tc.repeated(pattern["id"], names, runs) or named(pattern["id"], names):
             raise Invalid(f"pattern {k} repeats restricted material; ask the steward to remove it; nothing was "
                           "written")
-    skipped, to_review = withheld_notes(source, sources, withheld_lines, elsewhere)
+    skipped, to_review = withheld_notes(source, sources, withheld_lines, elsewhere, doc.broken)
     first_line = [unapproved("patterns file")] if state == "none" else []
     report = {"candidates": CANDIDATES_VERSION, "approval": state,
               "source": {"id": source["id"], "title": source["title"], "version": source["version"],

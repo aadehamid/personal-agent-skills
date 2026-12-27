@@ -212,7 +212,7 @@ def run(sources_path, chosen, report_path, gliner_folder=None, decider_url=None)
         raise Invalid("the report path already exists; nothing is replaced")
     doc = ex.Text(source, "search it", "a search needs the whole file as text")
     parts, withheld, names, runs, elsewhere = ex.screened(doc, source, sources)
-    skipped, to_review = ex.withheld_notes(source, sources, withheld, elsewhere)
+    skipped, to_review = ex.withheld_notes(source, sources, withheld, elsewhere, doc.broken)
     if doc.document and (left_out := documents.leftovers(doc.document.reading)):
         to_review.append(f"parts of the file were not read ({'; '.join(left_out)}); look at them in the file")
     found, too_long = sentences(doc, parts)

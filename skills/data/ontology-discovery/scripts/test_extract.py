@@ -275,6 +275,14 @@ class Extraction(unittest.TestCase):
             self.assertEqual(found[0], found[1])
             self.assertIn("A secured loan needs two approvals.", [i[1] for i in found[1]])
 
+    def test_a_row_of_a_table_is_a_block_of_its_own(self):
+        project = Project(self)
+        project.source("S1", "rules.csv", 'one,File when due\ntwo,"Members must\npay"\nthree,A fee\n')
+        project.patterns([("P1", "claim", "must")])
+        report = project.extract()[2]
+        self.assertEqual([(i["text"], i["lines"]) for i in report["items"]], [('two,"Members must\npay"', [2, 3])])
+        self.assertEqual(project.replay(), (0, "OK item 1\n"))
+
     def test_a_byte_order_mark_is_not_part_of_the_first_sentence(self):
         p = Project(self)
         p.source("S1", "policy.md", "\ufeffA secured loan needs two approvals.\n")

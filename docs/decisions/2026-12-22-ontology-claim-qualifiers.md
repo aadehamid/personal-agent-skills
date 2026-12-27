@@ -22,7 +22,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - **A date keeps one of four roles:** effective from, effective until, recorded, or available as evidence. The tool names the day only when the words name just one. "03/04/2026" names two, so it names none.
 - **A limit outside the claim's sentence is shown beside the claim.** It counts when it stands in a heading above, in the same section, in the text under a heading above, or before the first heading. A limit in no claim is listed wherever it stands in the document.
 - **A claim gets one of three readings:** to confirm, limits beside it, or no limit found. The last is reported as just that, never as "holds without conditions".
-- **It reads the whole sentence around a quotation,** and lists what the claim's own words leave out. Every limit is counted: when the source gives two and the claim keeps one, the tool shows both. Conditions, exceptions and negations count by number alone, because a person words them anew. A quotation that fits several places is read in each. The passages behind a drafted exception are read the same way, so an exception that ends keeps its end.
+- **It reads the whole sentence around a quotation,** and lists what the claim's own words leave out. (Note, 27 December 2026: a row of a CSV file is never part of the next row's sentence, and a quotation over several blocks is read block by block: see [the amendment](#amendment-27-december-2026-rows-of-a-table-and-a-quotation-over-several-blocks).) Every limit is counted: when the source gives two and the claim keeps one, the tool shows both. Conditions, exceptions and negations count by number alone, because a person words them anew. A quotation that fits several places is read in each. The passages behind a drafted exception are read the same way, so an exception that ends keeps its end.
 - **Two claims are compared by what limits them, and by what stands beside them.** When the approved words show no difference but the sentences are worded differently, the tool says so. With a day given, it says whether the dates it found cover that day, for a person to confirm. It never says that two claims mean the same.
 - Restricted lines are never read. The report says when withheld text stands next to a claim, because it may hold the exception. A report of either tool is refused once what may be read has changed, so `extract.py` now records a digest of what it could read.
 
@@ -55,3 +55,20 @@ The owner has approved fixing reported problems. [The answers file](2026-12-22-o
 - Without `--authority`, a name still works and the report says that it was not checked. Existing commands therefore keep their exit codes. Requiring the roster would be stricter, and it would stop every existing command.
 - The roster says who may approve. It cannot say that they did, or for which kind of sign-off. The skill therefore separates three sign-offs, on the words, on each limit and on the claim, and says that a delegate gives only those that the owner's written delegation names.
 - A claim may list `open_points`. `trace_claim.py` repeats each one for review, so a trace does not end with exit 0 while a listed point is open. A sign-off that nobody listed stays invisible to the tool. `qualifiers.py` repeats the points of a claim too.
+
+## Amendment, 27 December 2026: rows of a table, and a quotation over several blocks
+
+This is the agent's account. A project that uses the skill reported two faults in the reading of a quotation:
+
+- The rows of a CSV file seldom end with a full stop, so several rows read as one sentence. The tool then said that a claim left out an obligation that stands in another row.
+- A quotation that runs over a blank line was not read at all, although every line of it may be read. The message named a wrong quotation or withheld lines, and neither was the cause.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- In a file named `.csv` or `.tsv`, each record is a block of its own, also when a quoted field runs over several lines. The rule is in `extract.py`, so `terms.py`, `find_exceptions.py` and `qualifiers.py` follow it too. The other rows still stand beside the claim, for a person to judge.
+- When the quotation marks of such a file do not pair up, each line is read as a record, and the report says so. A guess about where a field ends could join rows again.
+- A quotation over several blocks is read block by block. The report says so, and asks a person whether a limit in one block reaches the others.
+- When one line of the quotation is withheld, nothing of it is read, as before. The message then names no place.
+- A candidates report of a CSV file from before this change is refused, because what `extract.py` reads as one block has changed. Run `extract.py` again.
+
+A row in a table inside a text or Markdown file has no such mark, and still runs into the next line when no full stop ends it.
