@@ -6,6 +6,7 @@ import importlib.util
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -390,6 +391,16 @@ class LeftOut(Base):
     def test_uncovered_scope_blocks_only_the_uses_it_affects(self):
         report = self.reviewed(Project(self).omit(kind="uncovered", affects=["route"]), "not covered")
         self.assertEqual([u["state"] for u in report["uses"]], ["blocked", "ready to model"])
+
+    def test_the_kinds_of_omission_are_the_words_that_the_template_quotes(self):
+        line = next(x for x in (HERE.parent / "templates/views.toml").read_text(encoding="utf-8").splitlines()
+                    if x.startswith("kind = 'uncovered'"))
+        quoted = re.findall(r"'(\w+)'", line.split("#")[1])
+        self.assertEqual(quoted, ["excluded", "uncovered"])
+        for kind in quoted:
+            report = Project(self).omit(kind=kind).check()[2]
+            self.assertEqual(report["omissions"][0]["kind"], kind)
+        self.refused(Project(self).omit(kind="excluded on purpose"), "omission table 1 kind must be one of excluded, uncovered")
 
     def test_an_omission_cannot_contradict_a_place(self):
         self.refused(Project(self).omit(item="invoice-approval", view="by-process"), "omission table 1", "has a place")

@@ -133,6 +133,33 @@ class Original(unittest.TestCase):
         code, out, packet = p.run()
         self.assertEqual((code, packet["basis"][0]["status"]), (0, "verified"), out)
 
+    def test_a_quotation_over_two_lines_is_written_with_one_space(self):
+        for end in ("\n", "\r\n"):
+            p = Project(self)
+            p.source("S1", "offer.txt", f"The offer is valid{end}until 31 March, unless withdrawn.{end}".encode())
+            for quote, lines, status in (("valid until 31 March, unless", (1, 2), "verified"),
+                                         ("valid until 31 March, unless", (1, 1), "mismatch"),
+                                         ("valid until 31 March, unless", (2, 2), "mismatch"),
+                                         ("valid till 31 March, unless", (1, 2), "mismatch"),
+                                         ("valid until 31 March unless", (1, 2), "mismatch"),
+                                         ("validuntil 31 March, unless", (1, 2), "mismatch")):
+                with self.subTest(end=end, quote=quote, lines=lines):
+                    p.claim([basis(lines=lines, quote=quote)])
+                    (p.dir / "packet.json").unlink(missing_ok=True)
+                    code, out, packet = p.run()
+                    self.assertEqual((code, packet["basis"][0]["status"]), (0 if status == "verified" else 1, status), out)
+
+    def test_a_line_break_inside_a_quote_is_refused_with_what_to_write(self):
+        for broken in ("valid\nuntil", "valid\tuntil", "valid\r\nuntil", "valid\u2028until"):
+            p = Project(self)
+            p.source("S1", "offer.txt", "The offer is valid\nuntil 31 March, unless withdrawn.\n")
+            p.claim([basis(lines=(1, 2), quote=broken)])
+            code, out, packet = p.run()
+            self.assertEqual((code, packet), (2, None))
+            self.assertIn("basis 1 quote must be text on one line: write a line break or tab in the source as one space, and cite "
+                          "every line the words are on", out)
+            self.assertNotIn("until", out)
+
     def test_part_of_a_word_is_not_a_quotation(self):
         p = Project(self)
         p.source("S1", "policy.md", POLICY)

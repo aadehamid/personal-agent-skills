@@ -3,6 +3,7 @@
 # words. Run
 #   uv run --no-project --python=">=3.11" python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json
 # A PDF source also needs --with pypdf==7.4.2 after uv run.
+# A quote is on one line. Where the source breaks a line, write one space and cite both lines, such as lines = [2, 3].
 # The docstring of scripts/views.py explains each field, and when a use is ready to model.
 views = 'ontology-views/1'
 id = 'V1'
@@ -121,7 +122,7 @@ quote = 'Nobody could say who approves an invoice for a loan fee.'
 # What is left out, why, and what brings it back. Give item and view when an item has no place in a view.
 [[omission]]
 what = 'Where a loan is approved'
-kind = 'uncovered'          # excluded on purpose, or uncovered
+kind = 'uncovered'          # 'excluded' (left out on purpose) or 'uncovered' (not looked at yet: blocks the uses in affects)
 reason = 'Nobody from lending was asked.'
 review_when = 'Lending joins the workshop.'
 item = 'credit-approval'
