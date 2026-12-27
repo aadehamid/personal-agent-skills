@@ -579,7 +579,9 @@ class Many(Base):
         n = next(e["n"] for e in report["claims"] if e["quoted_by"] == ["C5"])
         code, out = desk.compare("many.json", n, "many.json", n)
         self.assertIn("Which fee?", out)
-        self.assertNotIn("Who pays?", out)
+        self.assertIn("the claim C4's open point 1: Who pays?", out)       # it stands behind no sentence, so nothing else shows it
+        n = next(e["n"] for e in report["claims"] if e["quoted_by"] == ["C2", "C3"])
+        self.assertNotIn("Which fee?", desk.compare("many.json", n, "many.json", n)[1])
 
     def test_a_claim_about_another_source_is_named_and_not_read(self):
         desk = self.desk()
@@ -587,9 +589,9 @@ class Many(Base):
         self.put(desk, "C9", "A note.", "A note", 1, source="S2")
         report = desk.read("--claims", "claims")[2]
         self.assertEqual((report["origin"]["claims"], report["skipped"][-1]),
-                         (["C1", "C2", "C3"], "the claim C9 quotes nothing from this source, so it was not read"))
+                         (["C1", "C2", "C3"], "the claim C9 rests on nothing from this source, so it was not read"))
         code, out, _ = desk.read("--claims", "claims/C9.toml")
-        self.assertEqual((code, out), (2, "ERROR no claim quotes anything from this source\n"))
+        self.assertEqual((code, out), (2, "ERROR no claim rests on anything from this source\n"))
 
     def test_every_claim_that_is_wrong_is_told_and_nothing_is_written(self):
         desk = self.desk()
@@ -636,11 +638,15 @@ class Many(Base):
             desk.read(flag, "claims/C1.toml", "--candidates", "S1.json", report=name)
             code, out = desk.compare(name, "1", name, "1")
             self.assertEqual((code, out.count("Which form?"), out.count("was not read")), (1, 2, 2), flag)
+        self.put(desk, "C2", "The form is blue.", "form is blue", 1)
+        desk.read("--claims", "claims/C1.toml", "claims/C2.toml", "--candidates", "S1.json", report="both.json")
+        code, out = desk.compare("both.json", "1", "both.json", "1")
+        self.assertEqual((code, out.count("Which form?"), out.count("was not read")), (1, 2, 2))
 
     def test_a_comparison_takes_no_claims(self):
         desk = self.desk()
         desk.read("--claims", "claims", report="many.json")
-        for more in (("--claims", "claims"), ("--claim", "claims/C1.toml"), ("--report", "new.json")):
+        for more in (("--claims", "claims"), ("--claim", "claims/C1.toml"), ("--report", "new.json"), ("--report", ""), ("--cues", "")):
             code, out = desk.compare("many.json", "1", "many.json", "1", *more)
             self.assertEqual((code, out), (2, "ERROR --compare reads two reports; besides --sources and --on, give nothing else with it\n"))
 

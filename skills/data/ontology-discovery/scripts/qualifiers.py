@@ -19,7 +19,7 @@ limit. Give at least one of
                 block, and the report says so
   --claims      many claims about this source, as files and folders. The document is read for all of them together, and what stands in no
                 claim is listed once for all of them. quoted_by names the claims behind each sentence, and a limit that
-                only some of them quote is listed for the others. At least one must quote this source; one that does
+                only some of them quote is listed for the others. At least one must rest on this source; one that does
                 not is named under SKIPPED and not read. Give only claims that one route allows: the
                 report shows them side by side. Nothing is kept from one run for the next
 The tool needs no spaCy. Restricted lines, and lines that repeat restricted material, are not read, as in extract.py.
@@ -509,7 +509,7 @@ def claims_from(paths, sources, chosen, many, page):
         raise tc.all_wrong(files, errors, wrong)
     claims = [c for _, c in claims]
     if claims and not any(cites(c, chosen) for c in claims):
-        raise Invalid("no claim quotes anything from this source" if many else "the claim quotes nothing from this source")
+        raise Invalid("no claim rests on anything from this source" if many else "the claim rests on nothing from this source")
     return claims
 
 
@@ -604,7 +604,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
     claims, notes_of, quotes = claims_from(claim_paths, sources, chosen, many, page), {}, {}
     if many:
         about = [c for c in claims if cites(c, chosen)]
-        skipped += [f"the claim {c['id']} quotes nothing from this source, so it was not read" for c in claims if c not in about]
+        skipped += [f"the claim {c['id']} rests on nothing from this source, so it was not read" for c in claims if c not in about]
         claims, origin["claims"] = about, [c["id"] for c in about]
     elif claims:
         origin["claim"] = claims[0]["id"]
@@ -757,11 +757,10 @@ def compare(args):
         lines += [f"   {said(q)}" for q in entry["qualifiers"]]
         lines += [f"   beside it: \"{tc.spaced(s['text'])}\"" for s in near]
         lines += [f"   elsewhere, with an effective date: \"{tc.spaced(s['text'])}\"" for s in dated]
-        by = entry.get("quoted_by", ())
-        if not by:      # no claim quotes it: those of which nothing could be read may have meant it
-            placed = {c for e in report["claims"] for c in e.get("quoted_by", ())}
-            by = [c for c in report.get("notes_of", ()) if c not in placed]
-        own = [n for c in by for n in report["notes_of"][c]]
+        # The notes of the claims behind this sentence, and of those that stand behind none: nothing else would show them.
+        placed = {c for e in report["claims"] for c in e.get("quoted_by", ())}
+        own = [n for c, told in report.get("notes_of", {}).items() if c in entry.get("quoted_by", ()) or c not in placed
+               for n in told]
         lines += [f"   note: {n}" for n in (*report["skipped"], *report["notes"], *own)]
         if report["cues"].get("approval") == "none":
             code = 1
@@ -840,7 +839,8 @@ def main(argv=None):
     if args.claim and len(args.claim) > 1:
         parser.error("")
     try:
-        if args.compare and any((args.cues, args.source, args.report, args.candidates, args.claim, args.claims, args.authority)):
+        if args.compare and any(value is not None for value in (
+                args.cues, args.source, args.report, args.candidates, args.claim, args.claims, args.authority)):
             raise Invalid("--compare reads two reports; besides --sources and --on, give nothing else with it")
         if args.compare:
             code, summary = compare(args)

@@ -166,7 +166,8 @@ set `UV_PYTHON` to a compatible version for this session.
    amount or a date belongs in the statement, or in `[exception]`. The tool settles no limit, and neither do you:
    take each one, and what stands beside the claim, to a person. For many claims about one source, give `--claims` with
    files and folders in place of `--claim`: the document is read for all of them together, and each limit that no
-   claim quotes is listed once. A claim that quotes nothing from this source is named under SKIPPED, not read. Put only claims that one route allows in one run. Put each sign-off that is still missing in the claim's
+   claim quotes is listed once. A claim whose basis and exception quote nothing from this source is named under SKIPPED,
+   not read. Put only claims that one route allows in one run. Put each sign-off that is still missing in the claim's
    `open_points`, so that the trace repeats it. For two versions of a rule, run it with `--compare`
    and show each line that differs.
    Done when the report exists, no `leave out` line remains without a person's reason, and every other `to_review` line
