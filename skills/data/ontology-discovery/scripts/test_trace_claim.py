@@ -369,6 +369,11 @@ class Many(unittest.TestCase):
         self.assertEqual([line.split(": ")[0] for line in err.splitlines()[:4]],
                          [f"ERROR claim {i} of 5" for i in (1, 3, 4, 5)])
         self.assertNotIn("chairman", err)
+        (self.p.dir / "empty").mkdir()
+        lines = self.trace(self.p.dir / "empty", files[0], files[1], files[1])[2].splitlines()
+        self.assertIn("a folder without a .toml file", lines[0])
+        self.assertIn("the same file twice", lines[1])
+        self.assertTrue(lines[2].startswith("ERROR claim 1 of 2: "), lines)
 
     def test_the_option_given_twice_keeps_every_file(self):
         bad, good = self.add("a.toml", "C1", basis(quote="Three approvals.")), self.add("b.toml", "C2")
@@ -394,7 +399,7 @@ class Many(unittest.TestCase):
                 self.assertEqual(self.p.run(claim=path, report="one.json", sources=self.sources)[0], 2)
 
     def test_a_run_of_many_refuses_what_a_run_of_one_refuses(self):
-        for i, secret in enumerate(("Claim G proposed open Proposal.", "TOTAL 1 claim 1 of 1")):
+        for i, secret in enumerate(("Claim G proposed open Proposal.", "TOTAL 1 claim 1 of 1", "to review TOTAL 1 claim 1")):
             p = Project(self)
             p.source("S1", "policy.md", POLICY)
             p.source("S2", "secret.md", secret + "\n", access="restricted")
@@ -406,6 +411,16 @@ class Many(unittest.TestCase):
             self.assertEqual((code, out, report), (2, "", None), secret)
             self.assertIn("would repeat restricted text", err)
             self.assertEqual(p.run(report="one.json", sources=self.sources)[0], 2 if i == 0 else 0)
+
+    def test_the_words_around_the_packets_are_screened_too(self):
+        for title in ("ontology-traces/1", "claims"):
+            p = Project(self)
+            p.source("S1", "policy.md", POLICY)
+            p.source("S2", "secret.md", "x\n", access="restricted", title=title)
+            self.p, self.sources = p, p.write_sources()
+            code, out, err, report = self.trace(self.add("a.toml", "G"))
+            self.assertEqual((code, out, report), (2, "", None), title)
+            self.assertIn("would repeat a restricted source's title", err)
 
     def test_the_same_file_or_the_same_id_twice_and_an_empty_folder_are_refused(self):
         one, two = self.add("a.toml", "C1"), self.add("b.toml", "C1")

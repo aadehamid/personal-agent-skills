@@ -1023,8 +1023,9 @@ def total(packets):
 
 
 def claim_files(given):
-    """The claim files that --claims names: each file, and the .toml files of each folder by name."""
-    files = []
+    """The claim files that --claims names, each file and the .toml files of each folder by name, and what is wrong with
+    the paths."""
+    files, wrong = [], []
     for i, path in enumerate(given, 1):
         if not os.path.isdir(path):
             files.append(path)
@@ -1033,20 +1034,22 @@ def claim_files(given):
             names = sorted(name for name in os.listdir(path) if name.endswith(".toml") and not name.startswith(".")
                            and not os.path.isdir(os.path.join(path, name)))
         except OSError:
-            raise Invalid(f"path {i} of --claims is a folder that cannot be read") from None
+            wrong.append(f"path {i} of --claims is a folder that cannot be read")
+            continue
         if not names:
-            raise Invalid(f"path {i} of --claims is a folder without a .toml file; its subfolders are not read")
+            wrong.append(f"path {i} of --claims is a folder without a .toml file; its subfolders are not read")
         files += [os.path.join(path, name) for name in names]
-    if len({os.path.realpath(f) for f in files}) != len(files):
-        raise Invalid("--claims names the same file twice")
-    return files
+    once = list({os.path.realpath(f): f for f in reversed(files)}.values())[::-1]
+    if len(once) != len(files):
+        wrong.append("--claims names the same file twice")
+    return once, wrong
 
 
 def run(sources_path, claim_paths, report_path, many=False, quotations=False):
     """Trace one claim, or with many the claims of a list of files and folders, and write the report: the exit code
     and the console text. With many, the error lists what is wrong with every claim."""
     sources = read_sources(sources_path)
-    files = claim_files(claim_paths) if many else claim_paths
+    files, wrong = claim_files(claim_paths) if many else (claim_paths, [])
     claims, packets, errors, first = [], [], [], {}
     for i, path in enumerate(files, 1):
         try:
@@ -1059,35 +1062,33 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
             errors.append((i, f"it has the same id as claim {first[claim['id']]}"))
     if errors and not many:
         raise errors[0][1]
-    summary = line_for if many else console
     try:
         docs = {sid: Document(s) for sid, s in sources.items()}
         names, runs = restricted_material(sources, docs)
     except Invalid as exc:
-        if not errors:
+        if not many:
             raise
-        errors.append((len(files) + 1, exc))
+        wrong.append(str(exc))
         claims = []
     for i, claim in claims:
         try:
-            packets.append(examine(claim, sources, docs, names, runs, summary))
+            packets.append(examine(claim, sources, docs, names, runs))
         except Invalid as exc:
             if not many:
                 raise
             errors.append((i, exc))
-    if errors:
-        told = [f"claim {i} of {len(files)}: {why}" if i <= len(files) else str(why)
-                for i, why in sorted(errors, key=lambda e: e[0])]
-        raise Invalid("\n".join([*told, "claims are counted in the order given, the files of a folder by name; "
-                                        "nothing was written"]))
-    end = total(packets) if many or quotations else ""
-    refuse_repeats("summary", [end], names, runs)
-    write_new(report_path, {"report": PACKETS_VERSION, "claims": packets} if many else packets[0])
-    return (1 if any(unverified(p) if quotations else p["to_review"] for p in packets) else 0), \
-        "".join(map(summary, packets)) + end
+    if errors or wrong:
+        told = [f"claim {i} of {len(files)}: {why}" for i, why in sorted(errors, key=lambda e: e[0])]
+        raise Invalid("\n".join([*wrong, *told, "claims are counted in the order given, the files of a folder by name, and "
+                                                "a file given twice once; nothing was written"]))
+    report = {"report": PACKETS_VERSION, "claims": packets} if many else packets[0]
+    text = "".join(map(line_for if many else console, packets)) + (total(packets) if many or quotations else "")
+    refuse_repeats("report", [*strings(report), text], names, runs)      # as a whole, with what stands around the packets
+    write_new(report_path, report)
+    return (1 if any(unverified(p) if quotations else p["to_review"] for p in packets) else 0), text
 
 
-def examine(claim, sources, docs, names, runs, summary):
+def examine(claim, sources, docs, names, runs):
     """The packet of one claim, once nothing in it or in its summary repeats restricted material."""
     own = [("id", claim["id"]), ("statement", claim["statement"]), ("inference", claim["inference"]),
            ("glossary link", claim["glossary"]), ("decision link", claim["decision"]),
@@ -1100,8 +1101,8 @@ def examine(claim, sources, docs, names, runs, summary):
         if hit:
             raise Invalid(f"the claim's {where} repeats {hit}; rewrite it without the restricted material")
     packet = build(claim, sources, docs, runs)
-    # The full summary too when a shorter one is printed, so that a run of many refuses what a run of one refuses.
-    refuse_repeats("packet", [*strings(packet), console(packet), summary(packet)], names, runs)
+    # The full summary, also when a shorter one is printed: a run of many refuses what a run of one refuses.
+    refuse_repeats("packet", [*strings(packet), console(packet)], names, runs)
     return packet
 
 
