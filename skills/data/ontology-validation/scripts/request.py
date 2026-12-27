@@ -195,7 +195,7 @@ def plain_path(value, where):
     parts = value.split("/")
     # A colon in the first part is a drive on Windows. Refuse it everywhere, as resume.py does for a project record.
     if ":" in parts[0] or any(p in ("", ".", "..") for p in parts) or "\\" in value:
-        raise Invalid(f"{where} must be a plain relative path, without '.', '..', '\\', an empty part or a drive")
+        raise Invalid(f"{where} must be a plain relative path, without '.', '..', '\\', an empty part or a colon in its first part")
     return value
 
 

@@ -439,8 +439,8 @@ def rows_of(value, where):
 def pinned(folder, entry, where):
     """The bytes of a file inside the setup's folder, when they are the ones that the setup names."""
     name = words(entry["path"], f"{where}: path")
-    if PureWindowsPath(name).anchor:   # a root or a drive, by Windows' rules, so every host gives the same answer
-        raise Invalid(f"{where}: path must stay in the setup's folder")
+    if PureWindowsPath(name).anchor or "\\" in name:   # by Windows' rules, so every host gives the same answer
+        raise Invalid(f"{where}: path must stay in the setup's folder and be written with '/'")
     try:
         real = (folder / name).resolve()
     except (OSError, ValueError, RuntimeError) as exc:   # a link that leads to itself is a RuntimeError before 3.13
