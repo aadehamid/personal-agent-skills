@@ -416,45 +416,46 @@ class Places(Base):
             self.assertEqual([e["lines"] for e in report["claims"]], [[1, 2]])
             self.assertEqual([q["kind"] for q in report["claims"][0]["qualifiers"]], ["exception"])
 
-    def test_a_table_whose_quotation_marks_do_not_pair_up_is_read_by_line(self):
+    def test_a_table_whose_quotation_marks_do_not_pair_up_is_read_as_text(self):
         for bad in ('one,"File when due', 'one,"File" when due'):
             desk = Desk(self, bad, "two,Require a receipt", 'three,"Must be signed"', name="rules.csv")
             code, out, report = desk.claim("File when due.", "when due", (1, 1))
-            self.assertEqual([e["lines"] for e in report["claims"]], [[1, 1]], out)
-            self.assertIn("do not show where each record ends", out)
+            self.assertEqual([e["lines"] for e in report["claims"]], [[1, 3]], out)
+            self.assertIn("does not show where each record ends", out)
         for plain in ('one,5" pipe,"a, b"', 'one, "a pipe" x, "now'):       # these marks open no quoted field
             desk = Desk(self, plain, "two,Must sign", name="rules.csv")
             self.assertEqual(desk.claim("A pipe.", "pipe", (1, 1))[2]["claims"][0]["lines"], [1, 1])
-            self.assertNotIn("each line was read as a record", desk.claim("A pipe.", "pipe", (1, 1))[1])
+            self.assertNotIn("does not show where each record ends", desk.claim("A pipe.", "pipe", (1, 1))[1])
 
     def test_one_character_separates_the_fields_of_a_table(self):
-        for name, sep, other in (("rules.csv", ",", ";"), ("rules.tsv", "\t", ","), ("rules.csv", ";", ",")):
+        for name, sep, other in (("rules.csv", ",", "; "), ("rules.tsv", "\t", ","), ("rules.csv", ";", ", ")):
             desk = Desk(self, sep.join(("id", "what", "by")), f'one{sep}File when due{other}"now', f'two{sep}Must sign"{sep}ok', name=name)
             code, out, report = desk.claim("File when due.", "when due", (2, 2))
             self.assertEqual([e["lines"] for e in report["claims"]], [[2, 2]])
             self.assertNotIn("leave out", out)
 
-    def test_a_separator_inside_quotation_marks_does_not_count(self):
-        desk = Desk(self, 'id,"a;b;c"', '1,File when due;"open', '2,Must sign;"', '3,"Pay provided', 'that a clerk signs"', name="rules.csv")
-        code, out, report = desk.claim("File when due.", "when due", (2, 2))
-        self.assertEqual([e["lines"] for e in report["claims"]], [[2, 2]])
-        self.assertNotIn("leave out", out)
-        self.assertEqual(desk.claim("Pay.", "Pay", (4, 4))[2]["claims"][0]["lines"], [4, 5])
+    def test_where_a_record_ends_is_never_guessed(self):
+        """Rows that may belong together are read together, with a warning: no limit is lost, and none is joined in silence."""
+        for lines, quote, at, limit in (
+                (['id;code;size,5" pipe,tag,status', '1,x,y,File when due;"open', '2,x,y,Must sign;"', '3,"File provided', 'that a clerk signs",x,y'],
+                 "File", (4, 4), "provided"),
+                (['1,File ;"open', '2,Must sign ;"', "3,Review ;done,extra"], "1,File", (1, 1), "Must"),
+                (["id,rule,agent", '1,"Pay as', 'long as approved"', "2,a;b,c"], "Pay", (2, 2), "as long as"),
+                (["id,rule", '1,"Pay as', 'long as approved'], "Pay", (2, 2), "as long as")):
+            code, out, report = Desk(self, *lines, name="rules.csv").claim("File.", quote, at)
+            self.assertIn(limit.lower(), json.dumps(report["claims"][0]).lower(), lines)
+            if limit != "as long as" or "a;b" not in lines[-1]:
+                self.assertIn("does not show where each record ends", out, lines)
 
-    def test_the_separator_gives_every_record_as_many_fields(self):
-        desk = Desk(self, 'id;code;size,5" pipe,tag,status', '1,x,y,File when due;"open', '2,x,y,Must sign;"', '3,"File provided',
-                    'that the clerk signs",x,y', name="rules.csv")
-        code, out, report = desk.claim("File.", "when due", (2, 2))
-        self.assertEqual([e["lines"] for e in report["claims"]], [[2, 2]])
-        self.assertNotIn("each line was read as a record", out)
-        self.assertEqual(desk.claim("File.", "File", (4, 4))[2]["claims"][0]["lines"], [4, 5])
+    def test_lines_after_a_withheld_one_may_stand_in_a_quoted_field(self):
+        desk = Desk(self, '1,"secret zebra seven', 'File;"', '2,Must sign;"', name="rules.csv", restricted_lines=[[1, 1]])
+        self.assertIn("does not show where each record ends", desk.claim("File.", "File", (2, 2))[1])
 
-    def test_records_that_are_not_certain_are_told(self):
-        for lines, want in ((["a,b", '1,"x', 'y"'], ([(1, 1), (2, 3)], True)), (["a", '"x', 'y"'], ([(1, 1), (2, 3)], True)),
-                            (["a,b,c", '1,"x', 'y"'], ([(1, 1), (2, 2), (3, 3)], False)),       # no even separator
-                            (['1,2;"a', 'b";3,4'], ([(1, 1), (2, 2)], False)), (["a,b,c", "1,x"], ([(1, 1), (2, 2)], True)), ([], ([], True))):
+    def test_records(self):
+        for lines, want in ((["a,b", '1,"x', 'y"'], [(1, 1), (2, 3)]), (["a", '"x', 'y"'], [(1, 1), (2, 3)]), (["a,b,c", "1,x"], [(1, 1), (2, 2)]),
+                            (["a", "b"], [(1, 1), (2, 2)]), (['1,2;"a', 'b";3,4'], None), (["a,b", '1,"x'], None), (["a;b", '1,"x', 'y"'], None)):
             self.assertEqual(ex.records(lines, ",;\t"), want, lines)
-        self.assertEqual(ex.records(["a\tb\tc", '1\t"x', 'y"'], "\t"), ([(1, 1), (2, 3)], True))
+        self.assertEqual(ex.records(["a\tb;c", '1\t"x', 'y"'], "\t"), [(1, 1), (2, 3)])
 
     def test_a_withheld_word_does_not_change_what_is_found(self):
         for word in ("File", "Pay"):
@@ -474,15 +475,15 @@ class Places(Base):
                 lines = ["one,File when due", "two,Must sign"]
                 lines.insert(at - 1, hidden)
                 out = Desk(self, *lines, name="rules.csv", restricted_lines=[[at, at]]).claim("File when due.", "when due", (3 - at, 3 - at))[1]
-                self.assertNotIn("each line was read as a record", out)
+                self.assertNotIn("does not show where each record ends", out)
                 self.assertNotIn("leave out", out)
 
     def test_a_large_table_is_read_in_time(self):
         began = time.monotonic()
         for row in ("a" + "\t" * 1000000 + "b", '"' * 1000000, 'a,"' + "x" * 200000 + '"'):
-            self.assertTrue(ex.records([row, "c"], "\t")[0])
+            self.assertTrue(ex.records([row, "c"], "\t"))
         self.assertLess(time.monotonic() - began, 20)
-        self.assertEqual(ex.records(['a,"' + "x" * 200000, 'y"', "b"], ","), ([(1, 2), (3, 3)], True))
+        self.assertEqual(ex.records(['a,"' + "x" * 200000, 'y"', "b"], ","), [(1, 2), (3, 3)])
 
     def test_a_quotation_over_several_blocks_is_read_block_by_block(self):
         lines = ("The clerk must sign", "the form", "", "if the loan is new. Fees apply.")

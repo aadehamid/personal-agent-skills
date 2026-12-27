@@ -19,19 +19,19 @@ not checked, or checked. The roster says who may approve. It cannot say that the
 Guaranteed: spaCy never reads a restricted source, a compiled copy of restricted material, or the chosen source's
 restricted_lines, and the report, the console, errors and replay never carry restricted material the tool reads.
 Screened, best effort: other sources' restricted material inside the chosen document. Any line whose words repeat
-restricted text from another source (six words in a row, or all of a shorter restricted passage) or hold a
-restricted source's name, with or without letters or digits, is withheld before processing and reported only as a
-count, and a pattern that repeats restricted material is refused before spaCy builds the pipeline, since spaCy
-reads every pattern. The screen matches text, so it cannot catch a paraphrase: when the record holds restricted
-material from other sources, the report says that a person with access must check the candidates before they are
-shared. The text is matched in its NFC form, built one character and its combining marks at a time so that every
-match maps back to the original text. Where that cannot give the NFC form of a whole block (decomposed Hangul, for
-one), the block is matched as written, and the report lists it for review. Blocks of text are processed apart: a
-blank line ends a block, and a heading line (starting with #) is a block of its own. A file named .csv or .tsv is a
-table: each record is a block of its own, also when a quoted field runs over several lines, because rows are not
-sentences. The fields of a .csv file may be separated by commas, semicolons or tabs. The separator is one that gives
-every record as many fields. Where that and the quotation marks do not show where the records end, each line is read as
-a record, and the report says so.
+restricted text from another source (six words in a row, or all of a shorter restricted passage) or hold a restricted
+source's name, with or without letters or digits, is withheld before processing and reported only as a count, and a
+pattern that repeats restricted material is refused before spaCy builds the pipeline, since spaCy reads every pattern.
+The screen matches text, so it cannot catch a paraphrase: when the record holds restricted material from other sources,
+the report says that a person with access must check the candidates before they are shared. The text is matched in its
+NFC form, built one character and its combining marks at a time so that every match maps back to the original text.
+Where that cannot give the NFC form of a whole block (decomposed Hangul, for one), the block is matched as written, and
+the report lists it for review. Blocks of text are processed apart: a blank line ends a block, and a heading line
+(starting with #) is a block of its own. A file named .csv or .tsv is a table: each record is a block of its own, also
+when a quoted field runs over several lines, because rows are not sentences. The fields of a .csv file may be separated
+by commas, semicolons or tabs: each of these that occurs must give the same records. Where they do not, where the
+quotation marks do not fit, or where lines with quotation marks follow a withheld line, lines that follow each other
+are read as one text, and the report says so.
 
 spaCy runs as spacy.blank(language) with a sentencizer and a span ruler, and nothing else: no trained component,
 model download or network. Each match is kept, including nested and competing ones:
@@ -83,8 +83,8 @@ LABELS = ("term", "claim", "exception")
 PIPELINE = ("sentencizer", "span_ruler")
 LANGUAGE = re.compile(r"[a-z]{2,3}")
 HEADING = re.compile(r"\s*#")
-BROKEN_NOTE = ("the quotation marks and separators of this table do not show where each record ends, so each line was read as "
-               "a record; a person must say where one runs over several lines")
+BROKEN_NOTE = ("this table does not show where each record ends, so lines that follow each other were read as one text; a limit "
+               "that is listed for a claim may belong to another row, and a person must say which")
 REPORT_LIMIT = 64 << 20
 MANUAL = ("record the source in the sources record, write the claim by hand from templates/claim.toml and check it "
           "with trace_claim.py, which needs no spaCy")
@@ -297,47 +297,55 @@ def repeating_lines(doc, first, last, runs, names=()):
     return found
 
 
-def parsed(lines, separator):
-    """The records in the lines of a table with this separator, as (first, last) from 1, and whether they all have the same
-    number of fields, at least two. None when the quotation marks do not fit."""
-    before, out, widths = csv.field_size_limit(tc.SOURCE_LIMIT), [], set()
+def records(lines, separators):
+    """The records in the lines of a table, as (first, last) from 1, or None when that is not certain. A quoted field may
+    run over several lines, and which marks quote a field depends on the separator. So each separator that occurs is
+    tried, and all of them must give the same records."""
+    found, before = set(), csv.field_size_limit(tc.SOURCE_LIMIT)
     try:
-        reader = csv.reader((line + "\n" for line in lines), delimiter=separator, strict=True)
-        for row in reader:
-            out.append((out[-1][1] + 1 if out else 1, reader.line_num))
-            widths |= {len(row)} if row else set()      # a blank line is no record
+        for separator in [s for s in separators if any(s in line for line in lines)] or separators[:1]:
+            if lines:
+                out, reader = [], csv.reader((line + "\n" for line in lines), delimiter=separator, strict=True)
+                for _ in reader:
+                    out.append((out[-1][1] + 1 if out else 1, reader.line_num))
+                found.add(tuple(out))
     except csv.Error:
         return None
     finally:
         csv.field_size_limit(before)
-    return out, len(widths) == 1 and min(widths) > 1
+    return list(found.pop()) if len(found) == 1 else None
 
 
-def records(lines, separators):
-    """The records in the lines of a table, as (first, last) from 1, and whether that is certain. A quoted field may run
-    over several lines, and which marks quote a field depends on the separator. The separator is not guessed: it is one
-    that gives every record as many fields, and when several do, or none does, they must agree on the records. If not,
-    each line counts as a record."""
-    found = [parsed(lines, separator) for separator in separators]
-    even = [p for p in found if p and p[1]]
-    if (even or None not in found) and len({tuple(p[0]) for p in even or found}) == 1:
-        return (even or found)[0][0], True
-    return [(n, n) for n in range(1, len(lines) + 1)], False
+def paragraphs(lines):
+    """The stretches of lines without a blank one, as (first, last) from 1."""
+    out = []
+    for n, line in enumerate(lines, 1):
+        if line.strip():
+            if out and out[-1][1] == n - 1:
+                out[-1] = (out[-1][0], n)
+            else:
+                out.append((n, n))
+    return out
 
 
 def table_blocks(doc, source, runs, names):
     """blocks() for a table: each record is a block. Only lines that may be read say where a record ends, so that nothing
-    shows what a withheld line holds."""
+    shows what a withheld line holds. Where that is not certain, lines that follow each other are read as one text: a
+    limit may then be listed for another row, and none is lost."""
     withheld, seen = set(), []
     for first, last in permitted_runs(len(doc.starts), source["ranges"]):
         repeating = repeating_lines(doc, first, last, runs, names)
         withheld |= repeating
         seen += [n for n in range(first, last + 1) if n not in repeating]
-    out, start = [], 0
+    quoted, out, start = any('"' in doc.line(n) for n in seen), [], 0
     for i in range(1, len(seen) + 1):
         if i == len(seen) or seen[i] != seen[i - 1] + 1:
-            found, certain = records([doc.line(n) for n in seen[start:i]], doc.table)
-            doc.broken |= not certain
+            lines = [doc.line(n) for n in seen[start:i]]
+            # Lines that follow a withheld one may stand within a quoted field that began there.
+            found = None if quoted and seen[start] != 1 else records(lines, doc.table)
+            if found is None:
+                found = paragraphs(lines)
+                doc.broken |= len(lines) > 1
             out += [(seen[start + a - 1], seen[start + b - 1]) for a, b in found]
             start = i
     return [(a, b) for a, b in out if any(doc.line(n).strip() for n in range(a, b + 1))], withheld
