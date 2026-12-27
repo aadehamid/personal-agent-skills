@@ -77,7 +77,7 @@ class Index(unittest.TestCase):
             self.assertEqual(self.call("--write", notes)[0], 2)
             self.assertEqual(notes.read_text(encoding="utf-8"), text)
         before = sorted(self.p.dir.iterdir())
-        for path in ("", self.p.dir / "missing" / "x.md"):
+        for path in ("", self.p.dir / "missing" / "x.md", f"{self.p.dir}/missing/../notes.md"):
             self.assertEqual(self.call("--check", path)[:2], (2, ""))
             self.assertEqual(self.call("--write", path)[:2], (2, ""))
         self.assertEqual(sorted(self.p.dir.iterdir()), before)

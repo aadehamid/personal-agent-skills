@@ -52,7 +52,8 @@ PAGE = re.compile(r"\b(page|slide)s? (\d+(?:, \d+)*)\b")     # "comment 1 on pag
 
 
 def plain(text):
-    """A text as one line of Markdown that shows its characters as they are. Two texts never give the same line."""
+    """A text as one line of Markdown that shows its characters, an invisible one as its code. Two texts never give
+    the same line."""
     return tc.visible(re.sub(r"([\\`*_\[\]<>|&#~])", r"\\\1", text))
 
 
@@ -158,7 +159,10 @@ def read_packets(path):
 def write(path, text):
     """Replace an unedited index of this tool, or make a new file. A failed write leaves the earlier index as it was. It
     expects that nothing else writes the file meanwhile."""
-    path = os.path.realpath(path)       # a link stays, and the file it leads to is the index
+    if len(text.encode("utf-8")) > LIMIT:
+        raise tc.Invalid("the index is larger than this tool reads; nothing is replaced")
+    if os.path.islink(path):
+        path = os.path.realpath(path)       # the link stays, and the file it leads to is the index
     new = not os.path.lexists(path)
     if not new:
         old = tc.split_lines(read(path, "index"))
