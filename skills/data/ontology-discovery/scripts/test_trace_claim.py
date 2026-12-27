@@ -332,10 +332,11 @@ class Many(unittest.TestCase):
             self.assertEqual((err, report["claims"][0]["names_claims"]), ("", named), own)
 
     def test_a_claim_outside_the_run_never_stops_the_report(self):
-        self.p.source("R1", "closed.md", "NOT IN THIS RUN C1 names\n", access="restricted")
+        self.p.source("R1", "closed.md", "NOT IN THIS RUN C1 names\nC6 TOTAL 3 claims 3 of\n", access="restricted")
         self.sources = self.p.write_sources()
         self.add("claims/a.toml", "C1", inference="C2 says yes.")
         self.add("claims/b.toml", "C4", inference="C3 says no.")
+        self.add("claims/c.toml", "C5", inference="C6 says so.")
         code, out, err, report = self.trace(self.p.dir / "claims", flags=["--quotations"])
         self.assertEqual((code, err), (0, ""))
         self.assertEqual([line for line in out.splitlines() if line.startswith("NOT")], ["NOT IN THIS RUN C4 names the claim C3"])
