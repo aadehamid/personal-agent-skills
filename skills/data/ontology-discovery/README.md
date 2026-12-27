@@ -2,7 +2,7 @@
 
 An agent skill for the first step of ontology work: finding out what the sources actually say. It starts from one document or one interview the owner permits, and ends with a review packet for a person. The packet holds a proposed claim, its exception, any contrary evidence, and the original passages each one cites.
 
-The skill's main tool is `scripts/trace_claim.py`. It reads two small TOML files. The sources record lists each document with its path, sha256, version, title and access. The claim gives the proposer's statement and, for each passage it relies on, the lines and the exact words. The tool opens those lines and gives each cited passage one status:
+The skill's main tool is `scripts/trace_claim.py`. It reads small TOML files: one sources record, and one claim or many. The sources record lists each document with its path, sha256, version, title and access. The claim gives the proposer's statement and, for each passage it relies on, the lines and the exact words. The tool opens those lines and gives each cited passage one status:
 
 | Status | When |
 |---|---|
@@ -49,8 +49,8 @@ This README is for people. Agents read `SKILL.md`.
 | Path | Who reads it | What it does |
 |---|---|---|
 | `SKILL.md` | the agent | The steps from recording sources to handing over the packet, and the rules for quotations, unreadable material, compiled copies, restricted evidence and interviews. |
-| `scripts/trace_claim.py` | the agent | Traces one claim and writes the packet. Its docstring gives the command line, both file formats, the status rules and the exit codes. |
-| `scripts/test_trace_claim.py` | the check script | Tests through the command line for each status, the exception, contrary evidence, interviews, restricted material and invalid input, plus every combination of the status rule, every overlap of restricted lines (CrossHair) and every short text of a small vocabulary for the leak rule. |
+| `scripts/trace_claim.py` | the agent | Traces one claim, or many in one run, and writes the packets. `--quotations` makes the exit code answer one question: is every cited passage verified? Its docstring gives the command line, both file formats, the status rules and the exit codes. |
+| `scripts/test_trace_claim.py` | the check script | Tests through the command line for each status, the exception, contrary evidence, interviews, restricted material and invalid input, many claims in one run, plus every combination of the status rule, every overlap of restricted lines (CrossHair) and every short text of a small vocabulary for the leak rule. |
 | `scripts/extract.py` | the agent | Finds candidate terms, claims and exceptions in one permitted document with spaCy rules, and replays a report: its offsets, its file version, and whether extraction would still read its lines. Its docstring gives the command line, the patterns format, the rules and the exit codes. |
 | `scripts/test_extract.py` | the check script | Tests through the command line, with network calls refused: offsets that replay, a replay that fails once a line is restricted there or in another source, a repeated mention, a separate accent mark, restricted lines that never reach spaCy, an ambiguous match, a draft claim the tracer verifies, and the skip without spaCy; plus every case of the permitted-lines rule (CrossHair) and of the normalization map. |
 | `scripts/score.py` | the agent | Measures a candidates report against a key. Its docstring gives the command line, what each count means, the rules and the exit codes. |
@@ -117,7 +117,7 @@ On each change, CI runs the tests of these scripts, those with spaCy and openpyx
 
 ## Status
 
-- **Traces one claim** to permitted documents, compiled copies and interview transcripts, with its exception and contrary evidence.
+- **Traces a claim, or many in one run,** to permitted documents, compiled copies and interview transcripts, with its exception and contrary evidence.
 - **Finds candidates locally** in one permitted original with spaCy 3.8.21's blank pipeline and approved phrases, with offsets that replay, as long as no line has been restricted since.
 - **Says where to look first for exceptions**, with two open models on this computer, and lists every other sentence too.
 - **Measures an extraction** against a key: found, missed and added, with critical exceptions first.
@@ -131,7 +131,7 @@ On each change, CI runs the tests of these scripts, those with spaCy and openpyx
   - Documents: text, Word, PowerPoint, email, WebVTT and PDF files can be quoted themselves. A scan holds no text, and neither does an old `.doc` file for these tools. Its text copy, recorded as a compiled copy, stays unresolved, because its words have to match an original the tool can read in full.
   - A compiled copy must match its original word for word. A converter that changes markup (Markdown to plain text, for example) fails that comparison.
   - The screen of the author's own words is best effort. It catches six words in a row of restricted text, or all of a shorter restricted passage, and restricted ids, titles, paths, versions, digests and withheld speakers' names, each as a whole word: a restricted id S1 is found in "see S1." but not in a permitted id S10, and a name of punctuation alone, such as "!!!", is found wherever it appears. A very short title or version, such as "2", can make an unrelated packet refuse when the same word appears in it, so give restricted sources distinctive titles and versions. It does not catch a paraphrase.
-  - One claim per run, and a claim cannot cite a cell: give the reviewer the reconciliation report beside the packet.
+  - A claim cannot cite a cell: give the reviewer the reconciliation report beside the packet.
   - Reconciliation: one document and one sheet per run. Numbers are the same when a spreadsheet stores them alike, about 16 digits; a reading that needs more is refused. Times compare to the millisecond, and a finer one is not compared. A date or time whose format has a percentage or thousands in any part is not compared. One row whose identifier cannot be read or shown holds every pair that finds a record, until its owner settles that row. Text compares character by character.
   - Workbooks: .xlsx only, and not Excel's separate "Strict Open XML" kind, which is refused; one sheet and one header row per run, at most 100,000 rows and 32 MiB unpacked. A formula's value is the one saved in the file. Comments, hyperlinks and cell colors are not read, and hidden rows and columns are read like any other.
   - Terms: vocabularies in Turtle only, one document per run. A plural or another inflection matches only when the vocabulary lists it. A label without a language tag is not matched, and SKOS-XL labels are not read. Signs must be the same, so a curly apostrophe does not match a straight one, and a word divided at the end of a line does not match the whole word. Ignoring case also joins some spellings: ß matches ss, and the single character ﬁ in text from a PDF matches fi, except in an abbreviation. A word is a run of letters, digits and underscores, so `loan` does not match inside `loan_code`. Any other sign is a word of its own, and so is each East Asian wide character. In a script written without spaces, such as Thai, only a whole run matches.

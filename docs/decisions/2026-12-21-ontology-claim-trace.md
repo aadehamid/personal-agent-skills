@@ -52,7 +52,7 @@ The owner approved these recommendations (19 December 2026):
 
 This is the agent's design, made under a standing delegation from the owner for this work; the owner can reverse it.
 
-- A new skill, `skills/data/ontology-discovery`, starts with one tool: `scripts/trace_claim.py`. It reads a sources record (`ontology-sources/1`) and one claim (`ontology-claim/1`), and writes a review packet (`ontology-trace/1`). It changes nothing and approves nothing (questions 4 and 13). Its entry, `check_request.py`, runs the coordinator's own request checks (Routing, 2026-12-21).
+- A new skill, `skills/data/ontology-discovery`, starts with one tool: `scripts/trace_claim.py`. It reads a sources record (`ontology-sources/1`) and one claim (`ontology-claim/1`), and writes a review packet (`ontology-trace/1`). (Note, 27 December 2026: it can also trace many claims in one run and write one report, `ontology-traces/1`: see [the amendment](#amendment-27-december-2026-many-claims-in-one-run-and-an-exit-code-for-the-quotations).) It changes nothing and approves nothing (questions 4 and 13). Its entry, `check_request.py`, runs the coordinator's own request checks (Routing, 2026-12-21).
 - Each source records its path, sha256, version, title and access. Each cited passage names its source, its lines and its exact words. The tool opens those lines. A quotation that is there, on word boundaries, is shown as original wording. The claim's statement and inference are always shown as proposed wording (questions 27 and 60).
 - A passage the tool cannot read is unresolved: a missing or changed file, lines past the end, or bytes that are not text. It is listed in the packet with its reason, never dropped.
 - A compiled copy counts only when its words match its original's in order. Otherwise it is rejected, and the original must be cited (question 7).
@@ -81,3 +81,18 @@ These are the agent's summary, not the owner's words.
 - **Hide only the restricted source's text.** Its title or path can reveal as much, and question 60 forbids exposing restricted information.
 
 Note, 2026-12-24: [Quoting a Word, PowerPoint, email or PDF file itself](2026-12-24-document-evidence.md) adds these files and WebVTT to the text files that a claim can cite.
+
+## Amendment, 27 December 2026: many claims in one run, and an exit code for the quotations
+
+This is the agent's account. A project that uses the skill traces its claims before each pull request, and it reported two gaps:
+
+- The tool took one claim for each run. The project wrote its own loop.
+- Exit 1 means that something waits for a person. A disputed claim, contrary evidence and a file with parts that are not read, such as the pictures of a PDF, each cause it, so most of the project's claims exit 1 with every quotation right. The project ignored the exit code and read each report with a script of its own.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- `--claims` takes claim files and folders. One run reads the sources once, prints one line for each claim and a total, and writes one report (`ontology-traces/1`) with the same packets that single runs give. If one claim is not valid, the run lists the errors of all of them and writes nothing. An error gives the claim's number, not its file name, because no error repeats a name from the inputs.
+- `--quotations` changes the exit code and nothing in the packets. Exit 0 then means that every cited passage is verified: the basis, the exception and the contrary evidence. A withheld passage is not verified, because this reader cannot check it.
+- A claim file that is itself a restricted source, or a copy of one, is now refused, with either option. Before, its statement could reach the packet. The independent review found this.
+- The abbreviation `--cl`, which Python's command-line parser accepted for `--claim` and no document named, is now refused, because it could mean either option.
+- Without `--quotations`, the exit codes stay as they were. The total says how many claims wait for a person, so exit 0 is not read as an approval.
