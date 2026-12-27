@@ -117,7 +117,7 @@ On each change, CI runs the tests of these scripts, those with spaCy and openpyx
 
 ## Status
 
-- **Traces one claim** to permitted documents, compiled copies and interview transcripts, with its exception and contrary evidence.
+- **Traces a claim, or many in one run,** to permitted documents, compiled copies and interview transcripts, with its exception and contrary evidence.
 - **Finds candidates locally** in one permitted original with spaCy 3.8.21's blank pipeline and approved phrases, with offsets that replay, as long as no line has been restricted since.
 - **Says where to look first for exceptions**, with two open models on this computer, and lists every other sentence too.
 - **Measures an extraction** against a key: found, missed and added, with critical exceptions first.
