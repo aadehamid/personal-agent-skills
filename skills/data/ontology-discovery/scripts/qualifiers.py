@@ -52,6 +52,7 @@ import bisect
 import collections
 import datetime
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -73,6 +74,7 @@ NOTE = ("Each entry is a candidate for review, and a person confirms every limit
 SENTENCE_END = re.compile(r"[.!?\u2026]+[\"'\u2019\u201d)\]]*(?=\s)")
 COUNTED = ("condition", "exception", "negation")   # these reach further than their own words
 FORCE = ("obligation", "permission", "recommendation")
+PARTS = 24           # the most further parts in the amount of a threshold
 
 
 # The rules, as pure functions.
@@ -185,12 +187,21 @@ def read_cues(path):
                 r"|\d{1,2}([./-])\d{1,2}\1(?:\d{4}|\d{2})"
                 rf"|{month}\.?\s+\d{{4}}|(?<![$€£])(?:19|20)\d{{2}}(?!\s?(?:{unit}))|{written}\b")
 
-    number = rf"(?:\d+(?:[.,]\d+)*|(?:{either(numbers)})\b)"
     out["unit"] = re.compile(rf"[$€£%]|\b(?:{either(units)})\b", re.IGNORECASE)
-    amount = (rf"(?:(?:[$€£]|(?:{either(units)})\b)\s?)?[-+\u2212]?(?:[$€£]\s?)?{number}"
-              rf"(?:[\s-]?(?:{number}|%|(?:{either(units)})\b))*")
-    out["matchers"] = [("date", None, matcher("{date}", date(written), amount)),
-                       ("amount", None, matcher("{amount}", date(written), amount))]
+
+    def amount(most):
+        """An amount: a number with its units and further numbers. most: how many parts it and each of its numbers may have."""
+        # A run of digits is read whole (++). Otherwise a long code could be cut into numbers in a great many ways, and
+        # each two digits more would take four times as long.
+        number = rf"(?:\d++(?:[.,]\d++){{0,{most}}}|(?:{either(numbers)})\b)"
+        return (rf"(?:(?:[$€£]|(?:{either(units)})\b)\s?)?[-+\u2212]?(?:[$€£]\s?)?{number}"
+                rf"(?:[\s-]?(?:{number}|%|(?:{either(units)})\b)){{0,{most}}}")
+
+    # A plain amount takes a whole row of numbers at once. A phrase such as "{amount} or more" that does not follow the
+    # row would try again from each number in it, so there the row has a limit.
+    whole, limited = amount(""), amount(PARTS)
+    out["matchers"] = [("date", None, matcher("{date}", date(written), limited)),
+                       ("amount", None, matcher("{amount}", date(written), whole))]
     out["alone"] = []   # the words of a cue without its value, so that one that cannot be read is listed and not lost
     for (kind, means), phrases in groups.items():
         for p in phrases:
@@ -198,7 +209,7 @@ def read_cues(path):
                     p.count("{date}") + p.count("{amount}") > 1:
                 raise Invalid(f"the cues file's {kind}: every date phrase holds one {{date}}, only a threshold phrase "
                               "may hold {amount}, and only once")
-            out["matchers"].append((kind, means, matcher(p, date(month), amount)))
+            out["matchers"].append((kind, means, matcher(p, date(month), limited)))
             if "{" in p:
                 words = max((w.strip() for w in re.split(r"\{(?:date|amount)\}", p)), key=len)
                 if not words:
@@ -243,6 +254,18 @@ def day_of(value, cues):
     return None, "it names no year" if name and len(last) < 4 else "it names no single day"
 
 
+def overlap(spans):
+    """Whether one of many (start, end) shares a character with the text from a to b, or holds the place a when b is a,
+    without looking at each of them."""
+    spans = sorted(spans)
+    starts, reach = [a for a, _ in spans], list(itertools.accumulate((b for _, b in spans), max))
+
+    def found(a, b):
+        i = bisect.bisect_left(starts, b)
+        return i > 0 and reach[i - 1] > a
+    return found
+
+
 def cues_in(text, cues):
     """The cues in one stretch of text, as dicts with start and end. A cue inside a longer one goes under it; cues over
     the same words, or that overlap in part, each stay."""
@@ -259,22 +282,26 @@ def cues_in(text, cues):
             if kind == "amount" and not cues["unit"].search(m["slot"]):
                 continue   # a number alone may count anything, such as a chapter
             found.append(cue(kind, means, m, "slot" in pattern.groupindex))
-    read = list(found)
+    read = {}
+    for c in found:
+        read.setdefault((c["kind"], c["means"]), []).append((c["start"], c["end"]))
+    read = {key: overlap(spans) for key, spans in read.items()}
     for kind, means, pattern in cues["alone"]:
         found += [c for c in (cue(kind, means, m, False) for m in pattern.finditer(words))
-                  if not any((r["kind"], r["means"]) == (kind, means) and r["start"] < c["end"]
-                             and c["start"] < r["end"] for r in read)]
+                  if (kind, means) not in read or not read[kind, means](c["start"], c["end"])]
     # A date with a role says more than the same date alone.
     roles = {(c["start"], c["end"]) for c in found if c["means"]}
     found = [c for c in found if c["kind"] != "date" or c["means"] or (c["start"], c["end"]) not in roles]
     found.sort(key=lambda c: (c["start"], -c["end"]))
-    top = []
+    top, near = [], []
     for c in found:
-        outer = next((t for t in top if t["start"] <= c["start"] and c["end"] <= t["end"]
+        near = [t for t in near if t["end"] > c["start"]]       # the others end before this one, so they cannot hold it
+        outer = next((t for t in near if t["start"] <= c["start"] and c["end"] <= t["end"]
                       and (t["start"], t["end"]) != (c["start"], c["end"])), None)
         # A plain force such as "may only" does not hide the limit in it.
         if outer is None or (outer["means"] in FORCE and c["means"] not in FORCE):
             top.append(c)
+            near.append(c)
         elif c["kind"] != "amount":
             outer["inside"].append(text[c["start"]:c["end"]])
     for c in top:
@@ -285,9 +312,9 @@ def cues_in(text, cues):
 
 def sentences(text, found):
     """Where each sentence starts and ends. A full stop inside a cue, as in "31 Jan. 2026", ends none."""
-    out, start = [], 0
+    out, start, inside = [], 0, overlap((c["start"], c["end"]) for c in found)
     for m in SENTENCE_END.finditer(text):
-        if any(c["start"] < m.end() < c["end"] for c in found):
+        if inside(m.end(), m.end()):
             continue
         out.append((start, m.end()))
         start = m.end()

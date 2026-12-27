@@ -1,4 +1,4 @@
-# The data skills have to run on Windows. scripts/check_windows.sh takes the test commands from scripts/check.sh.
+# The data skills and rex-agent-coordinator have to run on Windows. scripts/check_windows.sh takes the test commands from scripts/check.sh.
 # They have to run without administrator rights and on Python 3.11, and the runner's own account is an administrator.
 # So the job makes an ordinary account and runs everything there, from a copy that this account may change.
 # About 8 minutes on two machines. It runs only when something changes that it tests.
@@ -7,9 +7,9 @@ name: windows
 on:
   push:
     branches: [main]
-    paths: ["skills/data/**", "scripts/check.sh", "scripts/check_windows.sh", "scripts/test_printed_commands.py", "scripts/test_hook_chain.py", "scripts/hooks/**", ".github/workflows/windows.yml", ".gitattributes"]
+    paths: ["skills/data/**", "skills/engineering/rex-agent-coordinator/**", "scripts/check.sh", "scripts/check_windows.sh", "scripts/test_printed_commands.py", "scripts/test_hook_chain.py", "scripts/hooks/**", ".github/workflows/windows.yml", ".gitattributes"]
   pull_request:
-    paths: ["skills/data/**", "scripts/check.sh", "scripts/check_windows.sh", "scripts/test_printed_commands.py", "scripts/test_hook_chain.py", "scripts/hooks/**", ".github/workflows/windows.yml", ".gitattributes"]
+    paths: ["skills/data/**", "skills/engineering/rex-agent-coordinator/**", "scripts/check.sh", "scripts/check_windows.sh", "scripts/test_printed_commands.py", "scripts/test_hook_chain.py", "scripts/hooks/**", ".github/workflows/windows.yml", ".gitattributes"]
 
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v10.0.1
-      - name: Tests of the data skills, without administrator rights
+      - name: Tests of the skills that run on Windows, without administrator rights
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
