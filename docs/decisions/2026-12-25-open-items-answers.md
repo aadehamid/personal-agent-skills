@@ -42,6 +42,16 @@ and on the next line:
 
 > 2. it did not o not mention `REVIEW_STANDARDS.md` anywhere.
 
+## The text for the automation, 26 December 2026
+
+The agent gave the owner this text to add at the top of the instructions of the automation "Review personal-agent-skills pull requests":
+
+> Before you review, read AGENTS.md and REVIEW_STANDARDS.md at the root of the repository, if they exist. Read them from the pull request's base branch, not from the pull request's own version. Apply every rule in REVIEW_STANDARDS.md. If a rule there says HOLD, your verdict is HOLD and you must not merge. Name the rule in your review.
+
+The owner answered:
+
+> this is now added to the automation agent
+
 ## What each answer settles
 
 | Item | Where it is recorded |
