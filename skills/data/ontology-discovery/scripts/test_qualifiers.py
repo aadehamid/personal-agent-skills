@@ -434,6 +434,18 @@ class Places(Base):
             self.assertEqual([e["lines"] for e in report["claims"]], [[2, 2]])
             self.assertNotIn("leave out", out)
 
+    def test_a_separator_inside_quotation_marks_does_not_count(self):
+        desk = Desk(self, 'id,"a;b;c"', '1,File when due;"open', '2,Must sign;"', '3,"Pay provided', 'that a clerk signs"', name="rules.csv")
+        code, out, report = desk.claim("File when due.", "when due", (2, 2))
+        self.assertEqual([e["lines"] for e in report["claims"]], [[2, 2]])
+        self.assertNotIn("leave out", out)
+        self.assertEqual(desk.claim("Pay.", "Pay", (4, 4))[2]["claims"][0]["lines"], [4, 5])
+
+    def test_a_withheld_word_does_not_change_what_is_found(self):
+        for word in ("File", "Pay"):
+            desk = Desk(self, f"secret note for this row ends with {word}", "File", "File", name="rules.csv", restricted_lines=[[1, 1]])
+            self.assertEqual([e["lines"] for e in desk.claim("File.", "File File", (1, 3))[2]["claims"]], [[2, 2], [3, 3]])
+
     def test_a_quoted_field_may_hold_a_blank_line_or_a_number_sign(self):
         for middle in ("", "# Explanation"):
             desk = Desk(self, "#,what", 'one,"File when due', middle, 'unless waived"', "", "two,Must sign", name="rules.csv")

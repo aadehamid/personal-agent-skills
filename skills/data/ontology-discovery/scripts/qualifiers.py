@@ -395,11 +395,18 @@ def quoted(page, passage):
     a, b = passage["lines"]
     if b > len(page.doc.starts):
         return []
-    start = page.doc.first(a)
-    text = page.doc.text[start:page.doc.ends[b - 1]]
-    pattern = r"\s+".join(re.escape(w) for w in passage["quote"].split())
-    at = [(start + m.start(), start + m.end()) for m in re.finditer(pattern, text) if tc.whole(text, *m.span())]
-    return [(page.around(*x), len(page.parts_of(*x))) for x in at if page.parts_of(*x)]
+    pattern = re.compile(r"\s+".join(re.escape(w) for w in passage["quote"].split()))
+    out, hidden = [], page.hidden[bisect.bisect_left(page.hidden, a):bisect.bisect_right(page.hidden, b)]
+    for first, last in zip((a, *(n + 1 for n in hidden)), (*(n - 1 for n in hidden), b)):
+        if first > last:
+            continue
+        start = page.doc.first(first)       # no search over a withheld line, whose words could change what is found
+        text = page.doc.text[start:page.doc.ends[last - 1]]
+        for m in pattern.finditer(text):
+            parts = page.parts_of(start + m.start(), start + m.end())
+            if tc.whole(text, *m.span()) and parts:
+                out.append((page.around(start + m.start(), start + m.end()), len(parts)))
+    return out
 
 
 # Comparing.
