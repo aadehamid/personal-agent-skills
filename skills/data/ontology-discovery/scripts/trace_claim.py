@@ -979,10 +979,9 @@ def claim_files(given):
         if not names:
             wrong.append(f"path {i} of --claims is a folder without a .toml file; its subfolders are not read")
         files += [os.path.join(path, name) for name in names]
-    once = list({os.path.realpath(f): f for f in reversed(files)}.values())[::-1]
-    if len(once) != len(files):
+    if len({os.path.realpath(f) for f in files}) != len(files):
         wrong.append("--claims names the same file twice")
-    return once, wrong
+    return files, wrong
 
 
 def run(sources_path, claim_paths, report_path, many=False, quotations=False):
@@ -1019,8 +1018,8 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
             errors.append((i, exc))
     if errors or wrong:
         told = [f"claim {i} of {len(files)}: {why}" for i, why in sorted(errors, key=lambda e: e[0])]
-        raise Invalid("\n".join([*wrong, *told, "claims are counted in the order given, the files of a folder by name, and "
-                                                "a file given twice once; nothing was written"]))
+        raise Invalid("\n".join([*wrong, *told, "claims are counted in the order given, the files of a folder by name; "
+                                                "nothing was written"]))
     report = {"report": PACKETS_VERSION, "claims": packets} if many else packets[0]
     text = "".join(map(line_for if many else console, packets)) + (total(packets) if many or quotations else "")
     refuse_repeats("report", [*strings(report), text], names, runs)      # as a whole, with what stands around the packets
