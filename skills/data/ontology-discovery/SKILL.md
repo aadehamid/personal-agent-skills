@@ -196,9 +196,10 @@ set `UV_PYTHON` to a compatible version for this session.
    `templates/glossary.toml` and write one entry for each term: what its claims say, the digest of each claim it rests on,
    and what the claims leave out. Trace the claims again with `--claims`, then run
    `uv run --no-project --python=">=3.11" python scripts/glossary.py --glossary glossary.toml --traces <report>.json --write <new-file>.md`
-   Exit 1 lists each entry that rests on a claim nobody accepted, on one that changed since or on one with a passage that
-   is not verified. It also lists a definition or a difference that names a claim the entry does not rest on, a limit
-   that names one it neither rests on nor waits for, and a limit that waits for a claim accepted by now. Read the claim again before you record its new digest.
+   Exit 1 lists each entry that rests on a claim nobody accepted, on one that changed since, on one with a passage
+   that is not verified, or on one whose mark is out of date. It also lists a definition or a difference that names a
+   claim the entry does not rest on, a limit that names one it neither rests on nor waits for, and a limit that waits
+   for a claim accepted by now or absent from the traces. Read the claim again before you record its new digest.
    Done when it exits 0 and the reviewer has the page. Whether a definition says what its claims say is their call.
 
 ## Rules

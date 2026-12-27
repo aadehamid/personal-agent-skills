@@ -24,7 +24,8 @@ content_sha256 = '00000000000000000000000000000000000000000000000000000000000000
 [[entry.limits]]
 text = 'No accepted claim says who gives the second approval.'
 
-# A limit that depends on a claim nobody has accepted yet says which one it waits for.
+# A limit that depends on a claim nobody has accepted yet says which one it waits for. That claim must be in the traces
+# too. Leave this table out when no claim is waiting.
 [[entry.limits]]
 text = 'C2 says that renewals need one approval only.'
 waits_for = ['C2']

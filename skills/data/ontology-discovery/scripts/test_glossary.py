@@ -125,6 +125,10 @@ class Order(Case):
                 "T1: the definition names C9, which the entry does not rest on", "T1: difference 1 names C11, which the entry does not rest on",
                 "T1: limit 1 names C10, which the entry neither rests on nor waits for"])
 
+    def test_a_word_that_cannot_be_an_id_is_not_a_claim(self):
+        traces, now = self.traces()
+        self.assertEqual(self.told(self.entry(now, definition="See C" + "9" * 128 + " and C\u0661 (C1)."), traces=traces), [])
+
     def test_a_limit_waits_only_for_a_claim_that_is_not_accepted_yet(self):
         traces, now = self.traces()
         self.assertEqual(self.told(self.entry(now, limits=[{"text": "Open.", "waits_for": ["C2", "C1", "C9"]}]), traces=traces), [
@@ -200,7 +204,9 @@ class Input(Case):
         empty["claims"][0]["basis"] = []
         bare = json.loads(json.dumps(whole))
         bare["claims"][0]["exception"] = {"statement": "Renewals.", "basis": []}
-        for n, content in enumerate(("", "[]", "{}", "null", json.dumps(whole["claims"][0]), json.dumps(broken), json.dumps(twice), json.dumps(empty), json.dumps(bare), '{"report": "ontology-traces/1"}',
+        hollow = json.loads(json.dumps(whole))
+        hollow["claims"][0]["exception"] = {}
+        for n, content in enumerate((json.dumps(hollow), "", "[]", "{}", "null", json.dumps(whole["claims"][0]), json.dumps(broken), json.dumps(twice), json.dumps(empty), json.dumps(bare), '{"report": "ontology-traces/1"}',
                                      '{"report": "ontology-traces/1", "claims": [1]}', "[" * 100000)):
             path = self.dir / f"bad{n}.json"
             path.write_text(content, encoding="utf-8")

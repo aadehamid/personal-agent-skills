@@ -114,7 +114,7 @@ def read_traces(path):
         for packet in report["claims"]:
             c = packet["claim"]
             if tc.ident(c["id"], "a claim's id in the traces") in claims or not packet["basis"] or (
-                    packet["exception"] and not packet["exception"]["basis"]):
+                    packet["exception"] is not None and not packet["exception"]["basis"]):
                 raise Invalid(REPORT_NEEDED)
             claims[c["id"]] = {
                 "disposition": c["disposition"], "digest": c["content_sha256"],
@@ -128,8 +128,9 @@ def read_traces(path):
 def named(text, claims):
     """The claims that a text names: each word of the form of an id, whatever its numbers. An id without a digit could be
     a plain word, and one without a letter a plain number, so they do not count."""
-    forms = {re.sub(r"\d+", r"\\d+", re.escape(c)) for c in claims if re.search(r"\d", c) and re.search(r"[^\W\d_]", c)}
-    return set(re.findall(rf"(?<![\w-])(?:{'|'.join(sorted(forms, key=len, reverse=True))})(?![\w-])", text)) if forms else set()
+    forms = {re.sub(r"[0-9]+", "[0-9]+", re.escape(c)) for c in claims if re.search(r"\d", c) and re.search(r"[^\W\d_]", c)}
+    words = re.findall(rf"(?<![\w-])(?:{'|'.join(sorted(forms, key=len, reverse=True))})(?![\w-])", text) if forms else []
+    return {w for w in words if tc.ID.fullmatch(w)}
 
 
 def problems(entry, claims):
