@@ -389,7 +389,8 @@ def rich_text(element):
 
 
 # What a comment may hold beside its text: how its box looks, which some programs wrap in a choice of two forms.
-BESIDE_TEXT = (MAIN + "commentPr", MAIN + "extLst",
+# Its only words are the numbers that place the box.
+BESIDE_TEXT = (MAIN + "commentPr",
                "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent")
 
 
@@ -399,8 +400,8 @@ def comment_text(comment):
         return None
     texts = comment.findall(MAIN + "text")
     others = [e for e in comment if e.tag != MAIN + "text"]
-    if len(texts) != 1 or any(e.tag not in BESIDE_TEXT or any(inner.tag in (MAIN + "t", MAIN + "text")
-                                                              for inner in e.iter()) for e in others):
+    if len(texts) != 1 or any(e.tag not in BESIDE_TEXT or re.search(r"[^-0-9 \t\r\n]", "".join(e.itertext()))
+                              for e in others):
         return None
     runs = rich_text(texts[0])
     return None if runs is None else plain_text(*runs)
@@ -554,7 +555,7 @@ class Sheet:
             # Only the comments on these columns are decoded. A thread without words in a plain copy cannot be read.
             self.comments = {at: comment_text(plain.get(at)) for at in {*plain, *self.threads} if at[1] in commented}
             for at in self.comments:
-                if at in self.threads and not (self.comments[at] or "").strip():
+                if at in self.threads and not (self.comments[at] or "").strip(" \t\r\n"):
                     self.comments[at] = None
         except Exception:   # a profile that asks for no comment does not depend on them
             if commented:
@@ -574,7 +575,7 @@ class Sheet:
             # Beside the comments, only the authors and one kind of extension may stand, with no comment inside.
             aside = {*top, *(lists[0] if lists else ())} - {*lists, *items}
             # No comment may stand inside another one.
-            nested = any(inner is not e and inner.tag.endswith(item) for e in items for inner in e.iter())
+            nested = any(inner is not e and inner.tag.endswith(item.rpartition("}")[2]) for e in items for inner in e.iter())
             if not top.tag.endswith(root) or len(lists) != 1 or nested or any(map(loose_text, {top, *lists})) or any(
                     not (e.tag == MAIN + "authors" or e.tag.endswith("}extLst")) or
                     any(inner.tag.endswith(item) for inner in e.iter()) for e in aside):

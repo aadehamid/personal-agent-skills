@@ -809,13 +809,16 @@ class Intake(unittest.TestCase):
             self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], "unresolved", text)
         for old, new in ((b"</commentList>", b"<other/></commentList>"), (b"<commentList>", b"<other/><commentList>"),
                          (b"</commentList>", b"words</commentList>"),
-                         (b"</comment>", b'<comment ref="B3"><text><t>other</t></text></comment></comment>')):
+                         (b"</comment>", b'<comment ref="B3"><text><t>other</t></text></comment></comment>'),
+                         (b"</comment>", b'<comment xmlns="" ref="B3"><text><t>other</t></text></comment></comment>')):
             self.assertEqual(self.commented({"B2": "x"}, change=swap(old, new))[1], 2, new)
         # The look of a comment's box is no part of its text; anything else beside the text could be.
         look = (b'<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
                 b"<mc:Choice><commentPr><anchor>7</anchor></commentPr></mc:Choice></mc:AlternateContent></comment>")
         for beside, kind in ((look, "text"), (b"<other>words</other></comment>", "unresolved"),
                              (b"<extLst><t>words</t></extLst></comment>", "unresolved"),
+                             (b'<extLst><n:note xmlns:n="urn:n">words</n:note></extLst></comment>', "unresolved"),
+                             (look.replace(b"7", b"words"), "unresolved"),
                              (b"words</comment>", "unresolved")):
             report = self.commented({"B2": "hello"}, change=swap(b"</comment>", beside))[3]
             self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], kind, beside)
