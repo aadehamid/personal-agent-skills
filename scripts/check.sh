@@ -240,7 +240,7 @@ step_per_line "ontology-engineering skill scripts" <<'SH'
 SH
 
 step_per_line "ontology-discovery skill scripts" <<'SH'
-(cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_trace_claim test_check_request test_extract test_workbook test_reconcile test_reuse test_terms test_views test_qualifiers test_score test_documents test_find_exceptions)
+(cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_trace_claim test_check_request test_extract test_workbook test_reconcile test_reuse test_terms test_views test_qualifiers test_score test_documents test_find_exceptions test_read_around)
 # Documents again with the optional pypdf and spaCy: quotes from a PDF, and extraction from a Word file.
 (cd skills/data/ontology-discovery/scripts && PYTHONDONTWRITEBYTECODE=1 REQUIRE_PYPDF=1 REQUIRE_SPACY=1 uv run --no-project --with pypdf==7.4.2 --with spacy==3.8.21 python -m unittest -q test_documents)
 # The exception finder again with its optional spaCy. A small server and a made-up module stand in for the two models.

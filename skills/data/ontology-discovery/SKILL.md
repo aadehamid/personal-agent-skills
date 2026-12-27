@@ -162,6 +162,9 @@ set `UV_PYTHON` to a compatible version for this session.
      out of the statement and write the question in `open_points`.
    When a line there is withheld or cannot be read, write in `open_points` that not all of the text around the passage
    was read. Never say which line.
+   Once the claim file names its passages, print most of this with
+   `uv run --no-project --python=">=3.11" python scripts/read_around.py --sources sources.toml --claims claim.toml` (PDF: add `--with pypdf==7.4.2`)
+   and read it beside the statement. Its docstring lists what it cannot find; look for that in the file.
    Look for a condition, an exception, a step that must come first, a choice, and a list that is not complete.
    Then write the statement in your own words, so that it says no more than the source does with those limits. For each
    passage it relies on, each limit included, give the lines and copy the words exactly. Put what you conclude beyond

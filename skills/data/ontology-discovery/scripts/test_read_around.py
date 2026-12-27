@@ -1,0 +1,104 @@
+"""Tests of read_around.py through its command line. They need Python 3.11 or later and nothing else."""
+import subprocess
+import sys
+import unittest
+
+import documents
+from test_documents import para, table, word
+from test_trace_claim import HERE, Project, basis
+
+GUIDE = "\n".join(["# Orders", "", "Orders apply to stocked goods only.", "", "## Release", "", "Release needs a buyer.", "",
+                   *[f"Filler {n}." for n in range(9, 25)], "A buyer releases an order.", *[f"After {n}." for n in range(26, 45)]]) + "\n"
+
+
+class Around(unittest.TestCase):
+    def setUp(self):
+        self.p = Project(self)
+
+    def read(self, *passages, claim=None, **extra):
+        claim = claim or self.p.claim(passages, **extra)
+        r = subprocess.run([sys.executable, str(HERE / "read_around.py"), "--sources", str(self.p.write_sources()),
+                            "--claims", str(claim)], capture_output=True, text=True, encoding="utf-8")
+        return r.returncode, r.stdout, r.stderr
+
+    def cite(self, line, quote, source="S1", **extra):
+        return {"source": source, "lines": [line, line], "quote": quote, **extra}
+
+    def test_the_window_the_headings_and_the_section_start(self):
+        self.p.source("S1", "guide.md", GUIDE)
+        code, out, err = self.read(self.cite(25, "A buyer releases an order."), inference="It is one step.")
+        self.assertEqual((code, err), (0, ""))
+        lines = out.splitlines()
+        self.assertEqual(lines[:4], ["CLAIM C1: A loan above one million dollars needs two approvals.", "inference: It is one step.", "",
+                                     "basis 1: S1, lines 25-25, verified"])
+        numbers = [int(line[4:9]) for line in lines[4:-1]]
+        self.assertEqual(numbers, [1, 5, 7, *range(15, 41)])
+        self.assertIn("  >    25  A buyer releases an order.", lines)
+
+    def test_a_text_table_gives_its_headings_and_its_note(self):
+        rows = "".join(f"| r{n} | {n} |\n" for n in range(40))
+        self.p.source("S1", "t.md", "| Name | Days |\n| --- | --- |\n" + rows + "\nWorking days only.\n\nLater.\n")
+        code, out, _ = self.read(self.cite(18, "| r15 | 15 |"))
+        self.assertEqual(code, 0)
+        self.assertIn("      1  | Name | Days |", out)
+        self.assertIn("Working days only.", out)
+        self.assertNotIn("Later.", out)
+        self.assertNotIn("| r39 |", out)
+
+    def test_a_word_table_gives_its_row_its_headings_and_its_note(self):
+        rows = [["Name", "Days"]] + [[f"r{n}", str(n)] for n in range(30)]
+        raw = word(para("Intro.") + table(rows) + para("Working days only.") + para("Later."))
+        reading = documents.read(raw, "docx")
+        self.p.source("S1", "t.docx", raw, format="docx", reading=reading.digest())
+        n = reading.lines.index("r20") + 1
+        code, out, err = self.read(self.cite(n, "r20"))
+        self.assertEqual((code, err), (0, ""))
+        for text in ("Name", "Days", "Working days only.", "[table 1, row 1, column 1]"):
+            self.assertIn(text, out)
+        self.assertNotIn("r2\n", out)
+
+    def test_a_restricted_line_takes_the_numbers_away_and_is_not_named(self):
+        self.p.source("S1", "guide.md", GUIDE.replace("After 30.", "The margin is nine."), restricted_lines=[[30, 30]])
+        code, out, _ = self.read(self.cite(25, "A buyer releases an order."), self.cite(3, "Orders apply"))
+        self.assertEqual(code, 1)
+        self.assertNotIn("margin", out)
+        first, second = out.split("basis 2:")
+        self.assertIn("  > A buyer releases an order.\n", first)
+        self.assertNotRegex(first.split("\n", 3)[3], r"(?m)^ .\s+\d+  ")
+        self.assertIn("Some lines here are withheld or cannot be read", first)
+        self.assertIn("  >     3  Orders apply", second)
+
+    def test_text_that_repeats_another_restricted_source_is_left_out(self):
+        self.p.source("S1", "guide.md", GUIDE.replace("After 30.", "The secret margin on steel is nine percent."))
+        self.p.source("R1", "closed.md", "The secret margin on steel is nine percent.\n", access="restricted")
+        code, out, _ = self.read(self.cite(25, "A buyer releases an order."), self.cite(1, "The secret margin", "R1"))
+        self.assertEqual(code, 1)
+        self.assertNotIn("margin", out)
+        self.assertNotIn("R1", out)
+        self.assertIn("basis 2: withheld; nothing is printed", out)
+
+    def test_an_unreadable_line_and_a_changed_file(self):
+        self.p.source("S1", "guide.md", GUIDE.encode().replace(b"After 30.", b"\xff\xfe"))
+        code, out, err = self.read(self.cite(25, "A buyer releases an order."), self.cite(30, "After 30."), self.cite(99, "After 99."))
+        self.assertEqual((code, err), (1, ""))
+        self.assertIn("Some lines here are withheld or cannot be read", out)
+        self.assertEqual(out.count("The text around it is not printed"), 2)
+
+    def test_a_wrong_quote_still_shows_what_stands_there(self):
+        self.p.source("S1", "guide.md", GUIDE)
+        code, out, _ = self.read(self.cite(25, "Nobody releases it."))
+        self.assertEqual(code, 0)
+        self.assertIn("lines 25-25, mismatch", out)
+        self.assertIn("A buyer releases an order.", out)
+
+    def test_invalid_input_prints_errors_alone(self):
+        self.p.source("S1", "guide.md", GUIDE)
+        self.p.source("R1", "closed.md", "The secret margin on steel is nine percent.\n", access="restricted")
+        code, out, err = self.read(basis(), statement="The secret margin on steel is nine percent.")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("claim 1 of 1", err)
+        self.assertNotIn("margin", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

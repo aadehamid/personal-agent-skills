@@ -109,3 +109,14 @@ This is the agent's account. A project that uses the skill had its claims marked
 - When the packet shows something else, or the disposition is not the one marked, `to_review` says so. No new disposition is needed: a redrafted claim is one whose mark is out of date.
 - A claim without a mark is treated as before, so no existing claim changes its result.
 - The tool cannot tell whether the named person gave the mark, and a mark approves nothing. The packet and the console say both beside each mark. The line for a claim in a run of many says only that a mark is out of date. A new version of a source leaves the mark as it is when the packet shows the same words.
+
+## Amendment, 27 December 2026: the text around each passage can be printed
+
+This is the agent's account. A project that uses the skill had 71 claims reviewed against their sources. Every quotation was right, and 48 claims needed a change, almost always because the statement left out a limit that stands near the quotation. The project then told its drafting agents to read around each passage. That reduced the fault, and a second review still found 14 more. It asked for a tool that prints the text around each passage, so that a drafter and a reviewer read the same context.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- `scripts/read_around.py` prints, for each passage of a claim, the lines that step 8 of the skill names, as far as it can find them. It does not find the headings of a Word or PDF file, the tables of a PDF, or the notes that belong to a line, and its docstring says so.
+- It is a script of its own, and the packet does not change. A packet goes to people who may not need the source's text, and the digest that a mark records covers what the packet shows.
+- It prints no line that is restricted, repeats restricted material or cannot be read. Then the lines of that passage lose their numbers, because a gap in the numbers would show where the line is.
+- It judges nothing. Exit 1 says that some text could not be printed, and says nothing about the claim.
