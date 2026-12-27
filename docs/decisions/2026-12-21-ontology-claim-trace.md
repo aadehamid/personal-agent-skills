@@ -96,3 +96,16 @@ The owner has approved fixing reported problems: "please you have my approval to
 - A claim file that is itself a restricted source, or a copy of one, is now refused, with either option. Before, its statement could reach the packet. The independent review found this.
 - The abbreviation `--cl`, which Python's command-line parser accepted for `--claim` and no document named, is now refused, because it could mean either option.
 - Without `--quotations`, the exit codes stay as they were. The total says how many claims wait for a person, so exit 0 is not read as an approval.
+
+## Amendment, 27 December 2026: a claim records who marked it, and what they read
+
+This is the agent's account. A project that uses the skill had its claims marked by a reviewer and kept the marks in a separate file. A claim that was redrafted after its mark looked like one that nobody had touched. A claim that was edited after it was accepted kept `accepted-for-review`, with no sign of the edit. The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- A claim may hold a `[mark]`: who gave the disposition, the date, the disposition and `content_sha256`, the digest of the content that they read. The packet prints that digest for each claim.
+- The digest covers what the packet shows, because that is what a reviewer reads: the id, the statement, the inference, the exception, the open points, and each passage with its status, lines, words and note. It leaves out the disposition, the links and the mark, so recording a mark does not make it out of date.
+- A withheld passage counts as withheld and no more, because a digest of its words would let a reader test guesses. For the same reason the packet does not repeat a mark's own digest: an old one may be of words that are withheld now. The independent review found both.
+- A mark goes out of date when a withheld passage is shown, or when the packet shows other words of a source than before. The reviewer then reads what they had not read before. A change in words of the cited lines that the claim does not quote is not in the packet, so the mark stays.
+- A claim file that is also a recorded source is refused. A claim is no evidence for itself, and it could show an old mark's digest as a passage.
+- When the packet shows something else, or the disposition is not the one marked, `to_review` says so. No new disposition is needed: a redrafted claim is one whose mark is out of date.
+- A claim without a mark is treated as before, so no existing claim changes its result.
+- The tool cannot tell whether the named person gave the mark, and a mark approves nothing. The packet and the console say both beside each mark. The line for a claim in a run of many says only that a mark is out of date. A new version of a source leaves the mark as it is when the packet shows the same words.

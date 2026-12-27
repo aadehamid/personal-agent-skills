@@ -14,6 +14,18 @@ disposition = 'open'
 # glossary = 'GLOSSARY.md#approval'
 # decision = 'docs/decisions/approvals.md'
 
+# Optional: who gave the claim its disposition, when, and what they read. Copy content_sha256 from the packet that they
+# read (claim.content_sha256). When the packet shows another word, line number or
+# passage later, the trace says that the claim needs a new mark. More or less space between words is no change; another
+# spelling of a letter is one. Write a mark only when that person or agent gave it. It records a review and approves
+# nothing. In TOML, this table comes after every line above that belongs to the claim itself.
+# [mark]
+# by = 'credit-steward'              # for an agent, its model name too
+# date = 2026-12-27
+# disposition = 'accepted-for-review'
+# content_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+# note = 'Read against the policy, version 4.'
+
 # Each passage the claim relies on: the source id, the lines to open, and the exact words, copied character for
 # character, on one line. Where the source breaks a line, write one space and cite both lines. If line 1 ends with
 # "is valid" and line 2 begins with "until 31 March,", then lines = [1, 2] and quote = 'is valid until 31 March,'.
