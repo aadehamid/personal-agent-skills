@@ -83,8 +83,9 @@ missing entry skill included, allows nothing.
 
 With more than one target, each grant names the targets it covers. The roster can limit a holder to files and
 folders, so that the steward of one source cannot grant on another's. The tool cannot know that a limit was
-forgotten: when the roster has several holders and one named in a grant has no limit, the route prints a `NOTE`,
-and the agent asks the owner before it goes on. Two more things are outside what the tool can see. It records
+forgotten: when the roster has several holders and one named in a grant has no limit, the route prints a `NOTE`.
+The agent asks the owner before it goes on, and records the answer in the roster: `targets = 'all'`, or the
+holder's files and folders. Two more things are outside what the tool can see. It records
 grants and no refusals, so another holder with authority over the same source could still grant what its steward
 refused. It compares names and opens no target, so a link inside a steward's folder can lead out of it. `SKILL.md`
 tells the agent what to do about both.
@@ -244,7 +245,7 @@ On each change, CI runs the tests of these scripts on Windows Server 2025 with P
   stewards withholds an action, stop an intake with no grants and an empty roster and name what is missing, keep approval from a
   drafting grant, need a grant for an install or network fetch, offer each companion and checker without adding
   an action, block a claim whose checker is missing or whose route lacks test authority, give a specialist and
-  the coordinator the same answer, refuse 30 kinds of malformed request, an integer too long to read and 10 of malformed roster or profile,
+  the coordinator the same answer, refuse 30 kinds of malformed request, an integer too long to read and 11 of malformed roster or profile,
   open no network connection and write no file. ontology-validation's `test_check_request.py` runs a real
   read-only review through the specialist's entry and checks that nothing but the report is written;
   ontology-discovery's does the same for new work, tracing a claim to its pinned document.

@@ -35,7 +35,8 @@ set `UV_PYTHON` to a compatible version for this session.
    `uv run --no-project --python=">=3.11" python scripts/check_request.py request.toml --authority authority.toml --tools tools.toml`
    with the request, authority roster and tools profile from ontology-engineering's templates. New work allows
    reading, extracting and drafting; any other kind of request goes back to ontology-engineering's `route.py`.
-   Done when it exits 0, or you have reported each STOP line to the owner and stopped.
+   A `NOTE` names a holder whose reach the roster does not state: ask the owner, record the answer there and run again.
+   Done when it exits 0 without a `NOTE`, or you have reported each STOP line to the owner and stopped.
 1. **Record each source before you read it for claims.** Copy `templates/sources.toml` beside the evidence. Give
    each file its id, path, sha256, version, title and kind. Write `access = 'permitted'` only for a source whose
    owner has said this audience may see it, and list any withheld lines in `restricted_lines`. A source whose

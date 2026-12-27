@@ -358,7 +358,9 @@ class Sources(RouteCase):
         self.assertIn("steward-a may grant on every target", report["notes"][0])
         req, roster, tools = self.write()
         self.assertIn(f"NOTE {report['notes'][0]}\n", run([req, "--authority", roster, "--tools", tools])[1])
-        del self.roster["holder"][1]
+        self.roster["holder"][0]["targets"] = "all"       # the owner's answer, on record
+        self.assertEqual((self.route()[0], self.route()[1]["notes"]), (0, []))
+        del self.roster["holder"][0]["targets"], self.roster["holder"][1]
         self.assertEqual(self.route()[1]["notes"], [])
 
     def test_a_holder_covers_a_file_or_a_folder_and_not_a_name_that_starts_alike(self):
@@ -600,6 +602,7 @@ class InvalidInput(RouteCase):
             "roster duplicate holder": lambda: self.roster["holder"].append(dict(self.roster["holder"][1])),
             "roster without a holder field": lambda: self.roster.pop("holder"),
             "holder of no target": lambda: self.roster["holder"][1].update(targets=[]),
+            "holder of some text": lambda: self.roster["holder"][1].update(targets="every"),
             "holder of a climbing path": lambda: self.roster["holder"][1].update(targets=["../"]),
             "holder of the whole disk": lambda: self.roster["holder"][1].update(targets=["/"]),
             "tools version": lambda: self.tools.update(tools="x"),

@@ -49,8 +49,9 @@ set `UV_PYTHON` to a compatible version for this session.
    grant that action or on that target), a grant that does not name its targets, or no installed skill for the
    kind. Report each to the owner; never work around one. Exit 2 means that a file is not valid, and nothing was
    routed: correct the file. A `NOTE` names a holder whom the roster lets grant on every target: ask the owner
-   whether that is right, and hand over only after a yes or a corrected roster.
-   Done when the route exits 0 with every `NOTE` answered, or the owner has each stop with its reason.
+   whether that is right, record the answer in the roster (`targets = 'all'`, or their files and folders), and
+   route again.
+   Done when the route exits 0 without a `NOTE`, or the owner has each stop with its reason.
 4. **Hand over the route.** Start the entry point's first step with the allowed actions and any `STANDING` permission only. Offer the interview
    companion or pstack workflow the route names, say why, and invoke it only after the caller says yes. If it is
    not installed, say so and keep a manual record from `templates/interview-record.md`. A blocked verification

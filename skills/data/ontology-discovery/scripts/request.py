@@ -12,10 +12,11 @@ Three files go in, all TOML, and nothing is written:
              incident), who asks and who owns the outcome, the scope, the pinned targets (path and sha256), the
              actions asked for, the grants held, and optionally an interview and properties to verify. A grant
              names its action, who gave it and the targets it covers. With one target, the names may be left out.
-  AUTHORITY  (ontology-authority/1, templates/authority.toml) who may grant which actions, and optionally on which
-             targets (files, or folders that end in '/'). A grant from someone outside this roster, or for an
-             action or a target its giver may not grant, is unknown authority. Targets are compared as names, and
-             no target is opened: list a file by its own path, not by one that goes through a link.
+  AUTHORITY  (ontology-authority/1, templates/authority.toml) who may grant which actions, and optionally on
+             which targets (files, or folders that end in '/'; 'all' says that the owner means every one). A
+             grant from someone outside this roster, or for an action or a target its giver may not grant, is
+             unknown authority. Targets are compared as names, and no target is opened: list a file by its own
+             path, not by one that goes through a link.
   TOOLS      (ontology-tools/1, templates/tools.toml) the skills, checkers, interview companions and pstack
              workflows installed on this host, each with the version the route pins.
 
@@ -24,13 +25,14 @@ allowed actions, every stop, the owner, scope, risk and prerequisites, an interv
 verifier for each property. A route allows nothing while any stop stands. Each kind permits a fixed set of
 actions: a review only reads and tests, so it never allows an edit, a release or a deployment, whatever is
 granted. Every action must be granted on every target, by someone the roster lets grant it there: drafting
-permission never grants approval, and one source's steward never answers for another's. A request may hold no
-grants yet (grant = []), and a roster no holders (holder = []): the route stops and names each missing action.
-Installing, fetching from the network, writing to a tracker, delegating and paid calls are never needed and are
-allowed only when asked for and granted. New work has one standing permission that needs no grant and
-is no action: searching public vocabularies online for terms to reuse (STANDING). An offer (an interview companion, a checker, a pstack
-workflow) adds no action and is invoked only after the caller says yes. A missing skill stops only the kinds
-it serves; a missing checker blocks only its own claim, and a fallback test is not a formal pass.
+permission never grants approval, and a holder limited to one source cannot answer for another. A request may
+hold no grants yet (grant = []), and a roster no holders (holder = []): the route stops and names each missing
+action. Installing, fetching from the network, writing to a tracker, delegating and paid calls are never needed
+and are allowed only when asked for and granted. New work has one standing permission that needs no grant and is
+no action: searching public vocabularies online for terms to reuse (STANDING). An offer (an interview companion,
+a checker, a pstack workflow) adds no action and is invoked only after the caller says yes. A missing skill
+stops only the kinds it serves; a missing checker blocks only its own claim, and a fallback test is not a formal
+pass.
 
 route.py reads its three files and nothing else: it opens no network connection, installs nothing and writes no
 file. It expects its inputs to hold still while it runs.
@@ -279,7 +281,8 @@ def read_request(data):
 
 
 def read_roster(data):
-    """Each holder's grantable actions, and the files and folders these reach: None when the roster names none."""
+    """Each holder's grantable actions, the files and folders these reach (None: every one), and whether the roster
+    states that reach."""
     fields(data, "the authority roster", ("authority", "holder"))
     if data["authority"] != AUTHORITY_VERSION:
         raise Invalid(f"the authority roster must be {AUTHORITY_VERSION}")
@@ -290,8 +293,10 @@ def read_roster(data):
         who = ident(h["who"], f"{where}'s who")
         if who in roster:
             raise Invalid(f"{where}: {who} is listed twice")
+        limited = "targets" in h and h["targets"] != "all"
         roster[who] = {"actions": set(actions(h["may_grant"], f"{where}'s may_grant")),
-                       "targets": paths(h["targets"], f"{where}'s targets", folders=True) if "targets" in h else None}
+                       "targets": paths(h["targets"], f"{where}'s targets", folders=True) if limited else None,
+                       "stated": "targets" in h}
     return roster
 
 
@@ -325,9 +330,9 @@ def assess(req, roster, tools, serving=None):
     kind = req["kind"]
     refused, notes, held = [], [], {t["path"]: set() for t in req["targets"]}
     for i, (act, giver, named) in enumerate(req["grants"], 1):
-        if giver in roster and roster[giver]["targets"] is None and len(roster) > 1:
-            note = (f"{giver} may grant on every target, because the roster names no targets for them; if another "
-                    "holder answers for a source here, name each holder's targets")
+        if giver in roster and not roster[giver]["stated"] and len(roster) > 1:
+            note = (f"{giver} may grant on every target, because the roster names no targets for them; ask the owner, "
+                    "and record the answer in the roster: targets = 'all', or their files and folders")
             notes += [note] if note not in notes else []
         if giver not in roster:
             refused.append(f"unknown authority: {giver} is not in the authority roster (grants {act})")

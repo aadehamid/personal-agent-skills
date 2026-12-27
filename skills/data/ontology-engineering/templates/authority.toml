@@ -2,8 +2,9 @@
 # not listed here, or for an action not in their may_grant, is unknown authority and stops the route.
 # Actions: read, extract, draft, test, contain, propose-change, approve, release, deploy, install, network,
 # tracker-write, delegate, paid-call. Granting draft never grants approve: list each action a holder may grant.
-# A holder without targets may grant on every file. When sources have different stewards, give each holder theirs:
-# files, or folders that end in '/', such as targets = ['orders/', 'policies/returns.md'].
+# A holder without targets may grant on every file, and the route asks about it when the roster has several holders.
+# Record the owner's answer: targets = 'all', or the holder's files and folders (a folder ends in '/'), such as
+# targets = ['orders/', 'policies/returns.md']. When sources have different stewards, give each holder theirs.
 # Nobody confirmed yet? Delete the [[holder]] tables and write holder = [].
 authority = 'ontology-authority/1'
 
