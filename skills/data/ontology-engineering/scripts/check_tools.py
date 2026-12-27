@@ -14,20 +14,27 @@ One line for each skill, checker, companion and workflow in the profile:
   SAME         the installed version is the one recorded
   MOVED        the commit is another one, but the skill's own files are as they were at the recorded commit
   CHANGED      the installed skill differs from the one recorded. For a skill in a git checkout, the line counts the
-               changed files, and up to ten commit subjects say what happened
+               files that differ, and up to ten commit subjects say what happened
   MISSING      no such skill is installed there
-  UNKNOWN      the installed version cannot be read, or the recorded commit is not in the checkout: compare by hand
+  UNKNOWN      the installed copy has no version, or the recorded one names no single commit there: compare by hand
   NOT CHECKED  a checker, companion or workflow: this check reads skills only
 and NOT LISTED for an installed skill that routes or serves requests and that the profile leaves out.
 
-A skill's version is read from its git checkout, or from candidate.json when it is linked from a staged package. A skill
-that was copied out of either has neither, and is UNKNOWN.
+A skill's version is the commit of its git checkout. A skill linked from a staged package has the version in the
+package's candidate.json. A skill that was copied out of either has neither, and is UNKNOWN.
+
+The installed files are read here and compared by content with the recorded commit, or with the package's list. Git only
+reads its own record of commits, so no setting of the checkout runs a program, fetches, or hides an edited or absent
+file. A file that no commit holds and that git is told to ignore, such as a local copy of a licensed document, is not a
+change of the skill: the line gives the number of them. Folders named __pycache__ and .DS_Store files are left out. Line endings that git changed for Windows and
+file modes do not count.
 
 Exit 0: every listed skill is SAME or MOVED. Exit 1: at least one is CHANGED, MISSING or UNKNOWN: read what changed,
         route each open request again, and then record the installed versions. Exit 2: the profile is not valid, or
         the folder cannot be read.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -35,62 +42,164 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True   # importing request must write no __pycache__ beside the scripts
 if str(Path(__file__).parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).parent))
 import request  # noqa: E402
 
-COMMIT = re.compile(r"[0-9a-f]{7,40}")
+COMMIT = re.compile(r"[0-9a-f]{7,64}")
 SUBJECTS = 10
+PACKAGE = "ontology-candidate/1"
 
 
-def git(folder, *args):
-    """The output of a git command that only reads, or None when it fails or git is not there."""
-    # A variable such as GIT_DIR, set by a git hook, would point git at another repository.
+def git(folder, *args, give=b""):
+    """The output of a git command that only reads its record of commits, or None when it fails or git is not there."""
+    # A variable such as GIT_DIR, set by a git hook, would point git at another repository. The ones set here stop a
+    # partial clone from fetching what it lacks.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_OPTIONAL_LOCKS": "0"}
     try:
-        done = subprocess.run(["git", "--no-optional-locks", "-C", str(folder), *args], capture_output=True, env=env, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
+        done = subprocess.run(["git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-C", str(folder), *args],
+                              input=give, capture_output=True, env=env, timeout=60)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
-    return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else None
+    return done.stdout.decode("utf-8", "surrogateescape") if done.returncode == 0 else None
+
+
+def commit_of(folder, recorded):
+    """The one commit whose id starts with the recorded version, or None. A branch or a tag of that name does not count."""
+    if not COMMIT.fullmatch(recorded):
+        return None
+    found = [one for one in (git(folder, "rev-parse", f"--disambiguate={recorded}") or "").split()
+             if (git(folder, "cat-file", "-t", one) or "").strip() == "commit"]
+    return found[0] if len(found) == 1 else None
+
+
+def compared(path):
+    """Whether a file counts. Python and the Finder write the others beside any copy."""
+    parts = path.split("/")
+    return "__pycache__" not in parts[:-1] and parts[-1] != ".DS_Store"
+
+
+def files_at(folder, commit, prefix):
+    """The id of each file of the skill at a commit, or None when git cannot tell."""
+    listed = git(folder, "ls-tree", "-r", "-z", "--full-tree", commit, *(["--", prefix] if prefix else []))
+    if listed is None:
+        return None
+    out = {}
+    for entry in listed.split("\0")[:-1]:
+        about, path = entry.split("\t", 1)
+        _, kind, oid = about.split(" ")
+        if kind != "blob":          # another repository inside the skill, whose files this one does not hold
+            return None
+        out[path.removeprefix(prefix)] = oid
+    return {path: oid for path, oid in out.items() if compared(path)}
+
+
+def files_in(folder):
+    """The content of each installed file. A link inside the skill counts as the text of where it leads."""
+    out = {}
+    for at, folders, names in os.walk(folder, onerror=stop):
+        links = [name for name in folders if os.path.islink(os.path.join(at, name))]
+        for name in names + links:
+            path = os.path.join(at, name)
+            data = os.fsencode(os.readlink(path).replace(os.sep, "/")) if os.path.islink(path) else Path(path).read_bytes()
+            out[os.path.relpath(path, folder).replace(os.sep, "/")] = data
+    return {path: data for path, data in out.items() if compared(path)}
+
+
+def stop(error):
+    raise error
+
+
+def is_blob(data, oid):
+    """Whether git would store this content under this id, before or after it changed the line endings for Windows."""
+    make = hashlib.sha1 if len(oid) == 40 else hashlib.sha256
+    return any(make(b"blob %d\0" % len(d) + d).hexdigest() == oid for d in (data, data.replace(b"\r\n", b"\n")))
+
+
+def differing(installed, wanted, same):
+    """How many files are in one of the two only, or differ."""
+    return sum(path not in installed or path not in wanted or not same(installed[path], wanted[path])
+               for path in installed.keys() | wanted.keys())
+
+
+def files_differ(count):
+    return f"{count} file{'s' * (count != 1)} differ{'s' * (count == 1)}"
 
 
 def packaged(folder):
-    """The version of the staged package that holds this skill as skills/<name>, or None."""
+    """The version of the staged package that lists this skill, and its digest of each file of the skill, or None."""
     try:
         lock = json.loads((folder.parent.parent / "candidate.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        if lock["format"] != PACKAGE or folder.name not in lock["skills"] or not isinstance(lock["version"], str):
+            return None
+        prefix = f"skills/{folder.name}/"
+        listed = {path.removeprefix(prefix): about["sha256"] for part in ("files", "external_files")
+                  for path, about in lock[part].items() if path.startswith(prefix)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
-    version = lock.get("version") if isinstance(lock, dict) else None
-    return version if isinstance(version, str) else None
+    return lock["version"], {path: sha256 for path, sha256 in listed.items() if compared(path)}
 
 
 def compare(folder, recorded):
-    """The state of one installed skill against its recorded version, and what a person needs to know about it."""
+    """The state of one installed skill against its recorded version, and lines on what a person needs to know of it."""
     folder = folder.resolve()
-    version = packaged(folder)
-    if version is not None:
-        return ("SAME", version) if version == recorded else ("CHANGED", f"recorded {recorded}, installed {version}")
-    # A folder that git does not track, inside some other repository, has no version there.
-    head = git(folder, "rev-parse", "HEAD") if git(folder, "ls-files", "--", "SKILL.md") else None
-    if head is None:
-        return "UNKNOWN", "the installed copy is in no git checkout and no staged package, so it has no version to compare"
-    head = head.strip()
-    if not COMMIT.fullmatch(recorded) or git(folder, "cat-file", "-e", f"{recorded}^{{commit}}") is None:
-        return "UNKNOWN", f"installed {head[:12]}; the recorded version is not a commit of that checkout"
-    changed = git(folder, "diff", "--name-only", "--relative", recorded, "--", ".")
-    new = git(folder, "ls-files", "--others", "--exclude-standard", "--", ".")
-    if changed is None or new is None:
-        return "UNKNOWN", f"installed {head[:12]}; git cannot compare it with the recorded commit"
-    count = len(set(changed.splitlines()) | set(new.splitlines()))
+    try:
+        installed = files_in(folder)
+    except OSError:
+        return "UNKNOWN", ["a file of the installed copy cannot be read"]
+    prefix, head = git(folder, "rev-parse", "--show-prefix"), git(folder, "rev-parse", "--verify", "HEAD^{commit}")
+    prefix, head = (prefix or "").rstrip("\n"), (head or "").strip()
+    now = files_at(folder, head, prefix) if head else {}
+    if now is None:
+        return "UNKNOWN", [f"installed {head[:12]}; git cannot list the skill's files there"]
+    if "SKILL.md" not in now:       # git may hold a folder around the skill, but not the skill
+        return compare_package(folder, recorded, installed)
+    commit = commit_of(folder, recorded)
+    if commit is None:
+        return "UNKNOWN", [f"installed {head[:12]}; the recorded version names no single commit of that checkout"]
+    then = files_at(folder, commit, prefix)
+    if then is None:
+        return "UNKNOWN", [f"installed {head[:12]}; git cannot list the skill's files at the recorded commit"]
+    between = f"recorded {commit[:12]}, installed {head[:12]}"
+    local = ignored(folder, installed.keys() - then.keys() - now.keys())
+    installed = {path: data for path, data in installed.items() if path not in local}
+    beside = f"; {len(local)} local file{'s' * (len(local) != 1)} that git ignores" if local else ""
+    count = differing(installed, then, is_blob)
     if not count:
-        return ("SAME", head[:12]) if head.startswith(recorded) else ("MOVED", f"recorded {recorded[:12]}, installed {head[:12]}; "
-                                                                      "the skill's files are the same")
-    what = f"recorded {recorded[:12]}, installed {head[:12]}; {count} file{'s' * (count != 1)} differ{'s' * (count == 1)}"
-    if git(folder, "status", "--porcelain", "--", ".") != "":
+        return ("SAME", [head[:12] + beside]) if head == commit else (
+            "MOVED", [f"{between}; the skill's files are the same{beside}"])
+    what = f"{between}; {files_differ(count)}"
+    if differing(installed, now, is_blob):
         what += ", with changes that are not committed"
-    subjects = (git(folder, "log", "--no-merges", "--format=%s", f"{recorded}..HEAD", "--", ".") or "").splitlines()
-    more = [f"... and {len(subjects) - SUBJECTS} more commits"] if len(subjects) > SUBJECTS else []
-    return "CHANGED", "\n  ".join([what, *subjects[:SUBJECTS], *more])
+    return "CHANGED", [what + beside, *subjects(folder, commit, head, ""), *subjects(folder, head, commit, "not in the installed copy: ")]
+
+
+def ignored(folder, paths):
+    """The files among these that the checkout's rules tell git to ignore."""
+    given = "\0".join(sorted(paths)).encode("utf-8", "surrogateescape")
+    return set((git(folder, "check-ignore", "-z", "--stdin", give=given) or "").split("\0")) & paths if paths else set()
+
+
+def subjects(folder, before, after, note):
+    """The subjects of the commits that changed the skill in after and are not in before, the newest first."""
+    found = git(folder, "log", "--no-show-signature", "--no-color", "--format=%s", f"{before}..{after}", "--", ".") or ""
+    found = found.removesuffix("\n").split("\n") if found else []
+    more = [f"... and {len(found) - SUBJECTS} more commits"] if len(found) > SUBJECTS else []
+    return [note + s for s in found[:SUBJECTS] + more]
+
+
+def compare_package(folder, recorded, installed):
+    package = packaged(folder)
+    if package is None:
+        return "UNKNOWN", ["the installed copy is in no git checkout and no staged package, so it has no version to compare"]
+    version, listed = package
+    count = differing(installed, listed, lambda data, sha256: hashlib.sha256(data).hexdigest() == sha256)
+    edited = f"{files_differ(count)} from the package's own list"
+    if version != recorded:
+        return "CHANGED", [f"recorded {recorded}, installed {version}" + (f"; {edited}" if count else "")]
+    return ("CHANGED", [f"installed {version}; {edited}"]) if count else ("SAME", [version])
 
 
 def check(tools, skills):
@@ -98,9 +207,10 @@ def check(tools, skills):
     out, good = [], True
     for name, recorded in tools["skill"].items():
         folder = skills / name
-        state, why = compare(folder, recorded) if (folder / "SKILL.md").is_file() else ("MISSING", f"recorded {recorded}")
+        state, why = compare(folder, recorded) if (folder / "SKILL.md").is_file() else (
+            "MISSING", [f"recorded {recorded}"])
         good = good and state in ("SAME", "MOVED")
-        out.append(f"{state} {name}: {why}")
+        out += [f"{state} {name}: {why[0]}", *(f"  {line}" for line in why[1:])]
     for name in (*request.SERVES, "ontology-engineering"):
         if name not in tools["skill"] and (skills / name / "SKILL.md").is_file():
             out.append(f"NOT LISTED {name}: installed, and the profile does not name it")
@@ -129,7 +239,7 @@ def main(argv=None):
         return 2
     out, good = check(tools, skills)
     for line in out:
-        print("\n".join(request.ONE_LINE_BREAKERS.sub("?", part) for part in line.split("\n")))
+        print(request.ONE_LINE_BREAKERS.sub("?", line))
     return 0 if good else 1
 
 

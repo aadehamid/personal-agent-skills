@@ -3,6 +3,7 @@
     uv run --no-project --python=">=3.11" python -m unittest test_check_tools
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -86,6 +87,104 @@ class Checkout(Host):
             self.assertEqual(code, 1)
             self.assertIn(f"{count} file{'s' * (count > 1)} differ{'s' * (count == 1)}, with changes that are not committed", out[0])
 
+    def test_no_setting_of_the_checkout_hides_a_change(self):
+        self.put("skills/ontology/rule.py", "pass\n")
+        now = self.commit("Add a rule")
+        for what in ("assumed", "absent", "replaced"):
+            with self.subTest(what):
+                if what == "assumed":
+                    self.git("update-index", "--assume-unchanged", "skills/ontology/SKILL.md")
+                    self.put("skills/ontology/SKILL.md", "Edited.\n")
+                elif what == "absent":
+                    self.git("update-index", "--skip-worktree", "skills/ontology/rule.py")
+                    (self.skills / "ontology" / "rule.py").unlink()
+                else:
+                    self.git("replace", now, self.first)
+                    self.put("skills/ontology/rule.py", "Edited.\n")
+                code, out, _ = self.check(self.profile(ontology=now))
+                self.assertEqual((code, "; 1 file differs, with changes that are not committed" in out[0]), (1, True), out)
+                self.put("skills/ontology/SKILL.md", "# ontology\n")
+                self.put("skills/ontology/rule.py", "pass\n")
+                self.assertEqual(self.check(self.profile(ontology=now))[0], 0)
+
+    def test_files_that_git_ignores_are_named_and_are_no_change(self):
+        self.put(".gitignore", "licensed/\n")
+        self.put("skills/ontology/licensed/a.md", "x\n")
+        self.assertEqual(self.check(self.profile(ontology=self.first))[1][0], f"SAME ontology: {self.first[:12]}; 1 local file that git ignores")
+        self.put("skills/ontology/licensed/b.md", "x\n")
+        self.put("skills/ontology/SKILL.md", "Newer.\n")
+        out = self.check(self.profile(ontology=self.first))[1]
+        self.assertTrue(out[0].endswith("; 1 file differs, with changes that are not committed; 2 local files that git ignores"), out)
+
+    def test_no_program_that_the_checkout_names_is_run(self):
+        ran = self.dir / "ran"
+        self.put(".gitattributes", "SKILL.md filter=mark diff=mark\n")
+        for key in ("core.fsmonitor", "filter.mark.clean", "filter.mark.smudge", "diff.mark.command", "diff.external", "gpg.program", "core.pager"):
+            self.git("config", key, f"touch '{ran}'; cat")
+        self.git("config", "log.showSignature", "true")
+        self.put("skills/ontology/SKILL.md", "Edited.\n")
+        code, out, _ = self.check(self.profile(ontology=self.first))
+        self.assertEqual((code, out[0].split(";")[1], ran.exists()), (1, " 1 file differs, with changes that are not committed", False))
+
+    def test_a_partial_clone_fetches_nothing(self):
+        self.put("skills/ontology/SKILL.md", "Newer.\n")
+        now = self.commit("Newer")
+        clone = self.dir / "clone"
+        self.git("clone", "-q", "--no-hardlinks", str(self.repo), str(clone), at=self.dir)
+        self.git("config", "remote.origin.promisor", "true", at=clone)
+        self.git("config", "remote.origin.partialclonefilter", "blob:none", at=clone)
+        lost = clone / ".git" / "objects" / self.first[:2] / self.first[2:]
+        if not lost.exists():       # this git packed the clone
+            pack = next((clone / ".git" / "objects" / "pack").glob("*.pack"))
+            data = pack.read_bytes()
+            for old in pack.parent.glob("pack-*"):
+                old.chmod(0o600)
+                old.unlink()
+            subprocess.run(["git", "-C", str(clone), "unpack-objects", "-q"], input=data, check=True)
+        lost.chmod(0o600)
+        lost.unlink()
+        before = sorted(str(p) for p in (clone / ".git").rglob("*"))
+        code, out, _ = self.check(self.profile(ontology=self.first), clone / "skills")
+        self.assertEqual((code, out[0]), (1, f"UNKNOWN ontology: installed {now[:12]}; the recorded version names no single commit of that checkout"))
+        self.assertEqual(sorted(str(p) for p in (clone / ".git").rglob("*")), before)
+
+    def test_a_branch_or_tag_with_the_name_of_a_commit_does_not_count(self):
+        self.git("branch", "cafe1234")
+        self.assertEqual(self.check(self.profile(ontology="cafe1234"))[1][0].split(" ")[0], "UNKNOWN")
+        self.put("skills/ontology/SKILL.md", "Newer.\n")
+        self.commit("Newer")
+        self.git("tag", self.first[:7])
+        self.assertEqual(self.check(self.profile(ontology=self.first[:7]))[1][0].split(" ")[0], "CHANGED")
+
+    def test_files_as_they_were_recorded_are_the_same_whatever_git_says_of_them(self):
+        self.put("skills/ontology/rule.py", "pass\n")
+        old = self.commit("Add a rule")
+        self.git("rm", "-q", "skills/ontology/rule.py")
+        self.commit("Drop the rule")
+        self.put("skills/ontology/rule.py", "pass\r\n")          # not staged, and as git writes it on Windows
+        self.put("skills/ontology/scripts/__pycache__/x.pyc", "x")
+        self.put("skills/ontology/.DS_Store", "x")
+        self.assertEqual(self.check(self.profile(ontology=old))[1][0].split(" ")[0], "MOVED")
+
+    def test_an_older_installed_copy_names_what_it_lacks(self):
+        self.put("skills/ontology/SKILL.md", "Newer.\n")
+        now = self.commit("A newer rule")
+        self.git("checkout", "-q", self.first)
+        self.assertEqual(self.check(self.profile(ontology=now))[1][1], "  not in the installed copy: A newer rule")
+
+    def test_a_change_made_in_a_merge_is_named(self):
+        branch = self.git("branch", "--show-current").strip()
+        self.git("checkout", "-q", "-b", "side")
+        self.put("skills/ontology/side.md", "x\n")
+        self.commit("Side work")
+        self.git("checkout", "-q", branch)
+        self.put("other.md", "x\n")
+        self.commit("Other work")
+        self.git("merge", "-q", "--no-commit", "side")
+        self.put("skills/ontology/SKILL.md", "Merged.\n")
+        self.commit("Merge the side work")
+        self.assertEqual(self.check(self.profile(ontology=self.first))[1][1:3], ["  Merge the side work", "  Side work"])
+
     def test_a_long_history_is_cut_and_says_so(self):
         for i in range(12):
             self.put("skills/ontology/SKILL.md", f"{i}\n")
@@ -151,12 +250,38 @@ class NotKnown(Host):
 
 class Package(Host):
     def test_a_staged_package_gives_its_own_version(self):
-        package = self.dir / "package"
-        shutil.copytree(self.skills, package / "skills")
-        (package / "candidate.json").write_text(json.dumps({"version": "1.4.0"}), encoding="utf-8")
+        package = self.package()
         self.assertEqual(self.check(self.profile(ontology="1.4.0"), package / "skills")[:2], (0, ["SAME ontology: 1.4.0", "NOT LISTED ontology-validation: installed, and the profile does not name it"]))
         code, out, _ = self.check(self.profile(ontology="1.3.0"), package / "skills")
         self.assertEqual((code, out[0]), (1, "CHANGED ontology: recorded 1.3.0, installed 1.4.0"))
+        (package / "skills" / "ontology" / "SKILL.md").write_text("Edited.\n", encoding="utf-8")
+        code, out, _ = self.check(self.profile(ontology="1.4.0"), package / "skills")
+        self.assertEqual((code, out[0]), (1, "CHANGED ontology: installed 1.4.0; 1 file differs from the package's own list"))
+
+    def package(self, **changes):
+        package = self.dir / "package"
+        shutil.copytree(self.skills, package / "skills", dirs_exist_ok=True)
+        files = {p.relative_to(package).as_posix(): {"sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+                 for p in package.rglob("*") if p.is_file() and p.name != "candidate.json"}
+        lock = {"format": "ontology-candidate/1", "version": "1.4.0", "skills": ["ontology", "ontology-validation"], "files": files,
+                "external_files": {}, **changes}
+        (package / "candidate.json").write_text(json.dumps(lock), encoding="utf-8")
+        return package
+
+    def test_a_record_that_does_not_list_the_skill_or_cannot_be_read_is_no_version(self):
+        for changes in ({"skills": []}, {"format": "x"}, {"version": 1}, {"files": []}):
+            out = self.check(self.profile(ontology="1.4.0"), self.package(**changes) / "skills")[1]
+            self.assertTrue(out[0].startswith("UNKNOWN ontology: "), out)
+        (self.dir / "package" / "candidate.json").write_text("[" * 100000, encoding="utf-8")
+        self.assertTrue(self.check(self.profile(ontology="1.4.0"), self.dir / "package" / "skills")[1][0].startswith("UNKNOWN "))
+        out = self.check(self.profile(ontology="1.4.0"), self.package(version="1.0\nSAME ontology: 1.4.0") / "skills")[1]
+        self.assertEqual(out[0], "CHANGED ontology: recorded 1.4.0, installed 1.0?SAME ontology: 1.4.0")
+
+    def test_a_record_beside_a_checkout_does_not_stand_for_it(self):
+        self.put("skills/ontology/SKILL.md", "Edited.\n")
+        self.put("candidate.json", json.dumps({"format": "ontology-candidate/1", "version": self.first, "skills": ["ontology"], "files": {},
+                                               "external_files": {}}))
+        self.assertEqual(self.check(self.profile(ontology=self.first))[0], 1)
 
 
 class Command(unittest.TestCase):
@@ -164,10 +289,16 @@ class Command(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             profile = Path(folder) / "tools.toml"
             profile.write_text("tools = 'ontology-tools/1'\n[[skill]]\nname = 'ontology'\nversion = 'x'\n", encoding="utf-8")
+            for name in ("check_tools.py", "request.py"):
+                shutil.copy(HERE / name, folder)
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+            r = subprocess.run([sys.executable, "check_tools.py", "tools.toml", "--skills", str(HERE.parents[1])], cwd=folder,
+                               capture_output=True, text=True, encoding="utf-8", env=env)
+            self.assertEqual((r.returncode, r.stdout.split(":")[0], r.stderr), (1, "UNKNOWN ontology", ""))
+            self.assertEqual(sorted(os.listdir(folder)), ["check_tools.py", "request.py", "tools.toml"])
             r = subprocess.run([sys.executable, str(HERE / "check_tools.py"), "tools.toml"], cwd=folder, capture_output=True,
                                text=True, encoding="utf-8")
             self.assertEqual((r.returncode, r.stdout.split(":")[0], r.stderr), (1, "UNKNOWN ontology", ""))
-            self.assertEqual(os.listdir(folder), ["tools.toml"])
 
 
 if __name__ == "__main__":
