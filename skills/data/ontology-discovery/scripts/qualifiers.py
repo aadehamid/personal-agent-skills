@@ -19,7 +19,8 @@ limit. Give at least one of
                 block, and the report says so
   --claims      many claims about this source, as files and folders. The document is read for all of them together, and what stands in no
                 claim is listed once for all of them. quoted_by names the claims behind each sentence, and a limit that
-                only some of them quote is listed for the others. Give only claims that one route allows: the
+                only some of them quote is listed for the others. At least one must quote this source; one that does
+                not is named under SKIPPED and not read. Give only claims that one route allows: the
                 report shows them side by side. Nothing is kept from one run for the next
 The tool needs no spaCy. Restricted lines, and lines that repeat restricted material, are not read, as in extract.py.
 
@@ -553,7 +554,9 @@ def unlinked(limits, spans, owners):
         by = [cid for cid, places in owners.items() if any(span in places for span in held)]
         if not held:
             where = "in no claim that was read"
-        elif by and len(by) < len(owners):
+        elif owners and not by:
+            where = "in a candidate, and quoted by no claim that was read"
+        elif len(by) < len(owners):
             where = f"quoted by {', '.join(by)} and by no other claim that was read"
         else:
             continue
@@ -741,8 +744,9 @@ def compare(args):
     sources = tc.read_sources(args.sources)
     (*first, page), (*second, other_page) = (one_claim(args.compare[i], args.compare[i + 1], sources, w)
                                              for i, w in ((0, "first"), (2, "second")))
-    lines, code, found, outside = [], 0, [], []
+    lines, code, found, outside, began = [], 0, [], [], []
     for name, (entry, report) in (("FIRST", first), ("SECOND", second)):
+        began.append(len(lines))
         near = beside(entry, report["sentences"])
         known = {tuple(s["chars"]) for s in near}
         rest = [s for s in report["sentences"] if tuple(s["chars"]) not in known and not touches(s, entry["chars"])]
@@ -768,6 +772,7 @@ def compare(args):
             tc.spaced(s["text"]).casefold() for s in (*near, *dated)
             if not any(touches(s, e["chars"]) for e in other)}})
         outside.append(any(any(effective(s["qualifiers"])) for s in (*near, *dated)))
+    began.append(len(lines))
     if first[1]["cues"]["sha256"] != second[1]["cues"]["sha256"]:
         code = 1
         lines.append("The two reports used different cues files, so a difference, or none, may come from the cues.")
@@ -793,9 +798,12 @@ def compare(args):
             lines.append(f"{name} on {args.on}, by the dates found in it: {state}; a person confirms" + (
                 ", with the effective date outside the claim" if apart else ""))
     # What is restricted may have grown since the reports were written.
+    text = "".join(tc.visible(line) + "\n" for line in lines)
     for p in (page, other_page):
-        tc.refuse_repeats("comparison", lines, p.names, p.runs)
-    return code, "".join(tc.visible(line) + "\n" for line in lines)
+        for which, a, b in (("first", *began[:2]), ("second", *began[1:])):
+            tc.refuse_repeats(f"part of the comparison on the {which} report", lines[a:b], p.names, p.runs)
+        tc.refuse_repeats("comparison", [*lines, text], p.names, p.runs)
+    return code, text
 
 
 def effective(qualifiers):

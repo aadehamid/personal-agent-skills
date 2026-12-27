@@ -625,7 +625,20 @@ class Many(Base):
         self.assertIn("Zebra", desk.compare("many.json", "2", "many.json", "2")[1])
         desk.source("R1", "closed.md", "Zebra tariffs apply to seven overseas partner banks.\n", access="restricted")
         code, out = desk.compare("many.json", "2", "many.json", "2")
-        self.assertEqual((code, out), (2, "ERROR the comparison would repeat restricted text; nothing was written\n"))
+        self.assertEqual((code, out), (2, "ERROR the part of the comparison on the first report would repeat restricted text; nothing was written\n"))
+        code, out = desk.compare("many.json", "1", "many.json", "2")
+        self.assertIn("on the second report would repeat", out)
+
+    def test_a_comparison_is_searched_as_it_would_be_printed(self):
+        for points, secret in (('["Zebra tariffs apply", "seven overseas partner banks"]', "Zebra tariffs apply\n   note: the claim"),
+                               ('["Zebra\\u200b tariff"]', "Zebra\\u200b tariff")):
+            with self.subTest(points):
+                desk = self.desk()
+                self.put(desk, "C2", "The form is blue.", "form is blue", 3, more=f"open_points = {points}\n")
+                self.assertEqual(desk.read("--claims", "claims", report="many.json")[0], 1)
+                desk.source("R1", "closed.md", secret + "\n", access="restricted")
+                code, out = desk.compare("many.json", "2", "many.json", "2")
+                self.assertEqual((code, out), (2, "ERROR the comparison would repeat restricted text; nothing was written\n"))
 
     def test_a_candidate_is_read_with_the_claims(self):
         desk = self.desk("# Loans", "> The clerk must sign the form.", *self.LINES[2:])
@@ -639,6 +652,9 @@ class Many(Base):
         report = desk.read("--claims", "claims/C1.toml", "claims/C2.toml", "--candidates", "S1.json")[2]
         self.assertEqual(next(e["from"] for e in report["claims"] if e["lines"][0] == 3), ["candidate 1", "claim C2 passage 1"])
         self.assertTrue(any(x.startswith("line 3, quoted by C2 and by no other claim that was read") for x in report["to_review"]))
+        desk = self.desk(*self.LINES[:4], "> " + self.LINES[4], self.LINES[5])
+        report = desk.read("--claims", "claims", "--candidates", "S1.json")[2]
+        self.assertTrue(any(x.startswith("line 5, in a candidate, and quoted by no claim that was read") for x in report["to_review"]))
 
 
 class Dates(Base):
