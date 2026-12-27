@@ -83,14 +83,16 @@ missing entry skill included, allows nothing.
 
 With more than one target, each grant names the targets it covers. The roster can limit a holder to files and
 folders, so that the steward of one source cannot grant on another's. The tool cannot know that a limit was
-forgotten: when the roster has several holders and one named in a grant has no limit, the route prints a `NOTE`.
+forgotten: when the roster has several holders and the entry of one named in a grant has no
+`targets`, the route prints a `NOTE`.
 The agent asks the owner before it goes on, and records the answer in the roster: `targets = 'all'`, or the
 holder's files and folders. Two more things are outside what the tool can see. It records
 grants and no refusals, so another holder with authority over the same source could still grant what its steward
 refused. It compares names and opens no target, so a link inside a steward's folder can lead out of it. `SKILL.md`
 tells the agent what to do about both.
 
-A request may hold no grants yet, and a roster no holders. The route then exits 1 and names each missing action.
+A request may hold no grants yet, and a roster no holders. Without grants, the route exits 1 and names each
+permitted action that is missing. A grant while the roster is empty is unknown authority.
 Exit 2 always means that a file is not valid.
 
 One thing needs no grant: new work may search public vocabularies online for terms to reuse. The route prints it as
