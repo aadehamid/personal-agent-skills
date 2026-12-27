@@ -187,8 +187,9 @@ set `UV_PYTHON` to a compatible version for this session.
   skill. Read, extract and draft include none of these. A delegate gives only the sign-offs that the owner's written
   delegation names, and needs `approve` in the roster to sign words or patterns. An agent proposes and never signs: write
   no name that did not sign, and no placeholder.
-- **A quotation is the source's words, at the lines you cite.** Copy it character for character; spacing may
-  differ. When the check reports a mismatch, fix the quote or the lines from the source. Never edit the source to
+- **A quotation is the source's words, at the lines you cite.** Copy it character for character, on one
+  line. Where the source breaks a line, write one space, and cite every line the words are on: `lines = [1, 2]` for
+  words that start on line 1 and end on line 2. When the check reports a mismatch, fix the quote or the lines from the source. Never edit the source to
   match the quote.
 - **Unreadable stays unresolved.** A missing or changed file, lines past the end, or bytes that are not text
   produce no wording. Report them as unresolved, and never reconstruct the words yourself.

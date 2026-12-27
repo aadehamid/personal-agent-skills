@@ -178,6 +178,23 @@ class Base(unittest.TestCase):
         return report
 
 
+class OverTwoLines(Base):
+    def test_a_definition_over_two_lines_is_written_with_one_space(self):
+        for quote, code, status in (("the amount a borrower owes the bank today", 1, "verified"),
+                                    ("the amount a borrower owes a bank today", 1, "mismatch"),
+                                    ("the amount a borrower\nowes the bank today", 2, None)):
+            with self.subTest(quote):
+                p = Project(self)
+                p.rewrite("G1", "# Lending glossary\nExposure is the amount a borrower\nowes the bank today.\n")
+                p.q["term"]["definition"] = [{"source": "G1", "lines": [2, 3], "quote": quote}]
+                got, out, report = p.check()
+                self.assertEqual(got, code, out)
+                if report is None:
+                    self.assertIn("write a line break or tab in the source as one space", out)
+                else:
+                    self.assertEqual(report["term"]["definition"][0]["status"], status)
+
+
 class SameLabel(Base):
     """A shared label is never evidence of a shared meaning."""
 

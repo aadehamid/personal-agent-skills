@@ -410,6 +410,9 @@ def read_passages(tables, where, sources, note=False):
             raise Invalid(f"{w}: its source is not in the sources record")
         if sources[b["source"]]["kind"] == "workbook":
             raise Invalid(f"{w}: its source is a workbook, which has cells, not lines; read it with workbook.py")
+        if isinstance(b["quote"], str) and ONE_LINE_BREAKERS.search(b["quote"]):
+            raise Invalid(f"{w} quote must be text on one line: write a line break or tab in the source as one space, and cite "
+                          "every line the words are on")
         quote = text(b["quote"], f"{w} quote")
         if sum(ch.isalnum() for ch in quote) < 3:
             raise Invalid(f"{w}: the quote must hold at least three letters or digits to be checked")

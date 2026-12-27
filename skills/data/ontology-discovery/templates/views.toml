@@ -3,6 +3,7 @@
 # words. Run
 #   uv run --no-project --python=">=3.11" python scripts/views.py --sources sources.toml --record views.toml --report <new-file>.json
 # A PDF source also needs --with pypdf==7.4.2 after uv run.
+# A quote is on one line. Where the source breaks a line, write one space and cite both lines, such as lines = [2, 3].
 # The docstring of scripts/views.py explains each field, and when a use is ready to model.
 views = 'ontology-views/1'
 id = 'V1'

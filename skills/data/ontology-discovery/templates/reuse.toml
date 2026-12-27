@@ -3,6 +3,7 @@
 # its lines and exact words. Run
 #   uv run --no-project --python=">=3.11" python scripts/reuse.py --sources sources.toml --question reuse.toml --report <new-file>.json
 # A PDF source also needs --with pypdf==7.4.2 after uv run.
+# A quote is on one line. Where the source breaks a line, write one space and cite both lines, such as lines = [2, 3].
 # The docstring of scripts/reuse.py explains each field and what a ruling needs.
 reuse = 'ontology-reuse/1'
 id = 'R1'
