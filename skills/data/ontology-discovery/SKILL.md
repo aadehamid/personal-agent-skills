@@ -117,6 +117,9 @@ set `UV_PYTHON` to a compatible version for this session.
    When definitions disagree, record the conflict: offer `wayfinder` for the open decision and `grill-with-docs` to put
    the alternatives to the expert, and run either only after an explicit yes. Without them, or when you may not publish
    to a tracker, keep a local record and link it. Start research agents only with permission.
+   Finding a term in this project's documents does not show who wrote it. Where the project did, cite the words that say
+   so under `[[alternative.ownership]]`. Until then the report says "not established", and `map` and `import` need a
+   licence. An empty `missing` list says that the tool found nothing else missing. It is not a permission.
    Give the expert the report. It lists each ruling they could give and what that ruling still lacks. Ask them to answer
    in writing: the line they choose, copied from the report, then their reasons. Save their answer, and nothing else, as
    an `interview` source that names them as the authority roster does. Add `[ruling]`, and run again with

@@ -427,7 +427,7 @@ class Registry(Base):
         p = Project(self).alternatives(Project.risk(), by={1: ("owner",)})
         p.rewrite("F-owner", "HTTP 503\n")
         entry = self.state(p.rule("map"), "blocked", "registry")["alternatives"][0]
-        self.assertEqual((entry["found_by"], entry["own"]), ([], False))
+        self.assertEqual((entry["found_by"], entry["ownership"]["status"]), ([], "not established"))
 
 
 class Ruling(Base):
@@ -676,18 +676,73 @@ class Licence(Base):
             self.assertEqual(report["decision"]["state"], "recorded")
             self.assertEqual(any("alternative 2: no licence was read" in x for x in report["to_review"]), listed)
 
-    def test_our_own_term_needs_no_licence_but_the_reviewer_is_told(self):
-        a = Project.risk()
+    WROTE = "The lending team wrote this glossary itself."
+
+    def unlicensed(self, by, proof=None, **changes):
+        """A project whose alternative has no licence, found in these places, with this proof of who wrote it."""
+        a = Project.risk(**changes)
         for key in ("licence", "allows", "licence_basis"):
             a.pop(key)
-        code, out, report = Project(self).alternatives(a, by={1: ("owner",)}).rule("map").check()
-        self.assertEqual((code, report["decision"]["state"]), (1, "recorded"), out)
-        self.assertTrue(any("licence" in line for line in report["to_review"]))
-        p = Project(self).alternatives(a, by={1: ("owner", "industry")})    # a public term the owner listed too
-        self.state(p.rule("map"), "blocked", "licence")
-        p = Project(self).alternatives(a, by={1: ("owner", "industry")})    # also when that result cannot be read
-        p.rewrite("F-industry", "HTTP 503\n")
-        self.assertFalse(self.state(p.rule("map"), "blocked", "licence")["alternatives"][0]["own"])
+        p = Project(self)
+        p.source("O1", "origin.md", f"# About the glossary\n{self.WROTE}\nSome terms come from the Risk Board.\n")
+        if proof:
+            a["ownership"] = [proof]
+        return p.alternatives(a, by={1: by})
+
+    def rights(self, p):
+        report = p.check("rights.json")[2]
+        (p.dir / "rights.json").unlink()
+        lacks = {o["outcome"]: o["missing"] for o in report["options"]}
+        return report["alternatives"][0]["ownership"]["status"], lacks["map"], lacks["import"]
+
+    def test_where_a_term_was_found_gives_no_right_to_use_it(self):
+        lacks = ["alternative 1: no licence was read that allows this use, and nothing cited shows that the project "
+                 "wrote the wording"]
+        for by in (("local",), ("owner",), ("local", "owner"), ("local", "publisher"), ("publisher",)):
+            with self.subTest(by):
+                self.assertEqual(self.rights(self.unlicensed(by)), ("not established", lacks, lacks))
+                for outcome in ("map", "import"):
+                    report = self.state(self.unlicensed(by).rule(outcome), "blocked", "no licence was read")
+                    self.assertTrue(any("who wrote the wording is not established" in x for x in report["to_review"]))
+                self.state(self.unlicensed(by).rule("reject"), "recorded")
+
+    def test_evidence_that_the_project_wrote_it_does_wherever_it_was_found(self):
+        for by in (("local",), ("owner",), ("local", "publisher"), ("publisher",)):
+            with self.subTest(by):
+                proof = passage("O1", 2, self.WROTE)
+                self.assertEqual(self.rights(self.unlicensed(by, proof)), ("evidence cited", [], []))
+                report = self.state(self.unlicensed(by, proof).rule("map"), "recorded")
+                self.assertIn("alternative 1: no licence was read; check that the ownership evidence shows that the project "
+                              "wrote this wording", report["to_review"])
+
+    def test_the_owner_can_say_so_in_an_interview(self):
+        p = self.unlicensed(("local",), passage("I2", 1, "We wrote that definition"))
+        p.source("I2", "owner.txt", "We wrote that definition ourselves.\n", kind="interview", speaker="steward",
+                 attribution="named", date="2026-12-20", scope="lending")
+        self.assertEqual(self.rights(p), ("evidence cited", [], []))
+
+    def test_words_that_are_not_there_or_come_from_a_registry_are_no_evidence(self):
+        self.assertEqual(self.rights(self.unlicensed(("local",), passage("O1", 2, "The project owns this.")))[0], "not established")
+        p = self.unlicensed(("local",), passage("F-registry", 1, "Search of the registry list"))
+        self.assertEqual(self.rights(p)[0], "not established")
+
+    def test_the_definition_itself_is_no_evidence_of_who_wrote_it(self):
+        code, out, _ = self.unlicensed(("local",), passage("V1", 2, OWED)).check()
+        self.assertEqual(code, 2)
+        self.assertIn("ownership must cite words that say who wrote the definition, not the definition", out)
+
+    def test_restricted_evidence_of_who_wrote_it_is_withheld_and_gives_nothing(self):
+        p = self.unlicensed(("local",), passage("P1", 2, "The board wrote the secret glossary"))
+        p.source("P1", "private.md", "# Private\nThe board wrote the secret glossary.\n", access="restricted")
+        code, out, report = p.check()
+        self.assertEqual(report["alternatives"][0]["ownership"]["status"], "withheld", out)
+        self.assertNotIn("secret", json.dumps(report) + out)
+        self.assertTrue(next(o for o in report["options"] if o["outcome"] == "map")["missing"])
+
+    def test_changed_evidence_of_who_wrote_it_needs_a_new_ruling(self):
+        p = self.unlicensed(("local",), passage("O1", 2, self.WROTE)).rule("map")
+        p.rewrite("O1", f"# About the glossary\n{self.WROTE}\nCorrected: the Risk Board did.\n")
+        self.state(p, "blocked")
 
     def test_the_version_comes_from_the_source_that_was_read(self):
         report = Project(self).check()[2]

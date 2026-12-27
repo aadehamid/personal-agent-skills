@@ -61,6 +61,14 @@ source = 'V1'
 lines = [4, 4]
 quote = 'CC BY 4.0, free to share and adapt with attribution.'
 
+# Only when the project wrote the definition's wording itself: the words that say so, such as an author line, a change
+# record or the owner's answer in an interview. Finding the term in the project's own documents shows nothing about that.
+# With this evidence the term needs no licence.
+# [[alternative.ownership]]
+# source = 'G2'
+# lines = [3, 3]
+# quote = 'Written by the lending team.'
+
 # When definitions disagree: a link to the local record of the open decision, and the research it waits for.
 [conflict]
 statement = 'The board counts lending to companies; we do not.'

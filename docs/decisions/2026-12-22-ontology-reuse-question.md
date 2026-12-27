@@ -27,7 +27,7 @@ The design below is the agent's, made under a standing delegation from the owner
 - **A shared label with another meaning needs a conflict record.** It links a local record of the open decision and the research it waits for. A ruling waits until that research is done.
 - **The report offers the rulings, and the expert picks one.** It lists each possible ruling as a line, such as "R1 map 1" and a digest, with what that ruling still lacks. The expert answers in writing: that line, then their reasons. The answer is a source of its own, with the expert as its named speaker, and the authority roster must let them approve. The first line must be that line and nothing else, apart from spaces at its ends, so words about one thing cannot support another.
 - **The digest covers all the evidence.** It is made from the question, everything the report shows and the content of each cited source. A new version, a changed search result, or a source that becomes readable changes the digest, and the expert must rule again.
-- **Reuse needs a licence that was read** and that allows the use. The project's own terms are exempt, and the report asks a person to check that the wording is the project's own.
+- **Reuse needs a licence that was read** and that allows the use. The project's own terms are exempt, and the report asks a person to check that the wording is the project's own. (Amended on 26 December 2026, below.)
 - **Restricted evidence leaves a number.** An alternative whose definition is restricted shows its number and nothing else, and no ruling can rest on it.
 - The rule for what a proposed correspondence is worth is a pure function, confirmed with CrossHair. A test also covers every combination of its facts.
 
@@ -50,3 +50,16 @@ The design below is the agent's, made under a standing delegation from the owner
 
 Note, 2026-12-24: [Quoting a Word, PowerPoint, email or PDF file itself](2026-12-24-document-evidence.md) amends the point about PDF files. This tool now verifies a definition in a PDF, Word, PowerPoint, email or
 WebVTT file. One in a workbook or a scan still cannot be verified.
+
+## Amendment, 26 December 2026: where a term was found and who wrote it
+
+This is the agent's account. A project that uses the skill reported that a term found only in its own documents was marked as the project's own, although another party may have written the wording. Mapping it then lacked nothing, and only a line for review asked for a check. The agent reproduced this with made-up terms and found that `import` had the same gap, and that an expert's ruling on either was recorded without a licence.
+
+The owner has approved fixing reported problems. [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- The place of a search no longer says who owns a term. The report's `own` field is gone, so a program that read it fails instead of reading a wrong answer.
+- An alternative can cite `ownership` passages: words that say the project wrote the definition. The tool opens them like any other passage. An interview counts, because the owner may be the only one who knows. A registry's words do not count, and neither does the definition itself.
+- Without that evidence or a licence that allows the use, `map` and `import` list the gap under `missing`, and a ruling on them is blocked. `reject` and `gap` never needed a licence and still do not.
+- With the evidence, a person still checks that it shows what it is cited for. The tool cannot judge that.
+
+This is stricter: a project that maps its own terms has to cite that evidence once for each term. A ruling recorded before this change has to be given again, because the report that it was made on has changed.
