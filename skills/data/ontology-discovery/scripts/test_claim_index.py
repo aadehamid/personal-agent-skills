@@ -39,11 +39,11 @@ class Index(unittest.TestCase):
         self.trace()
         code, out, err = self.call()
         self.assertEqual((code, err), (0, ""))
-        for line in ("3 claims. This index approves none of them.", "| open | 1 | C1 |", "| accepted-for-review | 0 | none |",
-                     "| C1 | open | nobody | S1 | yes | 0 | 0 | 0 |", "| C2 | disputed | nobody | S2, S1 | no | 1 | 1 | 1 |",
-                     "| C3 | rejected | nobody | S1 | no | 0 | 1 | 0 |",
+        for line in ("3 claims. This index approves none of them.", "| open | 1 | C1 |", "| accepted-for-review | 0 | - |",
+                     "| C1 | open | - | S1 | yes | 0 | 0 | 0 |", "| C2 | disputed | - | S2, S1 | no | 1 | 1 | 1 |",
+                     "| C3 | rejected | - | S1 | no | 0 | 1 | 0 |",
                      r"| S1 | Loans \| \*the\* rule | S1 version 4 | C1, C3 | C2 | - |",
-                     "| S2 (a copy of S1) | S2 title | S2 version 4 | C2 | none | - |"):
+                     "| S2 (a copy of S1) | S2 title | S2 version 4 | C2 | - | - |"):
             self.assertIn(line, out.splitlines())
         self.assertNotIn("R1", out)
 
@@ -114,6 +114,7 @@ class Index(unittest.TestCase):
         self.trace()
         good = json.loads(self.packets.read_text(encoding="utf-8"))
         for change in (lambda r: r["claims"].clear(), lambda r: r["claims"].append(r["claims"][0]),
+                       lambda r: r["claims"][0].update(basis=[]), lambda r: r["claims"][0].update(withheld=3),
                        lambda r: r["claims"][0]["claim"].update(id="C|D"), lambda r: r["claims"][0]["claim"].update(disposition="approved"),
                        lambda r: r["claims"][0]["basis"][0]["locator"].update(title="\ud800")):
             bad = json.loads(json.dumps(good))

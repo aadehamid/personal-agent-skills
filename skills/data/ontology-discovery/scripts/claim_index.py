@@ -21,8 +21,9 @@ for what the packet shows is given as out of date, and one for another dispositi
 This tool reads no source, so it cannot screen the index for restricted text as the trace screens its report. When the
 sources record holds restricted material, a person with access looks at the index before it is shared.
 
-Without an option the index is printed. --write writes it to a new file, or over an earlier index that this tool wrote
-and nobody edited: its last line is the sha256 of the lines above it.
+Without an option the index is printed. --write writes it to a new file, or over an earlier index. An index
+starts with a line of its own and ends with the sha256 of the lines above it, so another file and an edited index are
+kept. Somebody who computes that digest for a text of their own is not stopped.
 --check compares a file with the index and writes nothing; line ends do not count.
 
 Exit codes: 0 done, or the file is the current index; 1 the file is not the current index; 2 invalid input, a file that
@@ -42,6 +43,7 @@ import trace_claim as tc  # noqa: E402
 
 FIRST = "<!-- Written by claim_index.py from the report of a trace. Do not edit it: write it again. -->"
 LIMIT = 256 << 20
+NONE = "-"      # no id: an id starts with a letter or a digit
 PAGE = re.compile(r"\b(page|slide)s? (\d+(?:, \d+)*)\b")     # "comment 1 on page 3", "slides 1, 2"
 
 
@@ -60,14 +62,14 @@ def ident(value):
 def marked(claim):
     mark = claim.get("mark")
     if not mark:
-        return "nobody"
+        return NONE
     notes = ([] if mark["current"] else ["out of date"]) + (
         [f"as {mark['disposition']}"] if mark["disposition"] != claim["disposition"] else [])
     return plain(f"{mark['by']}, {mark['date']}" + (f" ({', '.join(notes)})" if notes else ""))
 
 
 def listed(ids):
-    return ", ".join(map(ident, ids)) or "none"
+    return ", ".join(map(ident, ids)) or NONE
 
 
 def spans(numbers):
@@ -103,9 +105,12 @@ def index(packets):
             for place in loc.get("places", ()):
                 for kind, numbers in PAGE.findall(place):
                     source["places"].setdefault(kind, set()).update(map(int, numbers.split(", ")))
+        withheld = sum(item["status"] == "withheld" for _, item in passages)
+        if not packet["basis"] or packet["withheld"] != withheld or [s["id"] for s in packet["sources"]] != sorted(cited):
+            raise ValueError        # the report contradicts itself, so somebody changed it
         rows.append([ident(cid), claim["disposition"], marked(claim), listed(cited), "yes" if packet["exception"] else "no",
                      str(len(packet["contrary"])), str(len(tc.unverified(packet))),
-                     str(sum(item["status"] == "withheld" for _, item in passages))])
+                     str(withheld)])
     if len({row[0] for row in rows}) != len(rows) or not rows:
         raise ValueError
     out = [FIRST, "# Claims", "", f"{len(packets)} claim{'s' * (len(packets) != 1)}. This index approves none of them.", "",
@@ -117,7 +122,7 @@ def index(packets):
         return [*out, "No passage of a source is shown."]
     return out + table(["Source", "Title", "Version", "Cited by", "Cited as contrary evidence by", "Pages or slides cited"], [
         [ident(sid) + (f" (a copy of {ident(s['from'])})" if s["from"] else ""), plain(s["title"]), plain(s["version"]), listed(s["for"]),
-         listed(s["against"]), "; ".join(f"{kind}s {spans(n)}" for kind, n in s["places"].items()) or "-"]
+         listed(s["against"]), "; ".join(f"{kind}s {spans(n)}" for kind, n in s["places"].items()) or NONE]
         for sid, s in sorted(sources.items())])
 
 

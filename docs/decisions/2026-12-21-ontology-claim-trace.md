@@ -118,6 +118,6 @@ The owner has approved fixing reported problems: "please you have my approval to
 
 - `scripts/claim_index.py` writes the index from the report of a trace of all the claims. It reads no source and no claim file, and a withheld passage names no source. It cannot screen the index for restricted text, so a person with access looks at the index before it is shared when the record holds such material.
 - `--check` tells whether a written index is still current, for the project's check script. The index is as current as the report it is made from, so the check traces the claims first.
-- `--write` replaces only an index that the tool wrote and nobody edited. The last line of an index is the digest of the lines above it.
+- `--write` replaces an index and keeps any other file. The last line of an index is the digest of the lines above it, so an index that somebody edited is kept too. The digest guards against a mistake, not against somebody who computes it for another text.
 - For a PDF the index gives the pages that hold a cited passage. The project asked for the chapters. The report does not hold them, and a file does not always say where its chapters start.
 - The skill now tells the agent to link to the index, and to keep counts, ranges and lists of coverage out of other documents.
