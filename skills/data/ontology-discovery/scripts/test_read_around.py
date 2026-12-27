@@ -119,6 +119,29 @@ class Around(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("S1: parts of the file were not read (", out)
 
+    def test_the_note_under_a_table_that_ends_in_a_table(self):
+        raw = word("<w:tbl><w:tr><w:tc>" + para("Head") + "</w:tc></w:tr><w:tr><w:tc>" + para("Release") + table([["nested"]] * 10)
+                   + "</w:tc></w:tr></w:tbl>" + para("Only in May"))
+        reading = documents.read(raw, "docx")
+        self.p.source("S1", "t.docx", raw, format="docx", reading=reading.digest())
+        code, out, _ = self.read(self.cite(reading.lines.index("Release") + 1, "Release"))
+        self.assertEqual(code, 0)
+        self.assertIn("Only in May", out)
+
+    def test_a_heading_of_any_depth(self):
+        self.p.source("S1", "a.md", "####### Policy\nOnly in May\n\n" + "x\n" * 11 + "Release\n")
+        out = self.read(self.cite(15, "Release"))[1]
+        self.assertIn("####### Policy\n", out)
+        self.assertIn("Only in May\n", out)
+
+    def test_a_rejected_copy_gives_no_lines(self):
+        self.p.source("S1", "a.md", "Release\nLimit\n")
+        self.p.source("S2", "b.md", "Release\nSecret\n", kind="compiled", compiled_from="S1", method="by hand", restricted_lines=[[2, 2]])
+        code, out, _ = self.read(self.cite(1, "Release", "S2"))
+        self.assertEqual(code, 1)
+        self.assertIn("basis 1: S2, rejected\n", out)
+        self.assertNotIn("Secret", out)
+
     def test_the_tool_s_own_note_is_no_repeat(self):
         self.p.source("S1", "a.md", "Release\nSecret\nAfter\n", restricted_lines=[[2, 2]])
         self.p.source("R1", "closed.md", "Some lines here may be withheld, or cannot be read\n", access="restricted")

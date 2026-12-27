@@ -14,7 +14,8 @@ exception, then each passage with its status and these lines of its source:
 Blank lines are not printed. What it cannot find is left to the reader: the headings and tables of a PDF, the headings of
 a Word file, and the footnotes and endnotes that belong to the lines.
 
-A line is not printed when it is restricted, repeats restricted text or a restricted name, or cannot be read. Then that
+A line is not printed when it is restricted, takes part in a repeat of restricted text or of a restricted name, or cannot
+be read. Then that
 passage prints no line numbers, and a note says that something may be missing but not where. Any such line above the
 passage may be a heading, up to the nearest heading with one #, so it counts too. The numbers of other passages can still
 narrow down where such a line is.
@@ -76,15 +77,15 @@ def paragraph(lines, n):
 
 def section(lines, first):
     """The headings above a line, the first paragraph under the nearest one, and each unknown line that may be one."""
-    out, level = [], 7
+    out, level = [], None
     for n in range(first, 0, -1):
         line = lines[n - 1]
         if line is None:
             out.append(n)
         elif ex.HEADING.match(line):
             depth = len(line.strip()) - len(line.strip().lstrip("#"))
-            if depth < level:
-                out += [n, *paragraph(lines, n + 1)] if level == 7 else [n]
+            if level is None or depth < level:
+                out += [n, *paragraph(lines, n + 1)] if level is None else [n]
                 level = depth
         if level == 1:
             break
@@ -113,7 +114,10 @@ def tables(lines, places, first, last):
         within = [n for n, cell in cells.items() if cell[0] == table]
         top = min(int(cells[n][1]) for n in within)
         out |= {n for n in within if cells[n][1] in (row, str(top))}
-        out.update(paragraph(lines, within[-1] + 1))
+        after = within[-1] + 1
+        while after <= len(lines) and (after in cells or lines[after - 1] == ""):     # a table within the last cell
+            after += 1
+        out.update(paragraph(lines, after))
     return out
 
 
@@ -130,13 +134,12 @@ def passage_text(where, item, doc, known, names, runs):
     if item["status"] == "withheld":
         return [f"{where}: withheld; nothing is printed"], False
     sid, (first, last), status = item["locator"]["source"], item["locator"]["lines"], item["status"]
-    cited = f"{where}: {sid}, lines {first}-{last}, {status}"
     if status not in ("verified", "mismatch"):
-        return [cited, f"  The text around it is not printed: {item['reason']}"], False
+        return [f"{where}: {sid}, {status}", f"  The text around it is not printed: {item['reason']}"], False
     wanted = around(known, doc.places, first, last)
     shown = [n for n in wanted if (known[n - 1] or "").strip()]
     whole = None not in (known[n - 1] for n in wanted)
-    head = cited if whole else f"{where}: {sid}, {status}"
+    head = f"{where}: {sid}, {f'lines {first}-{last}, ' if whole else ''}{status}"
     if tc.repeated(" ".join(known[n - 1] for n in shown), names, runs):    # words that meet once a line is left out
         return [head, "  The text around it is not printed: a person with access must read it."], False
     out, previous = [head], None
