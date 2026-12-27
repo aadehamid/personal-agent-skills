@@ -361,6 +361,9 @@ class Check(Case):
         for sessions in (["bad"], [None], [{"session_id": SECRET}], "x"):
             self.put("sessions", {"sessions": sessions})
             self.assertEqual(self.call("discover"), (2, {"refused": "Rex does not list its sessions"}))
+        for blocks in (["bad"], [None], [{"block_id": SECRET, "creator_name": "com.superlogical.terminal"}]):
+            self.put("blocks-aa01", {"blocks": blocks})
+            self.assertEqual(self.call("discover", "--session", S1), (2, {"refused": "Rex does not list the panes of that session"}))
 
 
 class Status(Case):
@@ -388,7 +391,8 @@ class Status(Case):
 
     def test_an_answer_that_makes_no_sense_is_no_answer(self):
         for records in ([record("idle"), record("done")], [{"state": "done"}], [record("done", updated_at="yesterday")],
-                        [record("done", updated_at="2030-01-01T00:00:00")], ["done"], [record(5)]):
+                        [record("done", updated_at="2030-01-01T00:00:00")], ["done"], [record(5)],
+                        [record("done", updated_at="0001-01-01T00:00:00+01:00")], [record("done", id=0)], [record("done", id=[])]):
             with self.subTest(records=str(records)[:60]):
                 self.assertIsNone(self.read(*records))
         for value in ([], {"records": None}, {}):
@@ -407,6 +411,11 @@ class Status(Case):
                      self.event(ONE, "program_status_removed", ids=["a"], reason="clear"),
                      self.event(ONE, "program_status_changed", id="", record=None),
                      self.event(ONE, "clipboard_written", text="program_status_changed"),
+                     self.event(ONE, "program_status_removed", ids="", reason="clear"),
+                     self.event(ONE, "program_status_removed", ids="a", reason="clear"),
+                     *(self.event(ONE, id=other, record=record("done"), reason="report") for other in (0, False, [], {})),
+                     self.event(ONE, id="", record=record("done", updated_at="9999-12-31T23:59:59-01:00"), reason="report"),
+                     b'{"type": "session_event", "payload": "program_status_changed"}\n',
                      good.replace(b"session_event", b"other_event")):
             with self.subTest(line=line[:80]):
                 self.assertIsNone(c.read_event(line, S1, {ONE}))
@@ -916,6 +925,21 @@ class Proof(Case):
                 c.write_json(store.acks / f"{'0' * 16}.json", {"disposition": "probe", "at": c.stamp(c.now()), "by": by})
                 self.assertTrue(c.wake_evidence(config, store).startswith(words))
 
+    def test_a_damaged_file_stops_no_report(self):
+        store = self.store()
+        for path in (self.folder / "health.json", self.folder / "states.json", store.acks / f"{'0' * 16}.json"):
+            path.write_text("[1]", encoding="utf-8")
+        self.assertEqual(self.call("status")[0], 1)
+        self.assertEqual(self.call("check")[0], 0)
+
+    def test_a_stream_that_failed_is_not_healthy(self):
+        self.start()
+        self.wait(lambda: self.call("status")[0] == 0)
+        with mock.patch.object(c, "read_event", side_effect=RuntimeError), mock.patch.object(threading, "excepthook"):
+            self.emit(self.report(ONE, "working", 5))
+            self.wait(lambda: self.call("status")[1]["event_streams"] == [False])
+        self.assertEqual(self.call("status")[0], 1)
+
     def test_the_health_of_a_running_and_of_a_silent_monitor(self):
         self.start()
         self.wait(lambda: self.call("status")[0] == 0)
@@ -955,7 +979,7 @@ class Cleanup(Case):
         self.end()
         (self.folder / "notes.txt").write_text("mine", encoding="utf-8")
         code, report = self.call("cleanup", "--yes", "--discard-pending")
-        self.assertEqual((code, report["left"]), (1, ["notes.txt"]))
+        self.assertEqual((code, report["left"]), (1, ["STOP", "notes.txt"]))
         (self.folder / "notes.txt").unlink()
         self.assertEqual(self.call("cleanup", "--yes")[0], 0)
         self.assertFalse(self.folder.exists())
@@ -963,6 +987,15 @@ class Cleanup(Case):
         for command in (("status",), ("claim", "--by", "fallback"), ("stop",)):      # a schedule that was left behind makes nothing new
             self.assertIn("cleanup removed it", self.call(*command)[1]["refused"])
         self.assertFalse(self.folder.exists())
+
+    def test_a_claim_at_work_or_a_notice_that_just_came_stops_it(self):
+        store = self.store()
+        with store.collecting():
+            self.assertIn("a claim is at work", self.call("cleanup", "--yes")[1]["refused"])
+        answers = iter([{}, {"0" * 16: {}}])
+        with mock.patch.object(c.Store, "pending", lambda _: next(answers)):
+            self.assertIn("came in just now", self.call("cleanup", "--yes")[1]["refused"])
+        self.assertTrue(store.inbox.is_dir())
 
     def test_it_waits_for_no_live_turn(self):
         self.store()

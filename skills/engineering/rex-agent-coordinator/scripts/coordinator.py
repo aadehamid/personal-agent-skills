@@ -91,12 +91,12 @@ def stamp(value):
 
 
 def read_time(text):
-    """A time with an offset, or None."""
+    """A time with an offset, in UTC, or None."""
     try:
         value = dt.datetime.fromisoformat(text)
-    except (TypeError, ValueError):
+        return value.astimezone(dt.timezone.utc) if value.tzinfo else None
+    except (TypeError, ValueError, OverflowError):
         return None
-    return value if value.tzinfo else None
 
 
 def patiently(action):
@@ -130,6 +130,12 @@ def read_json(path):
         return json.loads(patiently(lambda: path.read_text(encoding="utf-8")))
     except (FileNotFoundError, ValueError):
         return None
+
+
+def read_object(path):
+    """The JSON object in the file, or an empty one."""
+    value = read_json(path)
+    return value if isinstance(value, dict) else {}
 
 
 @contextlib.contextmanager
@@ -206,7 +212,7 @@ class Reading:
 
 def read_record(record):
     """(state, time) of a status record, or None when it is malformed."""
-    if not isinstance(record, dict) or not isinstance(record.get("state"), str):
+    if not isinstance(record, dict) or not isinstance(record.get("state"), str) or not isinstance(record.get("id", ""), (str, type(None))):
         return None
     at = read_time(record.get("updated_at"))
     return (record["state"] if record["state"] in STATES else "unknown", stamp(at)) if at else None
@@ -237,10 +243,10 @@ def session_blocks(tools, timing, session):
     """The full IDs of the session's terminal panes, or None."""
     answer = ask(rex(tools, "block", "ls", "-s", session, "--json"), timing.call)
     blocks = answer.get("blocks") if answer else None
-    if not isinstance(blocks, list):
+    if not isinstance(blocks, list) or not all(isinstance(b, dict) for b in blocks):
         return None
-    return [b["block_id"] for b in blocks if isinstance(b, dict) and isinstance(b.get("block_id"), str)
-            and b.get("creator_name") == "com.superlogical.terminal"]
+    panes = [b.get("block_id") for b in blocks if b.get("creator_name") == "com.superlogical.terminal"]
+    return panes if all(re.fullmatch(f"block:{UUID}", str(pane)) for pane in panes) else None
 
 
 def read_event(line, session, blocks):
@@ -260,7 +266,7 @@ def read_event(line, session, blocks):
             return None
         if name == "program_status_removed" and isinstance(detail["ids"], list) and "" in detail["ids"]:
             return block, None, None
-        if name == "program_status_changed" and not detail.get("id"):
+        if name == "program_status_changed" and detail.get("id") in (None, ""):
             record = read_record(detail["record"])
             return (block, *record) if record else None
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -529,7 +535,7 @@ class Store:
         return found, wrong
 
     def acknowledged(self):
-        return {p.stem: read_json(p) or {} for p in self.acks.glob("*.json")}
+        return {p.stem: read_object(p) for p in self.acks.glob("*.json")}
 
     def pending(self):
         done = {path.stem for path in self.acks.glob("*.json")}
@@ -646,9 +652,11 @@ class Stream(threading.Thread):
         wait = self.timing.backoff
         while not self.stopping.is_set():
             started = time.monotonic()
-            with contextlib.suppress(OSError, ValueError):
-                self.follow()
-            self.connected = False
+            try:
+                with contextlib.suppress(OSError, ValueError):
+                    self.follow()
+            finally:
+                self.connected = False
             if time.monotonic() - started > 60:
                 wait = self.timing.backoff
             self.stopping.wait(wait)
@@ -657,19 +665,23 @@ class Stream(threading.Thread):
     def follow(self):
         with subprocess.Popen(rex(self.tools, "events", "-s", self.session, "--json"), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **process_options()) as self.child:
-            if self.stopping.is_set():
-                self.close()
-            whole = True
-            while line := self.child.stdout.readline(MAX_LINE):
-                if not self.connected:
-                    # Rex sends a first line once it delivers events. A change before that reaches nobody, so look now.
-                    self.connected = True
-                    self.events.put(None)
-                complete = line.endswith(b"\n")
-                found = read_event(line, self.session, self.blocks) if whole and complete else None
-                whole = complete
-                if found:
-                    self.events.put(found)
+            try:
+                self.read()
+            finally:
+                self.close()                 # leaving the block waits for the process, which would not end by itself
+
+    def read(self):
+        whole = True
+        while not self.stopping.is_set() and (line := self.child.stdout.readline(MAX_LINE)):
+            if not self.connected:
+                # Rex sends a first line once it delivers events. A change before that reaches nobody, so look now.
+                self.connected = True
+                self.events.put(None)
+            complete = line.endswith(b"\n")
+            found = read_event(line, self.session, self.blocks) if whole and complete else None
+            whole = complete
+            if found:
+                self.events.put(found)
 
     def close(self):
         child = self.child
@@ -862,7 +874,7 @@ class Monitor:
         write_json(self.store.folder / "health.json", {
             "checked": stamp(now()), "stopped": self.reason, "expires": stamp(self.config.expires),
             "reconcile_seconds": self.timing.reconcile, "unavailable": self.collector.unavailable,
-            "streams": [s.connected for s in self.streams],
+            "streams": [s.is_alive() and s.connected for s in self.streams],
             "delivery": {"alive": self.delivery.is_alive(), "halted": self.delivery.halted, "last": self.delivery.last}})
 
 
@@ -884,8 +896,8 @@ def wake_evidence(config, store):
 
 
 def summary(config, store, timing):
-    health = read_json(store.folder / "health.json") or {}
-    states = read_json(store.folder / "states.json") or {}
+    health = read_object(store.folder / "health.json")
+    states = read_object(store.folder / "states.json")
     runs = store.monitor_runs()
     checked = read_time(health.get("checked"))
     age = (now() - checked).total_seconds() if checked else None
@@ -947,6 +959,8 @@ def cmd_run(options, config, tools, timing, store):
         raise Refused("STOP is set. Run `stop --clear` when the owner wants the monitor again")
     try:
         with store.running(wait=2), store.collecting(wait=2):
+            if store.stop.exists():      # set while this waited
+                raise Refused("STOP is set")
             code, report = cmd_check(options, config, tools, timing, store)
             if code:
                 return code, report
@@ -1060,16 +1074,22 @@ def cmd_cleanup(options, config, tools, timing, store):
         with store.running(wait=2), store.collecting(wait=2), store.lease_lock():
             if store.lease(config.lease_minutes):
                 raise Refused("a coordinator turn holds the lease")
+            if store.pending() and not options.discard_pending:
+                raise Refused("a notice came in just now. Hand it over, or add --discard-pending")
+            store.stop.touch()           # stays to the end, so that nothing starts here meanwhile
             for path in [*store.inbox.glob("*.json"), *store.acks.glob("*.json"), *store.folder.glob("**/.*.tmp"),
-                         *(store.folder / name for name in store.KNOWN if name not in store.LOCKS)]:
+                         *(store.folder / name for name in store.KNOWN if name not in ("STOP", *store.LOCKS))]:
                 patiently(lambda: path.unlink(missing_ok=True))
-    except BlockingIOError:
-        raise Refused("the monitor still runs. Use stop first") from None
-    for name in store.LOCKS:
-        patiently(lambda: (store.folder / name).unlink(missing_ok=True))
-    for path in (store.inbox, store.acks, store.folder):
+    except BlockingIOError as error:
+        raise Refused("the monitor still runs. Use stop first" if str(error) == "run.lock"
+                      else "a claim is at work. Try again when it ends") from None
+    for path in (*(store.folder / name for name in store.LOCKS), store.inbox, store.acks):
         with contextlib.suppress(OSError):
-            path.rmdir()
+            patiently(path.rmdir if path.is_dir() else path.unlink)
+    if [p.name for p in store.folder.iterdir()] == ["STOP"]:
+        with contextlib.suppress(OSError):
+            patiently(store.stop.unlink)
+            store.folder.rmdir()
     left = sorted(p.name for p in store.folder.iterdir()) if store.folder.exists() else []
     return (1 if left else 0), {"removed": not left, "left": left, "configuration": "still there: delete it yourself"}
 
