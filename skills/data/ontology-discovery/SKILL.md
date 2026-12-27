@@ -189,7 +189,12 @@ set `UV_PYTHON` to a compatible version for this session.
    If the record holds restricted material, say that a person with access must confirm the claim's own wording
    (statement, inference, links and notes) before the packet is shared: the tool screens that wording, but it
    cannot catch a paraphrase.
-   Done when every `to_review` line is in your summary, and you have called nothing approved.
+   When the reviewer marks a claim, set its `disposition` to theirs and add a `[mark]` with who, the date, the
+   disposition and the `content_sha256` of the packet they read. An agent that marks for the owner needs the owner's
+   written delegation, and its mark carries its model name. When you redraft a claim, leave the old mark in place: the
+   trace then says that the claim needs a new one, and nobody takes the old mark for the new words.
+   Done when every `to_review` line is in your summary, every mark given is in its claim, and you have called nothing
+   approved.
 
 ## Rules
 
