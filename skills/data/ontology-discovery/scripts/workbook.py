@@ -364,14 +364,23 @@ CELL = re.compile("([A-Za-z]{1,3})([1-9][0-9]{0,6})")
 RANGE = re.compile(r"\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})(?::\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6}))?")
 
 
+def loose_text(element):
+    """Whether the element has words of its own between its children, where the format allows none."""
+    return any((s or "").strip() for s in (element.text, *(child.tail for child in element)))
+
+
 def rich_text(element):
     """The texts of a string item, one for each run, or None when it holds something that could be text and cannot be
     read. How to pronounce it is left out."""
     parts = []
+    if loose_text(element):
+        return None
     for child in element:
         name = child.tag.removeprefix(MAIN)
         texts = [child] if name == "t" else child.findall(MAIN + "t") if name == "r" else []
-        if name in ("t", "r") and len(texts) == 1 and {e.tag for e in child} <= {MAIN + "rPr", MAIN + "t"}:
+        known = name == "t" or (name == "r" and not loose_text(child)
+                                and {e.tag for e in child} <= {MAIN + "rPr", MAIN + "t"})
+        if known and len(texts) == 1 and not len(texts[0]):
             parts.append(texts[0].text or "")
         elif name not in ("rPh", "phoneticPr"):
             return None
@@ -415,14 +424,14 @@ class Package:
         reader.read_manifest()
         reader.read_workbook()
         self.archive = reader.archive
+        # read_bytes refused a file with two names that differ only in case.
+        self.names = {name.casefold(): name for name in self.archive.namelist()}
         self.from_1904 = reader.wb.epoch != openpyxl.utils.datetime.WINDOWS_EPOCH
         self.sheets = [(sheet.name, rel) for sheet, rel in reader.parser.find_sheets()]
         self.links = reader.parser.rels.values()
         self.strings = [rich_text(si) for si in self.items("/sharedStrings", "si")]
         self.formats = self.read_formats() or ["General"]
         self.rels_path = get_rels_path
-        # read_bytes refused a file with two names that differ only in case.
-        self.names = {name.casefold(): name for name in self.archive.namelist()}
 
     def dependents(self, part):
         """The parts that a part links to, as (type, path), with None for one outside the file. openpyxl drops every
@@ -449,7 +458,7 @@ class Package:
         if len(parts) > 1:
             raise Invalid("the workbook has two parts where one is allowed")
         for part in parts:
-            with self.archive.open(part) as f:
+            with self.archive.open(self.part(part) or part) as f:
                 yield from (e for _, e in ET.iterparse(f) if e.tag in [MAIN + tag for tag in tags])
 
     def read_formats(self):
@@ -501,7 +510,7 @@ class Sheet:
         self.filled, self.merged = {n: [] for n in wanted}, {n: [] for n in wanted}
         self.last_row = self.last_column = row = 0
         self.restyled = False   # whether a rule of the sheet (conditional formatting) can change a number's format
-        with self.package.archive.open(part) as f:
+        with self.package.archive.open(self.package.part(part) or part) as f:
             for _, element in ET.iterparse(f):
                 if element.tag == MAIN + "row":
                     row = self.read_row(element, row)
@@ -528,8 +537,11 @@ class Sheet:
                 ("/comments", MAIN + "comments", MAIN + "comment"),
                 ("/threadedComment", "}ThreadedComments", "}threadedComment")))
             self.has_comments = bool(plain or self.threads)
-            # Only the comments on these columns are decoded. A thread without a plain copy cannot be read.
+            # Only the comments on these columns are decoded. A thread without words in a plain copy cannot be read.
             self.comments = {at: comment_text(plain.get(at)) for at in {*plain, *self.threads} if at[1] in commented}
+            for at in self.comments:
+                if at in self.threads and not (self.comments[at] or "").strip():
+                    self.comments[at] = None
         except Exception:   # a profile that asks for no comment does not depend on them
             if commented:
                 raise
@@ -543,17 +555,18 @@ class Sheet:
         out = {}
         for path in paths:
             top = ET.fromstring(self.package.archive.read(self.package.part(path)))
-            lists = [e for e in top if e.tag == MAIN + "commentList"] if root == MAIN + "comments" else [top]
-            aside = {e.tag for e in top if e not in lists} if lists != [top] else set()
-            if not top.tag.endswith(root) or len(lists) != 1 or not aside <= {MAIN + "authors", MAIN + "extLst"}:
+            lists = [e for e in top if e.tag == MAIN + "commentList"] if kind == "/comments" else [top]
+            items = [e for e in lists[0] if e.tag.endswith(item)] if len(lists) == 1 else []
+            # Beside the comments, only the authors and one kind of extension may stand, with no comment inside.
+            aside = {*top, *(lists[0] if lists else ())} - {*lists, *items}
+            if not top.tag.endswith(root) or len(lists) != 1 or any(
+                    not (e.tag == MAIN + "authors" or e.tag.endswith("}extLst")) or
+                    any(inner.tag.endswith(item) for inner in e.iter()) for e in aside):
                 raise Invalid("the sheet holds comments in markup this tool does not read")
-            for e in lists[0]:
-                if e.tag.endswith("}extLst"):
-                    continue
+            for e in items:
                 m = CELL.fullmatch(e.get("ref", ""))
-                if not e.tag.endswith(item) or not m:
-                    raise Invalid("the sheet holds a comment on a cell this tool cannot find, or in markup it does "
-                                  "not read")
+                if not m:
+                    raise Invalid("the sheet holds a comment on a cell this tool cannot find")
                 at = int(m[2]), self.index(m[1].upper())
                 if at in out and kind == "/comments":   # a thread has one entry for each reply
                     raise Invalid("the sheet gives one cell two comments, so which one holds is unknown")
@@ -606,7 +619,8 @@ class Sheet:
         kind = element.get("t", "n")
         # An inline text is kept in is, and every other value in v.
         place, other = ("is", "v") if kind == "inlineStr" else ("v", "is")
-        text = None if place not in found else rich_text(found["is"]) if place == "is" else found["v"].text or ""
+        text = None if place not in found else rich_text(found["is"]) if place == "is" else \
+            None if len(found["v"]) else found["v"].text or ""
         if other in found or (text is None and place in found):
             value = "unresolved", None, None
         elif text is None or (text == "" and kind not in ("str", "inlineStr")):

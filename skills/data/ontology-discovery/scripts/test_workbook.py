@@ -728,7 +728,8 @@ class Intake(unittest.TestCase):
         self.assertIn("pivot table", out)
 
         def renamed(parts):
-            return {n.replace("_rels/sheet1", "_rels/Sheet1"): d for n, d in parts.items()}
+            return {n.replace("sheets/sheet1", "sheets/SHEET1").replace("_rels/sheet1", "_rels/Sheet1"): d
+                    for n, d in parts.items()}
         report = self.commented({"B2": "Set in March"}, change=renamed)[3]
         self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["value"], "Set in March")
         self.assertIn("pivot table", self.commented({"B2": "x"}, change=lambda parts: renamed(pivot(parts)))[2])
@@ -738,8 +739,10 @@ class Intake(unittest.TestCase):
         self.assertEqual(self.commented({"B2": "x"}, change=outside)[1], 2)
 
     def test_a_cell_with_text_that_cannot_be_read_whole_is_unresolved(self):
-        for runs in ("<r><t>visible</t></r><r/>", "<t>visible</t><other/>"):
-            code, out, entry, _ = self.one(f'<c r="B2" t="inlineStr"><is>{runs}</is></c>')
+        for cell in (*(f'<c r="B2" t="inlineStr"><is>{runs}</is></c>' for runs in (
+                "<r><t>visible</t></r><r/>", "<t>visible</t><other/>", "<r><t>visible<other/>more</t></r>")),
+                     '<c r="B2"><v>5<other/>6</v></c>'):
+            code, out, entry, _ = self.one(cell)
             self.assertEqual((code, entry["type"], entry["value"]), (1, "unresolved", None), out)
 
     def test_an_escape_does_not_reach_over_two_runs(self):
@@ -794,11 +797,18 @@ class Intake(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"], {"type": "unresolved", "value": None})
         self.assertIn("cell B2: the comment cannot be read", out)
-        for text in (b"<r><t>hello</t></r><r/>", b"<t>hello</t><other/>", b"<r><t>hello</t><other/></r>"):
+        for text in (b"<r><t>hello</t></r><r/>", b"<t>hello</t><other/>", b"<r><t>hello</t><other/></r>",
+                     b"<r><t>hello<other/>world</t></r>", b"<r><t>hello</t>world</r>", b"<t>hello</t>world"):
             report = self.commented({"B2": "hello"}, change=swap(b"<t>hello</t>", text))[3]
             self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], "unresolved", text)
-            _, code, out, _ = self.commented({"B2": "x"}, change=swap(b"</commentList>", b"<other/></commentList>"))
-            self.assertEqual(code, 2, out)
+        for old, new in ((b"</commentList>", b"<other/></commentList>"), (b"<commentList>", b"<other/><commentList>")):
+            self.assertEqual(self.commented({"B2": "x"}, change=swap(old, new))[1], 2, new)
+        for wrap in (b"extLst", b"authors"):
+            def wrapped(parts):
+                inside = b"<%s>\\1</%s>" % (wrap, wrap)
+                return {n: re.sub(b"(<comment .*</comment>)", inside, d) if "comments/" in n else d
+                        for n, d in parts.items()}
+            self.assertEqual(self.commented({"B2": "x"}, change=wrapped)[1], 2, wrap)
         for old, new, why in ((b'ref="B3"', b'ref="B2"', "two comments"), (b'ref="B3"', b'ref="B"', "cannot find"),
                               (b"spreadsheetml/2006/main", b"spreadsheetml/2006/other", "markup")):
             _, code, out, _ = self.commented({"B2": "hello", "B3": "there"}, change=swap(old, new))
@@ -829,7 +839,10 @@ class Intake(unittest.TestCase):
                                               change=thread)
         self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], "withheld", out)
         self.assertNotIn("thread", out)
-        # A thread without a plain copy cannot be read, whatever other cells have.
+        # A thread without a plain copy, or with an empty one, cannot be read, whatever other cells have.
+        report = self.commented({"B2": "x"}, change=lambda parts: {
+            n: d.replace(b"<t>x</t>", b"") if "comments/" in n else d for n, d in thread(parts).items()})[3]
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"], {"type": "unresolved", "value": None})
         _, code, out, report = self.commented({"B2": "x"}, protected=(), change=only_thread)
         self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"], {"type": "unresolved", "value": None})
         _, code, out, report = self.commented({"B2": "x"}, protected=(),
