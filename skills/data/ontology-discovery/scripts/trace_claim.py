@@ -2,9 +2,12 @@
 """Trace one proposed claim to the passages it cites, and write a review packet. Nothing here approves anything.
 
     uv run --no-project --python=">=3.11" python trace_claim.py --sources SOURCES.toml --claim CLAIM.toml --report PACKET.json
+    uv run --no-project --python=">=3.11" python trace_claim.py --sources SOURCES.toml --claims PATH [PATH ...] --report PACKETS.json
+    add --quotations to either to gate on the quotations alone (see the exit codes)
     a PDF source also needs: --with pypdf==7.4.2
 
-Two files go in, both TOML; nothing is changed and one new file is written.
+The sources record and one claim file go in, or many claim files, all TOML; nothing is changed and one new file is
+written.
 
 SOURCES (ontology-sources/1, templates/sources.toml) records each source the claim may cite:
   id, path (relative to the sources file, inside its folder), sha256 (of the file as recorded), version, title,
@@ -62,10 +65,19 @@ normalization and case folding, and adjacent restricted ranges read as one passa
 repeat any of it is refused, and nothing is written. The screen cannot catch a paraphrase: a person with access
 confirms the claim's own wording before the packet is shared.
 
+With --claims, one run traces many claims against one reading of the sources. Each PATH is a claim file, or a folder
+whose .toml files are all claims (its subfolders and hidden files are not read). The report is {"report":
+"ontology-traces/1", "claims": [...]}, with the packet that a run of its own gives for each claim, in the order given,
+the files of a folder by name. The console prints one line for each claim, one for
+each passage that is not verified, and a total; what a person must settle is in the report. If any claim is not
+valid, the errors of all of them are listed and nothing is written.
+
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
 1 the packet is written and lists what the reviewer must settle (to_review); 2 invalid input, an existing report,
 restricted material that cannot be checked, or a claim that repeats restricted material: nothing is written (if the
-system refuses to remove a file the run created, the error says that it was left).
+system refuses to remove a file the run created, the error says that it was left). With --quotations, 0 means that
+every cited passage is verified, whatever else waits for a person, and 1 that at least one is not: it is withheld,
+unresolved, rejected or a mismatch. The report still lists everything to settle, and 0 accepts no claim.
 """
 import argparse
 import functools
@@ -89,6 +101,7 @@ LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the v
 SOURCES_VERSION = "ontology-sources/1"
 CLAIM_VERSION = "ontology-claim/1"
 PACKET_VERSION = "ontology-trace/1"
+PACKETS_VERSION = "ontology-traces/1"
 INPUT_LIMIT = 1 << 20          # a sources record or a claim
 SOURCE_LIMIT = 16 << 20        # a cited document
 WINDOW = 6                     # words in a row that count as repeating restricted text
@@ -422,7 +435,10 @@ def read_passages(tables, where, sources, note=False):
 
 
 def read_claim(path, sources):
-    c = read_toml(path, "claim")
+    c, digest = toml_and_digest(path, "claim")
+    if digest in unreadable_links(sources):
+        raise Invalid("the claim's file is a source with restricted material, or a copy of one: write the claim in a file "
+                      "of its own")
     fields(c, "the claim", ("claim", "id", "statement", "disposition", "basis"),
            ("inference", "glossary", "decision", "exception", "contrary", "open_points"))
     if c["claim"] != CLAIM_VERSION:
@@ -916,11 +932,103 @@ def visible(line):
                    for ch in line)
 
 
-def run(sources_path, claim_path, report_path):
+def passages(packet):
+    """Every cited passage of a packet, each with its role and number."""
+    exception = packet["exception"]["basis"] if packet["exception"] else []
+    return [(f"{role} {i}", item) for role, items in (("basis", packet["basis"]), ("exception basis", exception),
+                                                      ("contrary evidence", packet["contrary"]))
+            for i, item in enumerate(items, 1)]
+
+
+def unverified(packet):
+    return [(where, item) for where, item in passages(packet) if item["status"] != "verified"]
+
+
+def line_for(packet):
+    """One claim in a run of many: a line for the claim, and one for each passage that is not verified."""
+    c, bad, every = packet["claim"], unverified(packet), len(passages(packet))
+    out = [f"{c['id']} {c['disposition']}: {every - len(bad)} of {every} quotations verified, "
+           f"{len(packet['to_review'])} to review"]
+    for where, item in bad:
+        why = f": {item['reason']}" if item["status"] != "withheld" else ""
+        out.append(f"  NOT VERIFIED {where}: {item['status']}{why}")
+    return "".join(visible(line) + "\n" for line in out)
+
+
+def total(packets):
+    every, bad = sum(len(passages(p)) for p in packets), sum(len(unverified(p)) for p in packets)
+    waiting = sum(bool(p["to_review"]) for p in packets)
+    return (f"TOTAL {len(packets)} claim{'s' * (len(packets) != 1)}: {every - bad} of {every} quotations verified; "
+            f"{waiting} with something for a person to settle\n")
+
+
+def claim_files(given):
+    """The claim files that --claims names, each file and the .toml files of each folder by name, and what is wrong with
+    the paths."""
+    files, wrong = [], []
+    for i, path in enumerate(given, 1):
+        if not os.path.isdir(path):
+            files.append(path)
+            continue
+        try:
+            names = sorted(name for name in os.listdir(path) if name.endswith(".toml") and not name.startswith(".")
+                           and not os.path.isdir(os.path.join(path, name)))
+        except OSError:
+            wrong.append(f"path {i} of --claims is a folder that cannot be read")
+            continue
+        if not names:
+            wrong.append(f"path {i} of --claims is a folder without a .toml file; its subfolders are not read")
+        files += [os.path.join(path, name) for name in names]
+    if len({os.path.realpath(f) for f in files}) != len(files):
+        wrong.append("--claims names the same file twice")
+    return files, wrong
+
+
+def run(sources_path, claim_paths, report_path, many=False, quotations=False):
+    """Trace one claim, or with many the claims of a list of files and folders, and write the report: the exit code
+    and the console text. With many, the error lists what is wrong with every claim."""
     sources = read_sources(sources_path)
-    claim = read_claim(claim_path, sources)
-    docs = {sid: Document(s) for sid, s in sources.items()}
-    names, runs = restricted_material(sources, docs)
+    files, wrong = claim_files(claim_paths) if many else (claim_paths, [])
+    claims, packets, errors, first = [], [], [], {}
+    for i, path in enumerate(files, 1):
+        try:
+            claim = read_claim(path, sources)
+        except Invalid as exc:
+            errors.append((i, exc))
+            continue
+        claims.append((i, claim))
+        if first.setdefault(claim["id"], i) != i:
+            errors.append((i, f"it has the same id as claim {first[claim['id']]}"))
+    if errors and not many:
+        raise errors[0][1]
+    try:
+        docs = {sid: Document(s) for sid, s in sources.items()}
+        names, runs = restricted_material(sources, docs)
+    except Invalid as exc:
+        if not many:
+            raise
+        wrong.append(str(exc))
+        claims = []
+    for i, claim in claims:
+        try:
+            packets.append(examine(claim, sources, docs, names, runs))
+        except Invalid as exc:
+            if not many:
+                raise
+            errors.append((i, exc))
+    if errors or wrong:
+        told = [f"claim {i} of {len(files)}: {why}" for i, why in sorted(errors, key=lambda e: e[0])]
+        raise Invalid("\n".join([*wrong, *told, "claims are counted in the order given, the files of a folder by name; "
+                                                "nothing was written"]))
+    report = {"report": PACKETS_VERSION, "claims": packets} if many else packets[0]
+    text = "".join(map(line_for if many else console, packets)) + (total(packets) if many or quotations else "")
+    refuse_repeats("report", [*strings(report), text], names, runs)      # as a whole, with what stands around the packets
+    write_new(report_path, report)
+    return (1 if any(unverified(p) if quotations else p["to_review"] for p in packets) else 0), text
+
+
+def examine(claim, sources, docs, names, runs):
+    """The packet of one claim, once nothing in it or in its summary repeats restricted material."""
     own = [("id", claim["id"]), ("statement", claim["statement"]), ("inference", claim["inference"]),
            ("glossary link", claim["glossary"]), ("decision link", claim["decision"]),
            ("exception statement", claim["exception"]["statement"] if claim["exception"] else None)]
@@ -931,9 +1039,13 @@ def run(sources_path, claim_path, report_path):
         if hit:
             raise Invalid(f"the claim's {where} repeats {hit}; rewrite it without the restricted material")
     packet = build(claim, sources, docs, runs)
-    summary = console(packet)
-    refuse_repeats("packet", [*strings(packet), summary], names, runs)
-    data = (json.dumps(packet, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    # The full summary, also when a shorter one is printed: a run of many refuses what a run of one refuses.
+    refuse_repeats("packet", [*strings(packet), console(packet)], names, runs)
+    return packet
+
+
+def write_new(report_path, report):
+    data = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     try:
         fd = os.open(report_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
@@ -946,13 +1058,12 @@ def run(sources_path, claim_path, report_path):
     except OSError:
         # The report was created by this run, so removing it loses nothing; a part of a packet would mislead.
         raise Invalid("cannot write the report in full; " + discard(report_path, "the part written")) from None
-    return (1 if packet["to_review"] else 0), summary
 
 
 class Arguments(argparse.ArgumentParser):
     """The command line parser, whose error never repeats an argument."""
 
-    needs = "--sources, --claim and --report, each with one path"
+    needs = "--sources and --report, each with one path, and --claim with one path or --claims with one or more"
 
     def error(self, message):
         print(f"ERROR the command line is not valid: give {self.needs}; see --help", file=sys.stderr)
@@ -962,16 +1073,22 @@ class Arguments(argparse.ArgumentParser):
 def main(argv=None):
     parser = Arguments(description=__doc__.splitlines()[0])
     parser.add_argument("--sources", required=True)
-    parser.add_argument("--claim", required=True)
+    which = parser.add_mutually_exclusive_group(required=True)
+    which.add_argument("--claim", action="append")
+    which.add_argument("--claims", nargs="+", action="extend")
     parser.add_argument("--report", required=True)
+    parser.add_argument("--quotations", action="store_true")
     for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors=errors)
     args = parser.parse_args(argv)
+    if args.claim and len(args.claim) > 1:
+        parser.error("")
     try:
-        code, summary = run(args.sources, args.claim, args.report)
+        code, summary = run(args.sources, args.claims or args.claim, args.report, bool(args.claims), args.quotations)
     except Invalid as exc:
-        print(f"ERROR {visible(str(exc))}", file=sys.stderr)
+        for line in str(exc).split("\n"):
+            print(f"ERROR {visible(line)}", file=sys.stderr)
         return 2
     sys.stdout.write(summary)
     return code

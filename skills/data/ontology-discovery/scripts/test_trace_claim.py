@@ -263,6 +263,189 @@ class Original(unittest.TestCase):
         self.assertEqual(before, after)
 
 
+class Many(unittest.TestCase):
+    """--claims traces many claims in one run, and --quotations gates on the quotations alone."""
+
+    def setUp(self):
+        self.p = Project(self)
+        self.p.source("S1", "policy.md", POLICY)
+        self.sources = self.p.write_sources()
+
+    def add(self, name, cid, *passages, **extra):
+        made = self.p.claim(passages or [basis()], **extra)
+        text = made.read_text(encoding="utf-8").replace('id = "C1"', f'id = "{cid}"')
+        made.unlink()
+        return self.p.file(name, text)
+
+    def trace(self, *paths, flags=(), report="packets.json"):
+        r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(self.sources), "--claims",
+                            *map(str, paths), "--report", str(self.p.dir / report), *flags],
+                           capture_output=True, text=True, encoding="utf-8")
+        path = self.p.dir / report
+        return r.returncode, r.stdout, r.stderr, json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    def test_a_folder_gives_one_line_for_each_claim_and_a_total(self):
+        self.add("claims/b.toml", "C2", disposition="disputed")
+        self.add("claims/a.toml", "C1")
+        self.add("claims/c.toml", "C3", basis(), basis(quote="Three approvals."))
+        self.add("claims/later/d.toml", "C4")
+        self.add("claims/folder.toml/e.toml", "C5")
+        self.p.file("claims/README.md", "Claims.\n")
+        self.p.file("claims/.hidden.toml", "not a claim\n")
+        code, out, err, report = self.trace(self.p.dir / "claims")
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual(out.splitlines(), [
+            "C1 open: 1 of 1 quotations verified, 0 to review",
+            "C2 disputed: 1 of 1 quotations verified, 1 to review",
+            "C3 open: 1 of 2 quotations verified, 1 to review",
+            "  NOT VERIFIED basis 2: mismatch: " + report["claims"][2]["basis"][1]["reason"],
+            "TOTAL 3 claims: 3 of 4 quotations verified; 2 with something for a person to settle"])
+        self.assertEqual(report["report"], "ontology-traces/1")
+        self.assertEqual([c["claim"]["id"] for c in report["claims"]], ["C1", "C2", "C3"])
+
+    def test_each_packet_is_the_one_a_run_of_its_own_gives(self):
+        files = [self.add("a.toml", "C1"), self.add("b.toml", "C2", basis(lines=(40, 41)), disposition="disputed")]
+        packets = self.trace(*files)[3]["claims"]
+        for i, path in enumerate(files):
+            self.assertEqual(self.p.run(claim=path, report=f"one{i}.json", sources=self.sources)[2], packets[i])
+
+    def test_quotations_ask_only_whether_each_passage_is_verified(self):
+        """A disputed claim and contrary evidence wait for a person. Their quotations can still be right."""
+        good = self.add("a.toml", "C1", disposition="disputed",
+                        contrary=[{**basis(lines=(5, 5), quote="the credit committee"), "note": "A second view."}])
+        code, out, _, report = self.trace(good, flags=["--quotations"])
+        self.assertEqual((code, len(report["claims"][0]["to_review"])), (0, 2))
+        self.assertIn("TOTAL 1 claim: 2 of 2 quotations verified; 1 with something for a person to settle\n", out)
+        self.assertEqual(self.trace(good, report="plain.json")[0], 1)
+        for i, wrong in enumerate((basis(quote="Three approvals."), basis(lines=(40, 41)))):
+            bad = self.add(f"bad{i}.toml", f"B{i}", wrong)
+            self.assertEqual(self.trace(good, bad, flags=["--quotations"], report=f"r{i}.json")[0], 1)
+
+    def test_one_claim_can_be_gated_the_same_way(self):
+        claim = self.add("a.toml", "C1", disposition="disputed")
+        for flags, code in ((["--quotations"], 0), ([], 1)):
+            r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(self.sources), "--claim",
+                                str(claim), "--report", str(self.p.dir / f"q{code}.json"), *flags],
+                               capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(r.returncode, code, r.stderr)
+            self.assertIn("TO REVIEW the claim is disputed", r.stdout)
+            self.assertEqual("TOTAL 1 claim: 1 of 1 quotations verified" in r.stdout, bool(flags))
+
+    def test_a_wrong_passage_in_the_exception_or_against_the_claim_counts(self):
+        wrong = basis(quote="Three approvals.")
+        for i, extra in enumerate(({"exception": {"statement": "One.", "basis": [wrong]}},
+                                   {"contrary": [{**wrong, "note": "n"}]})):
+            code, out, _, _ = self.trace(self.add(f"x{i}.toml", "C1", **extra), flags=["--quotations"], report=f"x{i}.json")
+            self.assertEqual(code, 1)
+            self.assertIn(f"  NOT VERIFIED {('exception basis', 'contrary evidence')[i]} 1: mismatch", out)
+
+    def test_a_withheld_passage_is_not_verified_and_leaves_no_trace(self):
+        self.p.source("SECRET-7", "minutes.md", PRIVATE, access="restricted")
+        self.sources = self.p.write_sources()
+        claim = self.add("a.toml", "C1", basis(), basis("SECRET-7", (4, 4), SECRET))
+        code, out, err, report = self.trace(claim, flags=["--quotations"])
+        self.assertEqual(code, 1)
+        self.assertIn("  NOT VERIFIED basis 2: withheld\n", out)
+        for word in ("SECRET-7", "minutes", "chairman"):
+            self.assertNotIn(word, out + err + json.dumps(report))
+
+    def test_every_claim_that_is_not_valid_is_listed_and_nothing_is_written(self):
+        good = self.add("a.toml", "C1")
+        two = [self.p.file("b.toml", "claim = 1\n"), self.add("c.toml", "C3", disposition="approved")]
+        code, out, err, report = self.trace(good, *two)
+        self.assertEqual((code, out, report), (2, "", None))
+        lines = err.splitlines()
+        self.assertEqual([line[:19] for line in lines[:2]], ["ERROR claim 2 of 3:", "ERROR claim 3 of 3:"])
+        self.assertEqual(len(lines), 3)
+        self.assertNotIn("b.toml", err)
+
+    def test_every_stage_of_the_check_adds_its_errors_to_one_list(self):
+        self.p.source("S2", "minutes.md", PRIVATE, access="restricted")
+        self.sources = self.p.write_sources()
+        files = [self.p.file("a.toml", "claim = 1\n"), self.add("b.toml", "C2"), self.add("c.toml", "C2"),
+                 self.add("d.toml", "C2"), self.add("e.toml", "C5", statement=SECRET)]
+        code, out, err, report = self.trace(*files)
+        self.assertEqual((code, out, report), (2, "", None))
+        self.assertEqual([line.split(": ")[0] for line in err.splitlines()[:4]],
+                         [f"ERROR claim {i} of 5" for i in (1, 3, 4, 5)])
+        self.assertNotIn("chairman", err)
+        (self.p.dir / "empty").mkdir()
+        lines = self.trace(self.p.dir / "empty", files[0], files[1], files[1])[2].splitlines()
+        self.assertIn("a folder without a .toml file", lines[0])
+        self.assertIn("the same file twice", lines[1])
+        self.assertTrue(lines[2].startswith("ERROR claim 1 of 3: "), lines)
+        # a path that cannot be read hides nothing about the file that it seems to name
+        bad = [self.p.dir / "missing" / ".." / files[0].name, files[0]]
+        for paths in (bad, bad[::-1]):
+            err = self.trace(*paths)[2]
+            self.assertIn("claim 1 of 2: ", err)
+            self.assertIn("claim 2 of 2: ", err)
+
+    def test_the_option_given_twice_keeps_every_file(self):
+        bad, good = self.add("a.toml", "C1", basis(quote="Three approvals.")), self.add("b.toml", "C2")
+        code, out, _, report = self.trace(bad, flags=["--claims", str(good), "--quotations"])
+        self.assertEqual((code, len(report["claims"])), (1, 2), out)
+        r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(self.sources), "--claim", str(bad),
+                            "--claim", str(good), "--report", str(self.p.dir / "two.json")], capture_output=True, text=True)
+        self.assertEqual((r.returncode, (self.p.dir / "two.json").exists()), (2, False))
+
+    def test_a_restricted_file_is_never_read_as_a_claim(self):
+        """Its statement is too short for the screen of six words, so the file itself is refused."""
+        secret = self.add("secret.toml", "X", statement="Private project name.")
+        self.p.source("S2", "secret.toml", secret.read_bytes(), access="restricted")
+        self.p.source("S3", "part.toml", secret.read_text(encoding="utf-8") + "# end\n", restricted_lines=[[3, 3]])
+        self.sources = self.p.write_sources()
+        copy = self.p.file("claims/copy.toml", secret.read_bytes())
+        for path in (secret, copy, copy.parent, self.p.dir / "part.toml"):
+            code, out, err, report = self.trace(path, flags=["--quotations"])
+            self.assertEqual((code, out, report), (2, "", None))
+            self.assertIn("restricted material", err)
+            self.assertNotIn("Private project", err)
+            if path.is_file():
+                self.assertEqual(self.p.run(claim=path, report="one.json", sources=self.sources)[0], 2)
+
+    def test_a_run_of_many_refuses_what_a_run_of_one_refuses(self):
+        for i, secret in enumerate(("Claim G proposed open Proposal.", "TOTAL 1 claim 1 of 1", "to review TOTAL 1 claim 1")):
+            p = Project(self)
+            p.source("S1", "policy.md", POLICY)
+            p.source("S2", "secret.md", secret + "\n", access="restricted")
+            p.claim([basis()], statement="Proposal.")
+            text = (p.dir / "claim.toml").read_text(encoding="utf-8").replace('id = "C1"', 'id = "G"')
+            claim = p.file("claim.toml", text)
+            self.p, self.sources = p, p.write_sources()
+            code, out, err, report = self.trace(claim)
+            self.assertEqual((code, out, report), (2, "", None), secret)
+            self.assertIn("would repeat restricted text", err)
+            self.assertEqual(p.run(report="one.json", sources=self.sources)[0], 2 if i == 0 else 0)
+
+    def test_the_words_around_the_packets_are_screened_too(self):
+        for title in ("ontology-traces/1", "claims"):
+            p = Project(self)
+            p.source("S1", "policy.md", POLICY)
+            p.source("S2", "secret.md", "x\n", access="restricted", title=title)
+            self.p, self.sources = p, p.write_sources()
+            code, out, err, report = self.trace(self.add("a.toml", "G"))
+            self.assertEqual((code, out, report), (2, "", None), title)
+            self.assertIn("would repeat a restricted source's title", err)
+
+    def test_the_same_file_or_the_same_id_twice_and_an_empty_folder_are_refused(self):
+        one, two = self.add("a.toml", "C1"), self.add("b.toml", "C1")
+        (self.p.dir / "empty").mkdir()
+        for paths, why in (((one, one), "names the same file twice"), ((one, two), "claim 2 of 2: it has the same id as claim 1"),
+                           ((self.p.dir / "empty",), "a folder without a .toml file"),
+                           ((self.p.dir / "none.toml",), "claim 1 of 1: cannot read the claim")):
+            with self.subTest(why):
+                code, out, err, report = self.trace(*paths)
+                self.assertEqual((code, out, report), (2, "", None))
+                self.assertIn(why, err)
+
+    def test_claim_and_claims_are_one_choice(self):
+        one = self.add("a.toml", "C1")
+        code, _, err, report = self.trace(one, flags=["--claim", str(one)])
+        self.assertEqual((code, report), (2, None))
+        self.assertIn("the command line is not valid", err)
+
+
 class Unresolved(unittest.TestCase):
     """Unreadable or unavailable material stays unresolved: never verified, never dropped."""
 
