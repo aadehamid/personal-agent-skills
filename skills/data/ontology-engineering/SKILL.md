@@ -123,8 +123,8 @@ holds the record format, the report format and the exit codes.
    input it ran on, and, for each check it relies on, the run digest of the run it relied on (the resume report
    prints each check's run digest). Give each decision the digest of each piece of evidence it was made on, and
    each approval the digest it approved and its intended use. Write the next action and what it needs.
-   Add `resume.py` to the project's check script, so that no push passes with a stale record. The `ontology` skill's
-   `templates/check.sh` has the line.
+   Add `resume.py` to the project's check script, so that a stale record fails the check. The `ontology` skill's
+   `templates/check.sh` has the line. It reads the files on disk, so commit the record before you push.
    Done when `resume.py` exits 0 on the record and its next action is the one you would give a newcomer.
 2. **Resume from the record, not from recall.** On any host, run
    `uv run --no-project --python=">=3.11" python scripts/resume.py PATH/project.toml --report resume.json`. It needs only
