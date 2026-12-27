@@ -40,8 +40,8 @@ class Index(unittest.TestCase):
         code, out, err = self.call()
         self.assertEqual((code, err), (0, ""))
         for line in ("3 claims. This index approves none of them.", "| open | 1 | C1 |", "| accepted-for-review | 0 | none |",
-                     "| C1 | open | nobody | S1 | yes | 0 | 0 | 0 |", "| C2 | disputed | nobody | S2, S1 | no | 1 | 1 | 0 |",
-                     "| C3 | rejected | nobody | S1 | no | 0 | 0 | 1 |",
+                     "| C1 | open | nobody | S1 | yes | 0 | 0 | 0 |", "| C2 | disputed | nobody | S2, S1 | no | 1 | 1 | 1 |",
+                     "| C3 | rejected | nobody | S1 | no | 0 | 1 | 0 |",
                      r"| S1 | Loans \| \*the\* rule | S1 version 4 | C1, C3 | C2 | - |",
                      "| S2 (a copy of S1) | S2 title | S2 version 4 | C2 | none | - |"):
             self.assertIn(line, out.splitlines())
@@ -72,18 +72,35 @@ class Index(unittest.TestCase):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("nothing is replaced", err)
         self.assertEqual(notes.read_text(encoding="utf-8"), "My notes.\n")
+        for text in (claim_index.FIRST + "\nPrivate notes\n", self.call()[1].replace("# Claims\n", "# Claims\n\nMy note.\n"), ""):
+            notes.write_text(text, encoding="utf-8")
+            self.assertEqual(self.call("--write", notes)[0], 2)
+            self.assertEqual(notes.read_text(encoding="utf-8"), text)
+        before = sorted(self.p.dir.iterdir())
+        for path in ("", self.p.dir / "missing" / "x.md"):
+            self.assertEqual(self.call("--check", path)[:2], (2, ""))
+            self.assertEqual(self.call("--write", path)[:2], (2, ""))
+        self.assertEqual(sorted(self.p.dir.iterdir()), before)
+
+    def test_an_id_keeps_its_characters(self):
+        self.add("C-__ONE__")
+        self.add("LO_C2")
+        self.trace()
+        out = self.call()[1]
+        self.assertIn(r"C-\_\_ONE\_\_, LO_C2", out)
 
     def test_marks_and_pages(self):
         self.add("C1")
         self.trace()
         report = json.loads(self.packets.read_text(encoding="utf-8"))
         one = report["claims"][0]
-        one["claim"]["mark"] = {"by": "R. Lee", "date": "2026-12-27", "current": False}
-        one["basis"] = [{**one["basis"][0], "locator": {**one["basis"][0]["locator"], "places": [f"page {n}"]}} for n in (9, 2, 3, 4)]
+        one["claim"]["mark"] = {"by": "R. Lee", "date": "2026-12-27", "current": False, "disposition": "rejected"}
+        one["basis"] = [{**one["basis"][0], "locator": {**one["basis"][0]["locator"], "places": [n]}}
+                        for n in ("page 9", "comment 1 on page 2", "pages 3, 4", "page header 7", "page 12, which holds invisible text")]
         self.packets.write_text(json.dumps(report), encoding="utf-8")
         out = self.call()[1]
-        self.assertIn("| R. Lee, 2026-12-27 (out of date) |", out)
-        self.assertIn("| pages 2-4, 9 |", out)
+        self.assertIn("| R. Lee, 2026-12-27 (out of date, as rejected) |", out)
+        self.assertIn("| pages 2-4, 9, 12 |", out)
 
     def test_another_file_is_refused(self):
         for text in ("{}", "[]", "no", '{"report": "ontology-traces/1", "claims": [{}]}', '{"report": "ontology-trace/1"}'):
@@ -91,6 +108,20 @@ class Index(unittest.TestCase):
             code, out, err = self.call()
             self.assertEqual((code, out), (2, ""), text)
             self.assertIn("not one that trace_claim.py writes", err)
+
+    def test_a_report_that_no_trace_wrote_is_refused(self):
+        self.add("C1")
+        self.trace()
+        good = json.loads(self.packets.read_text(encoding="utf-8"))
+        for change in (lambda r: r["claims"].clear(), lambda r: r["claims"].append(r["claims"][0]),
+                       lambda r: r["claims"][0]["claim"].update(id="C|D"), lambda r: r["claims"][0]["claim"].update(disposition="approved"),
+                       lambda r: r["claims"][0]["basis"][0]["locator"].update(title="\ud800")):
+            bad = json.loads(json.dumps(good))
+            change(bad)
+            self.packets.write_text(json.dumps(bad), encoding="utf-8")
+            target = self.p.dir / "new.md"
+            self.assertEqual(self.call("--write", target)[:2], (2, ""))
+            self.assertFalse(target.exists())
 
     def test_spans(self):
         self.assertEqual(claim_index.spans({7, 1, 2, 3, 9, 10}), "1-3, 7, 9-10")

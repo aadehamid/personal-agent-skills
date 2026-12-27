@@ -11,19 +11,24 @@ first, to a new report each time: the index is as current as that report, and as
 
 The index is Markdown. It gives:
   - the number of claims with each disposition, and which they are;
-  - each claim with its disposition, who marked it, the sources it cites, and whether it has an exception or contrary
-    evidence, a passage that is withheld, or one that is not verified;
+  - each claim with its disposition, who marked it, the sources it cites, whether it has an exception, and the number of
+    contrary passages and of passages that are not verified, with how many of these are withheld;
   - each source with the claims that cite it, and the claims that cite it as contrary evidence. For a PDF and a
     PowerPoint file it gives the pages or slides that hold a cited passage. The file's chapters are not in the report.
 A compiled copy also names its original. A withheld passage names no source, here as in the packet. A mark that is not
-for what the packet shows is given as out of date.
+for what the packet shows is given as out of date, and one for another disposition gives that disposition.
 
-Without an option the index is printed. --write writes it to a new file, or over an earlier index that this tool wrote.
+This tool reads no source, so it cannot screen the index for restricted text as the trace screens its report. When the
+sources record holds restricted material, a person with access looks at the index before it is shared.
+
+Without an option the index is printed. --write writes it to a new file, or over an earlier index that this tool wrote
+and nobody edited: its last line is the sha256 of the lines above it.
 --check compares a file with the index and writes nothing; line ends do not count.
 
 Exit codes: 0 done, or the file is the current index; 1 the file is not the current index; 2 invalid input, a file that
-cannot be read or written, or one that this tool did not write: nothing is replaced.
+cannot be read or written, or a file to replace that is not an unedited index: nothing is replaced.
 """
+import hashlib
 import json
 import os
 import re
@@ -35,9 +40,9 @@ if str(Path(__file__).parent) not in sys.path:     # also when this file is run 
     sys.path.insert(0, str(Path(__file__).parent))
 import trace_claim as tc  # noqa: E402
 
-FIRST = "<!-- Written by claim_index.py from the claim files. Do not edit it: write it again. -->"
+FIRST = "<!-- Written by claim_index.py from the report of a trace. Do not edit it: write it again. -->"
 LIMIT = 256 << 20
-PAGE = re.compile(r"(page|slide) (\d+)\b")
+PAGE = re.compile(r"\b(page|slide)s? (\d+(?:, \d+)*)\b")     # "comment 1 on page 3", "slides 1, 2"
 
 
 def plain(text):
@@ -45,8 +50,24 @@ def plain(text):
     return re.sub(r"([\\`*_\[\]<>|&#~])", r"\\\1", tc.visible(" ".join(text.split())))
 
 
+def ident(value):
+    """An id as Markdown: an underscore that is not between two letters or digits could start or end emphasis."""
+    if not tc.ID.fullmatch(value):
+        raise ValueError
+    return re.sub(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])", r"\\_", value)
+
+
+def marked(claim):
+    mark = claim.get("mark")
+    if not mark:
+        return "nobody"
+    notes = ([] if mark["current"] else ["out of date"]) + (
+        [f"as {mark['disposition']}"] if mark["disposition"] != claim["disposition"] else [])
+    return plain(f"{mark['by']}, {mark['date']}" + (f" ({', '.join(notes)})" if notes else ""))
+
+
 def listed(ids):
-    return ", ".join(ids) or "none"
+    return ", ".join(map(ident, ids)) or "none"
 
 
 def spans(numbers):
@@ -69,7 +90,7 @@ def index(packets):
     by, rows, sources = {d: [] for d in tc.DISPOSITIONS}, [], {}
     for packet in packets:
         claim, passages = packet["claim"], tc.passages(packet)
-        cid, mark = claim["id"], claim.get("mark")
+        cid = claim["id"]
         by[claim["disposition"]].append(cid)
         cited = {}
         for where, item in passages:
@@ -80,25 +101,30 @@ def index(packets):
             source |= {"title": loc["title"], "version": loc["version"], "from": item.get("compiled_from", {}).get("source")}
             source["against" if against else "for"][cid] = cited[loc["source"]] = True
             for place in loc.get("places", ()):
-                found = PAGE.match(place)
-                if found:
-                    source["places"].setdefault(found[1], set()).add(int(found[2]))
-        bad = sum(item["status"] not in ("verified", "withheld") for _, item in passages)
-        rows.append([cid, claim["disposition"],
-                     plain(mark["by"]) + f", {mark['date']}" + ("" if mark["current"] else " (out of date)") if mark else "nobody",
-                     listed(cited), "yes" if packet["exception"] else "no", str(len(packet["contrary"])),
-                     str(packet["withheld"]), str(bad)])
+                for kind, numbers in PAGE.findall(place):
+                    source["places"].setdefault(kind, set()).update(map(int, numbers.split(", ")))
+        rows.append([ident(cid), claim["disposition"], marked(claim), listed(cited), "yes" if packet["exception"] else "no",
+                     str(len(packet["contrary"])), str(len(tc.unverified(packet))),
+                     str(sum(item["status"] == "withheld" for _, item in passages))])
+    if len({row[0] for row in rows}) != len(rows) or not rows:
+        raise ValueError
     out = [FIRST, "# Claims", "", f"{len(packets)} claim{'s' * (len(packets) != 1)}. This index approves none of them.", "",
            "## By disposition", "", *table(["Disposition", "Claims", "Which"], [[d, str(len(ids)), listed(ids)] for d, ids in by.items()]),
            "", "## Each claim", "",
-           *table(["Claim", "Disposition", "Marked by", "Sources", "Exception", "Contrary passages", "Withheld passages",
-                   "Passages not verified"], rows), "", "## By source", ""]
+           *table(["Claim", "Disposition", "Marked by", "Sources", "Exception", "Contrary passages",
+                   "Passages not verified", "Of these, withheld"], rows), "", "## By source", ""]
     if not sources:
         return [*out, "No passage of a source is shown."]
     return out + table(["Source", "Title", "Version", "Cited by", "Cited as contrary evidence by", "Pages or slides cited"], [
-        [sid + (f" (a copy of {s['from']})" if s["from"] else ""), plain(s["title"]), plain(s["version"]), listed(s["for"]),
+        [ident(sid) + (f" (a copy of {ident(s['from'])})" if s["from"] else ""), plain(s["title"]), plain(s["version"]), listed(s["for"]),
          listed(s["against"]), "; ".join(f"{kind}s {spans(n)}" for kind, n in s["places"].items()) or "-"]
         for sid, s in sorted(sources.items())])
+
+
+def sealed(lines):
+    """The lines with the line that proves them."""
+    digest = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    return [*lines, "", f"<!-- sha256 of the lines above: {digest} -->"]
 
 
 def read(path, what):
@@ -113,17 +139,26 @@ def read_packets(path):
         report = json.loads(read(path, "report of the trace"))
         if report["report"] != tc.PACKETS_VERSION:
             raise ValueError
-        return index(report["claims"])
+        return sealed(index(report["claims"]))
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise tc.Invalid("the report is not one that trace_claim.py writes with --claims") from None
 
 
 def write(path, text):
-    """Replace an index of this tool, or make a new file. A failed write leaves the earlier index as it was."""
-    if os.path.lexists(path) and not read(path, "index").startswith(FIRST):
-        raise tc.Invalid("the file to write exists and is not an index that this tool wrote; nothing is replaced")
-    made = None
+    """Replace an unedited index of this tool, or make a new file. A failed write leaves the earlier index as it was. It
+    expects that nothing else writes the file meanwhile."""
+    new = not os.path.lexists(path)
+    if not new:
+        old = tc.split_lines(read(path, "index"))
+        if old[:1] != [FIRST] or old != sealed(old[:-2]):
+            raise tc.Invalid("the file to write exists and is not an index as this tool wrote it: it is another file, or "
+                             "somebody edited it; move what you want to keep, delete the file and run this again; "
+                             "nothing is replaced")
+    made, begun = None, False
     try:
+        if new:
+            with open(path, "xb"):      # refuses a file that appeared meanwhile
+                begun = True
         with tempfile.NamedTemporaryFile("wb", dir=os.path.dirname(os.path.abspath(path)), delete=False) as f:
             made = f.name
             f.write(text.encode("utf-8"))
@@ -132,6 +167,8 @@ def write(path, text):
     except OSError:
         if made and os.path.exists(made):
             os.unlink(made)
+        if begun:
+            os.unlink(path)         # the empty file of this run
         raise tc.Invalid("the index cannot be written; nothing is replaced") from None
 
 
@@ -145,17 +182,17 @@ def main(argv=None):
     which = parser.add_mutually_exclusive_group()
     which.add_argument("--write")
     which.add_argument("--check")
-    for stream in (sys.stdout, sys.stderr):   # the same bytes on every host
+    for stream in (sys.stdout, sys.stderr):   # the same text on every host
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     args = parser.parse_args(argv)
     try:
         lines = read_packets(args.packets)
         text = "".join(line + "\n" for line in lines)
-        if args.write:
+        if args.write is not None:
             write(args.write, text)
             print("the index is written")
-        elif args.check:
+        elif args.check is not None:
             if tc.split_lines(read(args.check, "index")) != lines:
                 print("OUT OF DATE: the file is not the index of these claims; write it again with --write")
                 return 1

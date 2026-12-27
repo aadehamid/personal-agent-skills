@@ -215,6 +215,7 @@ set `UV_PYTHON` to a compatible version for this session.
    It holds the counts by disposition, what each claim cites, and which claims cite each source, with the pages of a PDF.
    Run it again when a claim or a source changes. In the project's check script, run the trace to a new report and then
    the same command with `--check` in place of `--write`.
+   When the sources record holds restricted material, have a person with access look at the index before it is shared.
    Done when `--check` exits 0 on a report of all the claims as they are now.
 
 ## Rules

@@ -116,8 +116,8 @@ This is the agent's account. A project that uses the skill kept sentences about 
 
 The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
 
-- `scripts/claim_index.py` writes the index from the report of a trace of all the claims. It reads no source and no claim file, so it shows nothing that the trace withholds.
+- `scripts/claim_index.py` writes the index from the report of a trace of all the claims. It reads no source and no claim file, and a withheld passage names no source. It cannot screen the index for restricted text, so a person with access looks at the index before it is shared when the record holds such material.
 - `--check` tells whether a written index is still current, for the project's check script. The index is as current as the report it is made from, so the check traces the claims first.
-- `--write` replaces only a file that the tool wrote before.
+- `--write` replaces only an index that the tool wrote and nobody edited. The last line of an index is the digest of the lines above it.
 - For a PDF the index gives the pages that hold a cited passage. The project asked for the chapters. The report does not hold them, and a file does not always say where its chapters start.
 - The skill now tells the agent to link to the index, and to keep counts, ranges and lists of coverage out of other documents.
