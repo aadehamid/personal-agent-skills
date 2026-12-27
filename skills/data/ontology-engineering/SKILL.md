@@ -51,7 +51,8 @@ set `UV_PYTHON` to a compatible version for this session.
    releases or deploys), missing authority, unknown authority (a giver outside the roster, or one who may not
    grant that action or on that target), a grant that does not name its targets, or no installed skill for the
    kind. Report each to the owner; never work around one. Exit 2 means that a file is not valid, and nothing was
-   routed: correct the file. When a request has several targets and a grant names none, take them from the giver's recorded words and
+   routed: correct the file. When a request has several targets and a grant names none, take them from the giver's recorded words (or
+   write `'none'`, as step 1 says) and
    ask only if those leave it open. A `NOTE` names a rule that changed, or a holder whom the roster lets grant on
    every target: for a holder, ask the owner whether that is right, record the answer in the roster (`targets = 'all'`, or their files and folders), and
    route again.

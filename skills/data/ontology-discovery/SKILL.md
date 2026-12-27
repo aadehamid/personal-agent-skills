@@ -36,7 +36,8 @@ set `UV_PYTHON` to a compatible version for this session.
    with the request, authority roster and tools profile from ontology-engineering's templates. New work allows
    reading, extracting and drafting; any other kind of request goes back to ontology-engineering's `route.py`.
    A `NOTE` names a holder whose reach the roster does not state: ask the owner, record the answer there and run again.
-   When a request has several targets and a grant names none, a `NOTE` says how to correct it: take the targets from the giver's recorded words.
+   When a request has several targets and a grant names none, a `NOTE` says how to correct it: take the targets from the giver's recorded words,
+   or write `targets = 'none'` when they meant work that uses no target, such as opening web pages.
    A `LIMIT` names a target that must stay out of an allowed action: nothing taken from it goes into that action.
    Done when it exits 0 without a `NOTE`, or you have reported each STOP line to the owner and stopped.
 1. **Record each source before you read it for claims.** Copy `templates/sources.toml` beside the evidence. Give

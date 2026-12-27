@@ -26,7 +26,7 @@ Three files go in, all TOML, and nothing is written:
 The route names the entry point (the skill that serves the kind, with its pinned version and first step), the
 allowed actions, the limit on each action that is not granted on every target, every stop, the owner, scope, risk and prerequisites, an interview companion to offer, and a
 verifier for each property. A route allows nothing while any stop stands. Each kind permits a fixed set of
-actions: a review only reads and tests, so it never allows an edit, a release or a deployment, whatever is
+actions: a review reads and tests the ontology and does nothing else to it, so it never allows an edit, a release or a deployment, whatever is
 granted. Every action must be granted on every target, by someone the roster lets grant it there, or be granted
 with 'none' by someone whom the roster does not limit to named targets: drafting
 permission never grants approval, and a holder limited to one source cannot answer for another. A request may
@@ -380,7 +380,7 @@ def assess(req, roster, tools, serving=None):
     if unnamed:
         notes.append("since 26 December 2026, each grant in a request with several targets names the ones it covers, so a "
                      "request that was ready before can stop now: add targets = ['path', ...] to the grant, with the "
-                     "targets that its giver meant")
+                     "targets that its giver meant, or what the stop offers instead")
     if serving is not None and kind not in SERVES.get(serving, ()):
         stops.append(f"{serving} does not serve {NOUN[kind]}; send it through ontology-engineering's route.py")
     installed = [s for s in ENTRIES[kind] if s in tools["skill"]]

@@ -33,7 +33,8 @@ set `UV_PYTHON` to a compatible version for this session.
    tracker write, delegation or paid call that the request asks for and someone granted. Any other kind of request goes back to
    ontology-engineering's `route.py`.
    A `NOTE` names a holder whose reach the roster does not state: ask the owner, record the answer there and run again.
-   When a request has several targets and a grant names none, a `NOTE` says how to correct it: take the targets from the giver's recorded words.
+   When a request has several targets and a grant names none, a `NOTE` says how to correct it: take the targets from the giver's recorded words,
+   or write `targets = 'none'` when they meant work that uses no target, such as opening web pages.
    A `LIMIT` names a target that must stay out of an allowed action: nothing taken from it goes into that action.
    Done when it exits 0 without a `NOTE` and allows read and test, or you have reported each STOP line to the owner and stopped.
 1. **Pin the candidate.** List every RDF file the questions run on: the released packages, or the files the
