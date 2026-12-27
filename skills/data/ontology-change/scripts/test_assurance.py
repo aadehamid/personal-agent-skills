@@ -339,6 +339,15 @@ class Input(Checkout):
         for name in ("C:src", "1:src", "notes:1.py", "C:/src", "/src", "//host/share/src", "../src", "src\\orders.py"):
             self.assertFalse(assurance.inside(name), name)
 
+    def test_a_saved_output_is_named_from_the_folder_of_the_map_on_every_host(self):
+        pin = "a" * 64
+        for name in ("/x", "\\x", "saved\\x", "C:/x", "C:x", "1:x", "notes:1.md"):
+            with self.subTest(name), self.assertRaisesRegex(assurance.BadInput, "relative to the map"):
+                self.assess(self.fill(evidence=f"{{ '{name}' = '{pin}' }}"))
+        for name in ("saved/x", "../saved/x", "saved/a:b"):
+            with self.subTest(name):
+                self.assess(self.fill(evidence=f"{{ '{name}' = '{pin}' }}"))
+
     def test_a_map_that_is_not_valid_is_refused(self):
         for changes in (
             {"symbols": '["src/orders.py"]'},

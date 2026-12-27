@@ -244,7 +244,7 @@ class Guide:
     def read(self, entry, where):
         """The bytes of a file, and whether they are the ones that the guide file names."""
         name = words(entry["path"], f"{where}: path")
-        if name.startswith("/") or "\\" in name or ":" in name.split("/")[0]:   # a drive on Windows; the same on every host
+        if name.startswith("/") or "\\" in name or ":" in name.split("/")[0]:   # it can name a drive on Windows
             raise Invalid(f"{where}: path must start at the guide file's folder, with '/' and no colon in its first part")
         if not re.fullmatch(r"[0-9a-f]{64}", words(entry["sha256"], f"{where}: sha256")):
             raise Invalid(f"{where}: sha256 must be 64 hexadecimal digits")

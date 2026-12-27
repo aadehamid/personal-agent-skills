@@ -82,8 +82,8 @@ def is_text(value):
 
 
 def inside(name):
-    """Whether a path stays below the root it is relative to. A colon in the first part is a drive on
-    Windows, so it is outside on every host."""
+    """Whether a path stays below the root it is relative to. A colon in the first part can name a drive on
+    Windows, so it is refused on every host."""
     parts = name.split("/")
     return not (":" in parts[0] or "\\" in name or "\0" in name or any(p in ("", ".", "..") for p in parts))
 
@@ -132,6 +132,10 @@ def read_map(data, where):
         if not isinstance(evidence, dict) or not evidence or not all(
                 isinstance(v, str) and SHA256.fullmatch(v) for v in evidence.values()):
             raise BadInput(f"{name}: evidence must name at least one file and its SHA-256")
+        for path in evidence:       # ../ is allowed: the saved output may lie beside the folder of the map
+            if path.startswith("/") or "\\" in path or ":" in path.split("/")[0]:
+                raise BadInput(f"{name}: evidence {path} must be a path relative to the map, with forward slashes and no "
+                               "colon in its first part")
     ids = [p["id"] for p in found]
     if len(set(ids)) != len(ids):
         raise BadInput(f"{where}: two properties have the same id")

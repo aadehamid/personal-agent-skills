@@ -280,7 +280,8 @@ def table_list(value, where, nonempty=True):
 
 def inside(base, relative, where):
     """The real path of a relative path that stays inside base, after following links. A root, a backslash and a
-    colon in the first part (a drive on Windows) are refused on every host, so a path is good for all or for none."""
+    colon in the first part (it can name a drive on Windows) are refused on every
+    host, so a path is good for all or for none."""
     if (not isinstance(relative, str) or not relative or relative.startswith("/") or "\\" in relative
             or ":" in relative.split("/")[0] or ONE_LINE_BREAKERS.search(relative)):
         raise Invalid(f"{where} must be a relative path written with '/', without a colon in its first part")
