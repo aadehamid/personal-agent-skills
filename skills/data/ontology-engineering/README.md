@@ -229,7 +229,7 @@ On each change, CI runs the tests of these scripts on Windows Server 2025 with P
   deployment on a review whatever is granted, stop on missing and unknown authority, keep approval from a
   drafting grant, need a grant for an install or network fetch, offer each companion and checker without adding
   an action, block a claim whose checker is missing or whose route lacks test authority, give a specialist and
-  the coordinator the same answer, refuse 22 kinds of malformed request, an integer too long to read and 6 of malformed roster or profile,
+  the coordinator the same answer, refuse 25 kinds of malformed request, an integer too long to read and 6 of malformed roster or profile,
   open no network connection and write no file. ontology-validation's `test_check_request.py` runs a real
   read-only review through the specialist's entry and checks that nothing but the report is written;
   ontology-discovery's does the same for new work, tracing a claim to its pinned document.

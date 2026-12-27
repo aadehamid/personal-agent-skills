@@ -807,10 +807,10 @@ class Inputs(unittest.TestCase):
         p = Project(self)
         p.source("S1", "policy.md", POLICY)
         p.claim([basis()])
-        for path in ("../policy.md", "/policy.md", *(("C:policy.md", "C:/policy.md") if os.name == "nt" else ())):
+        for path in ("../policy.md", "/policy.md", "C:policy.md", "C:/policy.md"):
             with self.subTest(path):
                 p.sources[0]["path"] = path
-                self.refused(p, "path")
+                self.refused(p, "path must be a relative path" if path.startswith(("/", "C:")) else "path leaves")
 
 
 MARKER = "Zanzibar-Quill"

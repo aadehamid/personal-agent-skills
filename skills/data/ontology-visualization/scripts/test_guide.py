@@ -3,7 +3,6 @@ import contextlib
 import hashlib
 import io
 from pathlib import Path
-import os
 import re
 import sys
 import tempfile
@@ -749,7 +748,7 @@ class Wrong(Case):
                                ("source", "['colleague', 'owner']", "[]"), ("path", "[[path]]", "[[paths]]"),
                                ("model", "assumptions = ['The ledger is one file.']", "assumptions = []"),
                                ("model", "gaps = ['Power cuts.']\n", ""), ("run", "'the agent'", "''"), ("run", "'run.txt'", "'/etc/hosts'"),
-                               *([("run", "'run.txt'", "'C:run.txt'")] if os.name == "nt" else []),
+                               ("run", "'run.txt'", "'C:run.txt'"), ("run", "'run.txt'", "'C:/run.txt'"),
                                ("head", "made =", "terms = { digest = 1 }\nmade ="), ("head", "made =", "terms = 1\nmade ="),
                                ("source", "id = 'D1'", "id = 'D1'\nid = 'D1'")):
             with self.subTest(new):

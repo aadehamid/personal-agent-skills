@@ -55,7 +55,7 @@ from datetime import date, datetime
 import hashlib
 import html
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import sys
 import tomllib
@@ -244,7 +244,7 @@ class Guide:
     def read(self, entry, where):
         """The bytes of a file, and whether they are the ones that the guide file names."""
         name = words(entry["path"], f"{where}: path")
-        if Path(name).anchor:   # a root or a drive; on Windows neither alone makes a path absolute
+        if PureWindowsPath(name).anchor:   # a root or a drive, by Windows' rules, so every host gives the same answer
             raise Invalid(f"{where}: path must start at the guide file's folder")
         if not re.fullmatch(r"[0-9a-f]{64}", words(entry["sha256"], f"{where}: sha256")):
             raise Invalid(f"{where}: sha256 must be 64 hexadecimal digits")

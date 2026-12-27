@@ -5,20 +5,21 @@ Run: uv run --no-project --python=">=3.11" python -m unittest test_route
 import contextlib
 import copy
 import io
+import itertools
 import json
-import os
 import socket
 import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import request  # noqa: E402
+import resume  # noqa: E402
 
 SHA = "a" * 64
 
@@ -254,7 +255,6 @@ class Permission(unittest.TestCase):
         """For every kind and every set of up to three actions, each requested or not, granted or not, and
         granted by someone who may or may not grant it: an action is allowed only when it is requested, validly
         granted and permitted for the kind, and any stop allows nothing."""
-        import itertools
         cases = 0
         for kind in request.KINDS:
             permitted = set(request.PERMITS[kind]) | set(request.OPTIONAL)
@@ -380,7 +380,9 @@ class InvalidInput(RouteCase):
             "action not a string": lambda r: r["grant"].append({"action": 3, "granted_by": "lead"}),
             "bad digest": lambda r: r["target"][0].update(sha256="xyz"),
             "climbing path": lambda r: r["target"][0].update(path="../secret.ttl"),
-            **({"path from a drive": lambda r: r["target"][0].update(path="C:secret.ttl")} if os.name == "nt" else {}),
+            "path in a drive's current folder": lambda r: r["target"][0].update(path="C:files/a.md"),
+            "path from a drive's root": lambda r: r["target"][0].update(path="C:/files/a.md"),
+            "a colon in the first part": lambda r: r["target"][0].update(path="notes:1.md"),
             "absolute path": lambda r: r["target"][0].update(path="/etc/passwd"),
             "two-line purpose": lambda r: r.update(purpose="one\ntwo"),
             "a C1 control in the purpose": lambda r: r.update(purpose="one\x9btwo"),
@@ -408,6 +410,38 @@ class InvalidInput(RouteCase):
                 self.assertEqual(coordinator[0], 2, coordinator[1])
                 self.assertEqual(coordinator, specialist)
                 self.assertIn("ERROR", coordinator[1])
+
+    def test_a_target_path_is_read_the_same_way_as_in_a_project_record(self):
+        """A project record (resume.py) and a request name the same files, so each path is good for both or for
+        neither, whatever the host."""
+        for path, good in (("files/a.md", True), ("a.md", True), ("files/a:b.md", True), ("C:/files/a.md", False),
+                           ("C:files/a.md", False), ("c:a.md", False), ("notes:1.md", False), ("/files/a.md", False),
+                           ("//host/share/a.md", False), ("files\\a.md", False), ("../a.md", False), ("./a.md", False)):
+            for module, check in ((request, request.plain_path), (resume, resume.safe_path)):
+                with self.subTest(path, module=module.__name__):
+                    if good:
+                        self.assertEqual(check(path, "the path"), path)
+                    else:
+                        with self.assertRaises(module.Invalid):
+                            check(path, "the path")
+
+    def test_every_short_path_gets_the_answer_that_a_project_record_gives(self):
+        """All 9,330 paths of one to five of these characters. An accepted path has no root or drive on Windows."""
+        def accepts(module, check, path):
+            try:
+                return check(path, "the path") == path
+            except module.Invalid:
+                return False
+
+        found = {True: 0, False: 0}
+        for size in range(1, 6):
+            for path in map("".join, itertools.product("aC:/.\\", repeat=size)):
+                good = accepts(request, request.plain_path, path)
+                found[good] += 1
+                self.assertEqual(good, accepts(resume, resume.safe_path, path), path)
+                self.assertFalse(good and PureWindowsPath(path).anchor, path)
+        self.assertEqual(sum(found.values()), 9330)
+        self.assertGreater(found[True], 100)
 
     def test_a_malformed_roster_or_tools_profile_is_refused(self):
         cases = {

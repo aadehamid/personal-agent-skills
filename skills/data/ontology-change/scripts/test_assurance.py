@@ -333,6 +333,12 @@ class States(Checkout):
 
 
 class Input(Checkout):
+    def test_a_path_with_a_root_or_a_drive_is_outside_on_every_host(self):
+        for name in ("src", "src/orders.py", "src/a:b.py"):
+            self.assertTrue(assurance.inside(name), name)
+        for name in ("C:src", "C:/src", "/src", "//host/share/src", "../src", "src\\orders.py"):
+            self.assertFalse(assurance.inside(name), name)
+
     def test_a_map_that_is_not_valid_is_refused(self):
         for changes in (
             {"symbols": '["src/orders.py"]'},
@@ -340,7 +346,8 @@ class Input(Checkout):
             {"scope": "[]"},
             {"scope": '["../src"]'},
             {"scope": '["/src"]'},
-            *([{"scope": '["C:src"]'}] if os.name == "nt" else []),   # a drive leaves the root too
+            {"scope": '["C:src"]'},   # a drive leaves the root too, and is refused on every host
+            {"scope": '["C:/src"]'},
             {"inputs": '["/etc/hosts"]'},
             {"touches": '["self._rows"]'},
             {"revision": '"abc"'},

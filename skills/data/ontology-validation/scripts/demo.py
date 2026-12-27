@@ -77,7 +77,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from rdflib import BNode, Dataset, Graph, Literal, URIRef
 from rdflib.namespace import OWL, RDF, RDFS, SH, SKOS, XSD
@@ -316,7 +316,7 @@ class Pack:
     def add(self, entry, where, seen):
         name = words(entry["path"], f"{where}: path")
         path = PurePosixPath(name)
-        if Path(name).anchor or ".." in path.parts or "\\" in name or str(path) != name or name in seen:
+        if PureWindowsPath(name).anchor or ".." in path.parts or "\\" in name or str(path) != name or name in seen:
             raise Invalid(f"{where}: path must be a file inside the pack, named once")
         if (self.dir / name).resolve() != self.dir.resolve() / name:
             raise Invalid(f"{where} is a link, or lies behind one")
