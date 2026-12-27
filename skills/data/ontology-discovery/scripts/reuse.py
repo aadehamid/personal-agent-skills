@@ -20,7 +20,8 @@ REUSE (ontology-reuse/1, templates/reuse.toml) holds one question about one term
                    wider, overlaps, different or unknown), correspondence (exact, close, broader, narrower, related,
                    distinct or unresolved), difference (what tells the two apart; required unless exact), optionally
                    consequences (what follows from adopting it, in the author's words), licence with
-                   [[alternative.licence_basis]] passages and allows (map, import), and either
+                   [[alternative.licence_basis]] passages and allows (map, import), [[alternative.ownership]] passages,
+                   the words that say the project wrote the definition's wording, and either
                    [[alternative.definition]] passages or unread, why nobody could read it.
   [conflict]       when definitions disagree: statement, decision (a link to the local record of the open decision,
                    relative to the question file, with an optional #heading) and optional [[conflict.research]]
@@ -38,8 +39,11 @@ A proposed correspondence has one standing:
 A shared label is reported and counts for nothing. A search counts when its result can be read and is not hearsay: an
 interview shows only what a local or owner search returned. A definition is a lead, and a licence is not read, unless
 each of its sources was saved by a search outside a registry that counts and found the alternative. A source that a
-registry returned, or that was saved there, never qualifies, and neither does a copy of it. An alternative is the
-project's own when only local and owner searches found it.
+registry returned, or that was saved there, never qualifies. Neither does a copy that the tool can see:
+a file with the same bytes, or a source recorded as compiled from it. An edited copy recorded as an original is not seen.
+Where a search found a term says nothing about who wrote it: a project's own documents quote other people's words. An
+alternative's ownership is "evidence cited" when all its ownership passages were read and none comes from a registry,
+"withheld" when one is restricted, and "not established" otherwise.
 
 The report offers every possible ruling as a line, such as "R1 map 1 <digest>" or "R1 gap <digest>", with what each one
 still lacks. The digest covers the question, everything the report shows and the content of every source it cites, so
@@ -47,8 +51,9 @@ a ruling fits only the evidence the expert was given. The conflict's decision re
 written up there. Every ruling needs the term's own definition to be read, the conflict's research to be done, and a
 conflict record when an alternative shares the term's label and is not a standing exact match, or is withheld. Also:
   map     the alternative is no lead, was read, stands as exact, close, broader, narrower or related, and its licence
-          was read and allows mapping (one of the project's own terms needs no licence)
-  import  the same, with a standing exact match and a licence that allows import
+          was read and allows mapping (or its ownership has evidence cited, which needs no
+          licence)
+  import  the same, with a standing exact match, and a licence that allows import (or ownership evidence)
   reject  the alternative is no lead and was read
   gap     a search of each of the five places counts and none is left to run, every alternative is no lead, was read
           and stands, and none is exact
@@ -62,13 +67,15 @@ The decision has one state:
   open      no ruling, and at least one could be recorded now.
 
 What the tool cannot check, a person must: that the numbers a search found fit the words it returned, that the
-comparison of scopes and meanings is right, that the licence allows what allows says, and that the expert wrote the
-ruling.
+comparison of scopes and meanings is right, that the licence allows what allows says, that the ownership passages show
+that the project wrote the wording, and that the expert wrote the ruling. An empty missing list says that this tool found
+nothing else missing. It is not a permission to use the term.
 
 An alternative that rests on restricted evidence appears as its number and nothing else. A search that found one, or
-whose result is restricted, shows its place, its date and a count, and a licence that rests on restricted evidence is
-withheld with its text. No other words may repeat a withheld alternative's label or publisher, unless the term or
-another alternative has the same one. The restricted-material rules, the screen and its limits are trace_claim.py's.
+whose result is restricted, shows its place, its date and a count, and a licence or an ownership that rests on
+restricted evidence is withheld with its text. No other words may repeat a withheld alternative's label or publisher,
+unless the term or another alternative has the same one. The restricted-material rules, the screen and its limits are
+trace_claim.py's.
 
 Exit codes: 0 the decision is recorded and nothing is left to settle; 1 the report is written and lists what is left;
 2 invalid input, an existing report, or restricted material repeated or unable to be checked: nothing is written.
@@ -87,10 +94,10 @@ from trace_claim import Invalid
 LOADED = sys._getframe().f_code     # terms.py of ontology-discovery takes the version of this script from it
 
 QUESTION_VERSION = "ontology-reuse/1"
-REPORT_VERSION = "ontology-reuse-report/1"
+REPORT_VERSION = "ontology-reuse-report/2"
 KINDS = ("concept", "class", "property", "individual")
 PLACES = ("local", "owner", "industry", "registry", "publisher")
-OWN = ("local", "owner")                 # the project's own terms
+OWN = ("local", "owner")                 # where an interview can show what a search returned
 SCOPES = ("same", "narrower", "wider", "overlaps", "different", "unknown")
 CORRESPONDENCES = ("exact", "close", "broader", "narrower", "related", "distinct", "unresolved")
 MATCHES = CORRESPONDENCES[:5]
@@ -191,9 +198,15 @@ def read_term(table, sources):
             "definition": passages(table, "definition", where, sources)}
 
 
+def within(part, whole):
+    """Whether the words of one text stand together in the other."""
+    return f" {' '.join(tc.words(part))} " in f" {' '.join(tc.words(whole))} "
+
+
 def read_alternative(table, where, sources):
     tc.fields(table, where, ("id", "label", "kind", "publisher", "scope", "scope_is", "correspondence"),
-              ("difference", "consequences", "licence", "licence_basis", "allows", "definition", "unread"))
+              ("difference", "consequences", "licence", "licence_basis", "allows", "ownership", "definition",
+               "unread"))
     a = {"id": number(table["id"], f"{where} id"),
          **{k: tc.text(table[k], f"{where} {k}") for k in ("label", "publisher", "scope")},
          "kind": choice(table["kind"], KINDS, f"{where} kind"),
@@ -208,8 +221,12 @@ def read_alternative(table, where, sources):
         raise Invalid(f"{where}: say in difference what tells the two terms apart, unless the match is exact")
     if ("definition" in table) == ("unread" in table):
         raise Invalid(f"{where} must give either definition passages or unread, why nobody could read it")
-    for key in ("definition", "licence_basis"):
+    for key in ("definition", "licence_basis", "ownership"):
         a[key] = passages(table, key, where, sources) if key in table else []
+    pairs = [(p["quote"], d["quote"]) for p in a["ownership"] for d in a["definition"]]
+    if any(within(*pair) or within(*reversed(pair)) for pair in pairs):
+        raise Invalid(f"{where} ownership must cite only the words that say who wrote the definition, and none of the "
+                      "definition")
     return a
 
 
@@ -304,7 +321,12 @@ def from_registry(items, q, sources):
     """Whether any passage comes from what a registry returned or was saved there, or from a copy of it."""
     held = [{"source": sid} for s in q["searches"] if s["where"] == "registry" for sid in s["saved"]]
     held += [p for s in q["searches"] if s["where"] == "registry" for p in s["result"]]
-    return not origins(held, sources).isdisjoint(origins(items, sources))
+    tainted, size = origins(held, sources), -1
+    while size != len(tainted):   # a compiled copy carries what it was made from, and so does each copy of that copy
+        size = len(tainted)
+        tainted |= {s["sha256"] for s in sources.values()
+                    if s["kind"] == "compiled" and sources[s["compiled_from"]]["sha256"] in tainted}
+    return not tainted.isdisjoint(origins(items, sources))
 
 
 def firsthand(items, a, q, sources, counted):
@@ -318,7 +340,7 @@ def firsthand(items, a, q, sources, counted):
 def compare(a, q, sources, term_read, trace, counted):
     """The report's entry for one alternative, and what a ruling needs to know about it. counted: for each search
     whether it counts."""
-    definition, basis = trace(a["definition"]), trace(a["licence_basis"])
+    definition, basis, wrote = (trace(a[k]) for k in ("definition", "licence_basis", "ownership"))
     if withheld(definition):
         return {"id": a["id"], **WITHHELD}, {"read": False, "lead": None, "standing": "unverified", "match": None,
                                              "licence": (), "same": None}
@@ -327,8 +349,9 @@ def compare(a, q, sources, term_read, trace, counted):
     lead = None         # or why the definition is only a lead
     if a["definition"] and not firsthand(a["definition"], a, q, sources, counted):
         lead = LISTED if from_registry(a["definition"], q, sources) else LEAD
-    own = bool(finders) and all(s["where"] in OWN for s in q["searches"] if a["id"] in s["found"])
-    spoken = not own and interviewed(definition)
+    near = bool(finders) and all(s["where"] in OWN for s in q["searches"] if a["id"] in s["found"])
+    spoken = not near and interviewed(definition)
+    own = verified(wrote) and not from_registry(a["ownership"], q, sources)
     read = verified(definition) and not spoken
     result = standing(a["correspondence"], read and term_read, a["kind"] == term["kind"], a["scope_is"])
     same = label_words(a["label"]) == label_words(term["label"])
@@ -337,11 +360,13 @@ def compare(a, q, sources, term_read, trace, counted):
     licence = WITHHELD if withheld(basis) else {"text": a["licence"], "allows": a["allows"], "basis": basis}
     entry = {"id": a["id"], "status": "read" if read else "unverified",
              **{k: a[k] for k in ("label", "kind", "publisher", "scope", "scope_is")},
-             "found_by": [w for w in PLACES if w in finders], "lead_only": lead is not None, "own": own,
+             "found_by": [w for w in PLACES if w in finders], "lead_only": lead is not None,
              "same_label": same,
              "correspondence": {"proposed": a["correspondence"], "standing": result},
              "difference": a["difference"], "consequences": a["consequences"], "licence": licence,
              "licence_read": licensed, "definition": definition,
+             "ownership": WITHHELD if withheld(wrote) else {"status": "evidence cited" if own else "not established",
+                                                            "basis": wrote},
              "unread": "an interview is not the publisher's copy" if spoken else a["unread"]}
     return entry, {"read": read, "lead": lead, "standing": result, "match": a["correspondence"],
                    "licence": ("map", "import") if own else tuple(a["allows"]) if licensed else (),
@@ -418,7 +443,8 @@ def options(q, counted, seen, term_read, broken, waiting):
                     "read": [] if f["read"] else [f"alternative {n}: its definition has not been read"],
                     "fits": [] if fits else [f"alternative {n}: {no_fit}"],
                     "licence": [] if outcome in f["licence"] else [
-                        f"alternative {n}: no licence was read that allows this use"]}
+                        f"alternative {n}: no licence was read that allows this use, and nothing cited shows that "
+                        "the project wrote the wording"]}
         met = {need for need, reasons in mine.items() if not reasons}
         return outcome, n, [reason for need in missing(outcome, met) for reason in mine[need]]
 
@@ -479,11 +505,13 @@ def notes(q, counted, seen, entries, term_items, decision):
             out.append(f"{n}: the proposed {a['correspondence']} correspondence is {e['correspondence']['standing']}")
         if e["scope_is"] == "same" and tc.words(a["scope"]) != tc.words(q["term"]["scope"]):
             out.append(f"{n}: the scopes are written differently; check that they are the same")
-        if e["own"] and not e["licence_read"]:
-            out.append(f"{n}: no licence was read; check that the wording is the project's own")
+        own = e["ownership"]["status"] == "evidence cited"
+        if own:
+            out.append(f"{n}: {'' if e['licence_read'] else 'no licence was read; '}check that the ownership evidence shows "
+                       "that the project wrote this wording")
         elif e["correspondence"]["standing"] == "stands" and a["correspondence"] in MATCHES \
                 and "map" not in seen[a["id"]]["licence"]:
-            out.append(f"{n}: no licence was read that allows mapping")
+            out.append(f"{n}: no licence was read that allows mapping, and who wrote the wording is not established")
     if decision["state"] == "recorded" and decision["outcome"] == "reject":
         out.append("one alternative is rejected; the question itself still needs a ruling")
     return out
@@ -499,7 +527,8 @@ def withheld_names(q, hidden):
 
 def evidence(q, sources, docs, body):
     """The digest of what an expert rules on: the question, all the report shows, and each source it cites."""
-    items = q["term"]["definition"] + [p for a in q["alternatives"] for p in a["definition"] + a["licence_basis"]]
+    items = q["term"]["definition"] + [p for a in q["alternatives"] for p in a["definition"] + a["licence_basis"]
+                                     + a["ownership"]]
     items += [p for s in q["searches"] for p in s["result"]]
     items += [p for r in (q["conflict"] or {"research": []})["research"] for p in r["answer"]]
     versions = [[sid, docs[sid].digest, sources[sid]["sha256"], sources[sid]["version"]]
