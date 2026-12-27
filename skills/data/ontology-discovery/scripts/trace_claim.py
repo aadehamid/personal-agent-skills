@@ -79,7 +79,7 @@ confirms the claim's own wording before the packet is shared.
 
 When the claim's own words name another claim by its id, to_review says where: this tool checks quotations, not what one
 claim says of another. An id counts when it has the form of the claim's own id with other digits, such as C7 beside C1,
-so an id without a digit is not found. The note of a withheld passage is not searched.
+so an id without a digit is not found. Of a range such as C3-C5, only the two ends are. The note of a withheld passage is not searched.
 
 With --claims, one run traces many claims against one reading of the sources. Each PATH is a claim file, or a folder
 whose .toml files are all claims (its subfolders and hidden files are not read). The report is {"report":
@@ -557,13 +557,19 @@ def named_claims(claim, contrary):
     a withheld one is not shown."""
     if not re.search(r"[0-9]", claim["id"]):
         return []
-    form = re.compile(r"(?<!\w)" + re.sub(r"[0-9]+", "[0-9]+", claim["id"]) + r"(?!\w)")     # an id needs no escape: see ID
+    form = re.sub(r"[0-9]+", "[0-9]+", claim["id"])     # an id needs no escape: see ID
+    span = re.compile(f"({form})(?:-({form}))?")        # C3-C5 names both ends
+
+    def ids(text):
+        whole = (span.fullmatch(token.strip("-_")) for token in re.findall(r"[\w-]+", text or ""))
+        return dict.fromkeys(one for found in whole if found for one in found.groups() if one and one != claim["id"])
+
     words = [("statement", claim["statement"]), ("inference", claim["inference"]),
              ("exception's statement", claim["exception"] and claim["exception"]["statement"]),
              *((f"open point {i}", p) for i, p in enumerate(claim["open_points"], 1)),
              *((f"note on contrary evidence {i}", p.get("note")) for i, p in enumerate(contrary, 1)),
              ("mark's note", claim["mark"] and claim["mark"]["note"])]
-    return [(where, found) for where, text in words for found in dict.fromkeys(form.findall(text or "")) if found != claim["id"]]
+    return [(where, found) for where, text in words for found in ids(text)]
 
 
 def cited(claim):

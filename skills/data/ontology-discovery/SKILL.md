@@ -194,8 +194,9 @@ set `UV_PYTHON` to a compatible version for this session.
    To trace many claims in one run, give `--claims` with files and folders in place of `--claim`. It prints one line
    for each claim and a total, and the report holds every packet. To gate on the quotations alone, add `--quotations`:
    exit 0 then means that every cited passage is verified. It does not mean that a claim is accepted, and what a person
-   must settle is still in the report. When a claim's own words name another claim by its id, the report says where: open
-   that claim and compare. In a run of all your claims, `NOT IN THIS RUN` means that no claim has the id.
+   must settle is still in the report. When a claim's own words name another claim by an id of the same form (`LO-C7`
+   in the claim `LO-C1`), the report says where: open that claim and compare. In a run of all your claims,
+   `NOT IN THIS RUN` means that no claim has the id.
    Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read each ERROR line, correct the
    record or the claim, and run again with a new report path.
 12. **Hand over the packet.** Give the reviewer the report path and, from it, for each claim: the claim as proposed, each verified
