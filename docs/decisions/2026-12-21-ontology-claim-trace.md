@@ -87,10 +87,12 @@ Note, 2026-12-24: [Quoting a Word, PowerPoint, email or PDF file itself](2026-12
 This is the agent's account. A project that uses the skill traces its claims before each pull request, and it reported two gaps:
 
 - The tool took one claim for each run. The project wrote its own loop.
-- Exit 1 means that something waits for a person. A disputed claim, contrary evidence and a PDF each cause it, so most of the project's claims exit 1 with every quotation right. The project ignored the exit code and read each report with a script of its own.
+- Exit 1 means that something waits for a person. A disputed claim, contrary evidence and a file with parts that are not read, such as the pictures of a PDF, each cause it, so most of the project's claims exit 1 with every quotation right. The project ignored the exit code and read each report with a script of its own.
 
 The owner's standing approval to fix reported problems covers the fix. The details are the agent's:
 
-- `--claims` takes claim files and folders. One run reads the sources once, prints one line for each claim and a total, and writes one report (`ontology-traces/1`) with the same packets that single runs give. If one claim is not valid, the run lists every error and writes nothing. An error gives the claim's number, not its file name, because no error repeats a name from the inputs.
+- `--claims` takes claim files and folders. One run reads the sources once, prints one line for each claim and a total, and writes one report (`ontology-traces/1`) with the same packets that single runs give. If one claim is not valid, the run lists the errors of all of them and writes nothing. An error gives the claim's number, not its file name, because no error repeats a name from the inputs.
 - `--quotations` changes the exit code and nothing in the packets. Exit 0 then means that every cited passage is verified: the basis, the exception and the contrary evidence. A withheld passage is not verified, because this reader cannot check it.
+- A claim file that is itself a restricted source, or a copy of one, is now refused, with either option. Before, its statement could reach the packet. The independent review found this.
+- The abbreviation `--cl`, which Python's command-line parser accepted for `--claim` and no document named, is now refused, because it could mean either option.
 - Without `--quotations`, the exit codes stay as they were. The total says how many claims wait for a person, so exit 0 is not read as an approval.

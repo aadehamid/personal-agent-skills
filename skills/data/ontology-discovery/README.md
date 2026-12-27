@@ -2,7 +2,7 @@
 
 An agent skill for the first step of ontology work: finding out what the sources actually say. It starts from one document or one interview the owner permits, and ends with a review packet for a person. The packet holds a proposed claim, its exception, any contrary evidence, and the original passages each one cites.
 
-The skill's main tool is `scripts/trace_claim.py`. It reads two small TOML files. The sources record lists each document with its path, sha256, version, title and access. The claim gives the proposer's statement and, for each passage it relies on, the lines and the exact words. The tool opens those lines and gives each cited passage one status:
+The skill's main tool is `scripts/trace_claim.py`. It reads small TOML files: one sources record, and one claim or many. The sources record lists each document with its path, sha256, version, title and access. The claim gives the proposer's statement and, for each passage it relies on, the lines and the exact words. The tool opens those lines and gives each cited passage one status:
 
 | Status | When |
 |---|---|

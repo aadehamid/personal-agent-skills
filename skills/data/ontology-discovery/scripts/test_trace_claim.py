@@ -289,7 +289,9 @@ class Many(unittest.TestCase):
         self.add("claims/a.toml", "C1")
         self.add("claims/c.toml", "C3", basis(), basis(quote="Three approvals."))
         self.add("claims/later/d.toml", "C4")
+        self.add("claims/folder.toml/e.toml", "C5")
         self.p.file("claims/README.md", "Claims.\n")
+        self.p.file("claims/.hidden.toml", "not a claim\n")
         code, out, err, report = self.trace(self.p.dir / "claims")
         self.assertEqual((code, err), (1, ""))
         self.assertEqual(out.splitlines(), [
@@ -357,10 +359,58 @@ class Many(unittest.TestCase):
         self.assertEqual(len(lines), 3)
         self.assertNotIn("b.toml", err)
 
+    def test_every_stage_of_the_check_adds_its_errors_to_one_list(self):
+        self.p.source("S2", "minutes.md", PRIVATE, access="restricted")
+        self.sources = self.p.write_sources()
+        files = [self.p.file("a.toml", "claim = 1\n"), self.add("b.toml", "C2"), self.add("c.toml", "C2"),
+                 self.add("d.toml", "C2"), self.add("e.toml", "C5", statement=SECRET)]
+        code, out, err, report = self.trace(*files)
+        self.assertEqual((code, out, report), (2, "", None))
+        self.assertEqual([line.split(": ")[0] for line in err.splitlines()[:4]],
+                         [f"ERROR claim {i} of 5" for i in (1, 3, 4, 5)])
+        self.assertNotIn("chairman", err)
+
+    def test_the_option_given_twice_keeps_every_file(self):
+        bad, good = self.add("a.toml", "C1", basis(quote="Three approvals.")), self.add("b.toml", "C2")
+        code, out, _, report = self.trace(bad, flags=["--claims", str(good), "--quotations"])
+        self.assertEqual((code, len(report["claims"])), (1, 2), out)
+        r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(self.sources), "--claim", str(bad),
+                            "--claim", str(good), "--report", str(self.p.dir / "two.json")], capture_output=True, text=True)
+        self.assertEqual((r.returncode, (self.p.dir / "two.json").exists()), (2, False))
+
+    def test_a_restricted_file_is_never_read_as_a_claim(self):
+        """Its statement is too short for the screen of six words, so the file itself is refused."""
+        secret = self.add("secret.toml", "X", statement="Private project name.")
+        self.p.source("S2", "secret.toml", secret.read_bytes(), access="restricted")
+        self.p.source("S3", "part.toml", secret.read_text(encoding="utf-8") + "# end\n", restricted_lines=[[3, 3]])
+        self.sources = self.p.write_sources()
+        copy = self.p.file("claims/copy.toml", secret.read_bytes())
+        for path in (secret, copy, copy.parent, self.p.dir / "part.toml"):
+            code, out, err, report = self.trace(path, flags=["--quotations"])
+            self.assertEqual((code, out, report), (2, "", None))
+            self.assertIn("restricted material", err)
+            self.assertNotIn("Private project", err)
+            if path.is_file():
+                self.assertEqual(self.p.run(claim=path, report="one.json", sources=self.sources)[0], 2)
+
+    def test_a_run_of_many_refuses_what_a_run_of_one_refuses(self):
+        for i, secret in enumerate(("Claim G proposed open Proposal.", "TOTAL 1 claim 1 of 1")):
+            p = Project(self)
+            p.source("S1", "policy.md", POLICY)
+            p.source("S2", "secret.md", secret + "\n", access="restricted")
+            p.claim([basis()], statement="Proposal.")
+            text = (p.dir / "claim.toml").read_text(encoding="utf-8").replace('id = "C1"', 'id = "G"')
+            claim = p.file("claim.toml", text)
+            self.p, self.sources = p, p.write_sources()
+            code, out, err, report = self.trace(claim)
+            self.assertEqual((code, out, report), (2, "", None), secret)
+            self.assertIn("would repeat restricted text", err)
+            self.assertEqual(p.run(report="one.json", sources=self.sources)[0], 2 if i == 0 else 0)
+
     def test_the_same_file_or_the_same_id_twice_and_an_empty_folder_are_refused(self):
         one, two = self.add("a.toml", "C1"), self.add("b.toml", "C1")
         (self.p.dir / "empty").mkdir()
-        for paths, why in (((one, one), "names the same file twice"), ((one, two), "claims 1 and 2 of 2 have the same id"),
+        for paths, why in (((one, one), "names the same file twice"), ((one, two), "claim 2 of 2: it has the same id as claim 1"),
                            ((self.p.dir / "empty",), "a folder without a .toml file"),
                            ((self.p.dir / "none.toml",), "claim 1 of 1: cannot read the claim")):
             with self.subTest(why):
