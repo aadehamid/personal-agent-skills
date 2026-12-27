@@ -36,6 +36,7 @@ folder, add those remotes on the Cloud environment named
 | engineering | [night-run](skills/engineering/night-run/SKILL.md) | Lets an agent work through a goal while you are away. You approve a written brief before you leave. The agent uses the pull-request loop and reports decisions, results and blocked steps in a morning summary. |
 | engineering | [consistency-graph](skills/engineering/consistency-graph/SKILL.md) | Builds a graph from a project's own sources on every run and checks where they disagree, with an impact query for a planned change. Starts each project's tool from a tested template. |
 | engineering | [relate-project-memory](skills/engineering/relate-project-memory/SKILL.md) | Gives a repository one Relate memory that every coding agent reads and saves through `scripts/memory.sh`. An installer copies and updates the tested script, Cypher and tests; the skill adapts the rest to the project's rules. |
+| engineering | [rex-agent-coordinator](skills/engineering/rex-agent-coordinator/SKILL.md) | Lets one agent coordinate others that work in Rex panes. A helper watches the panes you choose, puts a notice in a private inbox when one is done, blocked or failed, and can wake a Perplexity Computer session. Other agents read the inbox themselves. It never types into a terminal. |
 | planning | [project-discovery](skills/planning/project-discovery/SKILL.md) | Turns an idea or existing project into a tailored documentation package, with guided discovery, reference assessment, interactive or batch drafting, approval tracking, and review. |
 | writing | [clear-writing](skills/writing/clear-writing/SKILL.md) | Writes and edits plain, clear prose for people. Uses a subset of ASD-STE100, an anti-AI-tell pattern list, a re-pitch mode for messages that did not land, and a calibrate mode that tunes the rules from past sessions. |
 | writing | [unslop](skills/writing/unslop/SKILL.md) | Alias: catches calls to unslop (for example from pstack) and routes them to clear-writing. |
@@ -125,10 +126,10 @@ for the other gates.
 
 ## Check on Windows
 
-The data skills have to run on Windows. The CI job `windows` runs
-`scripts/check_windows.sh` when a change touches one of them. The script takes
-the test commands of the data skills from `scripts/check.sh`, so add a test
-there and it runs on Windows too. It takes the test of the git hooks as well. In Git Bash on a Windows computer, run it
+The data skills and rex-agent-coordinator have to run on Windows. The CI job
+`windows` runs `scripts/check_windows.sh` when a change touches one of them. The
+script takes their test commands from `scripts/check.sh`, so add a test there
+and it runs on Windows too. It takes the test of the git hooks as well. In Git Bash on a Windows computer, run it
 from the repository root. It needs uv.
 
 The script runs the commands side by side, one per core, and prints each

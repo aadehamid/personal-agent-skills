@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "state_dir": "~/.local/state/rex-agent-coordinator/example",
+  "sessions": ["session:REPLACE-WITH-FULL-ID"],
+  "workers": {
+    "builder": {
+      "session": "session:REPLACE-WITH-FULL-ID",
+      "block": "block:REPLACE-WITH-FULL-ID"
+    }
+  },
+  "coordinator": {
+    "provider": "inbox",
+    "session": "session:REPLACE-WITH-FULL-ID",
+    "block": "block:REPLACE-WITH-FULL-ID"
+  },
+  "expires": "REPLACE-WITH-TIME-AND-OFFSET",
+  "reconcile_seconds": 45,
+  "lease_minutes": 60,
+  "max_sends": 50
+}

@@ -98,9 +98,10 @@ tree_state() {
 # line that is neither blank nor a comment, so each such line is a complete command. Nothing runs here:
 # the steps run further down, after the first snapshot of the tree.
 #
-# scripts/check_windows.sh reads this file for the test commands of the data skills. It takes the lines
-# that start with `(cd skills/data/` or `uv run` at the left margin, so keep those commands on one line
-# each, at the left margin.
+# scripts/check_windows.sh reads this file for the test commands of the data skills and of
+# rex-agent-coordinator. It takes the lines that start with `(cd skills/data/`,
+# `(cd skills/engineering/rex-agent-coordinator/` or `uv run` at the left margin, so keep those commands
+# on one line each, at the left margin.
 step_names=()
 step_bodies=()
 runs_alone=()
@@ -219,6 +220,10 @@ for suite in "${suites[@]}"; do
   grep -q "^$suite::" <<<"$collected" || { echo "FAIL: $suite has no tests." >&2; exit 1; }
 done
 run_pytest -n auto --maxprocesses=8 "${suites[@]}"
+SH
+
+step_per_line "rex-agent-coordinator skill scripts" <<'SH'
+(cd skills/engineering/rex-agent-coordinator/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -W ignore::ResourceWarning -m unittest -q test_coordinator)
 SH
 
 step_per_line "ontology skill scripts" <<'SH'
@@ -373,6 +378,7 @@ step_seconds="
 31 rdf-store skill scripts #2
 27 ontology-discovery skill scripts #3
 20 rdf-store skill scripts #1
+20 rex-agent-coordinator skill scripts #1
 18 ontology-to-lpg skill scripts #1
 17 ontology-visualization skill scripts #1
 16 ontology-to-lpg skill scripts #4

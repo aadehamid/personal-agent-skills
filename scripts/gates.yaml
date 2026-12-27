@@ -32,10 +32,10 @@ gates:
 
   - id: windows
     class: [conditional]
-    protects: The data skills run on Windows, without administrator rights and on Python 3.11.
+    protects: The data skills and rex-agent-coordinator run on Windows, without administrator rights and on Python 3.11.
     run: scripts/check_windows.sh
     files:
-      .github/workflows/windows.yml: 772ad7048a635df64e52e3756ad2100d9ede7d0ba0bf380ab0fbd0b870548523
+      .github/workflows/windows.yml: 4188c11f5029f74d73ac99ba0413194350fa8c93450336b589d0a3ca6f0ddbce
     applies: When a change touches a path that the workflow lists. No run means not checked, not passed.
     needs: uv and Git Bash. The workflow uses its administrator rights to make an account without them.
     evidence: The `windows` result of the run.
