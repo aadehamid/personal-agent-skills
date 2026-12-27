@@ -177,6 +177,30 @@ class Checkout(Host):
         now = self.git("rev-parse", "HEAD", at=own).strip()
         self.assertEqual(self.check(self.profile(ontology=now), own.parent)[:2], (0, [f"SAME ontology: {now[:12]}"]))
 
+    def test_a_link_in_place_of_a_file_is_a_change(self):
+        self.put("skills/ontology/rule.md", "../../elsewhere.md")
+        now = self.commit("Add a rule")
+        rule = self.skills / "ontology" / "rule.md"
+        rule.unlink()
+        try:
+            rule.symlink_to("../../elsewhere.md")
+        except OSError:
+            self.skipTest("this account may not make links")
+        self.assertEqual(self.check(self.profile(ontology=now))[1][0].split(" ")[0], "CHANGED")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a system with named pipes")
+    def test_a_pipe_does_not_keep_the_check_waiting(self):
+        self.put("skills/ontology/rule.md", "x")
+        now = self.commit("Add a rule")
+        (self.skills / "ontology" / "rule.md").unlink()
+        os.mkfifo(self.skills / "ontology" / "rule.md")
+        self.assertEqual(self.check(self.profile(ontology=now))[1][0], "UNKNOWN ontology: a file of the installed copy cannot be read")
+
+    def test_a_commit_subject_gives_no_advice(self):
+        self.put("skills/ontology/SKILL.md", "Newer.\n")
+        self.commit("Differ from the package's own list, with changes that are not committed")
+        self.assertEqual([line[:9] for line in self.check(self.profile(ontology=self.first))[1] if line.startswith("NEXT")], ["NEXT read"])
+
     def test_an_edit_that_is_not_committed_has_no_version_to_record(self):
         self.put("skills/ontology/SKILL.md", "Edited.\n")
         out = self.check(self.profile(ontology=self.first))[1]
@@ -195,6 +219,11 @@ class Checkout(Host):
         closed = self.skills / "ontology" / "__pycache__"
         closed.chmod(0)
         self.addCleanup(closed.chmod, 0o700)
+        self.skills.chmod(0)
+        try:
+            self.assertEqual(self.check(self.profile(ontology=self.first))[0], 2)
+        finally:
+            self.skills.chmod(0o700)
         self.put(".gitignore", "licensed/\n")
         self.put("skills/ontology/licensed/a.md", "x")
         (self.skills / "ontology" / "licensed" / "a.md").chmod(0)

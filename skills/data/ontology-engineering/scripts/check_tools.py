@@ -26,9 +26,9 @@ either has no version, and is UNKNOWN.
 
 The installed files are read here and compared byte for byte with the recorded commit, or with the package's list. Git
 only reads its own record of commits, so no setting of the checkout runs a program, fetches, or hides an edited or
-absent file. A file that no commit holds and that git is told to ignore, such as a local copy of a licensed document,
-is not a change of the skill: the line gives the number of them. Folders named __pycache__, .DS_Store files and git's
-own .git are left out, and file modes do not count.
+absent file. A file that is in neither the recorded nor the installed commit, and that git is told to ignore, such as a
+local copy of a licensed document, is not a change of the skill: the line gives the number of them. Folders named
+__pycache__, .DS_Store files and git's own .git are left out, and file modes do not count.
 
 Exit 0: every listed skill is SAME or MOVED. Exit 1: at least one is CHANGED, MISSING or UNKNOWN: read what changed,
         route each open request again, and then record the installed versions. An edit that is not committed has no
@@ -86,18 +86,18 @@ def compared(path):
 
 
 def files_at(folder, commit, prefix):
-    """The id of each file of the skill at a commit, or None when git cannot tell."""
+    """For each file of the skill at a commit, whether it is a link, and its id. None when git cannot tell."""
     listed = git(folder, "ls-tree", "-r", "-z", "--full-tree", commit, *(["--", prefix] if prefix else []))
     if listed is None:
         return None
     out = {}
     for entry in listed.split("\0")[:-1]:
         about, path = entry.split("\t", 1)
-        _, kind, oid = about.split(" ")
+        mode, kind, oid = about.split(" ")
         if kind != "blob":          # another repository inside the skill, whose files this one does not hold
             return None
-        out[path.removeprefix(prefix)] = oid
-    return {path: oid for path, oid in out.items() if compared(path)}
+        out[path.removeprefix(prefix)] = (mode == "120000", oid)
+    return {path: about for path, about in out.items() if compared(path)}
 
 
 def files_in(folder):
@@ -117,9 +117,13 @@ def files_in(folder):
 
 
 def content(folder, path):
-    """The bytes of an installed file. A link counts as the text of where it leads."""
+    """Whether an installed file is a link, and its bytes: for a link, the text of where it leads."""
     path = folder / path
-    return os.fsencode(os.readlink(path).replace(os.sep, "/")) if path.is_symlink() else path.read_bytes()
+    if path.is_symlink():
+        return True, os.fsencode(os.readlink(path).replace(os.sep, "/"))
+    if not path.is_file():      # a pipe or a device could keep the check waiting
+        raise PermissionError
+    return False, path.read_bytes()
 
 
 def is_blob(data, oid):
@@ -129,9 +133,11 @@ def is_blob(data, oid):
 
 
 def differing(folder, installed, wanted, same):
-    """How many files are in one of the two only, or differ."""
-    return len(installed ^ wanted.keys()) + sum(not same(content(folder, path), wanted[path])
-                                                for path in installed & wanted.keys())
+    """How many files are in one of the two only, or differ. wanted gives for each whether it is a link, and its digest."""
+    def differs(path):
+        (link, data), (as_link, digest) = content(folder, path), wanted[path]
+        return link != as_link or not same(data, digest)
+    return len(installed ^ wanted.keys()) + sum(map(differs, installed & wanted.keys()))
 
 
 def files_differ(count):
@@ -147,11 +153,11 @@ def packaged(folder):
                 isinstance(lock["version"], str) and WHOLE_COMMIT.fullmatch(lock["commit"])):
             return None
         prefix = f"skills/{folder.name}/"
-        listed = {path.removeprefix(prefix): about["sha256"] for part in ("files", "external_files")
+        listed = {path.removeprefix(prefix): (False, about["sha256"]) for part in ("files", "external_files")
                   for path, about in lock[part].items() if path.startswith(prefix)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
-    return lock["version"], lock["commit"], {path: sha256 for path, sha256 in listed.items() if compared(path)}
+    return lock["version"], lock["commit"], {path: about for path, about in listed.items() if compared(path)}
 
 
 def compare(folder, recorded):
@@ -181,8 +187,8 @@ def compare_files(folder, recorded):
     local = ignored(folder, installed - then.keys() - now.keys())
     installed -= local
     beside = f"; {len(local)} local file{'s' * (len(local) != 1)} that git ignores" if local else ""
-    if any(not os.access(folder / path, os.R_OK) for path in installed - then.keys()):
-        raise PermissionError
+    for path in installed - then.keys():
+        content(folder, path)       # a file that cannot be read is told, also when no commit has it
     count = differing(folder, installed, then, is_blob)
     if not count and head == commit:
         return "SAME", [head[:12] + beside]
@@ -223,21 +229,22 @@ def compare_package(folder, recorded, installed):
 
 def check(tools, skills):
     """Every line of the report, and whether each listed skill is as recorded."""
-    out, good = [], True
+    out, good, told = [], True, set()
     for name, recorded in tools["skill"].items():
         folder = skills / name
         state, why = compare(folder, recorded) if (folder / "SKILL.md").is_file() else (
             "MISSING", [f"recorded {recorded}"])
         good = good and state in ("SAME", "MOVED")
+        told |= {edit for edit in (NOT_COMMITTED, OWN_LIST) if edit in why[0]}
         out += [f"{state} {name}: {why[0]}", *(f"  {line}" for line in why[1:])]
     for name in (*request.SERVES, "ontology-engineering"):
         if name not in tools["skill"] and (skills / name / "SKILL.md").is_file():
             out.append(f"NOT LISTED {name}: installed, and the profile does not name it")
     for section in ("checker", "companion", "workflow"):
         out += [f"NOT CHECKED {section} {name}: recorded {version}" for name, version in tools[section].items()]
-    if any(NOT_COMMITTED in line for line in out):
+    if NOT_COMMITTED in told:
         out.append("NEXT commit or undo the changes that are not committed: they have no version to record")
-    if any(OWN_LIST in line for line in out):
+    if OWN_LIST in told:
         out.append("NEXT install the package again, or record what was edited in it: an edited copy has no version to record")
     if not good:
         out.append("NEXT read what changed, route each open request again, and then record the installed versions")
@@ -255,8 +262,10 @@ def main(argv=None):
     skills = args.skills
     try:
         tools = request.read_tools(request.read_toml(args.tools, "tools profile")[1])
-        if not skills.is_dir():
-            raise request.Invalid(f"the skills folder {skills} cannot be read")
+        try:
+            os.listdir(skills)
+        except OSError:
+            raise request.Invalid(f"the skills folder {skills} cannot be read") from None
     except request.Invalid as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return 2

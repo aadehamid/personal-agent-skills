@@ -128,12 +128,12 @@ holds the record format, the report format and the exit codes.
    `uv run --no-project --python=">=3.11" python scripts/resume.py PATH/project.toml --report resume.json`. It needs only
    Linux, macOS or Windows with Python 3.11 or later and its standard library: no network, no memory store, no
    packages.
-   Then compare the project's tools profile with the skills on this host. `SKILLS` is the folder in which you find your
-   skills, such as `~/.agents/skills`:
-   `uv run --no-project --python=">=3.11" python scripts/check_tools.py PATH/tools.toml --skills SKILLS`. Exit 1 means
-   that a skill changed since the profile recorded it, or cannot be compared. Read what changed, route each open request
-   again, and then record the installed versions. An edit that is not committed has no version: have it committed or
-   undone first. A route prints the versions in the profile and does not notice an update.
+   Then compare the project's tools profile with the skills on this host. `SKILLS` is the folder in which you find
+   your skills, such as `~/.agents/skills`: `uv run --no-project --python=">=3.11" python scripts/check_tools.py
+   PATH/tools.toml --skills SKILLS`. Exit 1 means that a skill changed since the profile recorded it, or cannot be
+   compared. Read what changed, route each open request again, and then record the installed versions. When the last
+   lines say `NEXT`, do that too, also with exit 0: an edit that is not committed has no version to record. A route
+   prints the versions in the profile and does not notice an update.
    Done when you can name the baseline digest, the next action and whether it is ready, each open decision and
    who must answer it, each unresolved approval, each stale result with its reason, and each skill that changed.
 3. **Redo what is stale before relying on it.** Exit 1 means a file's digest differs from the record's or the

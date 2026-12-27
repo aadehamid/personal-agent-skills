@@ -10,7 +10,7 @@ tools = 'ontology-tools/1'
 # ontology-change (change), ontology-lifecycle (incident).
 [[skill]]
 name = 'ontology-validation'
-version = 'the commit or release you installed'
+version = 'the whole commit you installed'
 
 # Formal checkers: crosshair, tlc, lean.
 [[checker]]
