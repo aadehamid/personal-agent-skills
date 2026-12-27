@@ -373,7 +373,13 @@ class Many(unittest.TestCase):
         lines = self.trace(self.p.dir / "empty", files[0], files[1], files[1])[2].splitlines()
         self.assertIn("a folder without a .toml file", lines[0])
         self.assertIn("the same file twice", lines[1])
-        self.assertTrue(lines[2].startswith("ERROR claim 1 of 2: "), lines)
+        self.assertTrue(lines[2].startswith("ERROR claim 1 of 3: "), lines)
+        # a path that cannot be read hides nothing about the file that it seems to name
+        bad = [self.p.dir / "missing" / ".." / files[0].name, files[0]]
+        for paths in (bad, bad[::-1]):
+            err = self.trace(*paths)[2]
+            self.assertIn("claim 1 of 2: ", err)
+            self.assertIn("claim 2 of 2: ", err)
 
     def test_the_option_given_twice_keeps_every_file(self):
         bad, good = self.add("a.toml", "C1", basis(quote="Three approvals.")), self.add("b.toml", "C2")
