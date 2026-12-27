@@ -20,7 +20,7 @@ CLAIM (ontology-claim/1, templates/claim.toml) is one proposal for review:
   id, statement (the claim in the proposer's words), disposition (open, disputed, accepted-for-review or rejected;
   never approved), optionally inference (what the proposer concludes beyond the quoted words), glossary and
   decision (links to the glossary entry and decision record, relative to the claim file, with an optional
-  #heading), then one or more [[basis]] tables, an optional [exception] table with its own statement and
+  #heading), open_points (what a person must still settle, such as a sign-off: each one is listed in to_review), then one or more [[basis]] tables, an optional [exception] table with its own statement and
   [[exception.basis]], and optional [[contrary]] tables, each with a note. A basis or contrary table names a
   source, lines = [first, last] and quote, the exact words it relies on. A claim that cites an interview must
   give both glossary and decision.
@@ -216,19 +216,25 @@ def read_regular(path, limit):
 
 
 def read_toml(path, what, sha256=None):
-    """The TOML file's data, from the one reading that has this digest when one is given. An error gives only the kind
-    of fault and its place, never the file's words: a TOML message can quote a key, and a file system message the
-    path."""
+    """The TOML file's data, from the one reading that has this digest when one is given."""
+    return toml_and_digest(path, what, sha256)[0]
+
+
+def toml_and_digest(path, what, sha256=None):
+    """The TOML file's data and its sha256, both from one reading, which must have this digest when one is given. An
+    error gives only the kind of fault and its place, never the file's words: a TOML message can quote a key, and a file
+    system message the path."""
     try:
         raw = read_regular(path, INPUT_LIMIT)
     except OSError:
         raise Invalid(f"cannot read the {what}: the file is missing or cannot be opened") from None
     except ValueError:
         raise Invalid(f"cannot read the {what}: it is not a regular file of at most {INPUT_LIMIT} bytes") from None
-    if sha256 is not None and hashlib.sha256(raw).hexdigest() != sha256:
+    found = hashlib.sha256(raw).hexdigest()
+    if sha256 is not None and found != sha256:
         raise Invalid(f"cannot read the {what}: it is not the version expected (its sha256 differs)")
     try:
-        return tomllib.loads(raw.decode("utf-8"))
+        return tomllib.loads(raw.decode("utf-8")), found
     except UnicodeDecodeError:
         raise Invalid(f"cannot read the {what}: it is not UTF-8 text") from None
     except RecursionError:
@@ -415,7 +421,7 @@ def read_passages(tables, where, sources, note=False):
 def read_claim(path, sources):
     c = read_toml(path, "claim")
     fields(c, "the claim", ("claim", "id", "statement", "disposition", "basis"),
-           ("inference", "glossary", "decision", "exception", "contrary"))
+           ("inference", "glossary", "decision", "exception", "contrary", "open_points"))
     if c["claim"] != CLAIM_VERSION:
         raise Invalid(f"the claim must say claim = \"{CLAIM_VERSION}\"")
     if c["disposition"] == "approved":
@@ -429,6 +435,12 @@ def read_claim(path, sources):
     for key in ("inference", "glossary", "decision"):
         if key in c:
             claim[key] = text(c[key], f"the claim {key}")
+    points = c.get("open_points", [])
+    if not isinstance(points, list) or ("open_points" in c and not points):
+        raise Invalid("the claim's open_points must be a non-empty list")
+    claim["open_points"] = [text(p, f"the claim's open point {i}") for i, p in enumerate(points, 1)]
+    if len(set(claim["open_points"])) != len(points):
+        raise Invalid("the claim's open_points must not repeat one")
     claim["basis"] = read_passages(table_list(c["basis"], "basis"), "basis", sources)
     claim["exception"] = None
     if "exception" in c:
@@ -761,7 +773,7 @@ def build(claim, sources, docs, runs):
                      "basis": [trace(b, sources, docs, runs) for b in claim["exception"]["basis"]]}
     contrary = [trace(b, sources, docs, runs) for b in claim["contrary"]]
     exception_basis = exception["basis"] if exception else []
-    to_review = []
+    to_review = [f"open point {i}: {p}" for i, p in enumerate(claim["open_points"], 1)]
     for role, items in (("basis", basis), ("exception basis", exception_basis), ("contrary evidence", contrary)):
         for i, item in enumerate(items, 1):
             if item["status"] == "withheld":
@@ -909,6 +921,7 @@ def run(sources_path, claim_path, report_path):
     own = [("id", claim["id"]), ("statement", claim["statement"]), ("inference", claim["inference"]),
            ("glossary link", claim["glossary"]), ("decision link", claim["decision"]),
            ("exception statement", claim["exception"]["statement"] if claim["exception"] else None)]
+    own += [(f"open point {i}", p) for i, p in enumerate(claim["open_points"], 1)]
     own += [(f"contrary note {i}", c["note"]) for i, c in enumerate(claim["contrary"], 1)]
     for where, value in own:
         hit = value and repeated(value, names, runs)

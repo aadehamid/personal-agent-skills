@@ -5,6 +5,7 @@ Run from this folder: uv run --no-project --python=">=3.11" python -m unittest t
 """
 import datetime
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -18,6 +19,7 @@ from test_extract import NEEDS_SPACY, WRAPPER, Project, sha
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE.parent / "templates/cues.toml"
+CUES = TEMPLATE.read_text(encoding="utf-8").replace("# approved_by = ", "approved_by = ", 1)   # as a steward signs it
 RULE = "A loan above 1 million dollars needs two approvals."
 
 
@@ -27,7 +29,7 @@ class Desk(Project):
     def __init__(self, case, *lines, name="policy.md", sid="S1", **extra):
         super().__init__(case)
         self.add(*lines, name=name, sid=sid, **extra)
-        (self.dir / "cues.toml").write_bytes(TEMPLATE.read_bytes())
+        self.file("cues.toml", CUES)
 
     def add(self, *lines, name, sid, end="\n", **extra):
         text = end.join(line.removeprefix("> ") for line in lines) + end
@@ -218,7 +220,7 @@ class Variants(Base):
 
     def test_a_date_with_two_roles_covers_no_day(self):
         desk = Desk(self, "> The clerk must sign effective 1 March 2026.")
-        cues = TEMPLATE.read_text(encoding="utf-8")
+        cues = CUES
         desk.file("cues.toml", cues.replace("recorded = [", "recorded = ['effective {date}', "))
         desk.read(report="q.json")
         self.assertIn("FIRST on 2026-03-01, by the dates found in it: cannot be said",
@@ -343,7 +345,7 @@ class Places(Base):
 
     def test_a_cue_with_a_combining_mark_matches_either_form(self):
         desk = Desk(self, "> Sauf si la dette est paye\u0301e, il doit payer.")
-        cues = TEMPLATE.read_text(encoding="utf-8").replace("'unless',", "'payée',")
+        cues = CUES.replace("'unless',", "'payée',")
         (desk.dir / "cues.toml").write_text(cues, encoding="utf-8", newline="\n")
         self.assertEqual(self.kinds(desk.read()[2]["claims"][0])[0], ("exception", None, "paye\u0301e"))
 
@@ -517,13 +519,13 @@ class Reach(Base):
 
     def test_a_plain_force_does_not_hide_the_limit_in_it(self):
         desk = Desk(self, "> The clerk may only sign on paper.")
-        cues = TEMPLATE.read_text(encoding="utf-8").replace("permission = [", "permission = ['may only', ")
+        cues = CUES.replace("permission = [", "permission = ['may only', ")
         desk.file("cues.toml", cues)
         entry = desk.read()[2]["claims"][0]
         self.assertEqual((entry["reading"], self.kinds(entry)),
                          ("to confirm", [("modality", "permission", "may only"), ("condition", None, "only")]))
         desk = Desk(self, "The vendor requires two approvals.")
-        desk.file("cues.toml", TEMPLATE.read_text(encoding="utf-8").replace(
+        desk.file("cues.toml", CUES.replace(
             "obligation = [", "obligation = ['requires two approvals', ", 1))
         out, report = desk.claim("The vendor requires approval.", "The vendor requires", (1, 1))[1:]
         self.assertEqual(report["claims"][0]["reading"], "to confirm")
@@ -534,13 +536,13 @@ class Reach(Base):
                           ("first of", "\ufb01rst of"), ("off duty", "o\ufb00 duty"), ("office", "o\ufb03ce")):
             with self.subTest(cue + text):
                 desk = Desk(self, f"> Der Antrag gilt {text} bei Barzahlung.")
-                cues = TEMPLATE.read_text(encoding="utf-8").replace("exception = [", f"exception = ['{cue}', ")
+                cues = CUES.replace("exception = [", f"exception = ['{cue}', ")
                 desk.file("cues.toml", cues)
                 self.assertEqual(self.kinds(desk.read()[2]["claims"][0]), [("exception", None, text)])
 
     def test_every_spelling_of_a_joined_letter_is_found_at_its_place(self):
         """The same cue however its joined letters are written, with the dotted capital I in the phrase as well."""
-        cues = TEMPLATE.read_text(encoding="utf-8").replace(
+        cues = CUES.replace(
             "condition = [", "condition = ['office copies', 'F\u0130YAT 100 TL', 'stra\u00dfe', ")
         for word in ("office copies", "o\ufb03ce copies", "o\ufb00ice copies", "of\ufb01ce copies", "OFFICE COPIES",
                      "F\u0130YAT 100 TL", "fiyat 100 tl", "stra\u00dfe", "STRASSE", "STRA\u1e9eE", "stra\u017fse",
@@ -614,7 +616,7 @@ class Reach(Base):
 
     def test_a_cue_in_two_lists_is_listed_twice(self):
         desk = Desk(self, "> A loan must stop, unless it is small.")
-        cues = TEMPLATE.read_text(encoding="utf-8").replace("condition = ['if',", "condition = ['if', 'unless',")
+        cues = CUES.replace("condition = ['if',", "condition = ['if', 'unless',")
         (desk.dir / "cues.toml").write_text(cues, encoding="utf-8", newline="\n")
         self.assertEqual({k for k, _, text in self.kinds(desk.read()[2]["claims"][0]) if text == "unless"},
                          {"condition", "exception"})
@@ -670,11 +672,11 @@ class Protected(Base):
         self.assertEqual(desk.read()[0], 2)
         desk = Desk(self, f"> {RULE}")
         desk.source("S2", "secret.md", self.SECRET + "\n", access="restricted")
-        cues = TEMPLATE.read_text(encoding="utf-8").replace("'unless',", f"{json.dumps(self.SECRET[:-1])},")
+        cues = CUES.replace("'unless',", f"{json.dumps(self.SECRET[:-1])},")
         (desk.dir / "cues.toml").write_text(cues, encoding="utf-8", newline="\n")
         code, out, _ = desk.read()
         self.assertEqual((code, "chairman" in out), (2, False), out)
-        cues = TEMPLATE.read_text(encoding="utf-8").replace("'the credit policy steward'", json.dumps(self.SECRET))
+        cues = CUES.replace("'credit-policy-steward'", json.dumps(self.SECRET))
         (desk.dir / "cues.toml").write_text(cues, encoding="utf-8", newline="\n")
         code, out, _ = desk.read()
         self.assertEqual((code, "chairman" in out), (2, False), out)
@@ -721,7 +723,7 @@ class Protected(Base):
 
 class Input(Base):
     def test_a_cues_file_that_does_not_fit_is_refused(self):
-        good = TEMPLATE.read_text(encoding="utf-8")
+        good = CUES
         for old, new in (("ontology-cues/1'\nlang", "x'\nlang"), ("'en'", "'english'"),
                          ("negation = [", "negation = [' ', "),
                          ("negation = [", "negation = ['...', "), ("'until {date}'", "'until'"),
@@ -866,6 +868,114 @@ class Rules(unittest.TestCase):
                 ([b], [a], a, False, "cannot be said")):
             self.assertEqual(qualifiers.coverage(starts, ends, day, unsure), want)
         self.assertEqual(reading_rule(0, 0), "no limit found")
+
+
+class Approval(Base):
+    """Words that nobody approved, or that the wrong person signed, never count as approved."""
+
+    def setUp(self):
+        self.desk = Desk(self, f"> {RULE}", "> A loan is a contract.")
+        self.desk.file("authority.toml", "authority = 'ontology-authority/1'\n[[holder]]\nwho = 'steward'\n"
+                  "may_grant = ['read', 'approve']\n[[holder]]\nwho = 'reader'\nmay_grant = ['read', 'draft']\n"
+                  "[[holder]]\nwho = 'other-steward'\nmay_grant = ['approve']\ntargets = ['other/']\n")
+
+    def signed(self, by, *more, first="q.json"):
+        """The run with this person in approved_by, or with nobody."""
+        words = re.sub(r"(?m)^approved_by = .*\n", f"approved_by = '{by}'\n" if by else "",
+                       CUES)
+        self.desk.file("cues.toml", words)
+        (self.desk.dir / first).unlink(missing_ok=True)
+        return self.desk.read("--candidates", "S1.json", *more, report=first)
+
+    def test_words_that_nobody_approved_give_a_draft(self):
+        for more in ((), ("--authority", "authority.toml")):
+            code, out, report = self.signed(None, *more)
+            self.assertEqual((code, report["cues"]["approved_by"], report["cues"]["approval"]), (1, None, "none"))
+            self.assertIn("nobody has approved the cues file", report["to_review"][0])
+            self.assertIn("TO REVIEW a draft", out)
+            self.assertEqual(report["claims"][0]["reading"], "to confirm")
+
+    def test_only_a_person_whom_the_roster_lets_approve_counts_as_approver(self):
+        for name in ("PENDING", "reader", "other-steward"):
+            with self.subTest(name):
+                code, out, _ = self.signed(name, "--authority", "authority.toml")
+                self.assertEqual(code, 2)
+                self.assertIn("does not let the person in the cues file's approved_by approve", out)
+                self.assertNotIn(name, out)
+        code, out, report = self.signed("steward", "--authority", "authority.toml")
+        self.assertEqual((code, report["cues"]["approval"]), (1, "checked"))
+        self.assertIn("a person confirms", " ".join(report["to_review"]))   # approved words confirm no limit
+
+    def test_a_name_without_a_roster_is_not_checked(self):
+        code, out, report = self.signed("PENDING")
+        self.assertEqual(report["cues"]["approval"], "not checked")
+        self.assertIn("APPROVAL not checked", out)
+
+    def test_a_roster_that_is_not_valid_is_refused_also_for_a_draft(self):
+        self.desk.file("authority.toml", "authority = 'x'\n")
+        for by in (None, "steward"):
+            self.assertEqual(self.signed(by, "--authority", "authority.toml")[0], 2)
+
+    def test_a_comparison_says_which_report_is_a_draft(self):
+        self.signed("steward", "--authority", "authority.toml", first="a.json")
+        self.signed(None, first="b.json")
+        code, out = self.desk.compare("b.json", 2, "b.json", 2)
+        self.assertEqual(code, 1)
+        self.assertIn("nobody has approved the cues", out)
+        self.assertNotIn("nobody has approved", self.desk.compare("a.json", 2, "a.json", 2)[1])
+
+    def test_candidates_from_a_draft_are_named(self):
+        path = self.desk.dir / "S1.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**data, "profile": {"patterns": {"approved_by": None, "approval": "none"}}}), encoding="utf-8")
+        report = self.signed("steward", "--authority", "authority.toml")[2]
+        self.assertIn("nobody has approved the patterns", " ".join(report["to_review"]))
+
+    def test_an_edited_candidates_report_is_no_way_around_the_draft(self):
+        path = self.desk.dir / "S1.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        roster = ("--authority", "authority.toml")
+        for edit in ({"approval": "none"}, {"approval": "signed"}, {"approval": None}, {"profile": {"patterns": {"approved_by": None}}},
+                     {"approval": "checked", "profile": {"patterns": {"approved_by": None}}}):
+            with self.subTest(edit):
+                path.write_text(json.dumps({**data, **edit}), encoding="utf-8")
+                self.assertIn("nobody has approved the patterns", " ".join(self.signed("steward", *roster)[2]["to_review"]))
+        for edit in ({}, {"profile": "x"}, {"profile": {"patterns": ["x"]}}, {"profile": {"patterns": {"approved_by": "A"}}}):
+            with self.subTest(edit):   # another tool's report, or one from before the state was kept
+                path.write_text(json.dumps({**data, **edit}), encoding="utf-8")
+                self.assertNotIn("nobody has approved", " ".join(self.signed("steward", *roster)[2]["to_review"]))
+
+    def test_the_open_points_of_a_claim_are_carried(self):
+        self.signed("steward")
+        self.desk.file("plain.md", "A loan is a contract.\n")
+        _, _, report = self.desk.claim("A loan is a contract.", "A loan is a contract.", (2, 2))
+        self.assertNotIn("open point", " ".join(report["to_review"]))
+        path = self.desk.dir / "claim.toml"
+        path.write_text(path.read_text(encoding="utf-8").replace("disposition", 'open_points = ["the steward has not signed"]\n'
+                                                                 "disposition"), encoding="utf-8")
+        code, _, report = self.desk.read("--claim", "claim.toml")
+        self.assertEqual(code, 1)
+        self.assertIn("the claim's open point 1: the steward has not signed", report["to_review"])
+
+    def test_the_template_names_nobody(self):
+        self.assertIsNone(qualifiers.read_cues(TEMPLATE)["approved_by"])
+
+    def test_the_digest_is_of_the_words_that_were_read(self):
+        path, real = self.desk.file("cues.toml", CUES), ex.tc.read_regular
+
+        def once(name, limit):   # the file is gone after its first reading
+            raw = real(name, limit)
+            path.unlink()
+            return raw
+        with unittest.mock.patch.object(ex.tc, "read_regular", once):
+            cues = qualifiers.read_cues(path)
+        self.assertEqual((cues["approved_by"], cues["sha256"]), ("credit-policy-steward", sha(CUES.encode())))
+
+    def test_an_empty_roster_path_is_no_way_around_the_check(self):
+        for by in (None, "reader", "steward"):
+            code, out, _ = self.signed(by, "--authority", "")
+            self.assertEqual(code, 2, out)
+            self.assertIn("authority roster", out)
 
 
 if __name__ == "__main__":

@@ -3,12 +3,15 @@
 each with its place in the original file. It finds approved words. It settles nothing: a person confirms every limit.
 
     uv run --no-project --python=">=3.11" python qualifiers.py --sources SOURCES.toml --cues CUES.toml --source ID --report NEW.json \\
-        [--candidates CANDIDATES.json] [--claim CLAIM.toml]
+        [--candidates CANDIDATES.json] [--claim CLAIM.toml] [--authority AUTHORITY.toml]
     uv run --no-project --python=">=3.11" python qualifiers.py --compare FIRST.json N SECOND.json M --sources SOURCES.toml [--on DAY]
     a PDF source also needs: --with pypdf==7.4.2
 
 SOURCES is the record trace_claim.py reads. CUES (ontology-cues/1, templates/cues.toml) holds the approved words, by
-what they do. Give at least one of
+what they do. Leave approved_by out while nobody has approved them: the report is then a draft and says so. With
+--authority, the roster of check_request.py, a person who may not approve is refused. The report keeps the state of the
+approval: none, not checked, or checked. The roster cannot say that a person did approve, and approved words confirm no
+limit. Give at least one of
   --candidates  a report of extract.py: each sentence that a claim candidate in it touches is read whole
   --claim       a claim for trace_claim.py: each sentence that a passage quoted from this source touches is read whole,
                 also for the claim's exception, and what limits it and is missing from the claim's own words is listed
@@ -142,15 +145,15 @@ def either(phrases):
 
 
 def read_cues(path):
-    data = tc.read_toml(path, "cues file")
-    tc.fields(data, "the cues file", ("cues", "language", "approved_by", *PLAIN, *GROUPS, "number_words", "units",
-                                      "months"))
+    data, sha256 = tc.toml_and_digest(path, "cues file")
+    tc.fields(data, "the cues file", ("cues", "language", *PLAIN, *GROUPS, "number_words", "units", "months"),
+              ("approved_by",))
     if data["cues"] != CUES_VERSION:
         raise Invalid(f"the cues file must say cues = \"{CUES_VERSION}\"")
     if not isinstance(data["language"], str) or not ex.LANGUAGE.fullmatch(data["language"]):
         raise Invalid("the cues file's language must be a two- or three-letter language code, such as en")
-    out = {"language": data["language"], "approved_by": tc.text(data["approved_by"], "the cues file's approved_by"),
-           "file": os.path.basename(path), "sha256": hashlib.sha256(tc.read_regular(path, tc.INPUT_LIMIT)).hexdigest()}
+    out = {"language": data["language"], "approved_by": tc.text(data["approved_by"], "the cues file's approved_by") if "approved_by" in data else None,
+           "file": os.path.basename(path), "sha256": sha256}
     groups = {(kind, None): phrase_list(data[kind], f"the cues file's {kind}") for kind in PLAIN}
     for kind, meanings in GROUPS.items():
         tc.fields(data[kind], f"the cues file's {kind}", (), meanings)
@@ -439,24 +442,31 @@ def digest(report):
     return hashlib.sha256(json.dumps(report, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def examine(sources_path, cues_path, chosen, candidates_path, claim_path):
+def examine(sources_path, cues_path, chosen, candidates_path, claim_path, authority_path=None):
     sources = tc.read_sources(sources_path)
     cues = read_cues(cues_path)
+    cues["approval"] = ex.approval(cues["approved_by"], authority_path, "cues file")
     source = ex.permitted_original(sources, chosen, "read")
     page = Page(source, sources, cues)
     hit = ex.screen(page.names, page.runs)
     if any(hit(p) for p in cues["phrases"]):
         raise Invalid("a phrase in the cues file repeats restricted material; ask the steward to remove it")
     skipped, to_review = ex.withheld_notes(source, sources, page.withheld, page.elsewhere)
+    if cues["approval"] == "none":
+        to_review.insert(0, ex.unapproved("cues file"))
     spans, origin = {}, {}
     if candidates_path:
-        found, sha256, items, seal = ex.read_candidates(candidates_path, sources)
+        raw, read = ex.read_json(candidates_path, "report")
+        found, sha256, items = ex.candidates_in(read, sources)
+        seal = hashlib.sha256(raw).hexdigest() if read.get("extraction") == "done" else None
         if found["id"] != chosen:
             raise Invalid("the candidates report is about another source")
         if seal is None:
             to_review.append("extraction was skipped in the candidates report, so no claim was read from it; write a "
                              "claim by hand and give it with --claim")
-        if ex.read_json(candidates_path, "candidates report")[1]["source"].get("read_sha256") != page.read_sha256:
+        if ex.is_draft(read):
+            to_review.append("nobody has approved the patterns that found the candidates")
+        if read["source"].get("read_sha256") != page.read_sha256:
             raise Invalid("what may be read of the source has changed since the candidates report, or an earlier "
                           "extract.py wrote it; run extract.py again")
         if ex.check_items(found, sha256, items, sources)[0]:
@@ -469,6 +479,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path):
     claim, quotes = None, []
     if claim_path:
         claim = tc.read_claim(claim_path, sources)
+        to_review += [f"the claim's open point {i}: {p}" for i, p in enumerate(claim["open_points"], 1)]
         passages = [("basis", p) for p in claim["basis"]]
         passages += [("exception basis", p) for p in (claim["exception"] or {"basis": []})["basis"]]
         for k, (what, p) in enumerate(passages, 1):
@@ -526,7 +537,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path):
     report = {"qualifiers": REPORT_VERSION,
               "source": {"id": source["id"], "title": source["title"], "version": source["version"],
                          "sha256": page.doc.sha256, "read_sha256": page.read_sha256},
-              "cues": {k: cues[k] for k in ("file", "sha256", "approved_by", "language")}, "origin": origin,
+              "cues": {k: cues[k] for k in ("file", "sha256", "approved_by", "approval", "language")}, "origin": origin,
               "parser": "none was run", "note": NOTE, "skipped": skipped, "claims": entries, "sentences": limits,
               "notes": notes, "to_review": list(dict.fromkeys(to_review))}
     report["digest"] = digest(report)
@@ -563,7 +574,8 @@ def said(q):
 def console(report):
     s = report["source"]
     lines = [f"Source {s['id']} ({s['title']}, {s['version']}): "
-             + ex.plural(len(report["claims"]), "claim", "claims") + f" read. {NOTE}"]
+             + ex.plural(len(report["claims"]), "claim", "claims") + f" read. {NOTE}",
+             f"APPROVAL {ex.APPROVAL[report['cues']['approval']]}"]
     for e in report["claims"]:
         lines.append(f"{e['n']}. {e['reading'].upper()} lines {e['lines'][0]}-{e['lines'][1]}: \"{e['text']}\"")
         lines += [f"   {said(q)}" for q in e["qualifiers"]]
@@ -575,7 +587,7 @@ def console(report):
 def run(args):
     if os.path.lexists(args.report):
         raise Invalid("the report path already exists; nothing is replaced")
-    report, page = examine(args.sources, args.cues, args.source, args.candidates, args.claim)
+    report, page = examine(args.sources, args.cues, args.source, args.candidates, args.claim, args.authority)
     summary = console(report)
     tc.refuse_repeats("report", [*tc.strings(report), summary], page.names, page.runs)
     ex.write_report(report, args.report, "--compare reads", "read fewer claims at once")
@@ -626,6 +638,9 @@ def compare(args):
         lines += [f"   beside it: \"{tc.spaced(s['text'])}\"" for s in near]
         lines += [f"   elsewhere, with an effective date: \"{tc.spaced(s['text'])}\"" for s in dated]
         lines += [f"   note: {n}" for n in (*report["skipped"], *report["notes"])]
+        if report["cues"].get("approval") == "none":
+            code = 1
+            lines.append("   note: a draft: nobody has approved the cues that this report used")
         if apart > 0:
             lines.append(f"   its document holds {ex.plural(apart, 'more sentence', 'more sentences')} with a limit; "
                          "the report lists them")
@@ -680,7 +695,7 @@ class Arguments(tc.Arguments):
 def main(argv=None):
     parser = Arguments(description=__doc__.splitlines()[0])
     parser.add_argument("--sources", required=True)
-    for name in ("--cues", "--source", "--report", "--candidates", "--claim", "--on"):
+    for name in ("--cues", "--source", "--report", "--candidates", "--claim", "--on", "--authority"):
         parser.add_argument(name)
     parser.add_argument("--compare", nargs=4, metavar=("FIRST", "N", "SECOND", "M"))
     for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host

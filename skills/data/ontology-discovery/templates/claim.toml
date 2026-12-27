@@ -8,6 +8,8 @@ statement = 'A loan above one million dollars needs two approvals.'
 disposition = 'open'
 # Optional: what you conclude beyond the quoted words. Reported as inference.
 # inference = 'The credit committee gives the second approval.'
+# Optional: what a person must still settle, such as a sign-off. The trace lists each one to review.
+# open_points = ['Nobody has approved the cue words.', 'The steward has not confirmed what the exception covers.']
 # Links, relative to this file, with an optional #heading. Required when any passage comes from an interview.
 # glossary = 'GLOSSARY.md#approval'
 # decision = 'docs/decisions/approvals.md'

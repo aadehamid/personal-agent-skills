@@ -443,7 +443,7 @@ def compiled(profile):
 
 def build(profile_path, authority_path, matcher_path):
     profile = read_profile(profile_path)
-    if profile["approved_by"] not in reuse.approvers(authority_path):
+    if profile["approved_by"] not in extract.approvers(authority_path):
         raise Invalid("the authority roster does not let the person in approved_by approve, or limits them to named files")
     matcher = compiled(profile)
     data = (json.dumps(matcher, ensure_ascii=False, indent=2) + "\n").encode("utf-8")

@@ -334,6 +334,14 @@ class Refusals(Case):
         self.key(written_by="Jose\u0301 Rivera")
         self.refused("somebody else has to write it")
 
+    def test_patterns_that_nobody_approved_get_no_score(self):
+        self.key()
+        for more in ({"approval": "none"}, {"profile": {"patterns": {"approved_by": None}}}, {"approval": "checked", "profile": {
+                "patterns": {"approved_by": None}}}, {"approval": "none", "extraction": "skipped", "profile": None, "items": []}):
+            with self.subTest(more):
+                self.candidates(**more)
+                self.refused("nobody has approved the patterns")
+
     def test_the_key_names_this_version_of_this_document(self):
         self.candidates()
         for more in ({"sha256": "0" * 64}, {"source": "S2"}):

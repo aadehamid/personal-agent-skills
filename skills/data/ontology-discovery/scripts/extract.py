@@ -11,7 +11,10 @@ SOURCES is the record trace_claim.py reads (ontology-sources/1). The chosen sour
 whose file is the version recorded and is UTF-8 text throughout, or a file with a format (docx, pptx, eml, pdf, vtt), whose
 text is then its reading (documents.py): each item also gives its places in the file, and offsets count in the reading. PATTERNS (ontology-patterns/1,
 templates/patterns.toml) gives a language, who approved the patterns, and [[pattern]] tables, each an id, a label
-(term, claim or exception) and a phrase, matched as words, ignoring case.
+(term, claim or exception) and a phrase, matched as words, ignoring case. Leave approved_by out while nobody has
+approved them: the report is then a draft and says so, and so does a drafted claim. With --authority AUTHORITY, the
+roster of check_request.py, a person who may not approve is refused. The report keeps the state of the approval: none,
+not checked, or checked. The roster says who may approve. It cannot say that they did.
 
 Guaranteed: spaCy never reads a restricted source, a compiled copy of restricted material, or the chosen source's
 restricted_lines, and the report, the console, errors and replay never carry restricted material the tool reads.
@@ -60,6 +63,7 @@ import tomllib
 import unicodedata
 
 import documents
+import request
 import trace_claim as tc
 from trace_claim import Invalid
 
@@ -127,16 +131,59 @@ def plural(n, one, many):
     return f"{n} {one if n == 1 else many}"
 
 
+# Who approved a file of words.
+
+def approvers(path):
+    """The people whom the authority roster lets approve. One whom it limits to named files is not among them: a
+    ruling, a profile or a file of words is not one of those files."""
+    try:
+        roster = request.read_roster(tc.read_toml(path, "authority roster"))
+        return {who for who, may in roster.items() if "approve" in may["actions"] and may["targets"] is None}
+    except request.Invalid:   # its message can repeat a name
+        raise Invalid("the authority roster is not valid; check_request.py says what is wrong with it") from None
+
+
+def approval(approved_by, authority_path, what):
+    """What is known of the approval of a file: none, when it names nobody; not checked, without a roster; or checked,
+    when the roster lets that person approve. The roster cannot say that they did."""
+    allowed = approvers(authority_path) if authority_path is not None else None
+    if approved_by is None:
+        return "none"
+    if allowed is None:
+        return "not checked"
+    if approved_by not in allowed:
+        raise Invalid(f"the authority roster does not let the person in the {what}'s approved_by approve, or limits them "
+                      "to named files; leave approved_by out while nobody has approved the file")
+    return "checked"
+
+
+def is_draft(report):
+    """Whether a candidates report says that nobody approved its patterns, by its state or by a name left empty. A report
+    of another tool, or one from before the state was kept, says neither."""
+    profile = report.get("profile")
+    patterns = profile.get("patterns") if isinstance(profile, dict) else None
+    unnamed = isinstance(patterns, dict) and "approved_by" in patterns and not patterns["approved_by"]
+    return unnamed or report.get("approval", "not checked") not in ("not checked", "checked")
+
+
+def unapproved(what):
+    return f"a draft: nobody has approved the {what}; a person who may approve it signs it before anyone relies on this"
+
+
+APPROVAL = {"none": "none: this is a draft", "not checked": "not checked: give --authority to check the name in approved_by",
+            "checked": "checked: the authority roster lets the person in approved_by approve"}
+
+
 # Reading inputs.
 
 def read_patterns(path):
-    data = tc.read_toml(path, "patterns file")
-    tc.fields(data, "the patterns file", ("patterns", "language", "approved_by", "pattern"))
+    data, sha256 = tc.toml_and_digest(path, "patterns file")
+    tc.fields(data, "the patterns file", ("patterns", "language", "pattern"), ("approved_by",))
     if data["patterns"] != PATTERNS_VERSION:
         raise Invalid(f"the patterns file must say patterns = \"{PATTERNS_VERSION}\"")
     if not isinstance(data["language"], str) or not LANGUAGE.fullmatch(data["language"]):
         raise Invalid("the patterns file's language must be a two- or three-letter language code, such as en")
-    approved_by = tc.text(data["approved_by"], "the patterns file's approved_by")
+    approved_by = tc.text(data["approved_by"], "the patterns file's approved_by") if "approved_by" in data else None
     patterns, seen = [], set()
     for i, p in enumerate(tc.table_list(data["pattern"], "pattern"), 1):
         where = f"pattern {i}"
@@ -153,9 +200,8 @@ def read_patterns(path):
         if len(phrase) > PHRASE_LIMIT:
             raise Invalid(f"{where}: the phrase is longer than {PHRASE_LIMIT} characters")
         patterns.append({"id": pid, "label": p["label"], "phrase": unicodedata.normalize("NFC", tc.spaced(phrase))})
-    raw = tc.read_regular(path, tc.INPUT_LIMIT)
     return {"language": data["language"], "approved_by": approved_by, "patterns": patterns,
-            "file": os.path.basename(path), "sha256": hashlib.sha256(raw).hexdigest()}
+            "file": os.path.basename(path), "sha256": sha256}
 
 
 class Text:
@@ -352,7 +398,7 @@ def toml_string(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def draft_claim(source_id, items):
+def draft_claim(source_id, items, open_points=()):
     """The text of a draft claim from the first claim candidate, or None with the reason."""
     claims = [i for i in items if i["label"] == "claim"]
     if not claims:
@@ -371,6 +417,8 @@ def draft_claim(source_id, items):
             "# trace_claim.py, then edit the statement into the claim you mean.\n"
             f"claim = \"ontology-claim/1\"\nid = {toml_string(claim_id)}\n"
             f"statement = {toml_string(tc.spaced(claim['text']))}\ndisposition = \"open\"\n")
+    if open_points:
+        body += f"open_points = [{', '.join(map(toml_string, open_points))}]\n"
     body += (f"\n[[basis]]\nsource = {toml_string(source_id)}\nlines = {json.dumps(claim['lines'])}\n"
              f"quote = {toml_string(tc.spaced(claim['text']))}\n")
     if inside:
@@ -386,7 +434,7 @@ def draft_claim(source_id, items):
 
 def console(report):
     s = report["source"]
-    lines = [f"Source {s['id']} ({s['title']}, {s['version']})"]
+    lines = [f"Source {s['id']} ({s['title']}, {s['version']})", f"APPROVAL {APPROVAL[report['approval']]}"]
     if report["extraction"] == "skipped":
         lines.append(f"Local extraction SKIPPED: {report['reason']}")
     else:
@@ -494,9 +542,10 @@ def withheld_notes(source, sources, withheld_lines, elsewhere):
     return skipped, to_review
 
 
-def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
+def run(sources_path, patterns_path, chosen, report_path, draft_path=None, authority_path=None):
     sources = tc.read_sources(sources_path)
     patterns = read_patterns(patterns_path)
+    state = approval(patterns["approved_by"], authority_path, "patterns file")
     source = permitted_original(sources, chosen)
     for path, what in [(report_path, "report")] + ([(draft_path, "draft claim")] if draft_path else []):
         if os.path.lexists(path):
@@ -511,7 +560,8 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
             raise Invalid(f"pattern {k} repeats restricted material; ask the steward to remove it; nothing was "
                           "written")
     skipped, to_review = withheld_notes(source, sources, withheld_lines, elsewhere)
-    report = {"candidates": CANDIDATES_VERSION,
+    first_line = [unapproved("patterns file")] if state == "none" else []
+    report = {"candidates": CANDIDATES_VERSION, "approval": state,
               "source": {"id": source["id"], "title": source["title"], "version": source["version"],
                          "sha256": doc.sha256, "read_sha256": read_sha256(doc, parts)}}
     if doc.document:
@@ -523,8 +573,9 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
         version, nlp = pipeline(patterns)
     except Skipped as exc:
         report.update({"extraction": "skipped", "reason": str(exc), "profile": None, "skipped": skipped,
-                       "items": [], "to_review": [f"local extraction was skipped ({exc}): {MANUAL}"] + to_review})
+                       "items": [], "to_review": first_line + [f"local extraction was skipped ({exc}): {MANUAL}"] + to_review})
         return finish(report, names, runs, report_path, None, 3)
+    to_review = first_line + to_review
     found, ambiguous, too_long, unmapped = {}, [], [], 0
     for first, last in parts:
         result = extract_block(nlp, doc, first, last)
@@ -561,7 +612,8 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None):
         to_review.append("no claim candidate was found; this does not show the source makes no claim")
     draft = None
     if draft_path:
-        draft, reason = draft_claim(source["id"], items)
+        draft, reason = draft_claim(source["id"], items, ["nobody has approved the patterns that found this claim"]
+                                    if state == "none" else [])
         if reason:
             to_review.append(reason)
     report.update({"extraction": "done",
@@ -751,6 +803,7 @@ def main(argv=None):
     parser.add_argument("--source")
     parser.add_argument("--report")
     parser.add_argument("--draft-claim")
+    parser.add_argument("--authority")
     parser.add_argument("--replay", metavar="CANDIDATES")
     for stream, errors in ((sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):   # the same bytes on every host
         if hasattr(stream, "reconfigure"):
@@ -763,7 +816,7 @@ def main(argv=None):
             return code
         if not (args.patterns and args.source and args.report):
             raise Invalid("give --patterns, --source and --report, or --replay")
-        code, summary = run(args.sources, args.patterns, args.source, args.report, args.draft_claim)
+        code, summary = run(args.sources, args.patterns, args.source, args.report, args.draft_claim, args.authority)
     except Invalid as exc:
         print(f"ERROR {tc.visible(str(exc))}", file=sys.stderr)
         return 2
