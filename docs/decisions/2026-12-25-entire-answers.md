@@ -105,3 +105,29 @@ The owner then asked:
 > can we just delete as soon as entie links to the chat instead of keeping it around
 
 The agent answered "Yes", said that the script empties the lines and does not delete the file, and that the cleanup after 7 days stays for chats without a commit.
+
+## 26 December 2026, on where transcripts go
+
+The agent had said that `entire login` and `entire enable --global` stay with the owner. The owner answered:
+
+> it is okay i the transcripts goes to Entire. What does this chnage? What commands do we need to run then?
+
+The agent answered that Entire uploads to a GitHub repository, by default the one with the code, and proposed a private repository for each project. The owner answered:
+
+> send future ones. what private repo are we talking abiut here? what is the best simpler design i dint want to add complexity when it is jot worth it
+
+The agent proposed one private repository for all projects. Its table said about this one: "The same setting, plus turning uploads on." It also said: "Transcripts already saved on your Mac may upload too." It asked:
+
+> Do you want me to create the private GitHub repository `aadehamid/entire-transcripts`, connect it to your Entire account, and send future transcripts there from `enterprise-people-graph` first, then from `engineering-drawing-intelligence`, `enterprise-context-engineering` and `personal-agent-skills` if that works?
+
+The owner answered:
+
+> lets do it
+
+The agent later wrote about this repository:
+
+> 95 saved transcripts are waiting, and they'll all go to the private repository once uploads are on.
+
+It named one thing for the owner to do before that step, left out here. The owner answered:
+
+> it is done

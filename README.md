@@ -162,11 +162,17 @@ session, and `entire checkpoint explain <id>` shows its prompt and tool calls.
   file, commit the changed file through a pull request. `.claude/settings.json`
   and `.cursor/hooks.json` also hold entries of this repository's own, named
   below. Keep them.
-- **Transcripts are not uploaded to GitHub.** `push_sessions` is false, because
-  this repository is public. Entire keeps them in the `.git` folder, so a
-  checkout in a folder that syncs, such as Dropbox, syncs them too. A commit
-  that Entire links when it is made still carries an `Entire-Checkpoint`
-  trailer, which holds an ID.
+- **Transcripts go to a private repository.** This one is public, so
+  `.entire/settings.json` names `aadehamid/entire-transcripts`, and `git push`
+  sends them there. Entire tries that before it starts the gate, so a push that
+  the gate stops can still have uploaded them. On a clone's first push from a
+  terminal, Entire can ask how to upload. With the manual answer, transcripts
+  wait for `entire checkpoint push`. If another account owns `origin` or the
+  remote you push to, Entire ignores the setting. Then first run
+  `entire configure --local --checkpoint-remote github:aadehamid/entire-transcripts`.
+  Entire also keeps transcripts in the `.git` folder, so a checkout in a folder
+  that syncs, such as Dropbox, syncs them too. A commit that Entire links when it
+  is made carries an `Entire-Checkpoint` trailer, which is public and holds an ID.
 - **Trust the project in Codex, and approve its hooks once.** Start `codex` in
   the main checkout and approve them with `/hooks`. That also covers its
   worktrees. Entire records no Codex session in a project that Codex does not
