@@ -56,7 +56,7 @@ conflict record when an alternative shares the term's label and is not a standin
 The decision has one state:
   recorded  the ruling's first line is one that is offered, spaces around it aside, and lacks nothing; the whole file
             can be shown and read, says why and holds no other ruling's digest; its speaker may grant approve in the
-            authority roster; and it is not dated before a search.
+            authority roster, without a limit to named files; and it is not dated before a search.
   blocked   there is a ruling and it lacks one of these, or no ruling could be recorded yet. This is not a negative
             search.
   open      no ruling, and at least one could be recorded now.
@@ -276,9 +276,12 @@ def read_question(path, sources):
             "folder": os.path.realpath(os.path.dirname(os.path.abspath(path)))}
 
 
-def read_roster(path):
+def approvers(path):
+    """The people whom the authority roster lets approve. One whom it limits to named files is not among them: a
+    ruling or a profile is not one of those files."""
     try:
-        return request.read_roster(tc.read_toml(path, "authority roster"))
+        roster = request.read_roster(tc.read_toml(path, "authority roster"))
+        return {who for who, may in roster.items() if "approve" in may["actions"] and may["targets"] is None}
     except request.Invalid:   # its message can repeat a name
         raise Invalid("the authority roster is not valid; check_request.py says what is wrong with it") from None
 
@@ -433,7 +436,7 @@ def options(q, counted, seen, term_read, broken, waiting):
     return [one(outcome, n) for n in seen for outcome in ("map", "import", "reject")] + [one("gap", None)]
 
 
-def judge(source, sources, docs, offers, roster, last_search):
+def judge(source, sources, docs, offers, approving, last_search):
     """The decision a ruling's source gives: every value None, and why, unless the whole of it can be shown."""
     d = {"state": "blocked", "why": [], "outcome": None, "alternative": None, "by": None, "date": None,
          "rationale": None}
@@ -458,8 +461,8 @@ def judge(source, sources, docs, offers, roster, last_search):
     if DIGEST.search(rest):   # of this report or of an earlier one
         d["why"].append("the ruling's reasons hold a ruling's digest too, so it may give more than one answer; ask "
                         "the expert which one stands")
-    if "approve" not in roster.get(s["speaker"], ()):
-        d["why"].append("the authority roster does not let the person who ruled approve")
+    if s["speaker"] not in approving:
+        d["why"].append("the authority roster does not let the person who ruled approve, or limits them to named files")
     try:
         if date(s["date"], "the date") < last_search:
             d["why"].append("the ruling is dated before a search it rests on")
@@ -522,7 +525,7 @@ def examine(sources_path, question_path, authority_path):
     q = read_question(question_path, sources)
     if q["ruling"] and authority_path is None:
         raise Invalid("a ruling needs the authority roster: give --authority")
-    roster = read_roster(authority_path) if authority_path else {}
+    approving = approvers(authority_path) if authority_path else set()
     # Each file is read once; a workbook only when it is restricted, to check that it is the version recorded.
     docs = {sid: tc.Document(s) for sid, s in sources.items()
             if s["kind"] != "workbook" or tc.withheld_whole(s, sources)}
@@ -549,7 +552,7 @@ def examine(sources_path, question_path, authority_path):
     digest = evidence(q, sources, docs, body)
     offers = [{"line": ruling_line(q["id"], o["outcome"], o["alternative"], digest), **o} for o in offers]
     if q["ruling"]:
-        decision = judge(q["ruling"], sources, docs, offers, roster, max(s["date"] for s in q["searches"]))
+        decision = judge(q["ruling"], sources, docs, offers, approving, max(s["date"] for s in q["searches"]))
     else:
         ready = any(not o["missing"] for o in offers)
         why = ["an authorized expert has not ruled"] if ready else list(dict.fromkeys(

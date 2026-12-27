@@ -82,6 +82,8 @@ The owner approved the fixes on 26 December 2026. [The answers file](2026-12-21-
 - A grant and a roster holder may list `targets`. A grant lists targets of its own request. A holder lists files, or folders that end in `/`.
 - An action is allowed only when it is granted on every target. This holds for installs, network fetches, delegation and paid calls too, because some of them send a source's text elsewhere.
 - With one target, a grant may leave `targets` out, so earlier requests with one target keep their answer. With several targets, a grant without them stops the route.
-- A holder without `targets` may grant on every target, as before. The tool cannot know whether a limit was forgotten. When the roster has several holders, the route prints a `NOTE` with the name of each such person who granted.
+- A holder without `targets` may grant on every target, as before. The tool cannot know whether a limit was forgotten. When the roster has several holders, the route prints a `NOTE` with the name of each such person named in a grant, and the agent asks the owner before it goes on.
+- The tool records grants and no refusals, and it compares the names of targets without opening them. The skill therefore tells the agent never to fill one steward's refusal with another person's grant, and to list each file by its own path and not through a link.
+- A ruling on a term (`reuse.py`) and a vocabulary profile (`terms.py`) need an approver whom the roster does not limit to named files.
 - `grant = []` and `holder = []` are valid. The route stops with exit 1, allows nothing and names each missing action. Exit 2 always means that a file is not valid.
 - The formats keep their names, `ontology-request/1` and `ontology-authority/1`. An older copy of `request.py` refuses the new field with exit 2, so it cannot misread it.

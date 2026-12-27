@@ -33,7 +33,9 @@ set `UV_PYTHON` to a compatible version for this session.
    claims out of the documents) and draft, and test to try its queries; a review needs read and test; a change read,
    draft and test; an incident read, test and contain. Write down only what the owner grants.
    When sources have different stewards, ask each one, name in each grant the targets it covers, and give each
-   steward's roster entry its files and folders. When nobody has granted anything yet, write `grant = []`, and
+   steward's roster entry its files and folders. A steward's no is a missing grant: never fill it with a grant from
+   another holder; report it to the owner. List each target by its own path, not through a link, because the route
+   compares names and opens no target. When nobody has granted anything yet, write `grant = []`, and
    `holder = []` while nobody is confirmed: the route then names each action to ask for.
    Do not ask for the search of public vocabularies: new work has it as a standing permission, which the route prints.
    Done when every target carries the digest of the file the work will act on.
@@ -47,8 +49,8 @@ set `UV_PYTHON` to a compatible version for this session.
    grant that action or on that target), a grant that does not name its targets, or no installed skill for the
    kind. Report each to the owner; never work around one. Exit 2 means that a file is not valid, and nothing was
    routed: correct the file. A `NOTE` names a holder whom the roster lets grant on every target: ask the owner
-   whether that is right.
-   Done when the route exits 0, or the owner has each stop with its reason.
+   whether that is right, and hand over only after a yes or a corrected roster.
+   Done when the route exits 0 with every `NOTE` answered, or the owner has each stop with its reason.
 4. **Hand over the route.** Start the entry point's first step with the allowed actions and any `STANDING` permission only. Offer the interview
    companion or pstack workflow the route names, say why, and invoke it only after the caller says yes. If it is
    not installed, say so and keep a manual record from `templates/interview-record.md`. A blocked verification

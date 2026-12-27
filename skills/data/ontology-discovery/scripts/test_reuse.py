@@ -614,6 +614,12 @@ class Ruling(Base):
         self.assertEqual(code, 2)
         self.assertIn("--authority", out)
 
+    def test_a_person_whom_the_roster_limits_to_files_cannot_rule(self):
+        p = Project(self).rule("map")
+        for holder in p.holders:
+            holder["targets"] = ["policies/"]
+        self.state(p, "blocked", "limits them to named files")
+
     def test_an_import_needs_an_exact_match(self):
         a = Project.risk(correspondence="close", difference="It leaves out fees.")
         self.state(Project(self).alternatives(a).conflict().rule("import"), "blocked", "exact")

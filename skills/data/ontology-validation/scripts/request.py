@@ -14,7 +14,8 @@ Three files go in, all TOML, and nothing is written:
              names its action, who gave it and the targets it covers. With one target, the names may be left out.
   AUTHORITY  (ontology-authority/1, templates/authority.toml) who may grant which actions, and optionally on which
              targets (files, or folders that end in '/'). A grant from someone outside this roster, or for an
-             action or a target its giver may not grant, is unknown authority.
+             action or a target its giver may not grant, is unknown authority. Targets are compared as names, and
+             no target is opened: list a file by its own path, not by one that goes through a link.
   TOOLS      (ontology-tools/1, templates/tools.toml) the skills, checkers, interview companions and pstack
              workflows installed on this host, each with the version the route pins.
 
@@ -324,6 +325,10 @@ def assess(req, roster, tools, serving=None):
     kind = req["kind"]
     refused, notes, held = [], [], {t["path"]: set() for t in req["targets"]}
     for i, (act, giver, named) in enumerate(req["grants"], 1):
+        if giver in roster and roster[giver]["targets"] is None and len(roster) > 1:
+            note = (f"{giver} may grant on every target, because the roster names no targets for them; if another "
+                    "holder answers for a source here, name each holder's targets")
+            notes += [note] if note not in notes else []
         if giver not in roster:
             refused.append(f"unknown authority: {giver} is not in the authority roster (grants {act})")
         elif act not in roster[giver]["actions"]:
@@ -336,10 +341,6 @@ def assess(req, roster, tools, serving=None):
                     held[path].add(act)
                 else:
                     refused.append(f"unknown authority: {giver} may not grant {act} on {path}")
-            note = (f"{giver} may grant on every target, because the roster names no targets for them; if another "
-                    "holder answers for a source here, name each holder's targets")
-            if roster[giver]["targets"] is None and len(roster) > 1 and note not in notes:
-                notes.append(note)
     requested = set(NEEDS[kind]) | set(req["actions"])
     allowed, stops = decide(kind, requested, held, refused)
     if serving is not None and kind not in SERVES.get(serving, ()):

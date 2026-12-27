@@ -83,7 +83,11 @@ missing entry skill included, allows nothing.
 
 With more than one target, each grant names the targets it covers. The roster can limit a holder to files and
 folders, so that the steward of one source cannot grant on another's. The tool cannot know that a limit was
-forgotten: when the roster has several holders and one who granted has no limit, the route prints a `NOTE`.
+forgotten: when the roster has several holders and one named in a grant has no limit, the route prints a `NOTE`,
+and the agent asks the owner before it goes on. Two more things are outside what the tool can see. It records
+grants and no refusals, so another holder with authority over the same source could still grant what its steward
+refused. It compares names and opens no target, so a link inside a steward's folder can lead out of it. `SKILL.md`
+tells the agent what to do about both.
 
 A request may hold no grants yet, and a roster no holders. The route then exits 1 and names each missing action.
 Exit 2 always means that a file is not valid.
@@ -94,8 +98,8 @@ One thing needs no grant: new work may search public vocabularies online for ter
 CrossHair confirms over all paths, for every kind and action and whether it is requested, granted and granted
 validly, that the action is allowed exactly when all three hold and the kind permits it
 (one contract per kind, such as `test_route.review_never_widens`, run by `scripts/check.sh`). A fifth contract,
-`each_target_needs_its_own_grant`, confirms for two targets that an action is allowed exactly when it is granted on
-both. A test enumerates every set of up to three
+`each_target_needs_its_own_grant`, confirms for two targets that an action is allowed exactly when the kind permits it and
+it is granted on both. A test enumerates every set of up to three
 actions with every combination of those flags, 769,216 cases, and checks that any stop allows nothing. Another does the same for every pair of actions
 on two targets, 23,296 cases.
 

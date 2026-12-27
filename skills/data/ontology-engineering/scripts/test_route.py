@@ -339,7 +339,7 @@ class Sources(RouteCase):
         self.stopped("grant 1 names no targets: say on which of the 2 targets steward-a grants read")
         for holder in self.roster["holder"]:
             del holder["targets"]
-        self.stopped("grant 1 names no targets")
+        self.assertEqual(len(self.stopped("grant 1 names no targets")["notes"]), 1)   # a stopped route says so too
 
     def test_a_request_split_by_source_with_the_roster_of_both(self):
         self.request["target"] = self.request["target"][1:]
