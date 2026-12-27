@@ -65,7 +65,7 @@ class Around(unittest.TestCase):
         first, second = out.split("basis 2:")
         self.assertIn("  > A buyer releases an order.\n", first)
         self.assertNotRegex(first.split("\n", 3)[3], r"(?m)^ .\s+\d+  ")
-        self.assertIn("Some lines here are withheld or cannot be read", first)
+        self.assertIn("Some lines here may be withheld, or cannot be read", first)
         self.assertIn("  >     3  Orders apply", second)
 
     def test_text_that_repeats_another_restricted_source_is_left_out(self):
@@ -77,11 +77,60 @@ class Around(unittest.TestCase):
         self.assertNotIn("R1", out)
         self.assertIn("basis 2: withheld; nothing is printed", out)
 
+    def test_a_long_paragraph_is_printed_whole(self):
+        long = "".join(f"Rule {n}.\n" for n in range(16)) + "Only in May.\n\n"
+        for name, text, line in (("a.md", "# Policy\n" + long + "Filler.\n" * 11 + "Release\n", 30),
+                                 ("b.md", "| Name |\n| Release |\n" + "| x |\n" * 16 + "\n" + long, 2)):
+            self.p.sources.clear()
+            self.p.source("S1", name, text)
+            code, out, _ = self.read(self.cite(line, "Release"))
+            self.assertEqual(code, 0)
+            self.assertIn("Only in May.", out)
+
+    def test_a_hidden_line_counts_as_a_possible_heading_or_row_whatever_it_holds(self):
+        filler = "Filler\n" * 12 + "Release\n"
+        seen = set()
+        for n, line in enumerate(("# North", "  North", "", "| North |")):
+            self.p.sources.clear()
+            self.p.source("S1", f"{n}.md", f"{line}\n\n{filler}", restricted_lines=[[1, 1]])
+            seen.add(self.read(self.cite(15, "Release"))[:2])
+        self.assertEqual({code for code, _ in seen}, {1})
+        self.assertEqual(len(seen), 1)
+
+    def test_an_unreadable_line_does_not_end_a_section_or_a_table(self):
+        for name, text, line, kept in (("a.md", b"# Policy\n\xff\nOnly in May.\n\n" + b"Filler\n" * 11 + b"Release\n", 16, "Only in May."),
+                                       ("b.md", b"# Policy \xff\nText.\n\n" + b"Filler\n" * 11 + b"Release\n", 15, "Filler"),
+                                       ("c.md", b"| Head |\n| Bad \xff |\n" + b"| Other |\n" * 11 + b"| Release |\n", 14, "| Head |")):
+            self.p.sources.clear()
+            self.p.source("S1", name, text)
+            code, out, _ = self.read(self.cite(line, "Release"))
+            self.assertEqual(code, 1, name)
+            self.assertIn(kept, out)
+            self.assertIn("may be withheld, or cannot be read", out)
+            self.assertNotIn(f"lines {line}", out)
+
+    def test_words_that_a_word_file_loses_are_told(self):
+        formula = ('<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>100</m:t></m:r>'
+                   "</m:oMath>")
+        raw = word(table([["Limit"], ["Release"]]) + para("Only below ", formula, " units."))
+        reading = documents.read(raw, "docx")
+        self.p.source("S1", "t.docx", raw, format="docx", reading=reading.digest())
+        code, out, _ = self.read(self.cite(reading.lines.index("Release") + 1, "Release"))
+        self.assertEqual(code, 1)
+        self.assertIn("S1: parts of the file were not read (", out)
+
+    def test_the_tool_s_own_note_is_no_repeat(self):
+        self.p.source("S1", "a.md", "Release\nSecret\nAfter\n", restricted_lines=[[2, 2]])
+        self.p.source("R1", "closed.md", "Some lines here may be withheld, or cannot be read\n", access="restricted")
+        code, out, err = self.read(self.cite(1, "Release"))
+        self.assertEqual((code, err), (1, ""))
+        self.assertNotIn("Secret", out)
+
     def test_an_unreadable_line_and_a_changed_file(self):
         self.p.source("S1", "guide.md", GUIDE.encode().replace(b"After 30.", b"\xff\xfe"))
         code, out, err = self.read(self.cite(25, "A buyer releases an order."), self.cite(30, "After 30."), self.cite(99, "After 99."))
         self.assertEqual((code, err), (1, ""))
-        self.assertIn("Some lines here are withheld or cannot be read", out)
+        self.assertIn("Some lines here may be withheld, or cannot be read", out)
         self.assertEqual(out.count("The text around it is not printed"), 2)
 
     def test_a_wrong_quote_still_shows_what_stands_there(self):

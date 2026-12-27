@@ -14,14 +14,19 @@ exception, then each passage with its status and these lines of its source:
 Blank lines are not printed. What it cannot find is left to the reader: the headings and tables of a PDF, the headings of
 a Word file, and the footnotes and endnotes that belong to the lines.
 
-A line is not printed when it is restricted, repeats restricted text or a restricted name, or cannot be read. Then the
-lines of that passage have no numbers, and a note says that some are missing but not which. A withheld passage prints
-no line and no source. Nor do the lines around a passage print when the file is not the one recorded, the lines run past
-its end or cannot be read, or a compiled copy differs from its original. A claim whose own words repeat restricted
-material is refused, as in trace_claim.py.
+A line is not printed when it is restricted, repeats restricted text or a restricted name, or cannot be read. Then that
+passage prints no line numbers, and a note says that something may be missing but not where. Any such line above the
+passage may be a heading, up to the nearest heading with one #, so it counts too. The numbers of other passages can still
+narrow down where such a line is.
 
-Exit codes: 0 every line around every passage is printed; 1 some are not, and the output says for which passages; 2
-invalid input: only the errors are printed.
+A withheld passage prints no line and no source. The lines around a passage are not printed either when the file is not
+the one recorded, the cited lines run past its end or cannot be read, or a compiled copy differs from its original. A
+claim whose own words repeat restricted material is refused, as in trace_claim.py. When a Word, PowerPoint, email, PDF or
+WebVTT file has parts that were not read, such as a formula or a picture, the output says so after the claim.
+
+Exit codes: 0 every line around every passage is printed; 1 some are not, or may not be, and the output says for which
+passages, or a file has words within its text that were not read, such as a formula; 2 invalid input: only the errors
+are printed.
 """
 import re
 import sys
@@ -29,13 +34,14 @@ from pathlib import Path
 
 if str(Path(__file__).parent) not in sys.path:     # also when this file is run or loaded by its path
     sys.path.insert(0, str(Path(__file__).parent))
+import documents  # noqa: E402
 import extract as ex  # noqa: E402
 import trace_claim as tc  # noqa: E402
 
 BEFORE, AFTER = 10, 15
 CELL = re.compile(r"(.*?table \d+), row (\d+), column \d+")
-MISSING = ("  Some lines here are withheld or cannot be read, so these lines have no numbers. Write in open_points that not "
-           "all of the text around the passage was read.")
+MISSING = ("  Some lines here may be withheld, or cannot be read, so these lines have no numbers. Write in open_points that "
+           "not all of the text around the passage was read.")
 
 
 class Lines:
@@ -55,11 +61,12 @@ def hidden_lines(doc, source, names, runs):
 
 
 def paragraph(lines, n):
-    """The lines of the paragraph that starts at the first line with text from n on, at most AFTER lines."""
+    """The lines of the paragraph that starts at the first line with text from n on. An unknown line may end a paragraph
+    or not, so the paragraph goes on to a line that is known to end it."""
     while n <= len(lines) and lines[n - 1] is not None and not lines[n - 1].strip():
         n += 1
     out = []
-    while n <= len(lines) and len(out) < AFTER and (lines[n - 1] is None or lines[n - 1].strip()):
+    while n <= len(lines) and (lines[n - 1] is None or lines[n - 1].strip()):
         if out and lines[n - 1] is not None and ex.HEADING.match(lines[n - 1]):
             break
         out.append(n)
@@ -68,67 +75,77 @@ def paragraph(lines, n):
 
 
 def section(lines, first):
-    """The headings above a line, and the first paragraph under the nearest one."""
+    """The headings above a line, the first paragraph under the nearest one, and each unknown line that may be one."""
     out, level = [], 7
     for n in range(first, 0, -1):
         line = lines[n - 1]
-        if line is not None and ex.HEADING.match(line):
+        if line is None:
+            out.append(n)
+        elif ex.HEADING.match(line):
             depth = len(line.strip()) - len(line.strip().lstrip("#"))
             if depth < level:
-                out += [n] if out else [n, *paragraph(lines, n + 1)]
+                out += [n, *paragraph(lines, n + 1)] if level == 7 else [n]
                 level = depth
+        if level == 1:
+            break
     return out
 
 
-def tables(doc, first, last):
-    """For each table that the passage touches: its first row, the rows of the passage and the paragraph under it."""
-    out, lines = set(), doc.lines
-    if not doc.places:
+def tables(lines, places, first, last):
+    """For each table that the passage touches: its first row, the rows of the passage and the paragraph under it. An
+    unknown line may be a row, so a table goes on over it."""
+    out = set()
+    if not places:
+        def inside(n):
+            return 1 <= n <= len(lines) and (lines[n - 1] is None or lines[n - 1].lstrip().startswith("|"))
         for n in range(first, last + 1):
-            if (lines[n - 1] or "").lstrip().startswith("|"):
+            if lines[n - 1] is not None and inside(n):
                 top = end = n
-                while top > 1 and (lines[top - 2] or "").lstrip().startswith("|"):
+                while inside(top - 1):
                     top -= 1
-                while end < len(lines) and (lines[end] or "").lstrip().startswith("|"):
+                while inside(end + 1):
                     end += 1
-                out |= {top, n, *paragraph(lines, end + 1)}
+                out |= {m for m in range(top, end + 1) if lines[m - 1] is None}
+                out |= {next(m for m in range(top, end + 1) if lines[m - 1] is not None), n, *paragraph(lines, end + 1)}
         return out
-    cells = {n: found.groups() for n, place in enumerate(doc.places, 1) if place and (found := CELL.match(place))}
+    cells = {n: found.groups() for n, place in enumerate(places, 1) if place and (found := CELL.match(place))}
     for table, row in {cells[n] for n in range(first, last + 1) if n in cells}:
-        inside = [n for n, cell in cells.items() if cell[0] == table]
-        top = min(int(cells[n][1]) for n in inside)
-        out |= {n for n in inside if cells[n][1] in (row, str(top))}
-        out.update(paragraph(lines, inside[-1] + 1))
+        within = [n for n, cell in cells.items() if cell[0] == table]
+        top = min(int(cells[n][1]) for n in within)
+        out |= {n for n in within if cells[n][1] in (row, str(top))}
+        out.update(paragraph(lines, within[-1] + 1))
     return out
 
 
-def around(doc, first, last):
-    """The numbers of the lines to print for a passage."""
-    near = range(max(1, first - BEFORE), min(len(doc.lines), last + AFTER) + 1)
-    headed = [] if doc.places else section(doc.lines, first)
-    return sorted({*near, *headed, *tables(doc, first, last)})
+def around(lines, places, first, last):
+    """The numbers of the lines to print for a passage. An unknown line among them means that something may be missing. It
+    is judged by its place alone, never by what it holds."""
+    near = range(max(1, first - BEFORE), min(len(lines), last + AFTER) + 1)
+    return sorted({*near, *([] if places else section(lines, first)), *tables(lines, places, first, last)})
 
 
-def passage_text(where, item, doc, hidden, names, runs):
-    """The printed lines of one passage, and whether all of them could be printed."""
+def passage_text(where, item, doc, known, names, runs):
+    """The printed lines of one passage, and whether all of them could be printed. known: the document's lines, with None
+    for each one that may not be printed or cannot be read."""
     if item["status"] == "withheld":
         return [f"{where}: withheld; nothing is printed"], False
-    first, last = item["locator"]["lines"]
-    out = [f"{where}: {item['locator']['source']}, lines {first}-{last}, {item['status']}"]
-    if item["status"] not in ("verified", "mismatch"):
-        return [*out, f"  The text around it is not printed: {item['reason']}"], False
-    wanted = around(doc, first, last)
-    shown = [n for n in wanted if n not in hidden and doc.lines[n - 1].strip()]
-    if tc.repeated(" ".join(doc.lines[n - 1] for n in shown), names, runs):    # words that meet once a line is left out
-        return [*out, "  The text around it is not printed: a person with access must read it."], False
-    whole = hidden.isdisjoint(wanted)
-    previous = None
+    sid, (first, last), status = item["locator"]["source"], item["locator"]["lines"], item["status"]
+    cited = f"{where}: {sid}, lines {first}-{last}, {status}"
+    if status not in ("verified", "mismatch"):
+        return [cited, f"  The text around it is not printed: {item['reason']}"], False
+    wanted = around(known, doc.places, first, last)
+    shown = [n for n in wanted if (known[n - 1] or "").strip()]
+    whole = None not in (known[n - 1] for n in wanted)
+    head = cited if whole else f"{where}: {sid}, {status}"
+    if tc.repeated(" ".join(known[n - 1] for n in shown), names, runs):    # words that meet once a line is left out
+        return [head, "  The text around it is not printed: a person with access must read it."], False
+    out, previous = [head], None
     for n in shown:
         place = doc.places[n - 1] if whole and doc.places else None
         if place and place != previous:
             out.append(f"         [{place}]")
         previous = place
-        out.append(f"  {'>' if first <= n <= last else ' '} {f'{n:5}  ' if whole else ''}{doc.lines[n - 1]}")
+        out.append(f"  {'>' if first <= n <= last else ' '} {f'{n:5}  ' if whole else ''}{known[n - 1]}")
     return (out if whole else [*out, MISSING]), whole
 
 
@@ -143,7 +160,7 @@ def run(sources_path, claim_paths):
             errors.append(f"claim {i} of {len(files)}: {exc}")
     docs = {sid: tc.Document(s) for sid, s in sources.items()}
     names, runs = tc.restricted_material(sources, docs)
-    out, complete, hidden = [], True, {}
+    out, complete, known = [], True, {}
     for i, claim in claims:
         try:
             packet = tc.examine(claim, sources, docs, names, runs)
@@ -155,19 +172,27 @@ def run(sources_path, claim_paths):
             out.append(f"inference: {claim['inference']}")
         if claim["exception"]:
             out.append(f"exception: {claim['exception']['statement']}")
+        cited = {}
         for where, item in tc.passages(packet):
             sid = item["locator"]["source"] if "locator" in item else None
-            if sid and sid not in hidden:
-                hidden[sid] = hidden_lines(docs[sid], sources[sid], names, runs)
-            lines, whole = passage_text(where, item, docs.get(sid), hidden.get(sid), names, runs)
+            if sid and sid not in known:
+                hidden = hidden_lines(docs[sid], sources[sid], names, runs)
+                known[sid] = [None if n in hidden else line for n, line in enumerate(docs[sid].lines, 1)]
+            lines, whole = passage_text(where, item, docs.get(sid), known.get(sid), names, runs)
             out += ["", *lines]
             complete = complete and whole
+            if sid and docs[sid].reading:
+                cited[sid] = docs[sid].reading
+        for sid, reading in cited.items():
+            left_out = documents.leftovers(reading)
+            if left_out:
+                out += ["", f"{sid}: parts of the file were not read ({'; '.join(left_out)}); look at them in the file"]
+            complete = complete and not reading.holes
         out.append("")
     if errors:
         raise tc.Invalid("\n".join([*errors, "claims are counted in the order given, the files of a folder by name"]))
-    text = "".join(tc.visible(line) + "\n" for line in out)
-    tc.refuse_repeats("text", [text], names, runs)
-    return (0 if complete else 1), text
+    # The claims' words and each passage's lines are screened above. The rest is this tool's own wording.
+    return (0 if complete else 1), "".join(tc.visible(line) + "\n" for line in out)
 
 
 class Arguments(tc.Arguments):
@@ -178,7 +203,7 @@ def main(argv=None):
     parser = Arguments(description=__doc__.splitlines()[0])
     parser.add_argument("--sources", required=True)
     parser.add_argument("--claims", nargs="+", action="extend", required=True)
-    for stream in (sys.stdout, sys.stderr):   # the same bytes on every host
+    for stream in (sys.stdout, sys.stderr):   # the same text on every host
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     args = parser.parse_args(argv)
