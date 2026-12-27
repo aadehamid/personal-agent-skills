@@ -303,6 +303,26 @@ class Many(unittest.TestCase):
         self.assertEqual(report["report"], "ontology-traces/1")
         self.assertEqual([c["claim"]["id"] for c in report["claims"]], ["C1", "C2", "C3"])
 
+    def test_a_claim_that_names_another_is_listed_for_a_person(self):
+        self.p.source("R1", "closed.md", "Nobody outside the board may read this line.\n", access="restricted")
+        self.sources = self.p.write_sources()
+        self.add("claims/a.toml", "LO-C1", statement="Two approvals, as LO-C2 says.", inference="LO-C2 and LO-C31 agree; see LO-C1, XLO-C4 and LO-C5b.",
+                 open_points=["Does LO-C2 hold?"], exception={"statement": "None in LO-C7.", "basis": [basis()]},
+                 contrary=[{**basis(), "note": "LO-C8 cites it."},
+                           {"source": "R1", "lines": [1, 1], "quote": "Nobody outside the board", "note": "LO-C9 cites it."}])
+        self.add("claims/b.toml", "LO-C2")
+        self.add("claims/c.toml", "rule", statement="As LO-C2 says.")
+        code, out, _, report = self.trace(self.p.dir / "claims")
+        first = report["claims"][0]
+        self.assertEqual([line.split(":")[0] for line in first["to_review"] if "names the claim" in line], [
+            "the statement names the claim LO-C2", "the inference names the claim LO-C2", "the inference names the claim LO-C31",
+            "the exception's statement names the claim LO-C7", "the open point 1 names the claim LO-C2",
+            "the note on contrary evidence 1 names the claim LO-C8"])
+        self.assertEqual([p["names_claims"] for p in report["claims"]], [["LO-C2", "LO-C31", "LO-C7", "LO-C8"], [], []])
+        self.assertEqual([line for line in out.splitlines() if line.startswith("NOT IN")], [
+            f"NOT IN THIS RUN LO-C1 names the claim LO-C{n}" for n in (31, 7, 8)])
+        self.assertNotIn("LO-C9", out + json.dumps(report))
+
     def test_each_packet_is_the_one_a_run_of_its_own_gives(self):
         files = [self.add("a.toml", "C1"), self.add("b.toml", "C2", basis(lines=(40, 41)), disposition="disputed")]
         packets = self.trace(*files)[3]["claims"]

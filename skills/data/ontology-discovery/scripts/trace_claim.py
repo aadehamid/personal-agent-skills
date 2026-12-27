@@ -77,11 +77,15 @@ normalization and case folding, and adjacent restricted ranges read as one passa
 repeat any of it is refused, and nothing is written. The screen cannot catch a paraphrase: a person with access
 confirms the claim's own wording before the packet is shared.
 
+When the claim's own words name another claim by its id, to_review says where: this tool checks quotations, not what one
+claim says of another. An id counts when it has the form of the claim's own id with other digits, such as C7 beside C1,
+so an id without a digit is not found. The note of a withheld passage is not searched.
+
 With --claims, one run traces many claims against one reading of the sources. Each PATH is a claim file, or a folder
 whose .toml files are all claims (its subfolders and hidden files are not read). The report is {"report":
 "ontology-traces/1", "claims": [...]}, with the packet that a run of its own gives for each claim, in the order given,
 the files of a folder by name. The console prints one line for each claim, one for
-each passage that is not verified, and a total; what a person must settle is in the report. If any claim is not
+each passage that is not verified, one for each claim that is named and not in the run, and a total; what a person must settle is in the report. If any claim is not
 valid, the errors of all of them are listed and nothing is written.
 
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
@@ -548,6 +552,20 @@ def mark_problems(claim, digest):
     return out
 
 
+def named_claims(claim, contrary):
+    """Each other claim that a claim's own words name, as (where, id). contrary: the traced passages, because the note of
+    a withheld one is not shown."""
+    if not re.search(r"[0-9]", claim["id"]):
+        return []
+    form = re.compile(r"(?<!\w)" + re.sub(r"[0-9]+", "[0-9]+", claim["id"]) + r"(?!\w)")     # an id needs no escape: see ID
+    words = [("statement", claim["statement"]), ("inference", claim["inference"]),
+             ("exception's statement", claim["exception"] and claim["exception"]["statement"]),
+             *((f"open point {i}", p) for i, p in enumerate(claim["open_points"], 1)),
+             *((f"note on contrary evidence {i}", p.get("note")) for i, p in enumerate(contrary, 1)),
+             ("mark's note", claim["mark"] and claim["mark"]["note"])]
+    return [(where, found) for where, text in words for found in dict.fromkeys(form.findall(text or "")) if found != claim["id"]]
+
+
 def cited(claim):
     return claim["basis"] + claim["contrary"] + (claim["exception"]["basis"] if claim["exception"] else [])
 
@@ -879,6 +897,8 @@ def build(claim, sources, docs, runs):
                          "accepted")
     digest = content_digest(claim, basis, exception, contrary)
     to_review += mark_problems(claim, digest)
+    named = named_claims(claim, contrary)
+    to_review += [f"the {where} names the claim {other}: a person compares what it says with that claim" for where, other in named]
     for key in ("glossary", "decision"):
         if claim[key] is not None and not link_resolves(claim[key], claim["folder"], unreadable_links(sources)):
             to_review.append(f"the {key} link {claim[key]} does not resolve")
@@ -908,6 +928,7 @@ def build(claim, sources, docs, runs):
         "unresolved": [dict(item) for item in every if item["status"] == "unresolved"],
         "withheld": sum(item["status"] == "withheld" for item in every),
         "to_review": to_review,
+        "names_claims": list(dict.fromkeys(other for _, other in named)),
         # Only the sources of passages the packet shows: a withheld passage leaves no trace of its source.
         "sources": [{"id": sid, "kind": sources[sid]["kind"], "version": sources[sid]["version"],
                      "title": sources[sid]["title"], "sha256": docs[sid].digest}
@@ -1102,7 +1123,10 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
         raise Invalid("\n".join([*wrong, *told, "claims are counted in the order given, the files of a folder by name; "
                                                 "nothing was written"]))
     report = {"report": PACKETS_VERSION, "claims": packets} if many else packets[0]
-    text = "".join(map(line_for if many else console, packets)) + (total(packets) if many or quotations else "")
+    ids = {p["claim"]["id"] for p in packets}
+    absent = [f"NOT IN THIS RUN {p['claim']['id']} names the claim {other}\n" for p in packets if many
+              for other in p["names_claims"] if other not in ids]
+    text = "".join([*map(line_for if many else console, packets), *absent]) + (total(packets) if many or quotations else "")
     refuse_repeats("report", [*strings(report), text], names, runs)      # as a whole, with what stands around the packets
     write_new(report_path, report)
     return (1 if any(unverified(p) if quotations else p["to_review"] for p in packets) else 0), text

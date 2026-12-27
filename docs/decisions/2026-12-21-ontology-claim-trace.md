@@ -109,3 +109,14 @@ This is the agent's account. A project that uses the skill had its claims marked
 - When the packet shows something else, or the disposition is not the one marked, `to_review` says so. No new disposition is needed: a redrafted claim is one whose mark is out of date.
 - A claim without a mark is treated as before, so no existing claim changes its result.
 - The tool cannot tell whether the named person gave the mark, and a mark approves nothing. The packet and the console say both beside each mark. The line for a claim in a run of many says only that a mark is out of date. A new version of a source leaves the mark as it is when the packet shows the same words.
+
+## Amendment, 27 December 2026: a claim that names another claim
+
+This is the agent's account. A project that uses the skill had a claim whose inference said that an earlier claim "says" something. It did not. The tool checks quotations from sources, so nothing noticed until a person read both.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- The packet lists each other claim that a claim's own words name, and where, for a person to compare. The tool cannot judge whether the sentence is right.
+- An id counts when it has the form of the claim's own id with other digits. The tool knows no other form, and a claim traced alone then gives the same packet as in a run of many. An id without a digit is not found, because it could be any word.
+- A run of many also prints each named claim that is not in the run. That is no error, because a project may trace one batch at a time.
+- A claim that names another now exits 1 where it exited 0 before. `--quotations` is unchanged.
