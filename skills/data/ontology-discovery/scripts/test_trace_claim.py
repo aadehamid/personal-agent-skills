@@ -399,7 +399,7 @@ class Many(unittest.TestCase):
         for path in (secret, copy, copy.parent, self.p.dir / "part.toml"):
             code, out, err, report = self.trace(path, flags=["--quotations"])
             self.assertEqual((code, out, report), (2, "", None))
-            self.assertIn("restricted material", err)
+            self.assertIn("is a recorded source", err)
             self.assertNotIn("Private project", err)
             if path.is_file():
                 self.assertEqual(self.p.run(claim=path, report="one.json", sources=self.sources)[0], 2)
@@ -524,6 +524,13 @@ class Mark(unittest.TestCase):
         self.p.sources[-1]["access"] = "restricted"
         code, out, packet = self.trace(self.mark(shown), basis(), hidden[0], contrary=[{**hidden[0], "note": "n"}])
         self.assertEqual((packet["claim"]["mark"]["current"], shown in out + json.dumps(packet)), (False, False))
+
+    def test_a_claim_that_cites_its_own_file_is_refused(self):
+        self.p.claim([basis(), basis("S3", (1, 1), "x")])
+        text = (self.p.dir / "claim.toml").read_bytes()
+        self.p.source("S3", "own.toml", text)
+        code = self.p.run(report="own.json")[0]
+        self.assertEqual(code, 2)
 
     def test_a_mark_is_out_of_date_when_the_source_says_something_else(self):
         def with_policy(text, digest=None):
