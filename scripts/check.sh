@@ -230,7 +230,7 @@ step_per_line "ontology skill scripts" <<'SH'
 SH
 
 step_per_line "ontology-engineering skill scripts" <<'SH'
-(cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_portable test_resume test_route test_budget test_compare_routes)
+(cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project python -m unittest -q test_portable test_resume test_route test_budget test_compare_routes test_check_tools)
 (cd skills/data/ontology-engineering/scripts && PYTHONDONTWRITEBYTECODE=1 uv run --no-project --with rdflib --with owlrl python -m unittest -q test_reader)
 SH
 

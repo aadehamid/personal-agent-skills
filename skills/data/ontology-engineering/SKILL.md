@@ -121,8 +121,12 @@ holds the record format, the report format and the exit codes.
    `uv run --no-project --python=">=3.11" python scripts/resume.py PATH/project.toml --report resume.json`. It needs only
    Linux, macOS or Windows with Python 3.11 or later and its standard library: no network, no memory store, no
    packages.
+   Then compare the project's tools profile with the skills on this host, from this skill's folder:
+   `uv run --no-project --python=">=3.11" python scripts/check_tools.py PATH/tools.toml`. Exit 1 means that a skill
+   changed since the profile recorded it, or cannot be compared. Read what changed, route each open request again, and
+   then record the installed versions. A route prints the versions in the profile and does not notice an update.
    Done when you can name the baseline digest, the next action and whether it is ready, each open decision and
-   who must answer it, each unresolved approval, and each stale result with its reason.
+   who must answer it, each unresolved approval, each stale result with its reason, and each skill that changed.
 3. **Redo what is stale before relying on it.** Exit 1 means a file's digest differs from the record's or the
    file is missing, a check or approval is stale, or an accepted decision's evidence has changed. A check is
    stale when an input's file no longer has the digest the check ran on, or when a check it ran after has

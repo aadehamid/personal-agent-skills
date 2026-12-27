@@ -46,6 +46,8 @@ documents. If you want none of that, add: "Stay offline."
 | `scripts/test_route.py` | The routing tests, and five bounded contracts CrossHair checks: one per kind (`new_work_never_widens` and the like), and one for two targets. |
 | `templates/request.toml` | A commented request to copy. |
 | `templates/authority.toml` | A commented authority roster: who may grant which actions. |
+| `scripts/check_tools.py` | Compares the skill versions in a tools profile with the skills installed on this host, and names what changed. It needs git for skills in a checkout, and changes nothing. |
+| `scripts/test_check_tools.py` | Its tests, on real git checkouts and staged packages in temporary folders. |
 | `templates/tools.toml` | A commented tools profile: the skills, checkers, companions and workflows a host has installed. |
 | `templates/interview-record.md` | The manual record to keep when an interview companion is missing or declined. |
 | `scripts/portable.py` | What `budget.py`, `reader.py` and `resume.py` need from the system, the same on Linux, macOS and Windows: locks, opening a file without following a link, replacing a file, and folders. ontology-lifecycle ships an identical copy. |

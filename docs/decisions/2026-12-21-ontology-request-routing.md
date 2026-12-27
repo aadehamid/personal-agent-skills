@@ -87,3 +87,11 @@ The owner approved the fixes on 26 December 2026. [The answers file](2026-12-21-
 - A ruling on a term (`reuse.py`) and a vocabulary profile (`terms.py`) need an approver whom the roster does not limit to named files.
 - `grant = []` and `holder = []` are valid. Without grants, the route stops with exit 1, allows nothing and names each permitted action that is missing. Exit 2 always means that a file is not valid.
 - The formats keep their names, `ontology-request/1` and `ontology-authority/1`. An older copy of `request.py` refuses the new field with exit 2, so it cannot misread it.
+
+## Amendment, 27 December 2026: a check of the tools profile
+
+This is the agent's account. A project that uses the skills worked for days with a tools profile that named an older commit than the one installed. It learned of the update only when a newer rule stopped its requests. The route reads three files and nothing else, and that stays so. The fix, under the owner's standing approval to fix reported problems, is the agent's design:
+
+- A separate script, `check_tools.py`, compares the skill versions in the profile with the installed skills. For a skill in a git checkout, it says whether the skill's own files changed and lists the commits. It runs when a project resumes and after an update.
+- What it cannot compare is `UNKNOWN`, never the same. It names checkers, companions and workflows as not checked.
+- It does not update the profile. A person or an agent reads what changed, routes the open requests again, and then records the new versions.
