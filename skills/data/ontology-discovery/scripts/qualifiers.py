@@ -18,7 +18,7 @@ limit. Give at least one of
                 A passage over several blocks (paragraphs, headings, or records of a .csv or .tsv file) is read block by
                 block, and the report says so
   --claims      many claims about this source, as files and folders. The document is read for all of them together, and what stands in no
-                claim is listed once for all of them. quoted_by names the claims behind each sentence, and a limit that
+                claim is listed once for all of them. quoted_by names the claims that quote a part of each sentence, and a limit that
                 only some of them quote is listed for the others. At least one must rest on this source; one that does
                 not is named under SKIPPED and not read. Give only claims that one route allows: the
                 report shows them side by side. Nothing is kept from one run for the next
@@ -427,7 +427,9 @@ def quoted(page, passage):
     a, b = passage["lines"]
     if b > len(page.doc.starts):
         return []
-    pattern = re.compile(r"\s+".join(re.escape(w) for w in passage["quote"].split()))
+    # Looked for ahead of each character, so that places which overlap are all found.
+    words = r"\s+".join(re.escape(w) for w in passage["quote"].split())
+    pattern = re.compile(f"(?=({words}))")
     out, hidden = [], page.hidden[bisect.bisect_left(page.hidden, a):bisect.bisect_right(page.hidden, b)]
     for first, last in zip((a, *(n + 1 for n in hidden)), (*(n - 1 for n in hidden), b)):
         if first > last:
@@ -435,9 +437,9 @@ def quoted(page, passage):
         start = page.doc.first(first)       # no search over a withheld line, whose words could change what is found
         text = page.doc.text[start:page.doc.ends[last - 1]]
         for m in pattern.finditer(text):
-            parts = page.parts_of(start + m.start(), start + m.end())
-            if tc.whole(text, *m.span()) and parts:
-                out.append((page.around(start + m.start(), start + m.end()), len(parts)))
+            at, end = start + m.start(1), start + m.end(1)
+            if tc.whole(text, *m.span(1)) and (parts := page.parts_of(at, end)):
+                out.append((page.around(at, end), len(parts)))
     return out
 
 
@@ -557,7 +559,7 @@ def unlinked(limits, spans, owners):
         elif owners and not by:
             where = "in a candidate, and quoted by no claim that was read"
         elif len(by) < len(owners):
-            where = f"quoted by {', '.join(by)} and by no other claim that was read"
+            where = f"in a sentence quoted by {', '.join(by)} and by no other claim that was read"
         else:
             continue
         out.append(f"line {s['lines'][0]}, {where}: \"{tc.spaced(s['text'])}\"; a person "

@@ -566,7 +566,7 @@ class Many(Base):
                                         == line.split("claim's own words")[1].split(" in claim ")[0] for x in many["to_review"]), line)
         told = [x for x in many["to_review"] if x.startswith("line ")]
         self.assertEqual([x.split(": ")[0] for x in told], [
-            "line 3, quoted by C2, C3 and by no other claim that was read", "line 5, in no claim that was read",
+            "line 3, in a sentence quoted by C2, C3 and by no other claim that was read", "line 5, in no claim that was read",
             "line 6, in no claim that was read"])
 
     def test_a_note_names_its_claim_and_stays_with_it(self):
@@ -643,6 +643,13 @@ class Many(Base):
         code, out = desk.compare("both.json", "1", "both.json", "1")
         self.assertEqual((code, out.count("Which form?"), out.count("was not read")), (1, 2, 2))
 
+    def test_places_of_a_quotation_that_overlap_are_all_read(self):
+        desk = self.desk("Pay unless exempt. Pay unless exempt. Pay unless exempt.")
+        self.put(desk, "C1", "Pay unless exempt.", "Pay unless exempt. Pay unless exempt.", 1)
+        report = desk.read("--claims", "claims/C1.toml")[2]
+        self.assertEqual([e["quoted_by"] for e in report["claims"]], [["C1"]] * 3)
+        self.assertTrue(any("passage 1 of the claim C1 fits 2 places" in line for line in report["to_review"]))
+
     def test_a_comparison_takes_no_claims(self):
         desk = self.desk()
         desk.read("--claims", "claims", report="many.json")
@@ -666,13 +673,13 @@ class Many(Base):
         report = desk.read("--claims", "claims/C1.toml", "claims/C2.toml", "--candidates", "S1.json")[2]
         self.assertEqual(report["claims"][0]["from"], ["candidate 1", "claim C1 passage 1"])
         self.assertEqual([x.split(": ")[0] for x in report["to_review"] if x.startswith("line ")], [
-            "line 3, quoted by C2 and by no other claim that was read", "line 5, in no claim that was read", "line 6, in no claim that was read"])
+            "line 3, in a sentence quoted by C2 and by no other claim that was read", "line 5, in no claim that was read", "line 6, in no claim that was read"])
 
     def test_a_limit_that_a_candidate_holds_is_still_asked_for_the_other_claims(self):
         desk = self.desk(*self.LINES[:2], "> " + self.LINES[2], *self.LINES[3:])
         report = desk.read("--claims", "claims/C1.toml", "claims/C2.toml", "--candidates", "S1.json")[2]
         self.assertEqual(next(e["from"] for e in report["claims"] if e["lines"][0] == 3), ["candidate 1", "claim C2 passage 1"])
-        self.assertTrue(any(x.startswith("line 3, quoted by C2 and by no other claim that was read") for x in report["to_review"]))
+        self.assertTrue(any(x.startswith("line 3, in a sentence quoted by C2 and by no other claim that was read") for x in report["to_review"]))
         desk = self.desk(*self.LINES[:4], "> " + self.LINES[4], self.LINES[5])
         report = desk.read("--claims", "claims", "--candidates", "S1.json")[2]
         self.assertTrue(any(x.startswith("line 5, in a candidate, and quoted by no claim that was read") for x in report["to_review"]))
