@@ -206,7 +206,9 @@ class Input(Case):
         bare["claims"][0]["exception"] = {"statement": "Renewals.", "basis": []}
         hollow = json.loads(json.dumps(whole))
         hollow["claims"][0]["exception"] = {}
-        for n, content in enumerate((json.dumps(hollow), "", "[]", "{}", "null", json.dumps(whole["claims"][0]), json.dumps(broken), json.dumps(twice), json.dumps(empty), json.dumps(bare), '{"report": "ontology-traces/1"}',
+        odd = json.loads(json.dumps(whole))
+        odd["claims"][0]["contrary"] = {}
+        for n, content in enumerate((json.dumps(odd), json.dumps(hollow), "", "[]", "{}", "null", json.dumps(whole["claims"][0]), json.dumps(broken), json.dumps(twice), json.dumps(empty), json.dumps(bare), '{"report": "ontology-traces/1"}',
                                      '{"report": "ontology-traces/1", "claims": [1]}', "[" * 100000)):
             path = self.dir / f"bad{n}.json"
             path.write_text(content, encoding="utf-8")

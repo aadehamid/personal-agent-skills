@@ -113,8 +113,9 @@ def read_traces(path):
         claims = {}
         for packet in report["claims"]:
             c = packet["claim"]
-            if tc.ident(c["id"], "a claim's id in the traces") in claims or not packet["basis"] or (
-                    packet["exception"] is not None and not packet["exception"]["basis"]):
+            cited = [packet["basis"], *([] if packet["exception"] is None else [packet["exception"]["basis"]])]
+            if tc.ident(c["id"], "a claim's id in the traces") in claims or not all(cited) or not all(
+                    isinstance(items, list) for items in (*cited, packet["contrary"])):
                 raise Invalid(REPORT_NEEDED)
             claims[c["id"]] = {
                 "disposition": c["disposition"], "digest": c["content_sha256"],
