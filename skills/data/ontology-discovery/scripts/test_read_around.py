@@ -158,6 +158,31 @@ class Around(unittest.TestCase):
                 got, out, _ = self.read(self.cite(reading.lines.index("Release") + 1, "Release"))
                 self.assertEqual((got, "Only in May" in out, "After" in out), (code, code == 0, True))
 
+    def test_a_quotation_in_a_table_within_a_table(self):
+        row = "<w:tr><w:tc>{}</w:tc></w:tr>".format
+        raw = word("<w:tbl>" + row(para("Outer heading")) + row(para("Other row")) + row(para("pad")) * 9
+                   + row(para("Only in May") + para("pad") * 5 + table([["Inner heading"], ["Release"]]) + para("Inner note"))
+                   + "</w:tbl>" + para("Outer note"))
+        reading = documents.read(raw, "docx")
+        limit = reading.lines.index("Only in May") + 1
+        for limits, code in (([], 0), ([[limit, limit]], 1)):
+            self.p.sources.clear()
+            self.p.source("S1", "t.docx", raw, format="docx", reading=reading.digest(), restricted_lines=limits or None)
+            got, out, _ = self.read(self.cite(reading.lines.index("Release") + 1, "Release"))
+            self.assertEqual((got, "Only in May" in out), (code, code == 0))
+            for text in ("Outer heading", "Inner heading", "Inner note", "Outer note"):
+                self.assertIn(text, out)
+            self.assertNotIn("Other row", out)
+
+    def test_two_claims_with_one_id_are_refused(self):
+        self.p.source("S1", "guide.md", GUIDE)
+        text = self.p.claim([self.cite(3, "Orders apply")]).read_text(encoding="utf-8")
+        for name in ("a", "b"):
+            self.p.file(f"claims/{name}.toml", text)
+        code, out, err = self.read(claim=self.p.dir / "claims")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("claim 2 of 2: it has the same id as claim 1", err)
+
     def test_a_file_without_a_heading_gives_its_first_paragraph(self):
         self.p.source("S1", "a.md", "Only in May\n\n" + "pad\n" * 11 + "Release\n")
         self.assertIn("      1  Only in May\n", self.read(self.cite(14, "Release"))[1])

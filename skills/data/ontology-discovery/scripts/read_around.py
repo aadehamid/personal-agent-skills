@@ -111,7 +111,8 @@ def number(cell):
 
 def tables(lines, places, first, last):
     """For each table that the passage touches: its first row, the rows of the passage and the paragraph under it. An
-    unknown line may be a row, so a table goes on over it. A table within a cell is a part of that cell's row."""
+    unknown line may be a row, so a table goes on over it. A table within a cell is a part of that cell's row, so a passage in it
+    also gives the rows around it."""
     out = set()
     if not places:
         def inside(n):
@@ -127,14 +128,20 @@ def tables(lines, places, first, last):
                 out |= {next(m for m in range(top, end + 1) if lines[m - 1] is not None), n, *paragraph(lines, end + 1)}
         return out
     cells = {n: found.groups() for n, place in enumerate(places, 1) if place and (found := CELL.match(place))}
-    for table, row in {cells[n] for n in range(first, last + 1) if n in cells}:
-        within = [n for n, cell in cells.items() if cell[0] == table]
-        after = within[-1] + 1
-        while after <= len(lines) and (after in cells or lines[after - 1] == ""):     # a table within the last cell
+    cited, by_table = [n for n in range(first, last + 1) if n in cells], {}
+    for n, cell in cells.items():
+        by_table.setdefault(cell[0], []).append(n)
+    for table, within in by_table.items():
+        def inner(n):       # a line between or in the tables within this one; a table right after it cannot be told from these
+            return 1 <= n <= len(lines) and (lines[n - 1] == "" or n in cells and number(cells[n]) > number((table,)))
+        before, after = within[0] - 1, within[-1] + 1
+        while inner(before):
+            before -= 1
+        while inner(after):
             after += 1
-        before = within[0] - 1
-        while before and (lines[before - 1] == "" or before in cells and number(cells[before]) > number((table,))):
-            before -= 1                                                              # a table within the first cell
+        touched = [n for n in cited if before < n < after]       # its own cells, and those of the tables within it
+        if not touched:
+            continue
         rows = []           # [row, its first line, its last line]
         for n in within:
             if rows and rows[-1][0] == cells[n][1]:
@@ -142,9 +149,10 @@ def tables(lines, places, first, last):
             else:
                 rows.append([cells[n][1], n, n])
         # The places do not say to which of two rows a table between them belongs, so it is printed with either.
-        for i, (name, _, _) in enumerate(rows):
-            if i == 0 or name == row:
-                out.update(range(rows[i - 1][2] + 1 if i else before + 1, rows[i + 1][1] if i + 1 < len(rows) else after))
+        for i in range(len(rows)):
+            span = range(rows[i - 1][2] + 1 if i else before + 1, rows[i + 1][1] if i + 1 < len(rows) else after)
+            if i == 0 or any(n in span for n in touched):
+                out.update(span)
         out.update(paragraph(lines, after))
     return out
 
@@ -183,12 +191,15 @@ def passage_text(where, item, doc, known, names, runs):
 def run(sources_path, claim_paths):
     sources = tc.read_sources(sources_path)
     files, errors = tc.claim_files(claim_paths)
-    claims = []
+    claims, ids = [], {}
     for i, path in enumerate(files, 1):
         try:
             claims.append((i, tc.read_claim(path, sources)))
         except tc.Invalid as exc:
             errors.append(f"claim {i} of {len(files)}: {exc}")
+            continue
+        if ids.setdefault(claims[-1][1]["id"], i) != i:
+            errors.append(f"claim {i} of {len(files)}: it has the same id as claim {ids[claims[-1][1]['id']]}")
     docs = {sid: tc.Document(s) for sid, s in sources.items()}
     names, runs = tc.restricted_material(sources, docs)
     out, complete, known = [], True, {}
