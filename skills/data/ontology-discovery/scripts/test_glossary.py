@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Tests of glossary.py through its command line, on reports that trace_claim.py really wrote. Every document here is made
+up."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import trace_claim as tc  # noqa: E402
+from test_trace_claim import sha, toml_fields  # noqa: E402
+
+POLICY = "A loan above one million dollars needs two approvals.\nA renewal needs one approval only.\n"
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.dir, self.n = Path(holder.name), 0
+        self.source(POLICY)
+        self.claim("C1", disposition="accepted-for-review")
+        self.claim("C2", disposition="disputed", line=2, quote="A renewal needs one approval only.")
+
+    def source(self, text, **extra):
+        (self.dir / "policy.md").write_bytes(text.encode())
+        record = {"id": "S1", "path": "policy.md", "sha256": sha(text.encode()), "kind": "original", "title": "Loan policy", "version": "4",
+                  "access": "permitted", **extra}
+        (self.dir / "sources.toml").write_text('sources = "ontology-sources/1"\n[[source]]\n' + toml_fields(record), encoding="utf-8")
+
+    def claim(self, cid, line=1, quote="needs two approvals", statement="Large loans need two approvals.", disposition="open", mark=None):
+        text = toml_fields({"claim": tc.CLAIM_VERSION, "id": cid, "statement": statement, "disposition": disposition})
+        if mark:
+            text += "[mark]\n" + toml_fields({"by": "steward", "date": "2026-12-27", "disposition": disposition, "content_sha256": mark})
+        text += "[[basis]]\n" + toml_fields({"source": "S1", "lines": [line, line], "quote": quote})
+        (self.dir / "claims").mkdir(exist_ok=True)
+        (self.dir / "claims" / f"{cid}.toml").write_text(text, encoding="utf-8")
+
+    def traces(self):
+        """The report of a run over the claims as they are now, and each claim's digest in it."""
+        self.n += 1
+        path = self.dir / f"traces{self.n}.json"
+        r = subprocess.run([sys.executable, "-B", str(HERE / "trace_claim.py"), "--sources", str(self.dir / "sources.toml"), "--claims",
+                            str(self.dir / "claims"), "--report", str(path)], capture_output=True, text=True, encoding="utf-8")
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        return path, {p["claim"]["id"]: p["claim"]["content_sha256"] for p in json.loads(path.read_text(encoding="utf-8"))["claims"]}
+
+    def entry(self, digests, claims=("C1",), eid="T1", limits=(), confused=(), **changes):
+        e = {"id": eid, "term": f"second approval {eid}", "kind": "rule", "definition": "What a large loan needs too (C1).", **changes}
+        text = "[[entry]]\n" + toml_fields(e) + ("" if limits else "limits = []\n")
+        for c in claims:
+            text += "[[entry.rests_on]]\n" + toml_fields({"claim": c, "content_sha256": digests.get(c, "0" * 64)})
+        for limit in limits:
+            text += "[[entry.limits]]\n" + toml_fields(limit)
+        for other in confused:
+            text += "[[entry.confused_with]]\n" + toml_fields(other)
+        return text
+
+    def check(self, *entries, traces, write=None, head='glossary = "ontology-glossary/1"\ntitle = "Loans"\n'):
+        path = self.dir / "glossary.toml"
+        path.write_text(head + "".join(entries), encoding="utf-8")
+        cmd = [sys.executable, "-B", str(HERE / "glossary.py"), "--glossary", str(path), "--traces", str(traces)]
+        r = subprocess.run(cmd + (["--write", str(self.dir / write)] if write else []), capture_output=True, text=True, encoding="utf-8")
+        return r.returncode, r.stdout, r.stderr
+
+    def told(self, *entries, traces):
+        """What the console says is out of order."""
+        code, out, err = self.check(*entries, traces=traces)
+        lines = [line.removeprefix("OUT OF ORDER ") for line in out.splitlines()[:-1]]
+        self.assertEqual((code, err), (int(bool(lines)), ""), out)
+        return lines
+
+
+class Order(Case):
+    def test_an_entry_on_an_accepted_claim_is_in_order(self):
+        traces, now = self.traces()
+        code, out, err = self.check(self.entry(now), traces=traces)
+        self.assertEqual((code, out, err), (0, "TOTAL 1 entries: 1 in order, 0 not. Whether a definition says what its claims say is for "
+                                               "the reviewer.\n", ""))
+
+    def test_a_claim_that_is_not_accepted_or_not_there_carries_no_entry(self):
+        traces, now = self.traces()
+        self.assertEqual(self.told(self.entry(now, ("C1", "C2", "C9")), traces=traces), [
+            "T1: it rests on C2, which is not accepted-for-review", "T1: it rests on C9, which is not in the traces"])
+
+    def test_a_claim_that_changed_after_the_entry_is_told(self):
+        before = self.traces()[1]
+        self.claim("C1", disposition="accepted-for-review", statement="Every loan needs two approvals.")
+        want = ["T1: C1 is not as it was when the entry was written: read both again"]
+        self.assertEqual(self.told(self.entry(before), traces=self.traces()[0]), want)
+        self.claim("C1", disposition="accepted-for-review", quote="needs two")
+        self.assertEqual(self.told(self.entry(before), traces=self.traces()[0]), want)
+
+    def test_a_mark_that_is_out_of_date_and_a_passage_that_is_not_verified(self):
+        now = self.traces()[1]
+        self.claim("C1", disposition="accepted-for-review", mark=now["C1"])
+        self.assertEqual(self.told(self.entry(now), traces=self.traces()[0]), [])
+        self.claim("C1", disposition="accepted-for-review", mark="0" * 64)
+        self.assertEqual(self.told(self.entry(now), traces=self.traces()[0]), ["T1: it rests on C1, whose mark is out of date"])
+        self.claim("C1", disposition="accepted-for-review", quote="needs three approvals")
+        traces, now = self.traces()
+        self.assertEqual(self.told(self.entry(now), traces=traces), ["T1: it rests on C1, which cites a passage that is not verified"])
+
+    def test_a_withheld_passage_is_left_to_a_person_with_access(self):
+        self.source(POLICY, restricted_lines=[[1, 1]])
+        traces, now = self.traces()
+        self.assertEqual(self.told(self.entry(now), traces=traces), [])
+
+    def test_a_claim_that_a_text_names_is_one_that_the_entry_rests_on_or_waits_for(self):
+        traces, now = self.traces()
+        texts = {"definition": "Two (C1), and one for renewals (C2)."}
+        limits = [{"text": "C2 is not settled."}, {"text": "C2 is not settled.", "waits_for": ["C2"]}, {"text": "C22, XC2 and C2-b are no claims."}]
+        confused = [{"term": "first approval"}, {"term": "renewal", "difference": "See C2."}]
+        self.assertEqual(self.told(self.entry(now, limits=limits, confused=confused, **texts), traces=traces), [
+            "T1: the definition names C2, which the entry does not rest on", "T1: difference 2 names C2, which the entry does not rest on",
+            "T1: limit 1 names C2, which the entry neither rests on nor waits for"])
+
+    def test_a_limit_waits_only_for_a_claim_that_is_not_accepted_yet(self):
+        traces, now = self.traces()
+        self.assertEqual(self.told(self.entry(now, limits=[{"text": "Open.", "waits_for": ["C2", "C1", "C9"]}]), traces=traces), [
+            "T1: limit 1 waits for C1, which is accepted-for-review now", "T1: limit 1 waits for C9, which is not in the traces"])
+
+    def test_every_entry_is_checked(self):
+        traces, now = self.traces()
+        out = self.check(self.entry(now, ("C2",), eid="T1", definition="x"), self.entry(now, eid="T2"), self.entry({}, eid="T3"), traces=traces)[1]
+        self.assertEqual([line.split(":")[0] for line in out.splitlines()], ["OUT OF ORDER T1", "OUT OF ORDER T3", "TOTAL 3 entries"])
+        self.assertIn("1 in order, 2 not", out)
+
+
+class Page(Case):
+    def test_the_page_holds_each_entry_and_says_that_nothing_is_approved(self):
+        traces, now = self.traces()
+        entry = self.entry(now, limits=[{"text": "No claim says who signs."}, {"text": "Renewals.", "waits_for": ["C2"]}],
+                           confused=[{"term": "first approval"}, {"term": "renewal", "difference": "One is a loan."}], other_names=["dual approval"])
+        code, out, err = self.check(entry, traces=traces, write="page.md")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual((self.dir / "page.md").read_bytes().decode(), """# Loans
+
+Proposed. Nothing here is approved: that is for the owner of the terms.
+
+## second approval T1
+
+T1. Kind: rule. Other names: dual approval.
+
+**Proposed definition.** What a large loan needs too (C1).
+
+**Rests on.** C1.
+
+**Limits.**
+
+- No claim says who signs.
+- Renewals. (Waits for C2.)
+
+**Often confused with.**
+
+- first approval: no claim states the difference yet.
+- renewal: One is a loan.
+""")
+        self.assertEqual(self.check(entry, traces=traces, write="page.md")[0], 2)       # nothing is replaced
+
+    def test_no_page_when_an_entry_is_out_of_order(self):
+        traces = self.traces()[0]
+        code, out, _ = self.check(self.entry({}), traces=traces, write="page.md")
+        self.assertEqual((code, (self.dir / "page.md").exists()), (1, False))
+        self.assertIn("No page was written.\n", out)
+
+
+class Input(Case):
+    def test_an_entry_that_is_not_complete_or_not_valid_is_refused_without_repeating_it(self):
+        traces, now = self.traces()
+        good = self.entry(now, limits=[{"text": "a"}])
+        for bad in (good.replace('kind = "rule"\n', ""), good.replace('"rule"', '""'), good + 'extra = "odd"\n', good.replace('"T1"', '"T 1"'),
+                    good.replace(now["C1"], "odd"), good + "waits_for = []\n", good + self.entry(now),
+                    good + self.entry(now, eid="T2", term="SECOND approval T1"), good + "[[entry.rests_on]]\n" + toml_fields({"claim": "C1", "content_sha256": "0" * 64}),
+                    self.entry(now, ()), good.replace("[[entry]]", "[[entry]]\nother_names = []"), "", "odd = "):
+            code, out, err = self.check(bad, traces=traces)
+            self.assertEqual((code, out), (2, ""), bad)
+            self.assertTrue(err.startswith("ERROR ") and "odd" not in err, err)
+        self.assertEqual(self.check(good, traces=traces, head='glossary = "x/1"\ntitle = "Loans"\n')[0], 2)
+
+    def test_a_report_that_is_not_one_of_many_claims_is_refused(self):
+        traces, now = self.traces()
+        whole = json.loads(traces.read_text(encoding="utf-8"))
+        broken = json.loads(json.dumps(whole))
+        del broken["claims"][0]["claim"]["content_sha256"]
+        for n, content in enumerate(("", "[]", "{}", "null", json.dumps(whole["claims"][0]), json.dumps(broken), '{"report": "ontology-traces/1"}',
+                                     '{"report": "ontology-traces/1", "claims": [1]}', "[" * 100000)):
+            path = self.dir / f"bad{n}.json"
+            path.write_text(content, encoding="utf-8")
+            code, out, err = self.check(self.entry(now), traces=path)
+            self.assertEqual((code, out), (2, ""), content[:60])
+            self.assertIn("must be a report that trace_claim.py wrote", err)
+        self.assertEqual(self.check(self.entry(now), traces=self.dir / "none.json")[0], 2)
+
+    def test_the_template_filled_in_as_its_comments_say_is_in_order(self):
+        traces, now = self.traces()
+        text = (HERE.parent / "templates" / "glossary.toml").read_text(encoding="utf-8").replace("0" * 64, now["C1"])
+        code, out, err = self.check(text, traces=traces, head="")
+        self.assertEqual((code, err), (0, ""), out)
+
+
+if __name__ == "__main__":
+    unittest.main()

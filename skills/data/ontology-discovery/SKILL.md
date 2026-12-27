@@ -192,6 +192,13 @@ set `UV_PYTHON` to a compatible version for this session.
    trace then says that the claim needs a new one, and nobody takes the old mark for the new words.
    Done when every `to_review` line is in your summary, every mark given is in its claim, and you have called nothing
    approved.
+13. **Propose the glossary.** When claims are accepted for review and the project needs its terms defined, copy
+   `templates/glossary.toml` and write one entry for each term: what its claims say, the digest of each claim it rests on,
+   and what the claims leave out. Trace the claims again with `--claims`, then run
+   `uv run --no-project --python=">=3.11" python scripts/glossary.py --glossary glossary.toml --traces <report>.json --write <new-file>.md`
+   Exit 1 lists each entry that rests on a claim nobody accepted, on one that changed since, or that names a claim it
+   does not rest on. Read the claim again before you record its new digest.
+   Done when it exits 0 and the reviewer has the page. Whether a definition says what its claims say is their call.
 
 ## Rules
 

@@ -1,0 +1,34 @@
+# A proposed glossary for scripts/glossary.py: what each term means, by the claims that were accepted for review.
+# Copy this file, one [[entry]] for each term. Trace the claims, check the glossary, and give the page to the reviewer:
+#   trace_claim.py --sources sources.toml --claims claims/ --report traces.json
+#   glossary.py --glossary glossary.toml --traces traces.json --write glossary.md
+glossary = 'ontology-glossary/1'
+title = 'Proposed glossary: loans'
+
+[[entry]]
+id = 'T001'
+term = 'second approval'
+# In your own words, such as kind of thing, property, relation, rule or status. No model exists yet.
+kind = 'rule'
+# What the claims say about the term, and no more. Where they define nothing, say so in the limits.
+definition = 'The approval that a loan above one million dollars needs besides the first one (C1).'
+# other_names = ['dual approval']
+
+# Each claim that the definition uses. Read it in the traces, then copy its claim.content_sha256. When the claim changes
+# later, the check asks you to read both again.
+[[entry.rests_on]]
+claim = 'C1'
+content_sha256 = '0000000000000000000000000000000000000000000000000000000000000000'
+
+# What the claims leave out. Write limits = [] in the entry, above its first sub-table, when they leave out nothing.
+[[entry.limits]]
+text = 'No accepted claim says who gives the second approval.'
+
+# A limit that depends on a claim nobody has accepted yet says which one it waits for.
+[[entry.limits]]
+text = 'C2 says that renewals need one approval only.'
+waits_for = ['C2']
+
+# Optional: a term that people take for this one. Give the difference only when a claim that the entry rests on states it.
+[[entry.confused_with]]
+term = 'first approval'

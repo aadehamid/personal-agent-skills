@@ -1128,7 +1128,11 @@ def examine(claim, sources, docs, names, runs):
 
 
 def write_new(report_path, report):
-    data = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    write_file(report_path, (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+
+def write_file(report_path, data):
+    """Write a new file, whole or not at all."""
     try:
         fd = os.open(report_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
