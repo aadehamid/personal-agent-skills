@@ -21,6 +21,9 @@ for what the packet shows is given as out of date, and one for another dispositi
 This tool reads no source, so it cannot screen the index for restricted text as the trace screens its report. When the
 sources record holds restricted material, a person with access looks at the index before it is shared.
 
+It trusts that report. It refuses a file that is not one, but it does not look for every change that somebody could make
+to a report by hand, so run the trace and this tool one after the other.
+
 Without an option the index is printed. --write writes it to a new file, or over an earlier index. An index
 starts with a line of its own and ends with the sha256 of the lines above it, so another file and an edited index are
 kept. Somebody who computes that digest for a text of their own is not stopped.
@@ -33,6 +36,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -48,8 +52,8 @@ PAGE = re.compile(r"\b(page|slide)s? (\d+(?:, \d+)*)\b")     # "comment 1 on pag
 
 
 def plain(text):
-    """A text as one line of Markdown that shows its characters as they are."""
-    return re.sub(r"([\\`*_\[\]<>|&#~])", r"\\\1", tc.visible(" ".join(text.split())))
+    """A text as one line of Markdown that shows its characters as they are. Two texts never give the same line."""
+    return tc.visible(re.sub(r"([\\`*_\[\]<>|&#~])", r"\\\1", text))
 
 
 def ident(value):
@@ -107,7 +111,7 @@ def index(packets):
                     source["places"].setdefault(kind, set()).update(map(int, numbers.split(", ")))
         withheld = sum(item["status"] == "withheld" for _, item in passages)
         if not packet["basis"] or packet["withheld"] != withheld or [s["id"] for s in packet["sources"]] != sorted(cited):
-            raise ValueError        # the report contradicts itself, so somebody changed it
+            raise ValueError        # not what a trace writes
         rows.append([ident(cid), claim["disposition"], marked(claim), listed(cited), "yes" if packet["exception"] else "no",
                      str(len(packet["contrary"])), str(len(tc.unverified(packet))),
                      str(withheld)])
@@ -167,7 +171,7 @@ def write(path, text):
         with tempfile.NamedTemporaryFile("wb", dir=os.path.dirname(os.path.abspath(path)), delete=False) as f:
             made = f.name
             f.write(text.encode("utf-8"))
-        os.chmod(made, 0o644)
+        os.chmod(made, stat.S_IMODE(os.stat(path).st_mode))      # the earlier file's, or what a new file gets here
         os.replace(made, path)
     except OSError:
         if made and os.path.exists(made):

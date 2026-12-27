@@ -82,6 +82,25 @@ class Index(unittest.TestCase):
             self.assertEqual(self.call("--write", path)[:2], (2, ""))
         self.assertEqual(sorted(self.p.dir.iterdir()), before)
 
+    def test_a_small_change_in_a_version_is_found(self):
+        self.add("C1")
+        seen = set()
+        for version in ("v  2", "v 2", "v\u200b2", r"v\u200b2"):
+            self.p.sources[0]["version"] = version
+            self.trace()
+            seen.add(self.call()[1])
+        self.assertEqual(len(seen), 4)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows files have no such permissions")
+    def test_an_index_keeps_its_permissions(self):
+        target = self.p.dir / "INDEX.md"
+        self.add("C1")
+        self.trace()
+        self.call("--write", target)
+        target.chmod(0o600)
+        self.assertEqual(self.call("--write", target)[0], 0)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
     def test_an_id_keeps_its_characters(self):
         self.add("C-__ONE__")
         self.add("LO_C2")
