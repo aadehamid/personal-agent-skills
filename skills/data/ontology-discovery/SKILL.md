@@ -153,8 +153,10 @@ set `UV_PYTHON` to a compatible version for this session.
    write the statement, read around each passage it will rely on, in the lines you may read:
    - the ten lines before it and the fifteen after it, and the first paragraph of its section when it has one;
    - in a table, the column headings, the whole row and the notes under the table. The reading of a PDF can list a table
-     column by column. When it does not show which heading or row a value belongs to, compare it with the page, or say
-     so in `open_points`.
+     column by column. When it does not show which heading or row a value belongs to, compare it with the page. Until
+     somebody has, leave that link out of the statement and write the question in `open_points`;
+   - the footnotes and endnotes that belong to these lines. The reading of a Word file lists them after the text and
+     shows no mark where they belong, so read them all.
    Look for a condition, an exception, a step that must come first, a choice, and a list that is not complete.
    Then write the statement in your own words, so that it says no more than the source does with those limits. For each
    passage it relies on, each limit included, give the lines and copy the words exactly. Put what you conclude beyond
