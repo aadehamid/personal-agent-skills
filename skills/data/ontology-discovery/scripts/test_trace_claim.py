@@ -473,8 +473,8 @@ class Mark(unittest.TestCase):
         digest = packet["claim"]["content_sha256"]
         code, out, packet = self.trace(self.mark(digest, note="Read in full."), disposition="accepted-for-review", glossary="G.md")
         self.assertEqual((code, packet["to_review"], packet["claim"]["content_sha256"]), (0, [], digest), out)
-        self.assertEqual(packet["claim"]["mark"], {**self.mark(digest, note="Read in full."), "current": True,
-                                                   "mark_is": tracer.MARK_IS})
+        self.assertEqual(packet["claim"]["mark"], {"by": "credit-steward", "date": "2026-12-27", "disposition": "accepted-for-review",
+                                                   "note": "Read in full.", "current": True, "mark_is": tracer.MARK_IS})
         self.assertIn("  The claim's file says: marked accepted-for-review by credit-steward, 2026-12-27; note: Read in full.\n"
                       "  The tool cannot tell who wrote the mark, and a mark approves nothing.\n", out)
 
@@ -483,7 +483,7 @@ class Mark(unittest.TestCase):
                 "contrary": [{**basis(lines=(5, 5), quote="the credit committee"), "note": "Second view."}],
                 "inference": "Two people.", "open_points": ["Who signs?"], "disposition": "accepted-for-review"}
         digest = self.trace(**full)[2]["claim"]["content_sha256"]
-        told = "the claim changed after its mark (accepted-for-review by credit-steward, 2026-12-27): it needs a new one"
+        told = "its mark (accepted-for-review by credit-steward, 2026-12-27) is not for what this packet shows: it needs a new one"
         self.assertNotIn(told, self.trace(self.mark(digest), **full)[2]["to_review"])
         changes = [{"statement": "Large loans need two approvals."}, {"inference": "Three people."}, {"open_points": ["Who?"]},
                    {"exception": {**full["exception"], "statement": "One."}},
@@ -494,7 +494,7 @@ class Mark(unittest.TestCase):
                 code, out, packet = self.trace(self.mark(digest), **{**full, **change})
                 self.assertEqual((code, packet["claim"]["mark"]["current"]), (1, False))
                 self.assertIn(told, packet["to_review"])
-                self.assertIn(", 2026-12-27; the claim changed after that\n", out)
+                self.assertIn(", 2026-12-27; not for what this packet shows\n", out)
         for passage in (basis(lines=(4, 5)), basis(quote="needs two approvals"), basis("S9")):
             if passage["source"] == "S9":
                 self.p.source("S9", "again.md", POLICY + "\n")
@@ -519,10 +519,24 @@ class Mark(unittest.TestCase):
         self.p.sources[-1]["access"] = "permitted"          # what the reviewer could not read is now shown to them
         packet = self.trace(self.mark(digest), basis(), hidden[0], contrary=[{**hidden[0], "note": "n"}])[2]
         self.assertFalse(packet["claim"]["mark"]["current"])
+        # and the other way: the digest of words that are withheld now is in nothing that the run writes
+        shown = packet["claim"]["content_sha256"]
+        self.p.sources[-1]["access"] = "restricted"
+        code, out, packet = self.trace(self.mark(shown), basis(), hidden[0], contrary=[{**hidden[0], "note": "n"}])
+        self.assertEqual((packet["claim"]["mark"]["current"], shown in out + json.dumps(packet)), (False, False))
+
+    def test_a_mark_is_out_of_date_when_the_source_says_something_else(self):
+        def with_policy(text, digest=None):
+            self.p.file("policy.md", text)
+            self.p.sources[0]["sha256"] = sha(text.encode())
+            return self.trace(self.mark(digest) if digest else None, disposition="accepted-for-review")
+        digest = with_policy(POLICY.replace("needs two approvals", "needs three approvals"))[2]["claim"]["content_sha256"]
+        code, _, packet = with_policy(POLICY, digest)
+        self.assertEqual((code, packet["basis"][0]["status"], packet["claim"]["mark"]["current"]), (1, "verified", False))
 
     def test_more_space_between_words_is_no_change_and_another_letter_is_one(self):
         digest = self.trace(statement="A café rule.")[2]["claim"]["content_sha256"]
-        self.assertEqual(self.trace(statement=" A  café   rule. ")[2]["claim"]["content_sha256"], digest)
+        self.assertEqual(self.trace(statement=" A  café \u00a0\u2003 rule. ")[2]["claim"]["content_sha256"], digest)
         self.assertNotEqual(self.trace(statement="A cafe\u0301 rule.")[2]["claim"]["content_sha256"], digest)
 
     def test_an_unmarked_claim_has_no_word_about_marks(self):
@@ -531,7 +545,8 @@ class Mark(unittest.TestCase):
 
     def test_the_digest_can_be_computed_from_the_description(self):
         packet = self.trace(open_points=["Who signs?"])[2]
-        line = ('{"basis":[{"lines":[4,4],"quote":"A loan above one million dollars needs two approvals.","source":"S1"}],'
+        line = ('{"basis":[{"lines":[4,4],"original_wording":"A loan above one million dollars needs two approvals.",'
+                '"source":"S1","status":"verified"}],'
                 '"contrary":[],"exception":null,"id":"C1","inference":null,"open_points":["Who signs?"],'
                 '"statement":"A loan above one million dollars needs two approvals."}')
         self.assertEqual(packet["claim"]["content_sha256"], sha(line.encode("ascii")))
@@ -566,7 +581,7 @@ class Mark(unittest.TestCase):
         path.write_text(path.read_text(encoding="utf-8") + "\n[mark]\n" + toml_fields(self.mark("0" * 64)), encoding="utf-8")
         r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(self.p.write_sources()), "--claims",
                             str(path), "--report", str(self.p.dir / "many.json")], capture_output=True, text=True, encoding="utf-8")
-        self.assertEqual(r.stdout.splitlines()[0], "C1 disputed, changed after its mark: 1 of 1 quotations verified, 3 to review")
+        self.assertEqual(r.stdout.splitlines()[0], "C1 disputed, mark out of date: 1 of 1 quotations verified, 3 to review")
 
 
 class Unresolved(unittest.TestCase):

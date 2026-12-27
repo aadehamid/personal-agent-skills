@@ -15,9 +15,10 @@ disposition = 'open'
 # decision = 'docs/decisions/approvals.md'
 
 # Optional: who gave the claim its disposition, when, and what they read. Copy content_sha256 from the packet that they
-# read (claim.content_sha256). When a word, a line number or a quotation changes later, the trace says that the claim needs a new
-# mark. More or less space between words is no change; another spelling of a letter is one. Write a mark only when that person or agent gave it. It records a review and approves nothing. In TOML, this
-# table comes after every line above that belongs to the claim itself.
+# read (claim.content_sha256). When the packet shows another word, line number or
+# passage later, the trace says that the claim needs a new mark. More or less space between words is no change; another
+# spelling of a letter is one. Write a mark only when that person or agent gave it. It records a review and approves
+# nothing. In TOML, this table comes after every line above that belongs to the claim itself.
 # [mark]
 # by = 'credit-steward'              # for an agent, its model name too
 # date = 2026-12-27
