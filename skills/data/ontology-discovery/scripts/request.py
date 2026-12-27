@@ -10,9 +10,13 @@ byte-identical; the repository's check script compares them.
 Three files go in, all TOML, and nothing is written:
   REQUEST    (ontology-request/1, templates/request.toml) what is asked: its kind (new-work, review, change or
              incident), who asks and who owns the outcome, the scope, the pinned targets (path and sha256), the
-             actions asked for, the grants held, and optionally an interview and properties to verify.
-  AUTHORITY  (ontology-authority/1, templates/authority.toml) who may grant which actions. A grant from someone
-             outside this roster, or for an action its giver may not grant, is unknown authority.
+             actions asked for, the grants held, and optionally an interview and properties to verify. A grant
+             names its action, who gave it and the targets it covers. With one target, the names may be left out.
+  AUTHORITY  (ontology-authority/1, templates/authority.toml) who may grant which actions, and optionally on
+             which targets (files, or folders that end in '/'; 'all' says that the owner means every one). A
+             grant from someone outside this roster, or for an action or a target its giver may not grant, is
+             unknown authority. Targets are compared as names, and no target is opened: list a file by its own
+             path, not by one that goes through a link.
   TOOLS      (ontology-tools/1, templates/tools.toml) the skills, checkers, interview companions and pstack
              workflows installed on this host, each with the version the route pins.
 
@@ -20,18 +24,21 @@ The route names the entry point (the skill that serves the kind, with its pinned
 allowed actions, every stop, the owner, scope, risk and prerequisites, an interview companion to offer, and a
 verifier for each property. A route allows nothing while any stop stands. Each kind permits a fixed set of
 actions: a review only reads and tests, so it never allows an edit, a release or a deployment, whatever is
-granted. Every action must be granted, by someone the roster lets grant it: drafting permission never grants
-approval. Installing, fetching from the network, writing to a tracker, delegating and paid calls are never
-needed and are allowed only when asked for and granted. New work has one standing permission that needs no grant and
-is no action: searching public vocabularies online for terms to reuse (STANDING). An offer (an interview companion, a checker, a pstack
-workflow) adds no action and is invoked only after the caller says yes. A missing skill stops only the kinds
-it serves; a missing checker blocks only its own claim, and a fallback test is not a formal pass.
+granted. Every action must be granted on every target, by someone the roster lets grant it there: drafting
+permission never grants approval, and a holder limited to one source cannot answer for another. A request may
+hold no grants yet (grant = []), and a roster no holders (holder = []): the route stops and names each missing
+action. Installing, fetching from the network, writing to a tracker, delegating and paid calls are never needed
+and are allowed only when asked for and granted. New work has one standing permission that needs no grant and is
+no action: searching public vocabularies online for terms to reuse (STANDING). An offer (an interview companion,
+a checker, a pstack workflow) adds no action and is invoked only after the caller says yes. A missing skill
+stops only the kinds it serves; a missing checker blocks only its own claim, and a fallback test is not a formal
+pass.
 
 route.py reads its three files and nothing else: it opens no network connection, installs nothing and writes no
 file. It expects its inputs to hold still while it runs.
 
 Exit 0: the route is ready. Exit 1: the route stopped; each STOP line says why. Exit 2: an input is not valid
-        or cannot be read; nothing is routed.
+        or cannot be read; nothing is routed. Missing authority is always exit 1, never exit 2.
 """
 import argparse
 import hashlib
@@ -108,16 +115,21 @@ class Invalid(Exception):
     """An input that is not valid or cannot be read: exit 2."""
 
 
-def decide(kind, requested, granted, refused):
-    """The allowed actions and the stops, from the kind, the actions requested, the actions validly granted and
-    the messages for grants refused as unknown authority. Allows nothing while any stop stands."""
+def decide(kind, requested, held, refused):
+    """The allowed actions and the stops, from the kind, the actions requested, the actions validly granted on each
+    target and the messages for refused grants. An action must be granted on every target. Allows nothing while any
+    stop stands."""
     stops = list(refused)
     permitted = set(PERMITS[kind]) | set(OPTIONAL)
     for action in sorted(set(requested), key=ACTIONS.index):
         if action not in permitted:
             stops.append(f"{NOUN[kind]} never allows {action}")
-        elif action not in granted:
+            continue
+        without = [target for target in held if action not in held[target]]
+        if len(without) == len(held):       # on no target at all, or there is no target
             stops.append(f"missing authority: {action}")
+        else:
+            stops += [f"missing authority: {action} on {target}" for target in without]
     return ([] if stops else sorted(set(requested))), stops
 
 
@@ -199,6 +211,17 @@ def plain_path(value, where):
     return value
 
 
+def paths(value, where, folders=False):
+    """Plain relative paths, each listed once. With folders, one that ends in '/' names a folder."""
+    names = []
+    for name in rows(value, where):
+        folder = folders and isinstance(name, str) and name.endswith("/")
+        names.append(plain_path(name[:-1] if folder else name, f"each path in {where}") + "/" * folder)
+    if len(set(names)) != len(names):
+        raise Invalid(f"{where} lists a path twice")
+    return names
+
+
 def read_request(data):
     fields(data, "the request", ("request", "id", "kind", "caller", "owner", "purpose", "scope", "target", "grant"),
            ("actions", "interview", "property"))
@@ -220,14 +243,17 @@ def read_request(data):
         if any(known["path"] == path for known in req["targets"]):
             raise Invalid(f"{where}: {path} is already a target; pin each file once")
         req["targets"].append({"path": path, "sha256": t["sha256"]})
-    req["grants"], seen = [], set()
-    for i, g in enumerate(rows(data["grant"], "the request's grant")):
+    req["grants"] = []
+    for i, g in enumerate(rows(data["grant"], "the request's grant", nonempty=False)):
         where = f"grant {i + 1}"
-        fields(g, where, ("action", "granted_by"))
-        row = (action(g["action"], where), ident(g["granted_by"], f"{where}'s granted_by"))
-        if row in seen:
+        fields(g, where, ("action", "granted_by"), ("targets",))
+        named = paths(g["targets"], f"{where}'s targets") if "targets" in g else None
+        for path in named or ():
+            if all(path != t["path"] for t in req["targets"]):
+                raise Invalid(f"{where}: {path} is not a target of this request")
+        row = (action(g["action"], where), ident(g["granted_by"], f"{where}'s granted_by"), named)
+        if row in req["grants"]:
             raise Invalid(f"{where} repeats a grant")
-        seen.add(row)
         req["grants"].append(row)
     req["actions"] = actions(data["actions"], "the request's actions") if "actions" in data else []
     req["interview"] = None
@@ -255,17 +281,22 @@ def read_request(data):
 
 
 def read_roster(data):
+    """Each holder's grantable actions, the files and folders these reach (None: every one), and whether the roster
+    states that reach."""
     fields(data, "the authority roster", ("authority", "holder"))
     if data["authority"] != AUTHORITY_VERSION:
         raise Invalid(f"the authority roster must be {AUTHORITY_VERSION}")
     roster = {}
-    for i, h in enumerate(rows(data["holder"], "the roster's holder")):
+    for i, h in enumerate(rows(data["holder"], "the roster's holder", nonempty=False)):
         where = f"holder {i + 1}"
-        fields(h, where, ("who", "may_grant"))
+        fields(h, where, ("who", "may_grant"), ("targets",))
         who = ident(h["who"], f"{where}'s who")
         if who in roster:
             raise Invalid(f"{where}: {who} is listed twice")
-        roster[who] = set(actions(h["may_grant"], f"{where}'s may_grant"))
+        limited = "targets" in h and h["targets"] != "all"
+        roster[who] = {"actions": set(actions(h["may_grant"], f"{where}'s may_grant")),
+                       "targets": paths(h["targets"], f"{where}'s targets", folders=True) if limited else None,
+                       "stated": "targets" in h}
     return roster
 
 
@@ -288,20 +319,35 @@ def read_tools(data):
 
 # The route.
 
+def reaches(domain, path):
+    """Whether a holder's files and folders include this path. None reaches every path."""
+    return domain is None or any(path == d or (d.endswith("/") and path.startswith(d)) for d in domain)
+
+
 def assess(req, roster, tools, serving=None):
     """The route for a checked request, roster and tools profile. With serving, a specialist's name: it serves
     only its own kinds, and sends any other request back to the coordinator."""
     kind = req["kind"]
-    refused, granted = [], set()
-    for act, giver in req["grants"]:
+    refused, notes, held = [], [], {t["path"]: set() for t in req["targets"]}
+    for i, (act, giver, named) in enumerate(req["grants"], 1):
+        if giver in roster and not roster[giver]["stated"] and len(roster) > 1:
+            note = (f"{giver} may grant on every target, because the roster names no targets for them; ask the owner, "
+                    "and record the answer in the roster: targets = 'all', or their files and folders")
+            notes += [note] if note not in notes else []
         if giver not in roster:
             refused.append(f"unknown authority: {giver} is not in the authority roster (grants {act})")
-        elif act not in roster[giver]:
+        elif act not in roster[giver]["actions"]:
             refused.append(f"unknown authority: {giver} may not grant {act}")
+        elif named is None and len(held) > 1:
+            refused.append(f"grant {i} names no targets: say on which of the {len(held)} targets {giver} grants {act}")
         else:
-            granted.add(act)
+            for path in held if named is None else named:
+                if reaches(roster[giver]["targets"], path):
+                    held[path].add(act)
+                else:
+                    refused.append(f"unknown authority: {giver} may not grant {act} on {path}")
     requested = set(NEEDS[kind]) | set(req["actions"])
-    allowed, stops = decide(kind, requested, granted, refused)
+    allowed, stops = decide(kind, requested, held, refused)
     if serving is not None and kind not in SERVES.get(serving, ()):
         stops.append(f"{serving} does not serve {NOUN[kind]}; send it through ontology-engineering's route.py")
     installed = [s for s in ENTRIES[kind] if s in tools["skill"]]
@@ -315,7 +361,8 @@ def assess(req, roster, tools, serving=None):
     return {
         "route": ROUTE_VERSION, "request": req["id"], "kind": kind, "status": "stopped" if stops else "ready",
         "entry": entry, "allowed": allowed,
-        "standing": [] if stops else list(STANDING.get(kind, ())), "stops": stops, "caller": req["caller"], "owner": req["owner"],
+        "standing": [] if stops else list(STANDING.get(kind, ())), "stops": stops, "notes": notes,
+        "caller": req["caller"], "owner": req["owner"],
         "purpose": req["purpose"], "scope": req["scope"], "targets": req["targets"], "risk": RISK[kind],
         "prerequisites": list(PREREQUISITES[kind]), "interview": interview(req["interview"], tools),
         "verification": [verify(p, allowed, tools) for p in req["properties"]],
@@ -372,6 +419,8 @@ def lines(route):
         yield f"STANDING {item}"
     for stop in route["stops"]:
         yield f"STOP {stop}"
+    for note in route["notes"]:
+        yield f"NOTE {note}"
     yield f"OWNER {route['owner']} (asked by {route['caller']}): {route['purpose']}"
     yield f"RISK {route['risk']}"
     for item in route["scope"]:

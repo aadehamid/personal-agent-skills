@@ -66,6 +66,7 @@ class Project(te.Project):
         self.source("S1", "memo.md", memo)
         self.vocabularies, self.abbreviations = [], [{"text": "PD", "concept": L + "default"}]
         self.rights = ["read", "approve"]
+        self.limit = None
         self.excluded = [{"concept": L + "default", "label": "chairman's list", "reason": "restricted"}]
         self.vocabulary("LEND", "lending.ttl", LENDING, scheme=L + "scheme", scope="retail lending", hidden="permitted")
         self.vocabulary("CLIM", "climate.ttl", CLIMATE, scheme=C + "scheme", scope="natural hazards",
@@ -99,7 +100,8 @@ class Project(te.Project):
 
     def build(self, name="matcher.json", env=None, **head):
         roster = self.file("authority.toml", 'authority = "ontology-authority/1"\n[[holder]]\nwho = "steward"\n'
-                           f"may_grant = {json.dumps(self.rights)}\n")
+                           f"may_grant = {json.dumps(self.rights)}\n"
+                           + (f"targets = {json.dumps(self.limit)}\n" if self.limit else ""))
         code, out = self.call("build", "--profile", self.write_profile(**head), "--authority", roster,
                               "--matcher", self.dir / name, env=env)
         path = self.dir / name
@@ -163,6 +165,10 @@ class Build(unittest.TestCase):
             self.assertEqual((code, m), (2, None), out)
             self.assertIn("authority roster", out)
             p.rights = ["read", "approve"]
+        p.limit = ["lending.ttl"]
+        code, out, m = p.build()
+        self.assertEqual((code, m), (2, None), out)
+        self.assertIn("limits them to named files", out)
 
     def test_any_mark_of_deprecation_but_false_keeps_a_concept_out(self):
         for mark, out_of_it in (('"true"', 1), ('"yes"@en', 1), ('"1"^^xsd:boolean', 1), ("l:newer", 1), ("false", 0)):

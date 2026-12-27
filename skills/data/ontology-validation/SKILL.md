@@ -31,7 +31,8 @@ set `UV_PYTHON` to a compatible version for this session.
    with the request, authority roster and tools profile from ontology-engineering's templates. It runs the
    coordinator's own checks: a review allows only reading and testing, and any other kind of request goes back to
    ontology-engineering's `route.py`.
-   Done when it exits 0 and allows read and test, or you have reported each STOP line to the owner and stopped.
+   A `NOTE` names a holder whose reach the roster does not state: ask the owner, record the answer there and run again.
+   Done when it exits 0 without a `NOTE` and allows read and test, or you have reported each STOP line to the owner and stopped.
 1. **Pin the candidate.** List every RDF file the questions run on: the released packages, or the files the
    reviewer was handed. Treat them as read-only.
    Done when you can name every candidate file, and each sits outside the folder you will write the report to.

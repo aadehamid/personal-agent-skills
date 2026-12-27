@@ -250,6 +250,134 @@ class Authority(RouteCase):
         self.stopped("missing authority: test")
 
 
+class NoAuthorityYet(RouteCase):
+    """An intake before anyone has granted anything is valid: it stops, allows nothing and names what to ask for."""
+
+    def setUp(self):
+        super().setUp()
+        self.request["kind"], self.request["grant"] = "new-work", []
+
+    def nothing(self, *stops):
+        code, report = self.route()
+        self.assertEqual((code, report["status"], report["allowed"], report["standing"], report["stops"]),
+                         (1, "stopped", [], [], list(stops)))
+        self.assertEqual(self.route(serving="ontology-discovery"), (code, report))
+
+    def test_no_grants_and_nobody_who_may_grant(self):
+        self.roster["holder"] = []
+        self.nothing("missing authority: read", "missing authority: extract", "missing authority: draft")
+        self.request["target"].append({"path": "b.md", "sha256": SHA})
+        self.nothing("missing authority: read", "missing authority: extract", "missing authority: draft")
+
+    def test_no_grants_from_a_filled_roster(self):
+        self.nothing("missing authority: read", "missing authority: extract", "missing authority: draft")
+
+    def test_a_grant_while_the_roster_is_empty_is_unknown_authority(self):
+        self.roster["holder"], self.request["grant"] = [], [grant("read")]
+        self.nothing("unknown authority: lead is not in the authority roster (grants read)",
+                     "missing authority: read", "missing authority: extract", "missing authority: draft")
+
+    def test_a_roster_that_covers_part_of_the_work(self):
+        self.roster["holder"] = [{"who": "lead", "may_grant": ["read"]}]
+        self.request["grant"] = [grant("read")]
+        self.nothing("missing authority: extract", "missing authority: draft")
+
+    def test_the_file_a_person_writes_by_hand(self):
+        """The templates say how to record it: the empty lists as they are written there."""
+        _, _, tools = self.write()
+        (self.dir / "r.toml").write_text(
+            "request = 'ontology-request/1'\nid = 'R'\nkind = 'new-work'\ncaller = 'agent'\nowner = 'owner'\n"
+            "purpose = 'Find the terms'\nscope = ['terms']\ngrant = []\n\n[[target]]\npath = 'a.md'\n"
+            f"sha256 = '{SHA}'\n", encoding="utf-8", newline="\n")
+        (self.dir / "a.toml").write_text("authority = 'ontology-authority/1'\nholder = []\n", encoding="utf-8", newline="\n")
+        code, out = run([str(self.dir / "r.toml"), "--authority", str(self.dir / "a.toml"), "--tools", tools])
+        self.assertEqual(code, 1, out)
+        self.assertIn("ALLOWED nothing\nSTOP missing authority: read\nSTOP missing authority: extract\n"
+                      "STOP missing authority: draft\n", out)
+        for name in ("request.toml", "authority.toml"):
+            self.assertIn({"request.toml": "grant = []", "authority.toml": "holder = []"}[name],
+                          (HERE.parent / "templates" / name).read_text(encoding="utf-8"))
+
+
+class Sources(RouteCase):
+    """Two sources with a steward each. A route is ready only when every action is granted on every source."""
+
+    NEED = ("read", "extract", "draft")
+
+    def setUp(self):
+        super().setUp()
+        self.request["kind"] = "new-work"
+        self.request["target"] = [{"path": p, "sha256": SHA} for p in ("a/terms.md", "b/terms.md")]
+        self.roster["holder"] = [{"who": who, "may_grant": list(self.NEED), "targets": [folder]}
+                                 for who, folder in (("steward-a", "a/"), ("steward-b", "b/"))]
+        self.request["grant"] = self.give("steward-a", "a/terms.md") + self.give("steward-b", "b/terms.md")
+
+    def give(self, who, *targets, actions=NEED):
+        return [{**grant(a, who), "targets": list(targets)} for a in actions]
+
+    def test_both_stewards_grant_everything(self):
+        code, report = self.route()
+        self.assertEqual((code, report["allowed"], report["stops"], report["notes"]), (0, ["draft", "extract", "read"], [], []))
+
+    def test_one_person_grants_on_each_source_in_a_grant_of_its_own(self):
+        del self.roster["holder"][0]["targets"]
+        self.request["grant"] = self.give("steward-a", "a/terms.md") + self.give("steward-a", "b/terms.md")
+        self.assertEqual(self.route()[0], 0)
+
+    def test_one_steward_withholds(self):
+        self.request["grant"] = self.give("steward-a", "a/terms.md") + self.give("steward-b", "b/terms.md", actions=["read"])
+        code, report = self.route()
+        self.assertEqual((code, report["allowed"], report["standing"]), (1, [], []))
+        self.assertEqual(report["stops"], ["missing authority: extract on b/terms.md", "missing authority: draft on b/terms.md"])
+
+    def test_one_steward_cannot_grant_on_the_source_of_the_other(self):
+        self.request["grant"] = self.give("steward-a", "a/terms.md", "b/terms.md")
+        self.assertIn("unknown authority: steward-a may not grant extract on b/terms.md", self.stopped("on b/terms.md")["stops"])
+
+    def test_a_grant_that_names_no_source_is_not_read_as_all_of_them(self):
+        self.request["grant"] = [grant(a, "steward-a") for a in self.NEED]
+        self.stopped("grant 1 names no targets: say on which of the 2 targets steward-a grants read")
+        for holder in self.roster["holder"]:
+            del holder["targets"]
+        self.assertEqual(len(self.stopped("grant 1 names no targets")["notes"]), 1)   # a stopped route says so too
+
+    def test_a_request_split_by_source_with_the_roster_of_both(self):
+        self.request["target"] = self.request["target"][1:]
+        self.request["grant"] = [grant(a, "steward-a") for a in self.NEED]
+        self.stopped("unknown authority: steward-a may not grant extract on b/terms.md")
+        self.request["grant"] = [grant(a, "steward-b") for a in self.NEED]
+        self.assertEqual(self.route()[0], 0)
+
+    def test_a_holder_without_targets_is_named_when_the_roster_has_others(self):
+        """The roster then lets this person grant on any source. Only its owner knows whether that is meant."""
+        self.request["target"] = self.request["target"][1:]
+        self.request["grant"] = [grant(a, "steward-a") for a in self.NEED]
+        del self.roster["holder"][0]["targets"]
+        code, report = self.route()
+        self.assertEqual((code, len(report["notes"])), (0, 1))
+        self.assertIn("steward-a may grant on every target", report["notes"][0])
+        req, roster, tools = self.write()
+        self.assertIn(f"NOTE {report['notes'][0]}\n", run([req, "--authority", roster, "--tools", tools])[1])
+        self.roster["holder"][0]["targets"] = "all"       # the owner's answer, on record
+        self.assertEqual((self.route()[0], self.route()[1]["notes"]), (0, []))
+        del self.roster["holder"][0]["targets"], self.roster["holder"][1]
+        self.assertEqual(self.route()[1]["notes"], [])
+
+    def test_a_holder_covers_a_file_or_a_folder_and_not_a_name_that_starts_alike(self):
+        for targets, good in ((["b/terms.md"], True), (["b/"], True), (["a/", "b/"], True), (["b"], False),
+                              (["b/term"], False), (["b/terms.md/"], False), (["B/"], False)):
+            with self.subTest(targets):
+                self.roster["holder"][1]["targets"] = targets
+                self.assertEqual(self.route()[0], 0 if good else 1)
+
+    def test_an_optional_action_is_needed_on_every_source_too(self):
+        """A paid model that reads a source needs the yes for that source."""
+        self.roster["holder"][0]["may_grant"].append("paid-call")
+        self.request["actions"] = ["paid-call"]
+        self.request["grant"] += self.give("steward-a", "a/terms.md", actions=["paid-call"])
+        self.stopped("missing authority: paid-call on b/terms.md")
+
+
 class Permission(unittest.TestCase):
     def test_every_set_of_up_to_three_actions(self):
         """For every kind and every set of up to three actions, each requested or not, granted or not, and
@@ -264,12 +392,31 @@ class Permission(unittest.TestCase):
                         requested = [n for n, f in zip(names, flags[0::3]) if f]
                         granted = [n for n, f, v in zip(names, flags[1::3], flags[2::3]) if f and v]
                         refused = [n for n, f, v in zip(names, flags[1::3], flags[2::3]) if f and not v]
-                        allowed, stops = request.decide(kind, requested, granted, refused)
+                        allowed, stops = request.decide(kind, requested, {"a": set(granted)}, refused)
                         cases += 1
                         ok = not refused and all(n in permitted and n in granted for n in requested)
                         self.assertEqual(allowed, sorted(requested) if ok else [], (kind, names, flags))
                         self.assertEqual(bool(stops), not ok)
         self.assertEqual(cases, 4 * (14 * 8 + 91 * 64 + 364 * 512))
+
+    def test_every_pair_of_actions_on_two_targets(self):
+        """For every kind and pair of actions, each requested or not and granted on neither, one or both of two
+        targets: an action is allowed only when it is granted on both."""
+        cases = 0
+        for kind in request.KINDS:
+            permitted = set(request.PERMITS[kind]) | set(request.OPTIONAL)
+            for pair in itertools.combinations(request.ACTIONS, 2):
+                for flags in itertools.product((False, True), repeat=6):
+                    requested = [n for n, f in zip(pair, flags[0::3]) if f]
+                    held = {t: {n for n, f in zip(pair, flags[i::3]) if f} for i, t in ((1, "a"), (2, "b"))}
+                    allowed, stops = request.decide(kind, requested, held, [])
+                    cases += 1
+                    ok = all(n in permitted and n in held["a"] and n in held["b"] for n in requested)
+                    self.assertEqual((allowed, bool(stops)), (sorted(requested) if ok else [], not ok), (kind, pair, flags))
+        self.assertEqual(cases, 4 * 91 * 64)
+
+    def test_no_target_allows_nothing(self):
+        self.assertEqual(request.decide("review", ["read"], {}, []), ([], ["missing authority: read"]))
 
 
 class Companions(RouteCase):
@@ -389,7 +536,12 @@ class InvalidInput(RouteCase):
             "a file pinned twice": lambda r: r["target"].append({"path": "release/loans.ttl", "sha256": "b" * 64}),
             "a line separator in a scope entry": lambda r: r.update(scope=["one\u2028two"]),
             "empty id": lambda r: r.update(id=""),
-            "no grants": lambda r: r.update(grant=[]),
+            "no grant field": lambda r: r.pop("grant"),
+            "a grant for a file that is no target": lambda r: r["grant"][0].update(targets=["release/other.ttl"]),
+            "a grant for a folder": lambda r: r["grant"][0].update(targets=["release/"]),
+            "a grant given twice": lambda r: r["grant"].append(dict(r["grant"][0])),
+            "a grant for no target": lambda r: r["grant"][0].update(targets=[]),
+            "a grant that names a target twice": lambda r: r["grant"][0].update(targets=["release/loans.ttl"] * 2),
             "no target": lambda r: r.pop("target"),
             "unknown property kind": lambda r: r.update(property=[{"id": "P1", "kind": "vibe"}]),
             "warrant on a race": lambda r: r.update(
@@ -448,6 +600,11 @@ class InvalidInput(RouteCase):
             "roster version": lambda: self.roster.update(authority="x"),
             "roster unknown action": lambda: self.roster["holder"][1]["may_grant"].append("teleport"),
             "roster duplicate holder": lambda: self.roster["holder"].append(dict(self.roster["holder"][1])),
+            "roster without a holder field": lambda: self.roster.pop("holder"),
+            "holder of no target": lambda: self.roster["holder"][1].update(targets=[]),
+            "holder of some text": lambda: self.roster["holder"][1].update(targets="every"),
+            "holder of a climbing path": lambda: self.roster["holder"][1].update(targets=["../"]),
+            "holder of the whole disk": lambda: self.roster["holder"][1].update(targets=["/"]),
             "tools version": lambda: self.tools.update(tools="x"),
             "tools unknown section": lambda: self.tools.update(gadget=[{"name": "x", "version": "1"}]),
             "tools duplicate skill": lambda: self.tools["skill"].append(dict(self.tools["skill"][0])),
@@ -514,7 +671,7 @@ def one_action(kind: int, index: int, requested: bool, granted: bool, valid: boo
     someone who may grant it. Permission.test_every_set_of_up_to_three_actions covers how actions combine."""
     name = request.ACTIONS[index]
     allowed, _stops = request.decide(request.KINDS[kind], [name] if requested else [],
-                                     [name] if granted and valid else [],
+                                     {"a": {name} if granted and valid else set()},
                                      [] if valid or not granted else [f"unknown authority for {name}"])
     return name in allowed
 
@@ -560,6 +717,17 @@ def incident_never_widens(index: int, requested: bool, granted: bool, valid: boo
     post: __return__ or not (requested and granted and valid and request.ACTIONS[index] in request.PERMITS["incident"] + request.OPTIONAL)
     """
     return one_action(3, index, requested, granted, valid)
+
+
+def each_target_needs_its_own_grant(kind: int, index: int, first: bool, second: bool) -> bool:
+    """
+    pre: 0 <= kind < 4
+    pre: 0 <= index < 14
+    post: __return__ == (first and second and request.ACTIONS[index] in request.PERMITS[request.KINDS[kind]] + request.OPTIONAL)
+    """
+    name = request.ACTIONS[index]
+    held = {"a": {name} if first else set(), "b": {name} if second else set()}
+    return name in request.decide(request.KINDS[kind], [name], held, [])[0]
 
 
 class Contracts(unittest.TestCase):

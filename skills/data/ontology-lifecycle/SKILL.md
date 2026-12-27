@@ -25,7 +25,8 @@ also needs `ontology-discovery`. A `rollout` item needs `rdf-store` and `ontolog
 0. **When you start without the coordinator, check the request first.** Run
    `uv run --no-project --python=">=3.11" python scripts/check_request.py request.toml --authority authority.toml --tools tools.toml`
    with the files from ontology-engineering's templates.
-   Done when it exits 0 and allows read, test and contain, or you have reported each STOP line and stopped.
+   A `NOTE` names a holder whose reach the roster does not state: ask the owner, record the answer there and run again.
+   Done when it exits 0 without a `NOTE` and allows read, test and contain, or you have reported each STOP line and stopped.
 1. **Record what you were told.** When a person or a message brought this, run `watch.py report` with their words and
    the day they name. Name the item they mean, or `unwatched` when no item looks at it.
    Done when the script names a case, or says that the report is on record.

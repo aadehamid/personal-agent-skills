@@ -10,7 +10,8 @@ Nothing here says that two things are the same, and nothing is approved.
 
 PROFILE (ontology-terms/1, templates/terms.toml) says which labels may be matched:
   version (of the matcher), language (a code such as en; labels tagged en or en-GB count, untagged ones do not) and
-  approved_by, who must be able to grant approve in AUTHORITY, the roster of check_request.py.
+  approved_by, who must be able to grant approve in AUTHORITY, the roster of check_request.py, without a limit to
+  named files.
   [[vocabulary]]    a SKOS file in Turtle: id, path (inside the profile's folder, at most 16 MiB), sha256 (of the
                     version approved), scheme (the IRI of the concept scheme read from it), scope (what the scheme
                     covers), approval, and optionally hidden = "permitted" to match its hidden labels. approval is
@@ -442,8 +443,8 @@ def compiled(profile):
 
 def build(profile_path, authority_path, matcher_path):
     profile = read_profile(profile_path)
-    if "approve" not in reuse.read_roster(authority_path).get(profile["approved_by"], ()):
-        raise Invalid("the authority roster does not let the person in approved_by approve")
+    if profile["approved_by"] not in reuse.approvers(authority_path):
+        raise Invalid("the authority roster does not let the person in approved_by approve, or limits them to named files")
     matcher = compiled(profile)
     data = (json.dumps(matcher, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if len(data) > extract.REPORT_LIMIT:
