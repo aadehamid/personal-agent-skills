@@ -76,6 +76,12 @@ premises_up_to_three = [
 ]
 
 ['skills/data/ontology-engineering/scripts/test_route.py']
+each_target_needs_its_own_grant = [
+    '(kind: int, index: int, first: bool, second: bool) -> bool',
+    'pre: 0 <= kind < 4',
+    'pre: 0 <= index < 14',
+    'post: __return__ == (first and second and request.ACTIONS[index] in request.PERMITS[request.KINDS[kind]] + request.OPTIONAL)',
+]
 new_work_never_widens = [
     '(index: int, requested: bool, granted: bool, valid: bool) -> bool',
     'pre: 0 <= index < 14',

@@ -43,7 +43,7 @@ documents. If you want none of that, add: "Stay offline."
 | `SOURCES.md` | The decisions, companions, checkers and workflows the skill names, their versions, and how to check for updates. |
 | `scripts/route.py` | The coordinator's entry: routes a request (`ontology-request/1`) against an authority roster (`ontology-authority/1`) and a tools profile (`ontology-tools/1`), and prints the route (`ontology-route/1`). |
 | `scripts/request.py` | The routing rules and formats, shared byte for byte with each specialist that can start directly; `scripts/test_shared_request.py` at the repository root keeps the copies equal. Its docstring holds the formats and exit codes. |
-| `scripts/test_route.py` | The routing tests, and four bounded contracts CrossHair checks, one per kind (`new_work_never_widens` and the like). |
+| `scripts/test_route.py` | The routing tests, and five bounded contracts CrossHair checks: one per kind (`new_work_never_widens` and the like), and one for two targets. |
 | `templates/request.toml` | A commented request to copy. |
 | `templates/authority.toml` | A commented authority roster: who may grant which actions. |
 | `templates/tools.toml` | A commented tools profile: the skills, checkers, companions and workflows a host has installed. |
@@ -78,16 +78,26 @@ a review needs read and test and permits nothing else; a change needs read, draf
 approve, release and deploy; an incident needs read, test and contain, and may approve and release. Installing,
 network fetches, tracker writes, delegation and paid calls are never needed, and any kind may have them only
 when asked for and granted. An action is allowed only when the request asks for it, the kind permits it, and
-someone the roster lets grant it did. A grant from anyone else is unknown authority. Any stop, a missing entry
-skill included, allows nothing.
+someone the roster lets grant it did, on every target. A grant from anyone else is unknown authority. Any stop, a
+missing entry skill included, allows nothing.
+
+With more than one target, each grant names the targets it covers. The roster can limit a holder to files and
+folders, so that the steward of one source cannot grant on another's. The tool cannot know that a limit was
+forgotten: when the roster has several holders and one who granted has no limit, the route prints a `NOTE`.
+
+A request may hold no grants yet, and a roster no holders. The route then exits 1 and names each missing action.
+Exit 2 always means that a file is not valid.
 
 One thing needs no grant: new work may search public vocabularies online for terms to reuse. The route prints it as
 `STANDING`, beside the allowed actions and not among them. Any other fetch still needs a `network` grant.
 
 CrossHair confirms over all paths, for every kind and action and whether it is requested, granted and granted
 validly, that the action is allowed exactly when all three hold and the kind permits it
-(one contract per kind, such as `test_route.review_never_widens`, run by `scripts/check.sh`). A test enumerates every set of up to three
-actions with every combination of those flags, 769,216 cases, and checks that any stop allows nothing.
+(one contract per kind, such as `test_route.review_never_widens`, run by `scripts/check.sh`). A fifth contract,
+`each_target_needs_its_own_grant`, confirms for two targets that an action is allowed exactly when it is granted on
+both. A test enumerates every set of up to three
+actions with every combination of those flags, 769,216 cases, and checks that any stop allows nothing. Another does the same for every pair of actions
+on two targets, 23,296 cases.
 
 Interview companions and checkers are offered, not used. A focused interview offers grill-with-docs; decisions
 that span sessions or depend on each other offer wayfinder. A pure function goes to CrossHair, a race to a TLA+
@@ -226,10 +236,11 @@ On each change, CI runs the tests of these scripts on Windows Server 2025 with P
 - Routing added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-request-routing.md`. The tests
   route each kind to its own entry point, fall back from ontology-discovery to ontology for new work, stop an
   incident while ontology-lifecycle is missing and still route a review, refuse an edit, approval, release or
-  deployment on a review whatever is granted, stop on missing and unknown authority, keep approval from a
+  deployment on a review whatever is granted, stop on missing and unknown authority, stop when one of two sources'
+  stewards withholds an action, stop an intake with no grants and an empty roster and name what is missing, keep approval from a
   drafting grant, need a grant for an install or network fetch, offer each companion and checker without adding
   an action, block a claim whose checker is missing or whose route lacks test authority, give a specialist and
-  the coordinator the same answer, refuse 25 kinds of malformed request, an integer too long to read and 6 of malformed roster or profile,
+  the coordinator the same answer, refuse 30 kinds of malformed request, an integer too long to read and 10 of malformed roster or profile,
   open no network connection and write no file. ontology-validation's `test_check_request.py` runs a real
   read-only review through the specialist's entry and checks that nothing but the report is written;
   ontology-discovery's does the same for new work, tracing a claim to its pinned document.

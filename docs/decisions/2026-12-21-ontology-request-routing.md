@@ -57,7 +57,7 @@ The owner approved Round 14, which holds questions 86, 87 and 90, as recommended
 This is the agent's design, made under a standing delegation from the owner for this work; the owner can reverse it.
 
 - A request is a TOML file (`ontology-request/1`) with its kind (new work, review, change or incident), who asks, who owns the outcome, the pinned targets and each grant with who gave it. An authority roster (`ontology-authority/1`) says who may grant which actions; a tools profile (`ontology-tools/1`) pins what a host has installed. ontology-engineering's `route.py` reads the three and prints the route. It writes nothing and opens no network connection.
-- Each kind needs some actions and permits a fixed set. A review only reads and tests, so it never edits, releases or deploys (question 90: no release authority). An action is allowed only when asked for, permitted for the kind, and granted by someone the roster lets grant it; drafting never grants approval (question 5). Installing, network fetches, tracker writes, delegation and paid calls need their own grant. Any stop allows nothing (question 70: stop if no route qualifies).
+- Each kind needs some actions and permits a fixed set. A review only reads and tests, so it never edits, releases or deploys (question 90: no release authority). An action is allowed only when asked for, permitted for the kind, and granted by someone the roster lets grant it; drafting never grants approval (question 5). Since 26 December 2026 it must also be granted on every target: see [the amendment](#amendment-26-december-2026-a-grant-names-its-targets). Installing, network fetches, tracker writes, delegation and paid calls need their own grant. Any stop allows nothing (question 70: stop if no route qualifies).
 - Each kind has its own entry: ontology-discovery, then ontology, for new work; ontology-validation for a review; ontology-change for a change; ontology-lifecycle for an incident. A missing skill stops only its own kinds (question 86).
 - The routing rules live in one file, `request.py`. Each specialist that can start directly ships a byte-identical copy, so it gives a request it serves the same answer as the coordinator (question 2); a repository test compares the copies and runs both entries on the same requests. Code cannot be imported across skills, since each is installed on its own.
 - Interview companions (grill-with-docs, wayfinder), formal checkers (CrossHair, TLC, Lean) and pstack workflows are offered by name with a reason, invoked only after the caller says yes, and add no action. A missing checker blocks its claim; a fallback test is not a formal pass.
@@ -69,3 +69,19 @@ These are the agent's summary, not the owner's words.
 - **Import the coordinator's module from each specialist.** One copy, but a specialist would then need ontology-engineering installed, against question 86.
 - **Let each specialist write its own request check.** Each stays small, but the checks drift, and the same request could be allowed by one entry and refused by another.
 - **Treat a grant as the permission itself.** Simpler, but anyone could write a grant; the roster makes unknown authority detectable.
+
+## Amendment, 26 December 2026: a grant names its targets
+
+This is the agent's account. A project that uses the skills reported two problems, and the agent reproduced both:
+
+- A grant named an action and its giver, but no target. With two sources and a steward for each, the grants of one steward made the route ready for both, although the other steward had allowed reading only. Splitting the request in two did not help while both parts used one roster.
+- A request with no grants yet, or a roster with no holders, ended with exit 2, the code for a file that is not valid. Nothing told the person which actions to ask for.
+
+The owner approved the fixes on 26 December 2026. [The answers file](2026-12-21-ontology-request-routing-answers.md#the-owner-26-december-2026) has the question and the exact words. The question named one effect: a request with several sources stops unless its grants name the sources they cover. The other details are the agent's:
+
+- A grant and a roster holder may list `targets`. A grant lists targets of its own request. A holder lists files, or folders that end in `/`.
+- An action is allowed only when it is granted on every target. This holds for installs, network fetches, delegation and paid calls too, because some of them send a source's text elsewhere.
+- With one target, a grant may leave `targets` out, so earlier requests with one target keep their answer. With several targets, a grant without them stops the route.
+- A holder without `targets` may grant on every target, as before. The tool cannot know whether a limit was forgotten. When the roster has several holders, the route prints a `NOTE` with the name of each such person who granted.
+- `grant = []` and `holder = []` are valid. The route stops with exit 1, allows nothing and names each missing action. Exit 2 always means that a file is not valid.
+- The formats keep their names, `ontology-request/1` and `ontology-authority/1`. An older copy of `request.py` refuses the new field with exit 2, so it cannot misread it.

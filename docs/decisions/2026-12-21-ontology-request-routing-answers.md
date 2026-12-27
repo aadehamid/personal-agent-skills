@@ -68,3 +68,19 @@ The same round asked six more questions, numbered 88, 89 and 91 to 94, about the
 ```text
 Approve Round 14 Q86 to Q94 as recommended and update the architecture and graph
 ```
+
+## The agent, 26 December 2026
+
+The agent had reproduced three problems that a project reported in the request intake, and had described a fix for each. This record is about two of them: a request with no grants yet, and grants that name no source. The third is about drive names in paths. The agent wrote, about the second:
+
+```text
+The fix for 002 would stop any request with several sources unless its grants name the sources they cover. Existing requests like that would need updating.
+
+Do you approve fixing all three problems in the skills repository through pull requests, including that stop, and merging them once the checks and reviews pass?
+```
+
+## The owner, 26 December 2026
+
+```text
+please you have my approval to always fix issues reported. Switch the repo public if needed to ensure CI works
+```

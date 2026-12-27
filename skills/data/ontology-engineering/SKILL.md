@@ -32,6 +32,9 @@ set `UV_PYTHON` to a compatible version for this session.
    work needs. Ask once, in plain words, for every action of the kind: new work needs read, extract (take terms and
    claims out of the documents) and draft, and test to try its queries; a review needs read and test; a change read,
    draft and test; an incident read, test and contain. Write down only what the owner grants.
+   When sources have different stewards, ask each one, name in each grant the targets it covers, and give each
+   steward's roster entry its files and folders. When nobody has granted anything yet, write `grant = []`, and
+   `holder = []` while nobody is confirmed: the route then names each action to ask for.
    Do not ask for the search of public vocabularies: new work has it as a standing permission, which the route prints.
    Done when every target carries the digest of the file the work will act on.
 2. **Route it.** Run this from the skill folder:
@@ -41,7 +44,10 @@ set `UV_PYTHON` to a compatible version for this session.
    Done when you can name the entry point and its version, the allowed actions, any `STANDING` permission, and each stop.
 3. **Stop on a stop.** Exit 1 lists each reason: an action the kind never allows (a review never edits,
    releases or deploys), missing authority, unknown authority (a giver outside the roster, or one who may not
-   grant that action), or no installed skill for the kind. Report each to the owner; never work around one.
+   grant that action or on that target), a grant that does not name its targets, or no installed skill for the
+   kind. Report each to the owner; never work around one. Exit 2 means that a file is not valid, and nothing was
+   routed: correct the file. A `NOTE` names a holder whom the roster lets grant on every target: ask the owner
+   whether that is right.
    Done when the route exits 0, or the owner has each stop with its reason.
 4. **Hand over the route.** Start the entry point's first step with the allowed actions and any `STANDING` permission only. Offer the interview
    companion or pstack workflow the route names, say why, and invoke it only after the caller says yes. If it is
@@ -134,7 +140,7 @@ holds the record format, the report format and the exit codes.
 ## Rules for routing
 
 - **Authority never widens.** Every allowed action is one the request asks for, the kind permits and someone
-  in the roster may grant and did. Drafting permission never grants approval; a route allows nothing while any
+  in the roster may grant and did, on every target. Drafting permission never grants approval; a route allows nothing while any
   stop stands.
 - **The same checks, whoever starts.** A specialist that starts directly runs a byte-identical copy of
   `request.py` and gives a request it serves the same route; any other request goes back to `route.py`.
