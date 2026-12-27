@@ -27,6 +27,13 @@ CLAIM (ontology-claim/1, templates/claim.toml) is one proposal for review:
   [[exception.basis]], and optional [[contrary]] tables, each with a note. A basis or contrary table names a
   source, lines = [first, last] and quote, the exact words it relies on. A claim that cites an interview must
   give both glossary and decision.
+  Optionally a [mark] table says who gave the claim its disposition: by (a person, or an agent with its model name),
+  date (YYYY-MM-DD), disposition (what they marked) and content_sha256 (what they read), and optionally note. The
+  packet gives the claim's content_sha256 to copy. It is the SHA-256 of one line of JSON in ASCII, with sorted keys
+  and no spaces, of the claim's id, statement, inference, exception, basis, contrary and open_points. So it changes
+  with any word, line number or quotation of the claim, and stays the same when only the disposition, a link or the
+  mark does. When the claim is no longer what was marked, or its disposition is not the one marked, to_review says so.
+  The tool cannot tell whether the named person gave the mark, and a mark approves nothing.
 
 Each cited passage gets one status, decided in this order:
   withheld    the source is restricted, the lines overlap restricted_lines, the passage comes from a compiled
@@ -80,6 +87,7 @@ every cited passage is verified, whatever else waits for a person, and 1 that at
 unresolved, rejected or a mismatch. The report still lists everything to settle, and 0 accepts no claim.
 """
 import argparse
+import datetime
 import functools
 import hashlib
 import json
@@ -440,7 +448,7 @@ def read_claim(path, sources):
         raise Invalid("the claim's file is a source with restricted material, or a copy of one: write the claim in a file "
                       "of its own")
     fields(c, "the claim", ("claim", "id", "statement", "disposition", "basis"),
-           ("inference", "glossary", "decision", "exception", "contrary", "open_points"))
+           ("inference", "glossary", "decision", "exception", "contrary", "open_points", "mark"))
     if c["claim"] != CLAIM_VERSION:
         raise Invalid(f"the claim must say claim = \"{CLAIM_VERSION}\"")
     if c["disposition"] == "approved":
@@ -476,7 +484,50 @@ def read_claim(path, sources):
         for key, name in (("glossary", "glossary entry"), ("decision", "decision record")):
             if claim[key] is None:
                 raise Invalid(f"a claim that cites an interview must link its {name} ({key} = ...)")
+    claim["mark"] = read_mark(c["mark"]) if "mark" in c else None
     return claim
+
+
+def read_mark(table):
+    fields(table, "the mark", ("by", "date", "disposition", "content_sha256"), ("note",))
+    if table["disposition"] not in DISPOSITIONS:
+        raise Invalid(f"the mark's disposition must be one of {', '.join(DISPOSITIONS)}")
+    if not isinstance(table["content_sha256"], str) or not SHA256.fullmatch(table["content_sha256"]):
+        raise Invalid("the mark's content_sha256 must be 64 lowercase hexadecimal digits")
+    return {"by": text(table["by"], "the mark's by"), "date": day(table["date"]),
+            "disposition": table["disposition"], "content_sha256": table["content_sha256"],
+            "note": text(table["note"], "the mark's note") if "note" in table else None}
+
+
+def day(value):
+    """A day of the calendar as YYYY-MM-DD, quoted in the file or not."""
+    if type(value) is datetime.date:
+        return value.isoformat()
+    if isinstance(value, str) and DATE.fullmatch(value) and value.isascii():
+        try:
+            return datetime.date.fromisoformat(value).isoformat()
+        except ValueError:
+            pass
+    raise Invalid("the mark's date must be a day as YYYY-MM-DD")
+
+
+def content_digest(claim):
+    """What a mark is about: every word and passage of the claim, without its disposition, links and mark."""
+    content = {key: claim[key] for key in ("id", "statement", "inference", "exception", "basis", "contrary", "open_points")}
+    return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+def mark_problems(claim, digest):
+    mark = claim["mark"]
+    if mark is None:
+        return []
+    who = f"{mark['by']} marked it {mark['disposition']} on {mark['date']}"
+    out = []
+    if mark["content_sha256"] != digest:
+        out.append(f"the claim changed after {who}: it needs a new mark")
+    if mark["disposition"] != claim["disposition"]:
+        out.append(f"the claim's disposition is {claim['disposition']}, but {who}")
+    return out
 
 
 def cited(claim):
@@ -808,6 +859,8 @@ def build(claim, sources, docs, runs):
             all(sources[b["source"]]["kind"] == "interview" for b in claim["basis"]):
         to_review.append("the claim rests only on interviews: it needs an authoritative source before it can be "
                          "accepted")
+    digest = content_digest(claim)
+    to_review += mark_problems(claim, digest)
     for key in ("glossary", "decision"):
         if claim[key] is not None and not link_resolves(claim[key], claim["folder"], unreadable_links(sources)):
             to_review.append(f"the {key} link {claim[key]} does not resolve")
@@ -826,7 +879,9 @@ def build(claim, sources, docs, runs):
         "packet": PACKET_VERSION,
         "claim": {"id": claim["id"], "status": "proposed", "statement": claim["statement"],
                   "statement_is": "proposed wording, not a quotation", "inference": claim["inference"],
-                  "disposition": claim["disposition"], "glossary": claim["glossary"], "decision": claim["decision"]},
+                  "disposition": claim["disposition"], "glossary": claim["glossary"], "decision": claim["decision"],
+                  "content_sha256": digest,
+                  "mark": claim["mark"] and {**claim["mark"], "current": claim["mark"]["content_sha256"] == digest}},
         "basis": basis,
         "exception": exception,
         "contrary": contrary,
@@ -903,6 +958,10 @@ def console(packet):
              "  The statement is proposed wording, not a quotation."]
     if c["inference"]:
         lines.append(f"  Inference (proposed): {c['inference']}")
+    if c["mark"]:
+        m = c["mark"]
+        lines.append(f"  Marked {m['disposition']} by {m['by']} on {m['date']}"
+                     + ("" if m["current"] else "; the claim changed after that") + (f": {m['note']}" if m["note"] else ""))
     sections = [("Basis", packet["basis"]), ("Contrary evidence", packet["contrary"])]
     if packet["exception"]:
         lines.append(f"Exception (proposed): {packet['exception']['statement']}")
@@ -947,7 +1006,8 @@ def unverified(packet):
 def line_for(packet):
     """One claim in a run of many: a line for the claim, and one for each passage that is not verified."""
     c, bad, every = packet["claim"], unverified(packet), len(passages(packet))
-    out = [f"{c['id']} {c['disposition']}: {every - len(bad)} of {every} quotations verified, "
+    changed = ", changed after its mark" if c["mark"] and not c["mark"]["current"] else ""
+    out = [f"{c['id']} {c['disposition']}{changed}: {every - len(bad)} of {every} quotations verified, "
            f"{len(packet['to_review'])} to review"]
     for where, item in bad:
         why = f": {item['reason']}" if item["status"] != "withheld" else ""
@@ -1032,6 +1092,7 @@ def examine(claim, sources, docs, names, runs, summary):
     own = [("id", claim["id"]), ("statement", claim["statement"]), ("inference", claim["inference"]),
            ("glossary link", claim["glossary"]), ("decision link", claim["decision"]),
            ("exception statement", claim["exception"]["statement"] if claim["exception"] else None)]
+    own += [(f"mark's {key}", claim["mark"][key]) for key in ("by", "date", "note") if claim["mark"]]
     own += [(f"open point {i}", p) for i, p in enumerate(claim["open_points"], 1)]
     own += [(f"contrary note {i}", c["note"]) for i, c in enumerate(claim["contrary"], 1)]
     for where, value in own:

@@ -70,7 +70,7 @@ class Project:
     def claim(self, basis, statement="A loan above one million dollars needs two approvals.", **extra):
         body = 'claim = "ontology-claim/1"\nid = "C1"\n' + toml_fields(
             {"statement": statement, "disposition": "open", **{k: v for k, v in extra.items()
-                                                                if not isinstance(v, (dict, list))}})
+                                                                if not isinstance(v, (dict, list)) or k == "open_points"}})
         for b in basis:
             body += "\n[[basis]]\n" + toml_fields(b)
         if "exception" in extra:
@@ -423,6 +423,104 @@ class Many(unittest.TestCase):
         code, _, err, report = self.trace(one, flags=["--claim", str(one)])
         self.assertEqual((code, report), (2, None))
         self.assertIn("the command line is not valid", err)
+
+
+class Mark(unittest.TestCase):
+    """A claim says who marked it and what they read, and the trace says when it is no longer that."""
+
+    def setUp(self):
+        self.p = Project(self)
+        self.p.source("S1", "policy.md", POLICY)
+        self.p.file("G.md", "# Approval\n")
+        self.n = 0
+
+    def trace(self, mark=None, *passages, **extra):
+        self.p.claim(passages or [basis()], **extra)
+        if mark:
+            path = self.p.dir / "claim.toml"
+            path.write_text(path.read_text(encoding="utf-8") + "\n[mark]\n" + toml_fields(mark), encoding="utf-8")
+        self.n += 1
+        return self.p.run(report=f"p{self.n}.json")
+
+    def mark(self, digest, **changes):
+        return {"by": "credit-steward", "date": "2026-12-27", "disposition": "accepted-for-review",
+                "content_sha256": digest, **changes}
+
+    def test_a_marked_claim_is_as_it_was_read(self):
+        packet = self.trace()[2]
+        self.assertIsNone(packet["claim"]["mark"])
+        digest = packet["claim"]["content_sha256"]
+        code, out, packet = self.trace(self.mark(digest, note="Read in full."), disposition="accepted-for-review", glossary="G.md")
+        self.assertEqual((code, packet["to_review"], packet["claim"]["content_sha256"]), (0, [], digest), out)
+        self.assertEqual(packet["claim"]["mark"], {**self.mark(digest, note="Read in full."), "current": True})
+        self.assertIn("  Marked accepted-for-review by credit-steward on 2026-12-27: Read in full.\n", out)
+
+    def test_any_word_or_passage_that_changes_after_the_mark_is_told(self):
+        full = {"exception": {"statement": "One is enough.", "basis": [basis(lines=(8, 8), quote="needs one approval")]},
+                "contrary": [{**basis(lines=(5, 5), quote="the credit committee"), "note": "Second view."}],
+                "inference": "Two people.", "open_points": ["Who signs?"], "disposition": "accepted-for-review"}
+        digest = self.trace(**full)[2]["claim"]["content_sha256"]
+        told = "the claim changed after credit-steward marked it accepted-for-review on 2026-12-27: it needs a new mark"
+        self.assertNotIn(told, self.trace(self.mark(digest), **full)[2]["to_review"])
+        changes = [{"statement": "Large loans need two approvals."}, {"inference": "Three people."}, {"open_points": ["Who?"]},
+                   {"exception": {**full["exception"], "statement": "One."}},
+                   {"exception": {**full["exception"], "basis": [basis(lines=(8, 8), quote="one approval")]}},
+                   {"contrary": [{**full["contrary"][0], "note": "Other."}]}, {"contrary": []}]
+        for change in changes:
+            with self.subTest(change):
+                code, out, packet = self.trace(self.mark(digest), **{**full, **change})
+                self.assertEqual((code, packet["claim"]["mark"]["current"]), (1, False))
+                self.assertIn(told, packet["to_review"])
+                self.assertIn("on 2026-12-27; the claim changed after that\n", out)
+        for passage in (basis(lines=(4, 5)), basis(quote="needs two approvals"), basis("S9")):
+            if passage["source"] == "S9":
+                self.p.source("S9", "again.md", POLICY + "\n")
+            self.assertIn(told, self.trace(self.mark(digest), passage, **full)[2]["to_review"])
+
+    def test_a_disposition_that_nobody_marked_is_told(self):
+        digest = self.trace()[2]["claim"]["content_sha256"]
+        packet = self.trace(self.mark(digest, disposition="disputed"), disposition="accepted-for-review")[2]
+        self.assertEqual(packet["to_review"], ["the claim's disposition is accepted-for-review, but credit-steward marked it "
+                                               "disputed on 2026-12-27"])
+
+    def test_the_digest_can_be_computed_from_the_description(self):
+        packet = self.trace(open_points=["Who signs?"])[2]
+        line = ('{"basis":[{"lines":[4,4],"quote":"A loan above one million dollars needs two approvals.","source":"S1"}],'
+                '"contrary":[],"exception":null,"id":"C1","inference":null,"open_points":["Who signs?"],'
+                '"statement":"A loan above one million dollars needs two approvals."}')
+        self.assertEqual(packet["claim"]["content_sha256"], sha(line.encode("ascii")))
+
+    def test_a_date_may_stand_without_quotes(self):
+        digest = self.trace()[2]["claim"]["content_sha256"]
+        path = self.p.dir / "claim.toml"
+        text = path.read_text(encoding="utf-8").replace('"open"', '"disputed"') + "\n[mark]\n" + toml_fields(self.mark(digest, disposition="disputed"))
+        path.write_text(text.replace('date = "2026-12-27"', "date = 2026-12-27"), encoding="utf-8")
+        self.assertEqual(self.p.run(report="d.json")[2]["claim"]["mark"]["date"], "2026-12-27")
+
+    def test_a_mark_that_is_not_complete_or_not_valid_is_refused(self):
+        good = self.mark("0" * 64)
+        for change in ({"by": ""}, {"by": "two\nlines"}, {"date": "27 December"}, {"date": "2026-02-30"}, {"date": 20261227},
+                       {"disposition": "approved"}, {"content_sha256": "0" * 63}, {"content_sha256": "A" * 64}, {"note": ""},
+                       {"extra": "x"}):
+            with self.subTest(change):
+                self.assertEqual(self.trace({**good, **change})[0], 2)
+        for key in good:
+            self.assertEqual(self.trace({k: v for k, v in good.items() if k != key})[0], 2)
+
+    def test_a_mark_cannot_carry_restricted_material(self):
+        self.p.source("S2", "minutes.md", PRIVATE, access="restricted")
+        for change in ({"note": SECRET}, {"by": SECRET}):
+            code, out, _ = self.trace(self.mark("0" * 64, **change))
+            self.assertEqual(code, 2)
+            self.assertNotIn("chairman", out)
+
+    def test_a_run_of_many_says_it_on_the_claims_line(self):
+        self.p.claim([basis()], disposition="disputed")
+        path = self.p.dir / "claim.toml"
+        path.write_text(path.read_text(encoding="utf-8") + "\n[mark]\n" + toml_fields(self.mark("0" * 64)), encoding="utf-8")
+        r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(self.p.write_sources()), "--claims",
+                            str(path), "--report", str(self.p.dir / "many.json")], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(r.stdout.splitlines()[0], "C1 disputed, changed after its mark: 1 of 1 quotations verified, 3 to review")
 
 
 class Unresolved(unittest.TestCase):

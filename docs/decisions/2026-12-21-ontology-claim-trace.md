@@ -96,3 +96,13 @@ The owner's standing approval to fix reported problems covers the fix. The detai
 - A claim file that is itself a restricted source, or a copy of one, is now refused, with either option. Before, its statement could reach the packet. The independent review found this.
 - The abbreviation `--cl`, which Python's command-line parser accepted for `--claim` and no document named, is now refused, because it could mean either option.
 - Without `--quotations`, the exit codes stay as they were. The total says how many claims wait for a person, so exit 0 is not read as an approval.
+
+## Amendment, 27 December 2026: a claim records who marked it, and what they read
+
+This is the agent's account. A project that uses the skill had its claims marked by a reviewer and kept the marks in a separate file. A claim that was redrafted after its mark looked like one that nobody had touched. A claim that was edited after it was accepted kept `accepted-for-review`, with no sign of the edit. The fix, under the owner's standing approval to fix reported problems, is the agent's design:
+
+- A claim may hold a `[mark]`: who gave the disposition, the date, the disposition and `content_sha256`, the digest of the content that they read. The packet prints that digest for each claim.
+- The digest covers the id, the statement, the inference, the exception, each cited passage with its lines and quotation, each contrary passage with its note, and the open points. It leaves out the disposition, the links and the mark, so recording a mark does not make it out of date.
+- When the content changes, or the disposition is not the one marked, `to_review` says so. No new disposition is needed: a redrafted claim is one whose mark is out of date.
+- A claim without a mark is treated as before, so no existing claim changes its result.
+- The tool cannot tell whether the named person gave the mark, and a mark approves nothing. A source that changes is caught by its own digest and by the quotations, not by the mark.
