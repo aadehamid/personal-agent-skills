@@ -38,10 +38,11 @@ This is the agent's account. A project that uses the skill had a publisher's tem
 
 The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
 
-- A column of the profile can set `comments = true`. The report then gives the comment beside its cell, the header included. A profile without it reads as before, and the report says whether the sheet has comments.
+- A column of the profile can set `comments = true`. The report then gives the comment beside its cell, the header included. A profile without it reads as before, and the report says whether the sheet has comments, or that it cannot be told.
 - A comment on a protected column is not decoded. One that repeats restricted material, or whose cell is withheld, is withheld.
 - A comment on a row that is not recorded is listed by its cell and not shown. The author that the file names is not shown. The text itself can still hold a name.
 - A threaded comment is read from the plain copy that the file keeps for older programs, and a person is asked to compare it with the thread.
+- The review of this change found two older faults, corrected here because comments depend on them. openpyxl drops every link of a sheet when it cannot read one, which could hide a pivot table beside a protected column, so the tool now reads the links itself. An escaped character is now decoded inside one run of formatted text, never across two.
 - .xlsm files are read like .xlsx files. No macro runs.
 - `trace_claim.py` still cites lines only. The skill now says that no claim can rest on a cell, and where to state what only a cell says.
 

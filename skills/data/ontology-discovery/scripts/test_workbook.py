@@ -537,7 +537,7 @@ class Intake(unittest.TestCase):
             code, out = workbook.run(p.write_sources(), p.profile(), report)
         self.assertEqual(code, 1, out)
         self.assertNotIn("91000", shown(report.read_text(encoding="utf-8"), out))
-        self.assertEqual([call.args[1] for call in decoded.call_args_list], ["K1"])
+        self.assertEqual([call.args[1] for call in decoded.call_args_list], [["K1"]])
 
     KEY = '<c r="A2" t="inlineStr"><is><t>K1</t></is></c>'
     KEY3 = '<c r="A3" t="inlineStr"><is><t>K2</t></is></c>'
@@ -656,12 +656,13 @@ class Intake(unittest.TestCase):
 
     COMMENTS = [(*c, True) for c in COLUMNS]
 
-    def commented(self, comments, rows=ROWS, protected=("E",), columns=None, change=None, header_row=1):
+    def commented(self, comments, rows=ROWS, protected=("E",), columns=None, change=None, header_row=1,
+                  name="limits.xlsx"):
         """The intake of a workbook with these comments, by cell. change alters or adds parts of the file."""
         import openpyxl
         from openpyxl.comments import Comment
         p = Project(self)
-        path = make_workbook(p.dir / "limits.xlsx", rows)
+        path = make_workbook(p.dir / name, rows)
         wb = openpyxl.load_workbook(path)
         for ref, text in comments.items():
             wb["Limits"][ref].comment = Comment(text, "Ann Author")
@@ -670,9 +671,9 @@ class Intake(unittest.TestCase):
             with zipfile.ZipFile(path) as z:
                 parts = change({n: z.read(n) for n in z.namelist()})
             with zipfile.ZipFile(path, "w") as z:
-                for name, data in parts.items():
-                    z.writestr(name, data)
-        p.entry("W1", "limits.xlsx", "workbook", protected_columns=list(protected) if protected else None)
+                for part, data in parts.items():
+                    z.writestr(part, data)
+        p.entry("W1", name, "workbook", protected_columns=list(protected) if protected else None)
         body = p.profile([c[:4] for c in columns or self.COMMENTS], header_row=header_row).read_text(encoding="utf-8")
         for c in columns or self.COMMENTS:
             if c[4]:
@@ -692,14 +693,46 @@ class Intake(unittest.TestCase):
         self.assertNotIn("Ann Author", shown(report, out))
         self.assertTrue(report["sheet_has_comments"])
 
-    def test_a_comment_nobody_asked_for_is_announced_and_not_shown(self):
+    def test_a_comment_nobody_asked_for_is_reported_as_there_and_not_shown(self):
         _, code, out, report = self.commented({"B2": "Set in March"}, protected=(),
                                               columns=[(*c, False) for c in COLUMNS])
         self.assertEqual(code, 0, out)
         self.assertNotIn("Set in March", shown(report, out))
         self.assertTrue(report["sheet_has_comments"])
-        self.assertIn("the sheet has comments, and the profile asks for none of them", out)
-        self.assertFalse(self.commented({})[3]["sheet_has_comments"])
+        self.assertIs(self.commented({})[3]["sheet_has_comments"], False)
+
+        def emptied(parts):
+            return {n: re.sub(b"<comment .*</comment>", b"", d) if "comments/" in n else d for n, d in parts.items()}
+        self.assertIs(self.commented({"B2": "x"}, change=emptied)[3]["sheet_has_comments"], False)
+        # Comments that cannot be read stop only a profile that asks for them.
+        damaged = lambda parts: {n: b"<comments" if "comments/" in n else d for n, d in parts.items()}
+        _, code, out, report = self.commented({"B2": "x"}, protected=(), change=damaged,
+                                              columns=[(*c, False) for c in COLUMNS])
+        self.assertEqual((code, report["sheet_has_comments"]), (0, None), out)
+        self.assertEqual(self.commented({"B2": "x"}, change=damaged)[1], 2)
+
+    def test_one_link_the_library_cannot_read_hides_no_comment_and_no_pivot_table(self):
+        rels = "xl/worksheets/_rels/sheet1.xml.rels"
+        odd = b'<Relationship Id="bad" Type="urn:extra" Target="file.xml" bogus="x"/></Relationships>'
+
+        def add(parts):
+            return {**parts, rels: parts[rels].replace(b"</Relationships>", odd)}
+        report = self.commented({"B2": "Set in March"}, change=add)[3]
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["value"], "Set in March")
+
+        def pivot(parts):
+            link = REL.format("p1", "pivotTable", "../pivotTables/pivotTable1.xml").encode()
+            return {**add(parts), rels: parts[rels].replace(b"</Relationships>", link + odd)}
+        _, code, out, _ = self.commented({"B2": "x"}, change=pivot)
+        self.assertEqual(code, 2, out)
+        self.assertIn("pivot table", out)
+
+    def test_an_escape_does_not_reach_over_two_runs(self):
+        runs = "<r><t>_x00</t></r><r><t>41_</t></r><r><t> _x0042_ secret</t></r>"
+        self.assertEqual(self.one(f'<c r="B2" t="inlineStr"><is>{runs}</is></c>')[2]["value"], "_x0041_ B secret")
+        report = self.commented({"B2": "x"}, change=lambda parts: {
+            n: d.replace(b"<t>x</t>", runs.encode()) if "comments/" in n else d for n, d in parts.items()})[3]
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["value"], "_x0041_ B secret")
 
     def test_a_comment_on_a_protected_column_is_not_decoded(self):
         _, code, out, report = self.commented({"E1": "PAY_SECRET", "E2": "raised to 91000", "B2": "Set in March"})
@@ -759,7 +792,8 @@ class Intake(unittest.TestCase):
         def thread(parts):
             rels = "xl/worksheets/_rels/sheet1.xml.rels"
             parts[rels] = parts[rels].replace(b"</Relationships>", link.encode() + b"</Relationships>")
-            return {**parts, "xl/threadedComments/threadedComment1.xml": b"<ThreadedComments/>"}
+            return {**parts, "xl/threadedComments/threadedComment1.xml": 
+                    b'<ThreadedComments xmlns="urn:t"><threadedComment ref="B2"/></ThreadedComments>'}
 
         def only_thread(parts):
             rels = "xl/worksheets/_rels/sheet1.xml.rels"
@@ -768,7 +802,12 @@ class Intake(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["value"],
                          "[Threaded comment] Set in March")
-        self.assertIn("compare it with the thread", out)
+        self.assertIn("compare it with its thread", out)
+        # Nothing is said of a thread when no comment is shown.
+        _, code, out, report = self.commented({"B2": "x"}, [*ROWS[:1], ("00123", "=E2", True, None, 91000, "")],
+                                              change=thread)
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], "withheld", out)
+        self.assertNotIn("thread", out)
         _, code, out, _ = self.commented({"B2": "x"}, change=only_thread)
         self.assertEqual(code, 2, out)
         self.assertIn("no plain copy", out)
@@ -781,7 +820,7 @@ class Intake(unittest.TestCase):
             self.assertIn(plain, parts["[Content_Types].xml"])
             types = parts["[Content_Types].xml"].replace(plain, macro)
             return {**parts, "[Content_Types].xml": types, "xl/vbaProject.bin": b"not a real macro"}
-        _, code, out, report = self.commented({"A1": "ACCOUNT_ID"}, protected=(), change=macros)
+        _, code, out, report = self.commented({"A1": "ACCOUNT_ID"}, protected=(), change=macros, name="limits.xlsm")
         self.assertEqual(code, 0, out)
         self.assertEqual(report["columns"][0]["header"]["comment"]["value"], "ACCOUNT_ID")
 
