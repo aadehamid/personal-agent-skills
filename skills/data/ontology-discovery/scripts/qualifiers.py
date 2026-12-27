@@ -70,6 +70,7 @@ NOTE = ("Each entry is a candidate for review, and a person confirms every limit
 SENTENCE_END = re.compile(r"[.!?\u2026]+[\"'\u2019\u201d)\]]*(?=\s)")
 COUNTED = ("condition", "exception", "negation")   # these reach further than their own words
 FORCE = ("obligation", "permission", "recommendation")
+PARTS = 24           # the most groups in one number, and the most further numbers and units in one amount
 
 
 # The rules, as pure functions.
@@ -182,10 +183,12 @@ def read_cues(path):
                 r"|\d{1,2}([./-])\d{1,2}\1(?:\d{4}|\d{2})"
                 rf"|{month}\.?\s+\d{{4}}|(?<![$€£])(?:19|20)\d{{2}}(?!\s?(?:{unit}))|{written}\b")
 
-    number = rf"(?:\d+(?:[.,]\d+)*|(?:{either(numbers)})\b)"
+    # A run of digits is read whole (++). Otherwise a long code could be cut into numbers in a great many ways, and each
+    # two digits more would take four times as long. The limits keep a long row of numbers from being read again and again.
+    number = rf"(?:\d++(?:[.,]\d++){{0,{PARTS}}}|(?:{either(numbers)})\b)"
     out["unit"] = re.compile(rf"[$€£%]|\b(?:{either(units)})\b", re.IGNORECASE)
     amount = (rf"(?:(?:[$€£]|(?:{either(units)})\b)\s?)?[-+\u2212]?(?:[$€£]\s?)?{number}"
-              rf"(?:[\s-]?(?:{number}|%|(?:{either(units)})\b))*")
+              rf"(?:[\s-]?(?:{number}|%|(?:{either(units)})\b)){{0,{PARTS}}}")
     out["matchers"] = [("date", None, matcher("{date}", date(written), amount)),
                        ("amount", None, matcher("{amount}", date(written), amount))]
     out["alone"] = []   # the words of a cue without its value, so that one that cannot be read is listed and not lost

@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import tomllib
 import unittest
 import unittest.mock
@@ -628,6 +629,17 @@ class Reach(Base):
                 self.assertEqual(self.one(f"It must stop above {amount}.")["qualifiers"][1]["value"], amount)
         entry = self.one("It must stop above 500 dollars to 1,000 dollars.")
         self.assertEqual([q["value"] for q in entry["qualifiers"][1:]], ["500 dollars", "1,000 dollars"])
+
+    def test_long_codes_and_rows_of_numbers_are_read_in_time(self):
+        desk = Desk(self, "> A loan needs a form.")
+        cues = qualifiers.read_cues(desk.dir / "cues.toml")
+        for text in ("Account " + "7" * 5000, "7 " * 20000, "1.1" * 10000, "10-" * 10000, "1 one " * 5000, "7" * 40 + " dollars"):
+            with self.subTest(text[:12]):
+                began = time.monotonic()
+                found = qualifiers.cues_in(text + " is open.", cues)
+                self.assertLess(time.monotonic() - began, 20)
+                self.assertEqual([c["value"] for c in found if c["kind"] == "amount"],
+                                 ["7" * 40 + " dollars"] if "dollars" in text else [])
 
     def test_a_plain_amount_is_no_year(self):
         for text in ("2000 dollars", "$2000", "2000 %"):
