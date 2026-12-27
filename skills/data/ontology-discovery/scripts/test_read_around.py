@@ -4,7 +4,7 @@ import sys
 import unittest
 
 import documents
-from test_documents import para, table, word
+from test_documents import para, run, table, word
 from test_trace_claim import HERE, Project, basis
 
 GUIDE = "\n".join(["# Orders", "", "Orders apply to stocked goods only.", "", "## Release", "", "Release needs a buyer.", "",
@@ -127,6 +127,27 @@ class Around(unittest.TestCase):
         code, out, _ = self.read(self.cite(reading.lines.index("Release") + 1, "Release"))
         self.assertEqual(code, 0)
         self.assertIn("Only in May", out)
+
+    def test_a_table_or_hidden_words_within_the_cited_row(self):
+        inner = {"docx": table([["pad"]] * 9 + [["Only in May"]]),
+                 "hidden": "".join(para("pad") for _ in range(9)) + para(run("Only in May", "<w:vanish/>"))}
+        for name, cell in inner.items():
+            for limits, code in (([], 0), ([[23, 23]], 1)):
+                raw = word("<w:tbl><w:tr><w:tc>" + para("Head") + "</w:tc></w:tr><w:tr><w:tc>" + para("Release") + "</w:tc><w:tc>"
+                           + cell + "</w:tc></w:tr></w:tbl>" + para("After"))
+                include = ["hidden"] if name == "hidden" else []
+                reading = documents.read(raw, "docx", include)
+                self.assertEqual(reading.lines[22], "Only in May")
+                self.p.sources.clear()
+                self.p.source("S1", f"{name}.docx", raw, format="docx", reading=reading.digest(), include=include or None,
+                              restricted_lines=limits or None)
+                got, out, _ = self.read(self.cite(reading.lines.index("Release") + 1, "Release"))
+                self.assertEqual((got, "Only in May" in out, "After" in out), (code, code == 0, True), name)
+
+    def test_a_quotation_over_two_sections(self):
+        self.p.source("S1", "a.md", "# Old\nRelease\n# New\n\n" + "pad\n" * 16 + "Only in May\n")
+        out = self.read({"source": "S1", "lines": [2, 3], "quote": "Release # New"})[1]
+        self.assertIn("     21  Only in May\n", out)
 
     def test_a_heading_of_any_depth(self):
         self.p.source("S1", "a.md", "####### Policy\nOnly in May\n\n" + "x\n" * 11 + "Release\n")

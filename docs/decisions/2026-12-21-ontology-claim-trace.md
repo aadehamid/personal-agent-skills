@@ -116,7 +116,7 @@ This is the agent's account. A project that uses the skill had 71 claims reviewe
 
 The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
 
-- `scripts/read_around.py` prints, for each passage of a claim, the lines that step 8 of the skill names, as far as it can find them. It does not find the headings of a Word or PDF file, the tables of a PDF, or the notes that belong to a line, and its docstring says so.
+- `scripts/read_around.py` prints, for each passage of a claim, the lines that step 8 of the skill names, as far as it can find them. It does not find the headings of a Word or PDF file, the tables of a PDF, the notes under a table after the first paragraph there, or the notes that belong to a line, and its docstring says so.
 - It is a script of its own, and the packet does not change. A packet goes to people who may not need the source's text, and the digest that a mark records covers what the packet shows.
 - It prints no line that is restricted, repeats restricted material or cannot be read. Then the lines of that passage lose their numbers, because a gap in the numbers would show where the line is.
 - It judges nothing. Exit 1 says that some text could not be printed, and says nothing about the claim.

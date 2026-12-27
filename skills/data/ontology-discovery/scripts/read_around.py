@@ -12,7 +12,8 @@ exception, then each passage with its status and these lines of its source:
   - in a table, the first row, the whole row, and the paragraph under the table. A table is one in a Word or PowerPoint
     file, or lines of a text file that start with |.
 Blank lines are not printed. What it cannot find is left to the reader: the headings and tables of a PDF, the headings of
-a Word file, and the footnotes and endnotes that belong to the lines.
+a Word file, notes under a table after the first paragraph there, and the footnotes and endnotes that belong to the
+lines.
 
 A line is not printed when it is restricted, takes part in a repeat of restricted text or of a restricted name, or cannot
 be read. Then that
@@ -40,7 +41,7 @@ import extract as ex  # noqa: E402
 import trace_claim as tc  # noqa: E402
 
 BEFORE, AFTER = 10, 15
-CELL = re.compile(r"(.*?table \d+), row (\d+), column \d+")
+CELL = re.compile(r"(?:hidden |deleted |words in |text box at )*(.*?table \d+), row (\d+), column \d+")
 MISSING = ("  Some lines here may be withheld, or cannot be read, so these lines have no numbers. Write in open_points that "
            "not all of the text around the passage was read.")
 
@@ -92,9 +93,18 @@ def section(lines, first):
     return out
 
 
+def sections(lines, first, last):
+    """The section of a passage, and the first paragraph under each heading within the passage."""
+    out = set(section(lines, first))
+    for n in range(first, last + 1):
+        if lines[n - 1] is not None and ex.HEADING.match(lines[n - 1]):
+            out.update(paragraph(lines, n + 1))
+    return out
+
+
 def tables(lines, places, first, last):
     """For each table that the passage touches: its first row, the rows of the passage and the paragraph under it. An
-    unknown line may be a row, so a table goes on over it."""
+    unknown line may be a row, so a table goes on over it. A table within a cell is a part of that cell's row."""
     out = set()
     if not places:
         def inside(n):
@@ -112,11 +122,13 @@ def tables(lines, places, first, last):
     cells = {n: found.groups() for n, place in enumerate(places, 1) if place and (found := CELL.match(place))}
     for table, row in {cells[n] for n in range(first, last + 1) if n in cells}:
         within = [n for n, cell in cells.items() if cell[0] == table]
-        top = min(int(cells[n][1]) for n in within)
-        out |= {n for n in within if cells[n][1] in (row, str(top))}
         after = within[-1] + 1
         while after <= len(lines) and (after in cells or lines[after - 1] == ""):     # a table within the last cell
             after += 1
+        starts = [n for i, n in enumerate(within) if i == 0 or cells[n][1] != cells[within[i - 1]][1]]
+        for start, end in zip(starts, [*starts[1:], after]):
+            if start == starts[0] or cells[start][1] == row:
+                out.update(range(start, end))
         out.update(paragraph(lines, after))
     return out
 
@@ -125,7 +137,7 @@ def around(lines, places, first, last):
     """The numbers of the lines to print for a passage. An unknown line among them means that something may be missing. It
     is judged by its place alone, never by what it holds."""
     near = range(max(1, first - BEFORE), min(len(lines), last + AFTER) + 1)
-    return sorted({*near, *([] if places else section(lines, first)), *tables(lines, places, first, last)})
+    return sorted({*near, *([] if places else sections(lines, first, last)), *tables(lines, places, first, last)})
 
 
 def passage_text(where, item, doc, known, names, runs):
