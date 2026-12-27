@@ -31,8 +31,8 @@ CLAIM (ontology-claim/1, templates/claim.toml) is one proposal for review:
   date (YYYY-MM-DD), disposition (what they marked) and content_sha256 (what they read), and optionally note. The
   packet gives the claim's content_sha256 to copy. It covers what the packet shows of the claim: id, statement,
   inference, exception, basis, contrary and open points, and of each passage its status, source, lines, words and
-  note. So it changes with any of them, also when a source's words change or a withheld passage is shown, and stays the
-  same when only the disposition, a link, the mark or the space between words does. When a mark is not for what the
+  note. So it changes with any of them, also when a withheld passage is shown, and stays the same when only the
+  disposition, a link, the mark or the space between words does, or words of the source that the packet does not show. When a mark is not for what the
   packet shows, or its disposition is not the claim's, to_review says so. To compute the digest: make a JSON object of
   id, statement, inference (or null), exception (null, or statement and basis), basis, contrary and open_points. A
   passage holds status, and source, lines, original_wording, text_at_locator and note as far as the packet gives them;
@@ -450,9 +450,8 @@ def read_passages(tables, where, sources, note=False):
 
 def read_claim(path, sources):
     c, digest = toml_and_digest(path, "claim")
-    if digest in unreadable_links(sources):
-        raise Invalid("the claim's file is a source with restricted material, or a copy of one: write the claim in a file "
-                      "of its own")
+    if digest in {s["sha256"] for s in sources.values()}:     # it may be restricted, and a claim is no evidence for itself
+        raise Invalid("the claim's file is a recorded source, or a copy of one: write the claim in a file of its own")
     fields(c, "the claim", ("claim", "id", "statement", "disposition", "basis"),
            ("inference", "glossary", "decision", "exception", "contrary", "open_points", "mark"))
     if c["claim"] != CLAIM_VERSION:
