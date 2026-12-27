@@ -451,10 +451,14 @@ class Places(Base):
         desk = Desk(self, '1,"secret zebra seven', 'File;"', '2,Must sign;"', name="rules.csv", restricted_lines=[[1, 1]])
         self.assertIn("does not show where each record ends", desk.claim("File.", "File", (2, 2))[1])
 
+    def test_a_separator_beyond_a_withheld_line_counts_too(self):
+        desk = Desk(self, 'Pay,"open', 'Must sign,"', "secret zebra", "3;File", name="rules.csv", restricted_lines=[[3, 3]])
+        self.assertIn("does not show where each record ends", desk.claim("Pay.", "Pay", (1, 1))[1])
+
     def test_records(self):
         for lines, want in ((["a,b", '1,"x', 'y"'], [(1, 1), (2, 3)]), (["a", '"x', 'y"'], [(1, 1), (2, 3)]), (["a,b,c", "1,x"], [(1, 1), (2, 2)]),
                             (["a", "b"], [(1, 1), (2, 2)]), (['1,2;"a', 'b";3,4'], None), (["a,b", '1,"x'], None), (["a;b", '1,"x', 'y"'], None)):
-            self.assertEqual(ex.records(lines, ",;\t"), want, lines)
+            self.assertEqual(ex.records(lines, [s for s in ",;" if s in "".join(lines)] or ","), want, lines)
         self.assertEqual(ex.records(["a\tb;c", '1\t"x', 'y"'], "\t"), [(1, 1), (2, 3)])
 
     def test_a_withheld_word_does_not_change_what_is_found(self):

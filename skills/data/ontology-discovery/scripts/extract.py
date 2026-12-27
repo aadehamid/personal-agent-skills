@@ -299,16 +299,15 @@ def repeating_lines(doc, first, last, runs, names=()):
 
 def records(lines, separators):
     """The records in the lines of a table, as (first, last) from 1, or None when that is not certain. A quoted field may
-    run over several lines, and which marks quote a field depends on the separator. So each separator that occurs is
-    tried, and all of them must give the same records."""
+    run over several lines, and which marks quote a field depends on the separator. So each of separators, the ones that
+    occur in the table, is tried, and all of them must give the same records."""
     found, before = set(), csv.field_size_limit(tc.SOURCE_LIMIT)
     try:
-        for separator in [s for s in separators if any(s in line for line in lines)] or separators[:1]:
-            if lines:
-                out, reader = [], csv.reader((line + "\n" for line in lines), delimiter=separator, strict=True)
-                for _ in reader:
-                    out.append((out[-1][1] + 1 if out else 1, reader.line_num))
-                found.add(tuple(out))
+        for separator in separators:
+            out, reader = [], csv.reader((line + "\n" for line in lines), delimiter=separator, strict=True)
+            for _ in reader:
+                out.append((out[-1][1] + 1 if out else 1, reader.line_num))
+            found.add(tuple(out))
     except csv.Error:
         return None
     finally:
@@ -338,11 +337,12 @@ def table_blocks(doc, source, runs, names):
         withheld |= repeating
         seen += [n for n in range(first, last + 1) if n not in repeating]
     quoted, out, start = any('"' in doc.line(n) for n in seen), [], 0
+    separators = [s for s in doc.table if any(s in doc.line(n) for n in seen)] or doc.table[:1]
     for i in range(1, len(seen) + 1):
         if i == len(seen) or seen[i] != seen[i - 1] + 1:
             lines = [doc.line(n) for n in seen[start:i]]
             # Lines that follow a withheld one may stand within a quoted field that began there.
-            found = None if quoted and seen[start] != 1 else records(lines, doc.table)
+            found = None if quoted and seen[start] != 1 else records(lines, separators)
             if found is None:
                 found = paragraphs(lines)
                 doc.broken |= len(lines) > 1
