@@ -145,7 +145,7 @@ def either(phrases):
 
 
 def read_cues(path):
-    data = tc.read_toml(path, "cues file")
+    data, sha256 = ex.read_words(path, "cues file")
     tc.fields(data, "the cues file", ("cues", "language", *PLAIN, *GROUPS, "number_words", "units", "months"),
               ("approved_by",))
     if data["cues"] != CUES_VERSION:
@@ -153,7 +153,7 @@ def read_cues(path):
     if not isinstance(data["language"], str) or not ex.LANGUAGE.fullmatch(data["language"]):
         raise Invalid("the cues file's language must be a two- or three-letter language code, such as en")
     out = {"language": data["language"], "approved_by": tc.text(data["approved_by"], "the cues file's approved_by") if "approved_by" in data else None,
-           "file": os.path.basename(path), "sha256": hashlib.sha256(tc.read_regular(path, tc.INPUT_LIMIT)).hexdigest()}
+           "file": os.path.basename(path), "sha256": sha256}
     groups = {(kind, None): phrase_list(data[kind], f"the cues file's {kind}") for kind in PLAIN}
     for kind, meanings in GROUPS.items():
         tc.fields(data[kind], f"the cues file's {kind}", (), meanings)
@@ -456,14 +456,15 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path, author
         to_review.insert(0, ex.unapproved("cues file"))
     spans, origin = {}, {}
     if candidates_path:
-        found, sha256, items, seal = ex.read_candidates(candidates_path, sources)
+        raw, read = ex.read_json(candidates_path, "report")
+        found, sha256, items = ex.candidates_in(read, sources)
+        seal = hashlib.sha256(raw).hexdigest() if read.get("extraction") == "done" else None
         if found["id"] != chosen:
             raise Invalid("the candidates report is about another source")
         if seal is None:
             to_review.append("extraction was skipped in the candidates report, so no claim was read from it; write a "
                              "claim by hand and give it with --claim")
-        read = ex.read_json(candidates_path, "candidates report")[1]
-        if ((read.get("profile") or {}).get("patterns") or {}).get("approval") == "none":
+        if ex.is_draft(read):
             to_review.append("nobody has approved the patterns that found the candidates")
         if read["source"].get("read_sha256") != page.read_sha256:
             raise Invalid("what may be read of the source has changed since the candidates report, or an earlier "
@@ -478,6 +479,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path, author
     claim, quotes = None, []
     if claim_path:
         claim = tc.read_claim(claim_path, sources)
+        to_review += [f"the claim's open point {i}: {p}" for i, p in enumerate(claim["open_points"], 1)]
         passages = [("basis", p) for p in claim["basis"]]
         passages += [("exception basis", p) for p in (claim["exception"] or {"basis": []})["basis"]]
         for k, (what, p) in enumerate(passages, 1):

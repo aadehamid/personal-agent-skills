@@ -1,7 +1,7 @@
 # Approved patterns for local extraction (contract ontology-patterns/1). Copy it beside the sources record, replace
 # the examples with the project's own terms and cues, and have the person who approves them sign below. Run
 #   uv run --no-project --python=">=3.11" --with spacy==3.8.21 python scripts/extract.py --sources sources.toml \
-#       --patterns patterns.toml --source S1 --report candidates.json --draft-claim claim.toml
+#       --patterns patterns.toml --source S1 --authority authority.toml --report candidates.json --draft-claim claim.toml
 # A PDF source also needs --with pypdf==7.4.2 after uv run.
 # A phrase matches as words, ignoring case; an accent written as a separate mark matches the same phrase.
 # A phrase holds a letter or digit and at most 1000 characters.
@@ -9,9 +9,9 @@
 # pattern marks from its match to the end of the sentence. Every match is a candidate for review, never a fact.
 patterns = 'ontology-patterns/1'
 language = 'en'
-# Who approved the patterns: their id in the authority roster, where they may grant approve. Take the line out while nobody
-# has approved them. The report is then a draft and says so. Never write a placeholder such as 'pending'.
-approved_by = 'credit-policy-steward'
+# Who approved the patterns: their id in the authority roster, which must let them approve. Take the # away and write their
+# id once they have approved this file, not before. Until then the report is a draft and says so.
+# approved_by = 'credit-policy-steward'
 
 [[pattern]]
 id = 'term-secured-loan'

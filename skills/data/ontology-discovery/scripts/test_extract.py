@@ -177,7 +177,7 @@ class Approval(unittest.TestCase):
     def test_patterns_that_nobody_approved_give_a_draft_and_the_claim_says_so(self):
         code, out, report = self.signed(None)
         patterns = report["profile"]["patterns"]
-        self.assertEqual((code, patterns["approved_by"], patterns["approval"]), (1, None, "none"))
+        self.assertEqual((code, patterns["approved_by"], report["approval"]), (1, None, "none"))
         self.assertIn("nobody has approved the patterns file", report["to_review"][0])
         self.assertEqual(self.p.replay("c.json")[0], 0)
         claim = tomllib.loads((self.p.dir / "claim.toml").read_text(encoding="utf-8"))
@@ -196,11 +196,20 @@ class Approval(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertIn("does not let the person in the patterns file's approved_by approve", out)
         code, out, report = self.signed("steward", *roster)
-        self.assertEqual((code, report["profile"]["patterns"]["approval"]), (0, "checked"), out)
+        self.assertEqual((code, report["approval"]), (0, "checked"), out)
         self.assertNotIn("open_points", (self.p.dir / "claim.toml").read_text(encoding="utf-8"))
         code, out, report = self.signed("PENDING")
-        self.assertEqual(report["profile"]["patterns"]["approval"], "not checked")
+        self.assertEqual(report["approval"], "not checked")
         self.assertIn("APPROVAL not checked", out)
+
+    def test_a_skipped_extraction_keeps_the_draft(self):
+        self.p.patterns(language="xxx")
+        path = self.p.dir / "patterns.toml"
+        path.write_text(path.read_text(encoding="utf-8").replace('approved_by = "credit steward"\n', ""), encoding="utf-8")
+        code, out, report = self.p.extract()
+        self.assertEqual((code, report["extraction"], report["approval"]), (3, "skipped", "none"))
+        self.assertIn("nobody has approved the patterns file", " ".join(report["to_review"]))
+        self.assertIn("APPROVAL none", out)
 
 
 @NEEDS_SPACY
@@ -600,9 +609,9 @@ class Template(unittest.TestCase):
         p.source("S1", "policy.md", POLICY, restricted_lines=[[5, 5]])
         shutil.copy(HERE.parent / "templates" / "patterns.toml", p.dir / "patterns.toml")
         code, out, report = p.extract()
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 1, out)   # a draft: the template names nobody
         self.assertEqual(sorted({i["label"] for i in report["items"]}), ["claim", "exception", "term"])
-        self.assertEqual(report["profile"]["patterns"]["approved_by"], "credit-policy-steward")
+        self.assertEqual((report["profile"]["patterns"]["approved_by"], report["approval"]), (None, "none"))
 
 
 class WithoutSpacy(unittest.TestCase):

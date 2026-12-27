@@ -138,7 +138,7 @@ def score(candidates_path, sources_path, key_path, said=()):
         raise Invalid("the key, the candidates and the sources record do not name the same version of one document")
     profile = report.get("profile") if isinstance(report.get("profile"), dict) else {}
     patterns = profile.get("patterns") if isinstance(profile.get("patterns"), dict) else {}
-    if patterns.get("approval") == "none":
+    if extract.is_draft(report):
         raise Invalid("nobody has approved the patterns, so there is nothing to measure yet; have a person sign them, "
                       "and extract again")
     if same_person(patterns.get("approved_by"), key["written_by"]):

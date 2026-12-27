@@ -1,6 +1,6 @@
 # Approved words that limit a rule (contract ontology-cues/1). Copy it beside the sources record, replace the examples
 # with the words your documents use, and have the person who approves them sign below. Run
-#   uv run --no-project --python=">=3.11" python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source S1 \
+#   uv run --no-project --python=">=3.11" python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source S1 --authority authority.toml \
 #       --candidates candidates.json --report qualifiers.json
 # A PDF source also needs --with pypdf==7.4.2 after uv run.
 # A phrase matches as whole words, ignoring case. {date} stands for a date and {amount} for a number with its unit.
@@ -10,9 +10,9 @@
 # When no date or amount can be read beside a phrase, its other words still count: 'effective upon approval'.
 cues = 'ontology-cues/1'
 language = 'en'
-# Who approved the words: their id in the authority roster, where they may grant approve. Take the line out while nobody
-# has approved them. The report is then a draft and says so. Never write a placeholder such as 'pending'.
-approved_by = 'credit-policy-steward'
+# Who approved the words: their id in the authority roster, which must let them approve. Take the # away and write their
+# id once they have approved this file, not before. Until then the report is a draft and says so.
+# approved_by = 'credit-policy-steward'
 negation = ['not', 'no', 'never', 'none', 'nobody', 'no one', 'neither', 'nor', 'without', 'cannot']
 condition = ['if', 'when', 'where', 'provided that', 'as long as', 'only', 'subject to', 'until', 'before', 'after']
 exception = ['unless', 'except', 'except for', 'other than', 'with the exception of', 'does not apply', 'is exempt',

@@ -55,9 +55,9 @@ set `UV_PYTHON` to a compatible version for this session.
    Done when every file you will cite has an entry, and each permitted one names who permitted it in the request
    or the project record.
 2. **Optionally, find candidates locally.** Copy `templates/patterns.toml` and give it the project's own patterns. When a
-   person has approved them, write that person's id in `approved_by` and add `--authority authority.toml`. Until then,
+   person has approved them, write that person's id in `approved_by`. Until then,
    leave `approved_by` out: the report and the drafted claim then say that nobody approved the patterns. Run
-   `uv run --no-project --python=">=3.11" --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --report <new-file>.json --draft-claim <new-file>.toml` (PDF: add `--with pypdf==7.4.2`)
+   `uv run --no-project --python=">=3.11" --with spacy==3.8.21 python scripts/extract.py --sources sources.toml --patterns patterns.toml --source <id> --authority authority.toml --report <new-file>.json --draft-claim <new-file>.toml` (PDF: add `--with pypdf==7.4.2`)
    on one permitted original. spaCy reads only its permitted lines; the tool reads restricted files to check
    against them, and refuses the run if one is missing or changed. It gives each term, claim and exception with its
    place in the original file. Check it with `--replay <report> --sources sources.toml` (PDF: add `--with pypdf==7.4.2`), again whenever the sources
