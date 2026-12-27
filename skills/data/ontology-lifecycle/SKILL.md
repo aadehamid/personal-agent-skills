@@ -26,6 +26,9 @@ also needs `ontology-discovery`. A `rollout` item needs `rdf-store` and `ontolog
    `uv run --no-project --python=">=3.11" python scripts/check_request.py request.toml --authority authority.toml --tools tools.toml`
    with the files from ontology-engineering's templates.
    A `NOTE` names a holder whose reach the roster does not state: ask the owner, record the answer there and run again.
+   When a request has several targets and a grant names none, a `NOTE` says how to correct it: take the targets from the giver's recorded words,
+   or write `targets = 'none'` when they meant work that uses no target, such as opening web pages.
+   A `LIMIT` names a target that must stay out of an allowed action: nothing taken from it goes into that action.
    Done when it exits 0 without a `NOTE` and allows read, test and contain, or you have reported each STOP line and stopped.
 1. **Record what you were told.** When a person or a message brought this, run `watch.py report` with their words and
    the day they name. Name the item they mean, or `unwatched` when no item looks at it.
