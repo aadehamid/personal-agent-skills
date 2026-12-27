@@ -98,9 +98,9 @@ This is the agent's account. A project that uses the skills reported two effects
 These details are the agent's, under the owner's standing approval to fix reported problems. The rule that the owner approved stays: a request with several sources stops unless its grants name the sources they cover.
 
 - A grant to install, use the network, write to a tracker, delegate or make a paid call may say `targets = 'none'`. The route then allows the action and prints a `LIMIT` for each target that the action has no grant on: nothing from that target may go into it. A person or an agent keeps to the limit; the tool cannot enforce it.
-- The grant has to say `'none'`. A grant without `targets` still stops the route, because the tool cannot know whether the giver meant that a source may be sent out.
+- The grant has to say `'none'`. In a request with several targets, a grant without `targets` still stops the route, because the tool cannot know whether the giver meant that a source may be sent out. With one target, it still covers that target, as the amendment above says.
 - Only a holder whom the roster does not limit to named files can give such a grant. No other action may have one, since reading, drafting and the rest act on targets.
-- When a grant names no targets, the route no longer adds `missing authority` for the same action. A `NOTE` says when the rule came in and how to correct the request.
+- When a grant names no targets, the route no longer adds `missing authority` for the same action on the targets that the giver may grant on. A `NOTE` says when the rule came in and how to correct the request.
 - The report is now `ontology-route/2`, because a program that reads the allowed actions has to read the limits too. `ontology-request/1` keeps its name: every request that was valid is still valid, and an older copy of `request.py` refuses `'none'` with exit 2.
 
 Not chosen: reading a grant without targets as covering every target when the roster has one holder. That holder may have said yes to one source only, and the request would not show it.

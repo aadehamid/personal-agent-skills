@@ -357,6 +357,10 @@ class Sources(TwoSources):
         self.assertIn("targets = ['path', ...]", report["notes"][0])
         del self.request["grant"][2]            # draft: nobody granted it
         self.assertEqual(self.stopped("missing authority: draft")["stops"][-1], "missing authority: draft")
+        self.request["grant"][0]["targets"] = ["a/terms.md"]      # read is named for one, and missing on the other
+        self.assertEqual(self.route()[1]["stops"], [
+            "grant 2 names no targets: say on which of the 2 targets lead grants extract",
+            "missing authority: read on b/terms.md", "missing authority: draft"])
         for g in self.request["grant"]:
             g["targets"] = ["a/terms.md", "b/terms.md"]
         self.request["grant"].append({**grant("draft"), "targets": ["a/terms.md", "b/terms.md"]})
@@ -451,6 +455,24 @@ class ClearOfTargets(TwoSources):
         self.assertEqual(self.stopped("write targets = 'none'")["stops"],
                          ["grant 7 names no targets: say on which of the 2 targets owner grants network, or write "
                           "targets = 'none' if nothing from them goes into it"])
+
+    def test_a_limited_holder_is_not_told_to_write_what_the_roster_forbids(self):
+        self.roster["holder"][0]["may_grant"].append("network")
+        self.request["grant"][-1] = grant("network", "steward-a")
+        self.assertEqual(self.route()[1]["stops"], [
+            "grant 7 names no targets: say on which of the 2 targets steward-a grants network",
+            "missing authority: network on b/terms.md"])
+        self.roster["holder"][0]["targets"] = ["c/"]
+        stops = self.route()[1]["stops"]
+        self.assertIn("unknown authority: steward-a may not grant network on any of the 2 targets", stops)
+        self.assertIn("missing authority: network", stops)
+
+    def test_with_one_source_a_grant_without_targets_covers_it(self):
+        self.request["target"] = self.request["target"][:1]
+        del self.request["grant"][-1]["targets"]
+        self.request["grant"] = self.give("steward-a", "a/terms.md") + self.request["grant"][-1:]
+        code, report = self.route()
+        self.assertEqual((code, "network" in report["allowed"], report["limits"]), (0, True, []))
 
     def test_other_words_and_an_empty_list_are_refused(self):
         for value in ("None", "all", "", []):

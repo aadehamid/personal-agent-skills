@@ -74,7 +74,7 @@ documents. If you want none of that, add: "Stay offline."
 ## How a route is decided
 
 Each kind needs some actions and permits a fixed set: new work needs read, extract and draft, and may also test;
-a review needs read and test and permits nothing else; a change needs read, draft and test, and may propose,
+a review needs read and test, and may do nothing else to the ontology; a change needs read, draft and test, and may propose,
 approve, release and deploy; an incident needs read, test and contain, and may approve and release. Installing,
 network fetches, tracker writes, delegation and paid calls are never needed, and any kind may have them only
 when asked for and granted. An action is allowed only when the request asks for it, the kind permits it, and
@@ -83,7 +83,8 @@ missing entry skill included, allows nothing.
 
 With more than one target, each grant names the targets it covers. An action that needs no target, such as opening
 web pages, may be granted with `targets = 'none'`. The route then allows it and prints a `LIMIT` for each target that
-the action has no grant on: nothing from that target may go into it. Only a holder whom the roster does not limit to
+the action has no grant on: nothing from that target may go into it. With one target, a grant without `targets` covers that target, so write
+`'none'` there too when the giver meant only work that uses no target. Only a holder whom the roster does not limit to
 named files can give such a grant, and it fits only the five actions that a kind never needs. The roster can limit a holder to files and
 folders, so that the steward of one source cannot grant on another's. The tool cannot know that a limit was
 forgotten: when the roster has several holders and the entry of one named in a grant has no
@@ -105,8 +106,9 @@ CrossHair confirms over all paths, for every kind and action and whether it is r
 validly, that the action is allowed exactly when all three hold and the kind permits it
 (one contract per kind, such as `test_route.review_never_widens`, run by `scripts/check.sh`). A fifth contract,
 `each_target_needs_its_own_grant`, confirms for two targets that an action is allowed exactly when the kind permits it and
-it is granted on both. A sixth, `only_an_optional_action_runs_clear_of_the_targets`, confirms that a grant with
-`targets = 'none'` allows an optional action and no other. A test enumerates every set of up to three
+it is granted on both. A sixth, `only_an_optional_action_runs_clear_of_the_targets`, confirms that
+a checked grant with `targets = 'none'` allows an optional action and no other. Unit tests cover the rest: reading the
+grant, the roster's limits and the `LIMIT` lines. A test enumerates every set of up to three
 actions with every combination of those flags, 769,216 cases, and checks that any stop allows nothing. Another does the same for every pair of actions
 on two targets, 23,296 cases.
 

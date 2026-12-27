@@ -13,7 +13,8 @@ Three files go in, all TOML, and nothing is written:
              actions asked for, the grants held, and optionally an interview and properties to verify. A grant
              names its action, who gave it and the targets it covers. With one target, the names may be left out.
              An action that can run without a target (install, network, tracker-write, delegate, paid-call) may be
-             granted with targets = 'none': the action is allowed, and nothing from a target may go into it.
+             granted with targets = 'none': the action is allowed, and nothing may go into it from a target on
+             which nobody granted it.
   AUTHORITY  (ontology-authority/1, templates/authority.toml) who may grant which actions, and optionally on
              which targets (files, or folders that end in '/'; 'all' says that the owner means every one). A
              grant from someone outside this roster, or for an action or a target its giver may not grant, is
@@ -340,7 +341,7 @@ def assess(req, roster, tools, serving=None):
     only its own kinds, and sends any other request back to the coordinator."""
     kind = req["kind"]
     refused, notes, held = [], [], {t["path"]: set() for t in req["targets"]}
-    unnamed, clear = set(), set()
+    unnamed, clear = False, set()
     for i, (act, giver, named) in enumerate(req["grants"], 1):
         if giver in roster and not roster[giver]["stated"] and len(roster) > 1:
             note = (f"{giver} may grant on every target, because the roster names no targets for them; ask the owner, "
@@ -351,9 +352,17 @@ def assess(req, roster, tools, serving=None):
         elif act not in roster[giver]["actions"]:
             refused.append(f"unknown authority: {giver} may not grant {act}")
         elif named is None and len(held) > 1:
-            unnamed.add(act)
+            reach = roster[giver]["targets"]
+            may = [path for path in held if reaches(reach, path)]
+            if not may:
+                refused.append(f"unknown authority: {giver} may not grant {act} on any of the {len(held)} targets")
+                continue
+            unnamed = True
             refused.append(f"grant {i} names no targets: say on which of the {len(held)} targets {giver} grants {act}"
-                           + (", or write targets = 'none' if nothing from them goes into it" if act in OPTIONAL else ""))
+                           + (", or write targets = 'none' if nothing from them goes into it"
+                              if act in OPTIONAL and reach is None else ""))
+            for path in may:        # this stop asks for the targets, so no other stop says that the action is missing there
+                held[path].add(act)
         elif named == ():
             if roster[giver]["targets"] is None:
                 clear.add(act)
@@ -368,8 +377,6 @@ def assess(req, roster, tools, serving=None):
                     refused.append(f"unknown authority: {giver} may not grant {act} on {path}")
     requested = set(NEEDS[kind]) | set(req["actions"])
     allowed, stops = decide(kind, requested, held, refused, clear)
-    # The giver did grant these: what is missing is the targets, and the grant's own stop says so.
-    stops = [s for s in stops if s not in {f"missing authority: {act}" for act in unnamed}]
     if unnamed:
         notes.append("since 26 December 2026, each grant in a request with several targets names the ones it covers, so a "
                      "request that was ready before can stop now: add targets = ['path', ...] to the grant, with the "
