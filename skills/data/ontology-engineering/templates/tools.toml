@@ -3,7 +3,7 @@
 # own claims. Nothing is installed for you. For a skill linked from its repository, the version is the commit:
 #   git -C <skill folder> rev-parse HEAD
 # scripts/check_tools.py compares these versions with what is installed. Run it when you resume, and after an update.
-# For a skill from a staged package, it is the commit in the package's candidate.json.
+# For a skill from a staged package, it is the whole commit in the package's candidate.json.
 tools = 'ontology-tools/1'
 
 # Skills that serve requests: ontology-discovery or ontology (new work), ontology-validation (review),

@@ -181,12 +181,24 @@ class Checkout(Host):
         self.put("skills/ontology/SKILL.md", "Edited.\n")
         out = self.check(self.profile(ontology=self.first))[1]
         self.assertEqual(out[-2], "NEXT commit or undo the changes that are not committed: they have no version to record")
+        self.commit("Edit")
+        self.put("skills/ontology/SKILL.md", "# ontology\n")
+        code, out, _ = self.check(self.profile(ontology=self.first))
+        self.assertIn("; the skill's files are the same, with changes that are not committed", out[0])
+        self.assertEqual((code, out[-1].split(":")[0]), (0, "NEXT commit or undo the changes that are not committed"))
 
     @unittest.skipIf(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a file that this account may not read")
     def test_a_file_that_does_not_count_is_not_read(self):
         self.put("skills/ontology/__pycache__/x.pyc", "x")
         (self.skills / "ontology" / "__pycache__" / "x.pyc").chmod(0)
         self.assertEqual(self.check(self.profile(ontology=self.first))[0], 0)
+        closed = self.skills / "ontology" / "__pycache__"
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        self.put(".gitignore", "licensed/\n")
+        self.put("skills/ontology/licensed/a.md", "x")
+        (self.skills / "ontology" / "licensed" / "a.md").chmod(0)
+        self.assertEqual(self.check(self.profile(ontology=self.first))[1][0], f"SAME ontology: {self.first[:12]}; 1 local file that git ignores")
         self.put("skills/ontology/note.md", "x")
         (self.skills / "ontology" / "note.md").chmod(0)
         self.assertEqual(self.check(self.profile(ontology=self.first))[1][0], "UNKNOWN ontology: a file of the installed copy cannot be read")
@@ -279,12 +291,14 @@ class Package(Host):
     def test_a_staged_package_gives_its_own_version(self):
         package = self.package()
         self.assertEqual(self.check(self.profile(ontology="c" * 40), package / "skills")[:2], (0, [f"SAME ontology: {self.THIS}", "NOT LISTED ontology-validation: installed, and the profile does not name it"]))
-        code, out, _ = self.check(self.profile(ontology="1.3.0"), package / "skills")
-        self.assertEqual((code, out[0]), (1, f"CHANGED ontology: recorded 1.3.0, installed {self.THIS}"))
-        code, out, _ = self.check(self.profile(ontology="1.4.0"), package / "skills")
-        self.assertEqual((code, out[0]), (1, f"UNKNOWN ontology: installed {self.THIS}; another package may have the same version, so record the commit"))
+        code, out, _ = self.check(self.profile(ontology="d" * 40), package / "skills")
+        self.assertEqual((code, out[0]), (1, f"CHANGED ontology: recorded {'d' * 40}, installed {self.THIS}"))
+        for version in ("1.4.0", "1.3.0", "main", "--help", "c" * 12):
+            code, out, _ = self.check(self.profile(ontology=version), package / "skills")
+            self.assertEqual((code, out[0]), (1, f"UNKNOWN ontology: installed {self.THIS}; another package may have the same version, so record the whole commit"))
         (package / "skills" / "ontology" / "SKILL.md").write_text("Edited.\n", encoding="utf-8")
-        code, out, _ = self.check(self.profile(ontology="c" * 12), package / "skills")
+        code, out, _ = self.check(self.profile(ontology="c" * 40), package / "skills")
+        self.assertTrue(out[-2].startswith("NEXT install the package again"), out)
         self.assertEqual((code, out[0]), (1, f"CHANGED ontology: installed {self.THIS}; 1 file differs from the package's own list"))
 
     def package(self, **changes):
@@ -303,8 +317,8 @@ class Package(Host):
             self.assertTrue(out[0].startswith("UNKNOWN ontology: "), out)
         (self.dir / "package" / "candidate.json").write_text("[" * 100000, encoding="utf-8")
         self.assertTrue(self.check(self.profile(ontology="1.4.0"), self.dir / "package" / "skills")[1][0].startswith("UNKNOWN "))
-        out = self.check(self.profile(ontology="1.4.0"), self.package(version="1.0\nSAME ontology: 1.4.0") / "skills")[1]
-        self.assertEqual(out[0], "CHANGED ontology: recorded 1.4.0, installed 1.0?SAME ontology: 1.4.0 from commit cccccccccccc")
+        out = self.check(self.profile(ontology="d" * 40), self.package(version="1.0\nSAME ontology: 1.4.0") / "skills")[1]
+        self.assertEqual(out[0], f"CHANGED ontology: recorded {'d' * 40}, installed 1.0?SAME ontology: 1.4.0 from commit cccccccccccc")
 
     def test_a_record_beside_a_checkout_does_not_stand_for_it(self):
         self.put("skills/ontology/SKILL.md", "Edited.\n")

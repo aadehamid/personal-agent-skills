@@ -32,7 +32,7 @@ own .git are left out, and file modes do not count.
 
 Exit 0: every listed skill is SAME or MOVED. Exit 1: at least one is CHANGED, MISSING or UNKNOWN: read what changed,
         route each open request again, and then record the installed versions. An edit that is not committed has no
-        version to record: commit it or undo it first. Exit 2: the profile is not valid, or the folder cannot be read.
+        version to record: commit it or undo it first, or install the package again. Exit 2: the profile is not valid, or the folder cannot be read.
 """
 import argparse
 import hashlib
@@ -49,9 +49,11 @@ if str(Path(__file__).parent) not in sys.path:
 import request  # noqa: E402
 
 COMMIT = re.compile(r"[0-9a-f]{7,64}")
+WHOLE_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 SUBJECTS = 10
 PACKAGE = "ontology-candidate/1"
 NOT_COMMITTED = "with changes that are not committed"
+OWN_LIST = "from the package's own list"
 
 
 def git(folder, *args, give=b""):
@@ -99,21 +101,25 @@ def files_at(folder, commit, prefix):
 
 
 def files_in(folder):
-    """The content of each installed file. A link inside the skill counts as the text of where it leads."""
-    out = {}
-    for at, folders, names in os.walk(folder, onerror=stop):
+    """The path of each installed file that counts, and of each folder that cannot be listed. Nothing is read yet."""
+    out = set()
+
+    def add(path):
+        short = os.path.relpath(path, folder).replace(os.sep, "/")
+        if compared(short):
+            out.add(short)
+    for at, folders, names in os.walk(folder, onerror=lambda error: add(error.filename)):
         links = [name for name in folders if os.path.islink(os.path.join(at, name))]
+        folders[:] = [name for name in folders if name not in ("__pycache__", ".git")]
         for name in names + links:
-            path = os.path.join(at, name)
-            short = os.path.relpath(path, folder).replace(os.sep, "/")
-            if compared(short):
-                out[short] = (os.fsencode(os.readlink(path).replace(os.sep, "/")) if os.path.islink(path)
-                              else Path(path).read_bytes())
+            add(os.path.join(at, name))
     return out
 
 
-def stop(error):
-    raise error
+def content(folder, path):
+    """The bytes of an installed file. A link counts as the text of where it leads."""
+    path = folder / path
+    return os.fsencode(os.readlink(path).replace(os.sep, "/")) if path.is_symlink() else path.read_bytes()
 
 
 def is_blob(data, oid):
@@ -122,10 +128,10 @@ def is_blob(data, oid):
     return make(b"blob %d\0" % len(data) + data).hexdigest() == oid
 
 
-def differing(installed, wanted, same):
+def differing(folder, installed, wanted, same):
     """How many files are in one of the two only, or differ."""
-    return sum(path not in installed or path not in wanted or not same(installed[path], wanted[path])
-               for path in installed.keys() | wanted.keys())
+    return len(installed ^ wanted.keys()) + sum(not same(content(folder, path), wanted[path])
+                                                for path in installed & wanted.keys())
 
 
 def files_differ(count):
@@ -138,7 +144,7 @@ def packaged(folder):
     try:
         lock = json.loads((folder.parent.parent / "candidate.json").read_text(encoding="utf-8"))
         if lock["format"] != PACKAGE or folder.name not in lock["skills"] or not (
-                isinstance(lock["version"], str) and COMMIT.fullmatch(lock["commit"])):
+                isinstance(lock["version"], str) and WHOLE_COMMIT.fullmatch(lock["commit"])):
             return None
         prefix = f"skills/{folder.name}/"
         listed = {path.removeprefix(prefix): about["sha256"] for part in ("files", "external_files")
@@ -150,11 +156,14 @@ def packaged(folder):
 
 def compare(folder, recorded):
     """The state of one installed skill against its recorded version, and lines on what a person needs to know of it."""
-    folder = folder.resolve()
     try:
-        installed = files_in(folder)
+        return compare_files(folder.resolve(), recorded)
     except OSError:
         return "UNKNOWN", ["a file of the installed copy cannot be read"]
+
+
+def compare_files(folder, recorded):
+    installed = files_in(folder)
     prefix, head = git(folder, "rev-parse", "--show-prefix"), git(folder, "rev-parse", "--verify", "HEAD^{commit}")
     prefix, head = (prefix or "").rstrip("\n"), (head or "").strip()
     now = files_at(folder, head, prefix) if head else {}
@@ -169,17 +178,18 @@ def compare(folder, recorded):
     if then is None:
         return "UNKNOWN", [f"installed {head[:12]}; git cannot list the skill's files at the recorded commit"]
     between = f"recorded {commit[:12]}, installed {head[:12]}"
-    local = ignored(folder, installed.keys() - then.keys() - now.keys())
-    installed = {path: data for path, data in installed.items() if path not in local}
+    local = ignored(folder, installed - then.keys() - now.keys())
+    installed -= local
     beside = f"; {len(local)} local file{'s' * (len(local) != 1)} that git ignores" if local else ""
-    count = differing(installed, then, is_blob)
+    if any(not os.access(folder / path, os.R_OK) for path in installed - then.keys()):
+        raise PermissionError
+    count = differing(folder, installed, then, is_blob)
+    if not count and head == commit:
+        return "SAME", [head[:12] + beside]
+    edits = f", {NOT_COMMITTED}" if differing(folder, installed, now, is_blob) else ""
     if not count:
-        return ("SAME", [head[:12] + beside]) if head == commit else (
-            "MOVED", [f"{between}; the skill's files are the same{beside}"])
-    what = f"{between}; {files_differ(count)}"
-    if differing(installed, now, is_blob):
-        what += f", {NOT_COMMITTED}"
-    return "CHANGED", [what + beside, *subjects(folder, commit, head, ""), *subjects(folder, head, commit, "not in the installed copy: ")]
+        return "MOVED", [f"{between}; the skill's files are the same{edits}{beside}"]
+    return "CHANGED", [f"{between}; {files_differ(count)}{edits}{beside}", *subjects(folder, commit, head, ""), *subjects(folder, head, commit, "not in the installed copy: ")]
 
 
 def ignored(folder, paths):
@@ -201,12 +211,12 @@ def compare_package(folder, recorded, installed):
     if package is None:
         return "UNKNOWN", ["the installed copy is in no git checkout and no staged package, so it has no version to compare"]
     version, commit, listed = package
-    count = differing(installed, listed, lambda data, sha256: hashlib.sha256(data).hexdigest() == sha256)
-    edited = f"{files_differ(count)} from the package's own list"
+    count = differing(folder, installed, listed, lambda data, sha256: hashlib.sha256(data).hexdigest() == sha256)
+    edited = f"{files_differ(count)} {OWN_LIST}"
     this = f"{version} from commit {commit[:12]}"
-    if recorded == version:
-        return "UNKNOWN", [f"installed {this}; another package may have the same version, so record the commit"]
-    if not (COMMIT.fullmatch(recorded) and commit.startswith(recorded)):
+    if not WHOLE_COMMIT.fullmatch(recorded):
+        return "UNKNOWN", [f"installed {this}; another package may have the same version, so record the whole commit"]
+    if recorded != commit:
         return "CHANGED", [f"recorded {recorded}, installed {this}" + (f"; {edited}" if count else "")]
     return ("CHANGED", [f"installed {this}; {edited}"]) if count else ("SAME", [this])
 
@@ -227,6 +237,8 @@ def check(tools, skills):
         out += [f"NOT CHECKED {section} {name}: recorded {version}" for name, version in tools[section].items()]
     if any(NOT_COMMITTED in line for line in out):
         out.append("NEXT commit or undo the changes that are not committed: they have no version to record")
+    if any(OWN_LIST in line for line in out):
+        out.append("NEXT install the package again, or record what was edited in it: an edited copy has no version to record")
     if not good:
         out.append("NEXT read what changed, route each open request again, and then record the installed versions")
     return out, good
