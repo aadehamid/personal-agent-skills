@@ -109,3 +109,15 @@ This is the agent's account. A project that uses the skill had its claims marked
 - When the packet shows something else, or the disposition is not the one marked, `to_review` says so. No new disposition is needed: a redrafted claim is one whose mark is out of date.
 - A claim without a mark is treated as before, so no existing claim changes its result.
 - The tool cannot tell whether the named person gave the mark, and a mark approves nothing. The packet and the console say both beside each mark. The line for a claim in a run of many says only that a mark is out of date. A new version of a source leaves the mark as it is when the packet shows the same words.
+
+## Amendment, 27 December 2026: the index of claims is generated
+
+This is the agent's account. A project that uses the skill kept sentences about its claims by hand: a count by disposition, a range of ids, which claims cite which source. Each was true when it was written. Later claims made them wrong, and reviewers held two pull requests for it and asked for changes in four more review rounds.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- `scripts/claim_index.py` writes the index from the report of a trace of all the claims. It reads no source and no claim file, so it shows nothing that the trace withholds.
+- `--check` tells whether a written index is still current, for the project's check script. The index is as current as the report it is made from, so the check traces the claims first.
+- `--write` replaces only a file that the tool wrote before.
+- For a PDF the index gives the pages that hold a cited passage. The project asked for the chapters. The report does not hold them, and a file does not always say where its chapters start.
+- The skill now tells the agent to link to the index, and to keep counts, ranges and lists of coverage out of other documents.

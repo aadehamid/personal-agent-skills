@@ -209,6 +209,13 @@ set `UV_PYTHON` to a compatible version for this session.
    trace then says that the claim needs a new one, and nobody takes the old mark for the new words.
    Done when every `to_review` line is in your summary, every mark given is in its claim, and you have called nothing
    approved.
+13. **Generate the index of claims.** When a project keeps its claims as files, trace all of them in one run
+   (`--claims`, step 11), and write the index from that report:
+   `uv run --no-project --python=">=3.11" python scripts/claim_index.py --packets <the report>.json --write <index>.md`
+   It holds the counts by disposition, what each claim cites, and which claims cite each source, with the pages of a PDF.
+   Run it again when a claim or a source changes. In the project's check script, run the trace to a new report and then
+   the same command with `--check` in place of `--write`.
+   Done when `--check` exits 0 on a report of all the claims as they are now.
 
 ## Rules
 
@@ -221,6 +228,9 @@ set `UV_PYTHON` to a compatible version for this session.
   line. Where the source breaks a line, write one space, and cite every line the words are on: `lines = [1, 2]` for
   words that start on line 1 and end on line 2. When the check reports a mismatch, fix the quote or the lines from the source. Never edit the source to
   match the quote.
+- **Point at the index; do not retell it.** Leave counts, ranges of claim ids and lists of what a claim or a source
+  covers out of other documents, and link to the generated index. When a document must say what was read, name the claims
+  that show it. A source that no claim cites may have been read all the same: say who read what, and when.
 - **Unreadable stays unresolved.** A missing or changed file, lines past the end, or bytes that are not text
   produce no wording. Report them as unresolved, and never reconstruct the words yourself.
 - **The original is authoritative.** A compiled copy whose words differ from the original's in any way is
