@@ -72,6 +72,16 @@ The agent put the last question once more, and the owner answered:
 
 > i confirm the entire design. i hope we tested all these cases to make sure ghey will work as advertised
 
+## 25 December 2026, on Windows
+
+The agent asked:
+
+> **Windows:** do you run agents on Windows? If not, I'll record that test as not needed.
+
+The owner answered:
+
+> i do run agents on windows to run the things I build on this machine eventually. I am not sure we have to test Entire on window though.
+
 ## 26 December 2026, on the script for the Cursor app
 
 The agent reported that tests 12 and 13 had passed, and named the limits of the script. One of them was:
