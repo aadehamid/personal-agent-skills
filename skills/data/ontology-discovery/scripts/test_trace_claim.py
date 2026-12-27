@@ -335,9 +335,10 @@ class Many(unittest.TestCase):
         self.p.source("R1", "closed.md", "NOT IN THIS RUN C1 names\n", access="restricted")
         self.sources = self.p.write_sources()
         self.add("claims/a.toml", "C1", inference="C2 says yes.")
+        self.add("claims/b.toml", "C4", inference="C3 says no.")
         code, out, err, report = self.trace(self.p.dir / "claims", flags=["--quotations"])
         self.assertEqual((code, err), (0, ""))
-        self.assertNotIn("NOT IN THIS RUN", out)
+        self.assertEqual([line for line in out.splitlines() if line.startswith("NOT")], ["NOT IN THIS RUN C4 names the claim C3"])
         self.assertEqual(report["claims"][0]["names_claims"], ["C2"])
 
     def test_each_packet_is_the_one_a_run_of_its_own_gives(self):
