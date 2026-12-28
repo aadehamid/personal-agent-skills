@@ -604,7 +604,7 @@ def match(profile_path, matcher_path, sources_path, chosen, report_path):
         raise Invalid("a label or another value in the matcher, or the source's id, title or version, repeats "
                       "restricted material; ask the steward to exclude the label or to reword the value; nothing was "
                       "written")
-    skipped, to_review = extract.withheld_notes(source, sources, withheld_lines, elsewhere)
+    skipped, to_review = extract.withheld_notes(source, sources, withheld_lines, elsewhere, doc.broken)
     report = {"terms": REPORT_VERSION,
               "source": {"id": source["id"], "title": source["title"], "version": source["version"],
                          "sha256": doc.sha256},
