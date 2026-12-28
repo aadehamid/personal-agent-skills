@@ -55,7 +55,8 @@ SUBJECTS = 10
 PACKAGE = "ontology-candidate/1"
 NOT_COMMITTED = "with changes that are not committed"
 OWN_LIST = "from the package's own list"
-NAMED = re.compile(rb"\A---\r?\n(?:.*\n)*?name:[ \t]*[\"']?([a-z0-9-]+)")
+HEADER = re.compile(rb"\A(?:\xef\xbb\xbf)?---[ \t]*\r?\n(.*?)^---[ \t]*\r?$", re.DOTALL | re.MULTILINE)
+NAMED = re.compile(rb"""^(["']?)name\1[ \t]*:[ \t]*(["']?)([A-Za-z0-9][A-Za-z0-9_-]*)\2[ \t]*(?:[ \t]#.*)?\r?$""", re.MULTILINE)
 
 
 def git(folder, *args):
@@ -152,7 +153,10 @@ def packaged(folder):
     if folder.parent.name != "skills":
         return None
     try:
-        lock = json.loads(content(folder.parent.parent, "candidate.json")[1].decode("utf-8"))
+        path = folder.parent.parent / "candidate.json"      # a link to the list is as good as the list
+        if not path.is_file():      # a pipe or a device could keep the check waiting
+            return None
+        lock = json.loads(path.read_bytes().decode("utf-8"))
         if lock["format"] != PACKAGE or folder.name not in lock["skills"] or not (
                 isinstance(lock["version"], str) and WHOLE_COMMIT.fullmatch(lock["commit"])):
             return None
@@ -164,14 +168,24 @@ def packaged(folder):
     return lock["version"], lock["commit"], {path: about for path, about in listed.items() if compared(path)}
 
 
+def name_in(skill):
+    """The name in the header of a SKILL.md, or None. The text below the header is never searched."""
+    header = HEADER.match(skill)
+    named = header and NAMED.search(header[1])
+    return named[3].decode("ascii") if named else None
+
+
 def compare(folder, recorded):
     """The state of one installed skill against its recorded version, lines on what a person needs to know of it, and,
     when it was edited, which kind of edit."""
     try:
-        named = NAMED.search(content(folder.resolve(), "SKILL.md")[1])
-        if named and named[1].decode("ascii") != folder.name:
-            return "UNKNOWN", [f"its SKILL.md is that of another skill, {named[1].decode('ascii')}"]
-        return compare_files(folder.resolve(), recorded)
+        real = folder.resolve()
+        named = name_in(content(real, "SKILL.md")[1])
+        if named not in (None, folder.name):
+            return "UNKNOWN", ["its SKILL.md gives the name of another skill"]
+        if named is None and real.name != folder.name:
+            return "UNKNOWN", ["it is a link to a folder of another name, whose SKILL.md gives no name that can be read"]
+        return compare_files(real, recorded)
     except OSError:
         return "UNKNOWN", ["a file of the installed copy cannot be read"]
 
@@ -209,8 +223,11 @@ def compare_files(folder, recorded):
 
 
 def ignored(folder, paths):
-    """The files among these that the checkout's rules tell git to ignore."""
-    return set((git(folder, "ls-files", "-z", "--others", "--ignored", "--exclude-standard") or "").split("\0")) & paths
+    """The files among these that the checkout's rules tell git to ignore. Git names an ignored checkout inside this one
+    by its folder alone, with a slash at the end."""
+    listed = set((git(folder, "ls-files", "-z", "--others", "--ignored", "--exclude-standard") or "").split("\0"))
+    checkouts = tuple(path for path in listed if path.endswith("/"))
+    return {path for path in paths if path in listed or path.startswith(checkouts)}
 
 
 def subjects(folder, before, after, note):
@@ -230,7 +247,8 @@ def compare_package(folder, recorded, installed):
     edited = f"{files_differ(count)} {OWN_LIST}"
     this = f"{version} from commit {commit[:12]}"
     if not WHOLE_COMMIT.fullmatch(recorded):
-        return "UNKNOWN", [f"installed {this}; another package may have the same version, so record the whole commit"]
+        return "UNKNOWN", [f"installed {this}; " + (
+            edited if count else "another package may have the same version, so record the whole commit")], count and OWN_LIST
     if recorded != commit:
         return "CHANGED", [f"recorded {recorded}, installed {this}" + (f"; {edited}" if count else "")], count and OWN_LIST
     return ("CHANGED", [f"installed {this}; {edited}"], OWN_LIST) if count else ("SAME", [this])

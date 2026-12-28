@@ -49,6 +49,12 @@ class Host(unittest.TestCase):
         self.git("commit", "-q", "-m", subject)
         return self.git("rev-parse", "HEAD").strip()
 
+    def link(self, path, to):
+        try:
+            path.symlink_to(to, target_is_directory=to.is_dir())
+        except OSError:
+            self.skipTest("this account may not make links")
+
     def profile(self, **versions):
         path = self.dir / "tools.toml"
         path.write_text("tools = 'ontology-tools/1'\n" + "".join(
@@ -199,9 +205,54 @@ class Checkout(Host):
     def test_a_folder_that_holds_another_skill_is_not_the_same(self):
         self.put("skills/ontology/SKILL.md", "---\nname: ontology-validation\n---\n")
         now = self.commit("Put another skill there")
-        self.assertEqual(self.check(self.profile(ontology=now))[1][0], "UNKNOWN ontology: its SKILL.md is that of another skill, ontology-validation")
+        self.assertEqual(self.check(self.profile(ontology=now))[1][0], "UNKNOWN ontology: its SKILL.md gives the name of another skill")
         self.put("skills/ontology/SKILL.md", "---\ndescription: x\nname: 'ontology'\n---\n")
         self.assertEqual(self.check(self.profile(ontology=self.commit("Put it back")))[1][0].split(" ")[0], "SAME")
+
+    def test_a_link_to_another_skill_is_not_the_same(self):
+        for text in ("# ontology-validation\n", '---\n"name": ontology-validation\n---\n', "---\nname: >\n  x\n---\n",
+                     "---\ndescription: x\n---\nname: ontology\n"):
+            with self.subTest(text):
+                self.put("skills/ontology-validation/SKILL.md", text)
+                self.git("commit", "-q", "--allow-empty", "-am", "x")
+                now = self.git("rev-parse", "HEAD").strip()
+                agent = Path(tempfile.mkdtemp(dir=self.dir))
+                self.link(agent / "ontology", self.skills / "ontology-validation")
+                code, out, _ = self.check(self.profile(ontology=now), agent)
+                self.assertEqual((code, out[0].split(":")[0]), (1, "UNKNOWN ontology"), out)
+
+    def test_a_link_to_the_skill_under_another_folder_name_is_the_same(self):
+        self.put("skills/store/SKILL.md", "---\nname: ontology   # ours\n---\n")
+        now = self.commit("Add a store")
+        agent = self.dir / "agent"
+        agent.mkdir()
+        self.link(agent / "ontology", self.skills / "store")
+        code, out, _ = self.check(self.profile(ontology=now), agent)
+        self.assertEqual((code, out[0]), (0, f"SAME ontology: {now[:12]}"))
+
+    def test_only_the_header_names_a_skill_and_no_word_of_the_file_is_shown(self):
+        for text, state in (("---\ndescription: x\n---\nname: private-token\n", "SAME"), ("---\nname: private-token\n---\n", "UNKNOWN"),
+                            ("---\nmetadata:\n  name: private-token\n---\n", "SAME"), ("---\r\nname: \"ontology\"\r\n---\r\n", "SAME")):
+            with self.subTest(text):
+                (self.skills / "ontology" / "SKILL.md").write_bytes(text.encode())
+                out = self.check(self.profile(ontology=self.commit("x")))[1]
+                self.assertEqual(out[0].split(" ")[0], state, out)
+                self.assertNotIn("private", "".join(out))
+
+    def test_a_name_with_an_underscore_is_read_whole(self):
+        self.put("skills/my_skill/SKILL.md", "---\nname: my_skill\n---\n")
+        now = self.commit("Add a skill")
+        path = self.profile()
+        path.write_text(f"tools = 'ontology-tools/1'\n[[skill]]\nname = 'my_skill'\nversion = '{now}'\n", encoding="utf-8")
+        self.assertEqual(self.check(path)[1][0], f"SAME my_skill: {now[:12]}")
+
+    def test_an_ignored_checkout_inside_the_skill_is_no_change(self):
+        self.put(".gitignore", "local/\n")
+        now = self.commit("Ignore local files")
+        self.put("skills/ontology/local/a", "x")
+        self.git("init", "-q", at=self.skills / "ontology" / "local")
+        code, out, _ = self.check(self.profile(ontology=now))
+        self.assertEqual((code, out[0]), (0, f"SAME ontology: {now[:12]}; 1 local file that git ignores"))
 
     def test_an_odd_name_does_not_hide_which_files_git_ignores(self):
         self.put(".gitignore", "local/\n")
@@ -346,6 +397,15 @@ class Package(Host):
         code, out, _ = self.check(self.profile(ontology="c" * 40), package / "skills")
         self.assertTrue(out[-2].startswith("NEXT install the package again"), out)
         self.assertEqual((code, out[0]), (1, f"CHANGED ontology: installed {self.THIS}; 1 file differs from the package's own list"))
+        code, out, _ = self.check(self.profile(ontology="c" * 12), package / "skills")
+        self.assertEqual((code, out[0]), (1, f"UNKNOWN ontology: installed {self.THIS}; 1 file differs from the package's own list"))
+        self.assertTrue(out[-2].startswith("NEXT install the package again"), out)
+
+    def test_a_link_to_the_package_record_is_followed(self):
+        package = self.package()
+        (package / "candidate.json").rename(package / "manifest")
+        self.link(package / "candidate.json", package / "manifest")
+        self.assertEqual(self.check(self.profile(ontology="c" * 40), package / "skills")[1][0], f"SAME ontology: {self.THIS}")
 
     def package(self, **changes):
         package = self.dir / "package"
