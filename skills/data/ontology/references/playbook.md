@@ -166,7 +166,8 @@ evidence order governs (`stages.md`, "Input modes"):
   policy 3; or the owner answers it, and the answer is saved word for
   word.
   An ontology of one published product also uses this mode, with the
-  publisher's documentation first and no gap filled from tiers 2 to 4
+  publisher's documentation first. There, a gap in what the product means
+  stays open: neither tiers 2 to 4 nor the owner's answer fills it
   (`stages.md`, "One published product").
 - **Minimal internal documents, relying on industry standards
   (`industry`).** A reference for a whole industry. Standards and sector

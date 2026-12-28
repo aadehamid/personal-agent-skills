@@ -41,7 +41,7 @@ The owner chooses the input mode at intake, and the agent writes it in `input_mo
 - **The owner's answer settles the ontology, not the product.** The owner may decide the scope, a label or how to model a term, recorded as the owner's words. An answer about what the product means is a lead until tier 1 supports it.
 - **A customer's configuration of the product is not evidence of what the product means.** It belongs in that organization's own layer.
 
-When the documentation moves to another release, treat it as a new source version and check each claim again before you state the new release. This mode does not make a reference for a sector: when the ontology must hold for other products too, use `industry`, where one publisher's documentation is a starting point only. *Why:* only the publisher can say what its product means in a release, and evidence of how a sector uses a word cannot show that.
+When the documentation moves to another release, treat it as a new source version and check each claim again before you state the new release. An ontology of what a whole sector shares is not this case: use `industry`, where one publisher's documentation is a starting point only. *Why:* only the publisher can say what its product means in a release, and evidence of how a sector uses a word cannot show that.
 
 **Industry.** Read `industry-reference.md`: standards and sector bodies first, then the public disclosures of 3 or more independent organizations, term by term. An organization's private material may show what exists but is never cited. Step 0's survey finds the existing vocabularies to map to. The owner still locks the competency questions and the scope.
 
