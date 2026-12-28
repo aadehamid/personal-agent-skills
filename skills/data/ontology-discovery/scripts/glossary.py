@@ -35,8 +35,9 @@ quotations, so that a dropped condition can be seen. Which sentence rests on whi
 that the entry rests on and that its definition does not name comes after them, under a line that says so. With --cues, the
 approved list of limiting words (templates/cues.toml), it also lists the words in those texts that may limit the claim.
 That is an aid to reading: no word found does not mean no limit.
-The page is plain text, so the words of a source stand on it as they are, and its name must end in .txt. An invisible
-character is shown as its number, such as [U+200B].
+The page is plain text, and its name must end in .txt. The words of a source stand on it as they are, with two exceptions:
+an invisible character is shown as its number, such as [U+200B], and where a text itself holds "[U+", its bracket is
+doubled, "[[U+".
 --sample N gives N entries only. The digest of the glossary chooses them, so nobody picks them by hand and everybody gets
 the same ones. A changed glossary is drawn from again, and an entry can come up twice. The page shows words of the report, so it is for the same people.
 
@@ -241,7 +242,7 @@ def chosen(glossary, number):
 def plain(text):
     """A text on one line, with the number of each character that shows nothing."""
     return "".join(f"[U+{ord(ch):04X}]" if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") or UNSEEN.match(ch) else ch
-                   for ch in tc.spaced(text))
+                   for ch in tc.spaced(text).replace("[U+", "[[U+"))
 
 
 def beside(glossary, claims, number, cues):
@@ -279,7 +280,7 @@ def page(glossary):
     """The glossary as Markdown, one heading for each term, so that a claim can link its entry."""
     out = [f"# {glossary['title']}", "", "Proposed. Nothing here is approved: that is for the owner of the terms."]
     if s := glossary["sample"]:
-        out += ["", f"{re.sub(r"([^\w\s.,])", r"\\\1", s['by'])} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
+        out += ["", f"{re.sub(r"([^\w\s.,]|_)", r"\\\1", s['by'])} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
                     f"found a fault in {s['faults']}. Other entries may have faults too."]
     for e in glossary["entries"]:
         out += ["", f"## {e['term']}", "", f"{e['id']}. Kind: {e['kind']}."

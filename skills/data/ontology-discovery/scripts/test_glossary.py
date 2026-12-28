@@ -248,8 +248,8 @@ Limits that the entry gives:
         path.write_text(path.read_text(encoding="utf-8").replace("needs two approvals", words), encoding="utf-8")
         traces, now = self.traces()
         shown = words.replace("\u200b", "[U+200B]")
-        page = self.beside(self.entry(now, definition=f"- {words} *so* if \u034f\u200c caf\u00e9 e\u0301 (C1)."), traces=traces)[1]
-        self.assertIn(f"\nDefinition: - {shown} *so* if [U+034F][U+200C] caf\u00e9 e\u0301 (C1).\n", page)
+        page = self.beside(self.entry(now, definition=f"- {words} *so* if \u034f\u200c [U+200B] caf\u00e9 e\u0301 (C1)."), traces=traces)[1]
+        self.assertIn(f"\nDefinition: - {shown} *so* if [U+034F][U+200C] [[U+200B] caf\u00e9 e\u0301 (C1).\n", page)
         self.assertIn(f'  Source: "{shown}"\n', page)
         self.assertEqual(self.beside(self.entry(now), traces=traces, name="page.md")[:2], (2, None))
 
@@ -318,8 +318,8 @@ Limits that the entry gives:
         self.assertEqual(self.check(table(), self.entry(now), traces=traces, write="page.md", head=head)[0], 0)
         self.assertIn("R. Reader read 1 of the 1 entries against their claims on 2026-12-27 and found a fault in 1. Other entries may have faults too.",
                       (self.dir / "page.md").read_text(encoding="utf-8"))
-        self.assertEqual(self.check(table(by="<!-- Reader"), self.entry(now), traces=traces, write="hidden.md", head=head)[0], 0)
-        self.assertIn(r"\<\!\-\- Reader read 1 of", (self.dir / "hidden.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.check(table(by="<!-- _Reader_"), self.entry(now), traces=traces, write="hidden.md", head=head)[0], 0)
+        self.assertIn(r"\<\!\-\- \_Reader\_ read 1 of", (self.dir / "hidden.md").read_text(encoding="utf-8"))
         for bad in ({"read": 2}, {"read": 0, "faults": 0}, {"faults": 2}, {"faults": -1}, {"date": "today"}, {"date": "9999-12-31"}, {"by": ""}, {"more": "x"}, {"read": True}):
             self.assertEqual(self.check(table(**bad), self.entry(now), traces=traces, head=head)[0], 2, bad)
 
