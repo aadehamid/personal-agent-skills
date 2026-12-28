@@ -116,7 +116,8 @@ def cells_around(place, within):
 def tables(lines, places, within, first, last):
     """For each table that the passage touches: its first row, the rows of the passage and the paragraph under it. An
     unknown line may be a row, so a table in a text file goes on over it. A table within a cell is a part of that cell's
-    row, so a passage in it also gives the rows around it."""
+    row, so a passage in it also gives the rows around it. Tables that follow each other share the paragraph under the
+    last one."""
     out = set()
     if not places:
         def inside(n):
@@ -142,7 +143,14 @@ def tables(lines, places, within, first, last):
         for row, (start, end) in rows.items():
             if row == top or (table, row) in cited:
                 out.update(range(start, end + 1))
-        out.update(paragraph(lines, max(end for _, end in rows.values()) + 1))
+        n = max(end for _, end in rows.values()) + 1
+        outer = [at for at, _ in cells[n - 1]]
+        outer = set(outer[outer.index(table) + 1:])
+        while n <= len(lines) and (not places[n - 1] or {at for at, _ in cells.get(n, ())} - outer):
+            if not places[n - 1] and lines[n - 1] is None:      # an unknown separator: what follows it may be left out
+                out.add(n)
+            n += 1
+        out.update(paragraph(lines, n))
     return out
 
 

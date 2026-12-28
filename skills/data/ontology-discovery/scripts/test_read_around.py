@@ -199,6 +199,16 @@ class Around(unittest.TestCase):
         code, out = self.word(raw, [[25, 25]])
         self.assertEqual((code, "First" in out, "Secret" in out), (0, True, False))
 
+    def test_tables_that_follow_each_other_share_the_paragraph_under_them(self):
+        raw = word(table([["First"], ["Release"]] + [["pad"]] * 7) + table([["Second"], ["Secret"]]) + para("Only in May"))
+        for hidden, may, code in (([], True, 0), ([[19, 19]], True, 0), ([[21, 21]], True, 0), ([[23, 23]], False, 1), ([[20, 20]], True, 1)):
+            got, out = self.word(raw, hidden)
+            self.assertEqual((got, "Only in May" in out, "Second" in out), (code, may, False), hidden)
+        inner = table([["Inner"], ["Release"]] + [["pad"]] * 7) + table([["Beside it"]]) + para("Only for guests")
+        raw = word("<w:tbl><w:tr><w:tc>" + inner + "</w:tc></w:tr></w:tbl>" + table([["Third"]]) + para("Only in May"))
+        code, out = self.word(raw, [])
+        self.assertEqual((code, "Only for guests" in out, "Only in May" in out, "Third" in out), (0, True, True, False))
+
     def test_two_claims_with_one_id_are_refused(self):
         self.p.source("S1", "guide.md", GUIDE)
         text = self.p.claim([self.cite(3, "Orders apply")]).read_text(encoding="utf-8")
