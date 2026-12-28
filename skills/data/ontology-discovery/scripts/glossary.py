@@ -29,16 +29,14 @@ An entry is out of order when
     C9 beside C1, name a claim that the report does not hold
   - a limit waits for a claim that is accepted by now, or that the report does not hold
 
---beside writes a reading page, whether the entries are in order or not. It gives each sentence of a definition with the
-claims that it names, and for each claim its statement, inference, exception, contrary evidence, open points and verified
-quotations, so that a dropped condition can be seen. A sentence that names no claim is told, and so is a claim that the
-entry rests on and no sentence names. With --cues, the approved list of limiting words (templates/cues.toml), it also
-lists the words in those texts that may limit the claim. That is an aid to reading: no word found does not mean no limit.
-A sentence ends at a full stop, question mark, exclamation mark or ellipsis before a space. It does not end at a few English
-abbreviations before a digit or a small letter, as in "31 Jan. 2026" or "No. 5", nor at a date that --cues knows. A bracket
-after it goes with it when it names no claim yet, and a number such as "1." goes with what follows. Another abbreviation can still cut a sentence: read the parts together.
-The signs of Markdown are escaped, so that nothing in a text is hidden when the page is rendered. An invisible character is
-shown as its number in code style, such as `U+200B`.
+--beside writes a reading page, whether the entries are in order or not. It gives each definition whole and, under it, each
+claim that the definition names: its statement, inference, exception, contrary evidence, open points and verified
+quotations, so that a dropped condition can be seen. Which sentence rests on which claim is for the reader to see. A claim
+that the entry rests on and that its definition does not name comes after them, under a line that says so. With --cues, the
+approved list of limiting words (templates/cues.toml), it also lists the words in those texts that may limit the claim.
+That is an aid to reading: no word found does not mean no limit.
+The signs of Markdown are escaped, so that nothing in a text is hidden when the page is rendered. Invisible characters are
+shown as their numbers in code style, such as `U+200B`.
 --sample N gives N entries only. The digest of the glossary chooses them, so nobody picks them by hand and everybody gets
 the same ones. A changed glossary is drawn from again, and an entry can come up twice. The page shows words of the report, so it is for the same people.
 
@@ -50,6 +48,7 @@ written. A report may have 256 MiB. The page of --write is written with exit 0 o
 """
 import datetime
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -63,8 +62,8 @@ from trace_claim import Invalid
 GLOSSARY_VERSION = "ontology-glossary/1"
 ACCEPTED = "accepted-for-review"
 REPORT_LIMIT = 256 << 20       # the traces of many claims, with every passage
-# Abbreviations that seldom end a sentence when a digit or a small letter follows.
-SHORT = re.compile(r"(?<!\w)(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|Nos?|Art|Sec|Fig|Vol|pp?|para|approx|ca|cf|vs|etc|e\.g|i\.e)\.$")
+# Characters that show nothing, besides the control and format characters: joiners, fillers and variation selectors.
+UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]")
 REPORT_NEEDED = "the traces must be a report that trace_claim.py wrote with --claims"
 
 
@@ -237,45 +236,31 @@ def chosen(glossary, number):
     return [e for e in entries if e["id"] in ids]
 
 
-def sentences(definition, cues, ids):
-    """The sentences of a definition. What follows a known abbreviation, or names the claim of a sentence in a bracket
-    after its full stop, goes with the sentence before it."""
-    out = []
-    for a, b in qualifiers.sentences(definition, qualifiers.cues_in(definition, cues) if cues else []):
-        piece = definition[a:b].strip()
-        if out and (not re.search(r"[^\W\d_]", out[-1]) or (piece[0].islower() or piece[0].isdigit()) and SHORT.search(out[-1]) or
-                    piece[0] in "([" and not named(out[-1], ids) and named(piece, ids)):
-            out[-1] += f" {piece}"
-        else:
-            out.append(piece)
-    return out
-
-
 def plain(text):
     """A text on one line that Markdown shows as it is, with nothing hidden or styled. A sign that would begin a list or a
     line is escaped at the start. A mark in code style cannot come from the text, because its own backticks are escaped."""
     text = re.sub(r"([\\`*_\[\]<>|&#~$])", r"\\\1", tc.spaced(text))
     text = re.sub(r"^([0-9]*)([-+=.)])", r"\1\\\2", text)
-    return "".join(f"`U+{ord(ch):04X}`" if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch for ch in text)
+    out = []
+    for hidden, run in itertools.groupby(text, lambda ch: unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") or bool(UNSEEN.match(ch))):
+        out.append(f"`{' '.join(f'U+{ord(ch):04X}' for ch in run)}`" if hidden else "".join(run))
+    return "".join(out)
 
 
 def beside(glossary, claims, number, cues):
-    """The reading page: each sentence of a definition with what the claims that it names say."""
+    """The reading page: each definition with what the claims that it names say."""
     entries = chosen(glossary, number)
     out = [f"# {plain(glossary['title'])}: definitions beside their claims", "",
            f"{len(entries)} of {len(glossary['entries'])} entries. Glossary sha256 {glossary['sha256']}.", "",
-           "For each sentence: does it keep every condition, exception and doubt of its claims, and say no more than they do?"]
+           "For each sentence of a definition: do the claims under it say this? Does it keep each of their conditions, exceptions and doubts?"]
     for e in entries:
         out += ["", f"## {e['id']}: {plain(e['term'])}"]
-        left = dict.fromkeys(e["rests_on"])
-        for sentence in sentences(e["definition"], cues, {*claims, *e["rests_on"]}):
-            names = sorted(named(sentence, {*claims, *e["rests_on"]}))
-            out += ["", f"> {plain(sentence)}", ""]
-            out += [line for c in names for line in shown(c, claims, cues)] or ["- This sentence names no claim."]
-            for c in names:
-                left.pop(c, None)
+        names = sorted(named(e["definition"], {*claims, *e["rests_on"]}))
+        left = [c for c in dict.fromkeys(e["rests_on"]) if c not in names]
+        out += ["", f"> {plain(e['definition'])}", ""]
+        out += [line for c in names for line in shown(c, claims, cues)] or ["- The definition names no claim."]
         if left:
-            out += ["", "No sentence names these claims:", ""] + [line for c in left for line in shown(c, claims, cues)]
+            out += ["", "The entry rests on these claims, and its definition does not name them:", ""] + [line for c in left for line in shown(c, claims, cues)]
         if e["limits"]:
             out += ["", "Limits that the entry gives:", ""] + [f"- {plain(t)}" for t, _ in e["limits"]]
     return "\n".join(out) + "\n"
@@ -298,7 +283,7 @@ def page(glossary):
     """The glossary as Markdown, one heading for each term, so that a claim can link its entry."""
     out = [f"# {glossary['title']}", "", "Proposed. Nothing here is approved: that is for the owner of the terms."]
     if s := glossary["sample"]:
-        out += ["", f"{s['by']} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
+        out += ["", f"{plain(s['by'])} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
                     f"found a fault in {s['faults']}. Other entries may have faults too."]
     for e in glossary["entries"]:
         out += ["", f"## {e['term']}", "", f"{e['id']}. Kind: {e['kind']}."

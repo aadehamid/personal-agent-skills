@@ -202,7 +202,7 @@ T1. Kind: rule. Other names: dual approval.
 
 
 class Beside(Case):
-    def test_each_sentence_stands_beside_what_its_claims_say(self):
+    def test_a_definition_stands_beside_what_its_claims_say(self):
         self.full_claim()
         traces, now = self.traces()
         code, page, said = self.beside(self.entry(now, ("C1", "C2"), definition="Loans need two approvals (C1). It is a rule.",
@@ -210,7 +210,7 @@ class Beside(Case):
         self.assertEqual(code, 1, said)         # C2 is not accepted; the page is for drafting, so it is written all the same
         self.assertEqual(page.split("\n\n", 3)[3], """## T1: second approval T1
 
-> Loans need two approvals (C1).
+> Loans need two approvals (C1). It is a rule.
 
 - **C1**, accepted-for-review
   - Statement: Loans need two approvals if they are large.
@@ -222,11 +222,7 @@ class Beside(Case):
   - Source of the exception: "A renewal needs one approval only."
   - Source of the contrary evidence: "A renewal needs one approval only."
 
-> It is a rule.
-
-- This sentence names no claim.
-
-No sentence names these claims:
+The entry rests on these claims, and its definition does not name them:
 
 - **C2**, disputed
   - Statement: Large loans need two approvals.
@@ -246,21 +242,6 @@ Limits that the entry gives:
         self.assertNotIn("May limit it", self.beside(self.entry(now), traces=traces)[1])
         self.assertEqual(self.beside(self.entry(now), traces=traces, more=("--cues", str(self.dir / "none.toml")))[:2], (2, None))
 
-    def test_a_date_and_a_claim_after_the_full_stop_stay_with_their_sentence(self):
-        traces, now = self.traces()
-        text = "Loans start on 31 Jan. 2026 (C1). They end in May. (C1) It is a rule."
-        for more in ((), ("--cues", str(HERE.parent / "templates" / "cues.toml"))):
-            page = self.beside(self.entry(now, definition=text), traces=traces, more=more)[1]
-            self.assertEqual([line for line in page.splitlines() if line.startswith("> ")],
-                             ["> Loans start on 31 Jan. 2026 (C1).", "> They end in May. (C1) It is a rule."])
-            self.assertNotIn("names no claim", page)
-        text = "Approval is required (C1). 1 approval suffices for renewals (C1). The fee is due. 3 people sign. It ends (C1). (Nobody asked.)"
-        page = self.beside(self.entry(now, definition=text), traces=traces)[1]
-        self.assertEqual([line for line in page.splitlines() if line.startswith("> ")],
-                         ["> Approval is required (C1).", "> 1 approval suffices for renewals (C1).", "> The fee is due.", "> 3 people sign.",
-                          "> It ends (C1).", "> (Nobody asked.)"])
-        self.assertEqual(page.count("names no claim"), 3)
-
     def test_markdown_hides_nothing(self):
         self.source("Approval is required <!-- except\u200b for renewals -->.\n")
         path = self.dir / "claims" / "C1.toml"
@@ -269,6 +250,8 @@ Limits that the entry gives:
         page = self.beside(self.entry(now, definition="Approval [is](x) *required* (C1)."), traces=traces)[1]
         self.assertIn(r"> Approval \[is\](x) \*required\* (C1).", page)
         self.assertIn(r'  - Source: "required \<!-- except`U+200B` for renewals --\>"', page)
+        for text, shown in (("if\u200b\u200c so", "if`U+200B U+200C` so"), ("if \u034f.", "if `U+034F`."), ("if caf\u00e9 e\u0301", "if caf\u00e9 e\u0301")):
+            self.assertIn(f"\n> {shown} (C1).\n", self.beside(self.entry(now, definition=f"{text} (C1)."), traces=traces)[1])
         for text, shown in (("- 5% applies", r"\- 5% applies"), ("+ 5%", r"\+ 5%"), ("1. Pay", r"1\. Pay"), ("2) Pay", r"2\) Pay"), (r"if \u200b", r"if \\u200b")):
             page = self.beside(self.entry(now, definition=f"{text} (C1).", limits=[{"text": text}]), traces=traces)[1]
             self.assertIn(f"\n> {shown} (C1).\n", page)
@@ -328,6 +311,8 @@ Limits that the entry gives:
         self.assertEqual(self.check(table(), self.entry(now), traces=traces, write="page.md", head=head)[0], 0)
         self.assertIn("R. Reader read 1 of the 1 entries against their claims on 2026-12-27 and found a fault in 1. Other entries may have faults too.",
                       (self.dir / "page.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.check(table(by="<!-- Reader"), self.entry(now), traces=traces, write="hidden.md", head=head)[0], 0)
+        self.assertIn(r"\<!-- Reader read 1 of", (self.dir / "hidden.md").read_text(encoding="utf-8"))
         for bad in ({"read": 2}, {"read": 0, "faults": 0}, {"faults": 2}, {"faults": -1}, {"date": "today"}, {"date": "9999-12-31"}, {"by": ""}, {"more": "x"}, {"read": True}):
             self.assertEqual(self.check(table(**bad), self.entry(now), traces=traces, head=head)[0], 2, bad)
 
