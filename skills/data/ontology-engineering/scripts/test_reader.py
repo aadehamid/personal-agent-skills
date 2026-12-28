@@ -111,6 +111,7 @@ class Case(unittest.TestCase):
         self.apply()
         self.reader = reader.Reader(self.state)
         server = reader.Server(self.reader, 0)
+        server.daemon_threads = False   # server_close then waits until the last answer has let go of its lock files
         self.port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
         thread.start()
