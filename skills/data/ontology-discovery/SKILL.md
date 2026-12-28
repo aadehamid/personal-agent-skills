@@ -19,8 +19,8 @@ You propose; people decide. You read sources the owner permits, propose a claim 
 word you quote from them. `scripts/trace_claim.py` opens every cited passage and writes the review packet.
 `scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules, and `scripts/score.py`
 measures what it finds and misses against a key that somebody else wrote. `scripts/find_exceptions.py`, optional, lets
-two open models on this computer point at sentences that may state an exception. `scripts/qualifiers.py`
-lists what limits each claim. `scripts/workbook.py`
+two open models on this computer point at sentences that may state an exception. `scripts/read_around.py`
+prints the text around each passage that a claim cites, and `scripts/qualifiers.py` lists what limits each claim. `scripts/workbook.py`
 reads a permitted workbook's cells as typed evidence, `scripts/documents.py` gives a Word, PowerPoint, email, PDF or
 transcript file numbered lines with their places, `scripts/reconcile.py` puts a clause beside a cell,
 `scripts/terms.py` finds approved vocabulary terms in a document, `scripts/reuse.py` compares a term with existing

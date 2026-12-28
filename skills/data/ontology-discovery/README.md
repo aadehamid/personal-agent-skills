@@ -128,6 +128,7 @@ On each change, CI runs the tests of these scripts, those with spaCy and openpyx
 - **Finds approved vocabulary terms** in one permitted original, as candidates for review.
 - **Compares a term with existing ones** and records an expert's ruling, or says why the decision is still open.
 - **Shows one item in several classifications**, with what is left out and what each use can rely on.
+- **Prints the text around each passage** that a claim cites, so that a drafter and a reviewer read the same context.
 - **Shows what limits each claim**, what a draft left out, and how two versions of a rule differ.
 - **Open items:**
   - Documents: text, Word, PowerPoint, email, WebVTT and PDF files can be quoted themselves. A scan holds no text, and neither does an old `.doc` file for these tools. Its text copy, recorded as a compiled copy, stays unresolved, because its words have to match an original the tool can read in full.
