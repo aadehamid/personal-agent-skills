@@ -395,6 +395,130 @@ class Places(Base):
         self.assertEqual((code, report["claims"]), (1, []))
         self.assertIn("passage 1 of the claim was not read", out)
 
+    def test_a_row_of_a_table_is_no_part_of_the_next_row(self):
+        rows = ("id,what", "one,File when due", "two,Require a receipt", "three,Must be signed")
+        for end in ("\n", "\r\n", "\r"):
+            desk = Desk(self, *rows, name="rules.CSV", end=end)
+            code, out, report = desk.claim("File when due.", "one,File when due", (2, 2))
+            self.assertEqual([e["text"] for e in report["claims"]], ["one,File when due"], out)
+            self.assertNotIn("leave out", out)
+            self.assertEqual(report["claims"][0]["reading"], "to confirm")
+        self.assertIn("leave out what its source says in claim 1: modality", Desk(self, *rows).claim(
+            "File when due.", "one,File when due", (2, 2))[1])      # running text still joins its lines
+        both = Desk(self, *rows, name="rules.csv").claim("File when due.", "one,File when due two,Require a receipt", (2, 3))
+        self.assertEqual([e["text"] for e in both[2]["claims"]], ["one,File when due", "two,Require a receipt"])
+        self.assertIn("in claim 2: modality: \"obligation\"", both[1])
+
+    def test_a_quoted_field_keeps_its_lines_in_one_record(self):
+        for name, sep in (("rules.csv", ","), ("rules.csv", ";"), ("rules.tsv", "\t")):
+            desk = Desk(self, f'one{sep}"File ""now""', f'unless{sep} waived"{sep}x', f"two{sep}Require a receipt{sep}y", name=name)
+            report = desk.claim("File.", 'File ""now""', (1, 1))[2]
+            self.assertEqual([e["lines"] for e in report["claims"]], [[1, 2]])
+            self.assertEqual([q["kind"] for q in report["claims"][0]["qualifiers"]], ["exception"])
+
+    def test_a_table_whose_quotation_marks_do_not_pair_up_is_read_as_text(self):
+        for bad in ('one,"File when due', 'one,"File" when due'):
+            desk = Desk(self, bad, "two,Require a receipt", 'three,"Must be signed"', name="rules.csv")
+            code, out, report = desk.claim("File when due.", "when due", (1, 1))
+            self.assertEqual([e["lines"] for e in report["claims"]], [[1, 3]], out)
+            self.assertIn("the end of a record is not certain", out)
+        for plain in ('one,5" pipe,"a, b"', 'one, "a pipe" x, "now'):       # these marks open no quoted field
+            desk = Desk(self, plain, "two,Must sign", name="rules.csv")
+            self.assertEqual(desk.claim("A pipe.", "pipe", (1, 1))[2]["claims"][0]["lines"], [1, 1])
+            self.assertNotIn("the end of a record is not certain", desk.claim("A pipe.", "pipe", (1, 1))[1])
+
+    def test_one_character_separates_the_fields_of_a_table(self):
+        for name, sep, other in (("rules.csv", ",", "; "), ("rules.tsv", "\t", ","), ("rules.csv", ";", ", ")):
+            desk = Desk(self, sep.join(("id", "what", "by")), f'one{sep}File when due{other}"now', f'two{sep}Must sign"{sep}ok', name=name)
+            code, out, report = desk.claim("File when due.", "when due", (2, 2))
+            self.assertEqual([e["lines"] for e in report["claims"]], [[2, 2]])
+            self.assertNotIn("leave out", out)
+
+    def test_where_a_record_ends_is_never_guessed(self):
+        """Rows that may belong together are read together, with a warning: no limit is lost, and none is joined in silence."""
+        for lines, quote, at, limit in (
+                (['id;code;size,5" pipe,tag,status', '1,x,y,File when due;"open', '2,x,y,Must sign;"', '3,"File provided', 'that a clerk signs",x,y'],
+                 "File", (4, 4), "provided"),
+                (['1,File ;"open', '2,Must sign ;"', "3,Review ;done,extra"], "1,File", (1, 1), "Must"),
+                (["id,rule,agent", '1,"Pay as', 'long as approved"', "2,a;b,c"], "Pay", (2, 2), "as long as"),
+                (["id,rule", '1,"Pay as', 'long as approved'], "Pay", (2, 2), "as long as")):
+            code, out, report = Desk(self, *lines, name="rules.csv").claim("File.", quote, at)
+            self.assertIn(limit.lower(), json.dumps(report["claims"][0]).lower(), lines)
+            if limit != "as long as" or "a;b" not in lines[-1]:
+                self.assertIn("the end of a record is not certain", out, lines)
+
+    def test_lines_after_a_withheld_one_may_stand_in_a_quoted_field(self):
+        desk = Desk(self, '1,"secret zebra seven', 'File;"', '2,Must sign;"', name="rules.csv", restricted_lines=[[1, 1]])
+        self.assertIn("the end of a record is not certain", desk.claim("File.", "File", (2, 2))[1])
+
+    def test_a_separator_beyond_a_withheld_line_counts_too(self):
+        desk = Desk(self, 'Pay,"open', 'Must sign,"', "secret zebra", "3;File", name="rules.csv", restricted_lines=[[3, 3]])
+        self.assertIn("the end of a record is not certain", desk.claim("Pay.", "Pay", (1, 1))[1])
+
+    def test_a_quoted_field_with_a_blank_line_keeps_its_condition_when_records_are_not_certain(self):
+        for last in ("3;File", "3,File"):
+            desk = Desk(self, 'Pay,"provided', "", 'that a clerk signs"', "secret zebra", last, name="rules.csv", restricted_lines=[[4, 4]])
+            code, out, report = desk.claim("Pay.", "Pay", (1, 1))
+            self.assertEqual([(e["lines"], e["reading"]) for e in report["claims"]], [([1, 3], "to confirm")])
+            self.assertIn("provided", out)
+            self.assertNotIn("zebra", out)
+        around = Desk(self, "", "Pay;now", '1,"x', "", "y", "", name="rules.csv")       # blank lines around it are no part of it
+        self.assertEqual([e["lines"] for e in around.claim("Pay.", "Pay", (2, 2))[2]["claims"]], [[2, 5]])
+
+    def test_records(self):
+        for lines, want in ((["a,b", '1,"x', 'y"'], [(1, 1), (2, 3)]), (["a", '"x', 'y"'], [(1, 1), (2, 3)]), (["a,b,c", "1,x"], [(1, 1), (2, 2)]),
+                            (["a", "b"], [(1, 1), (2, 2)]), (['1,2;"a', 'b";3,4'], None), (["a,b", '1,"x'], None), (["a;b", '1,"x', 'y"'], None)):
+            self.assertEqual(ex.records(lines, [s for s in ",;" if s in "".join(lines)] or ","), want, lines)
+        self.assertEqual(ex.records(["a\tb;c", '1\t"x', 'y"'], "\t"), [(1, 1), (2, 3)])
+
+    def test_a_withheld_word_does_not_change_what_is_found(self):
+        for word in ("File", "Pay"):
+            desk = Desk(self, f"secret note for this row ends with {word}", "File", "File", name="rules.csv", restricted_lines=[[1, 1]])
+            self.assertEqual([e["lines"] for e in desk.claim("File.", "File File", (1, 3))[2]["claims"]], [[2, 2], [3, 3]])
+
+    def test_a_quoted_field_may_hold_a_blank_line_or_a_number_sign(self):
+        for middle in ("", "# Explanation"):
+            desk = Desk(self, "#,what", 'one,"File when due', middle, 'unless waived"', "", "two,Must sign", name="rules.csv")
+            code, out, report = desk.claim("File when due.", "when due", (2, 2))
+            self.assertEqual([(e["lines"], e["headings"]) for e in report["claims"]], [([2, 4], [])])
+            self.assertIn("leave out what its source says in claim 1: exception", out)
+
+    def test_what_is_said_of_a_table_does_not_depend_on_a_withheld_line(self):
+        for hidden in ("X,secret", 'X,"secret', 'X;Y;Z;"secret"'):
+            for at in (1, 2):
+                lines = ["one,File when due", "two,Must sign"]
+                lines.insert(at - 1, hidden)
+                out = Desk(self, *lines, name="rules.csv", restricted_lines=[[at, at]]).claim("File when due.", "when due", (3 - at, 3 - at))[1]
+                self.assertNotIn("the end of a record is not certain", out)
+                self.assertNotIn("leave out", out)
+
+    def test_a_large_table_is_read_in_time(self):
+        began = time.monotonic()
+        for row in ("a" + "\t" * 1000000 + "b", '"' * 1000000, 'a,"' + "x" * 200000 + '"'):
+            self.assertTrue(ex.records([row, "c"], "\t"))
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertEqual(ex.records(['a,"' + "x" * 200000, 'y"', "b"], ","), [(1, 2), (3, 3)])
+
+    def test_a_quotation_over_several_blocks_is_read_block_by_block(self):
+        lines = ("The clerk must sign", "the form", "", "if the loan is new. Fees apply.")
+        quote = "sign the form if the loan is new"
+        desk = Desk(self, *lines)
+        code, out, report = desk.claim("The clerk must sign the form.", quote, (1, 4))
+        self.assertEqual([(e["text"], e["lines"]) for e in report["claims"]],
+                         [("The clerk must sign\nthe form", [1, 2]), ("if the loan is new.", [4, 4])])
+        self.assertIn("passage 1 of the claim runs over several blocks of text", out)
+        self.assertIn("leave out what its source says in claim 2: condition", out)
+        self.assertNotIn("was not read", out)
+        self.assertNotIn("several blocks", desk.claim("The clerk must sign.", "must sign the form", (1, 2))[1])
+
+    def test_a_quotation_over_several_blocks_with_a_withheld_line_is_not_read(self):
+        lines = ("The clerk must sign the form", "", "code zebra seven", "", "if the loan is new.")
+        for hidden in ([[3, 3]], [[5, 5]], [[1, 1]]):
+            code, out, report = Desk(self, *lines, restricted_lines=hidden).claim(
+                "The clerk must sign.", "sign the form code zebra seven if the loan", (1, 5))
+            self.assertEqual(report["claims"], [], out)
+            self.assertIn("passage 1 of the claim was not read", out)
+            self.assertNotIn("several blocks", out)
 
     def test_a_quotation_that_fits_two_sentences_reads_both(self):
         quote = "The manager must approve the order"
@@ -407,6 +531,187 @@ class Places(Base):
         self.assertNotIn("places in its lines", desk.claim(f"{quote}.", quote, (2, 2))[1])
         same = Desk(self, "It must pay if it must pay.")
         self.assertIn("fits 2 places in its lines", same.claim("It must pay.", "must pay", (1, 1))[1])
+
+
+class Many(Base):
+    """Many claims about one document in one run."""
+
+    LINES = ("# Loans", "The clerk must sign the form.", "The form is blue unless the loan is new.", "# Fees",
+             "A fee is due within 30 days.", "Nobody may waive a fee.")
+
+    def desk(self, *lines, **extra):
+        desk = Desk(self, *(lines or self.LINES), **extra)
+        self.put(desk, "C1", "The clerk signs.", "clerk must sign", 2)
+        self.put(desk, "C2", "The form is blue.", "form is blue", 3)
+        self.put(desk, "C3", "The clerk signs a blue form.", "The clerk must sign the form. The form is blue", 2, 3)
+        return desk
+
+    def put(self, desk, cid, statement, words, first, last=None, source="S1", more=""):
+        (desk.dir / "claims").mkdir(exist_ok=True)
+        desk.file(f"claims/{cid}.toml", f'claim = "ontology-claim/1"\nid = "{cid}"\nstatement = "{statement}"\ndisposition = "open"\n{more}'
+                  f'[[basis]]\nsource = "{source}"\nlines = [{first}, {last or first}]\nquote = "{words}"\n')
+
+    def test_the_document_is_listed_once_and_no_prompt_of_a_claim_is_lost(self):
+        desk = self.desk()
+        code, out, many = desk.read("--claims", "claims")
+        self.assertEqual((code, many["origin"]), (1, {"claims": ["C1", "C2", "C3"]}))
+        self.assertEqual([(e["lines"][0], e["quoted_by"], e["from"]) for e in many["claims"]], [
+            (2, ["C1", "C3"], ["claim C1 passage 1", "claim C3 passage 1"]), (3, ["C2", "C3"], ["claim C2 passage 1", "claim C3 passage 1"])])
+        self.assertIn("   quoted by C1, C3\n", out)
+        for cid in ("C1", "C2", "C3"):
+            alone = desk.read("--claim", f"claims/{cid}.toml")[2]
+            self.assertEqual(alone["sentences"], many["sentences"])
+            entries = {tuple(e["chars"]): e for e in many["claims"] if cid in e["quoted_by"]}
+            self.assertEqual({k: {x: v for x, v in e.items() if x not in ("n", "from", "quoted_by")} for k, e in entries.items()},
+                             {tuple(e["chars"]): {x: v for x, v in e.items() if x not in ("n", "from")} for e in alone["claims"]})
+            for line in alone["to_review"]:
+                if ", in no claim that was read: " in line:
+                    at, text = line.split(", in no claim that was read: ")
+                    text = text.split("; a person says")[0]
+                    told = [x for x in many["to_review"] if x.startswith(f"{at}, ") and text in x]
+                    self.assertEqual(len(told), 1, line)
+                    self.assertNotIn(cid, told[0].split(": ")[0])
+                elif "own words" in line:
+                    self.assertTrue(any(x.startswith(f"the claim {cid}: the claim's own words") and x.split("claim's own words")[1].split(" in claim ")[0]
+                                        == line.split("claim's own words")[1].split(" in claim ")[0] for x in many["to_review"]), line)
+        told = [x for x in many["to_review"] if x.startswith("line ")]
+        self.assertEqual([x.split(": ")[0] for x in told], [
+            "line 3, in a sentence that C2, C3 quote without all its limits", "line 5, in no claim that was read",
+            "line 6, in no claim that was read"])
+
+    def test_a_limit_counts_as_quoted_only_when_the_quotation_holds_it(self):
+        desk = self.desk()
+        told = lambda *names: [x.split(": ")[0] for x in desk.read("--claims", *(f"claims/{n}.toml" for n in names))[2]["to_review"]
+                               if x.startswith("line 3")]
+        self.assertEqual(told("C2", "C3"), ["line 3, in a sentence that C2, C3 quote without all its limits"])
+        self.put(desk, "C4", "The form is blue.", "is blue unless the loan", 3)
+        self.assertEqual(told("C4"), ["line 3, in a sentence that C4 quotes without all its limits"])
+        self.put(desk, "C5", "The form is blue.", "blue unless the loan is new", 3)
+        self.put(desk, "C6", "The form is blue.", "form is blue unless the loan is new.", 3)
+        self.assertEqual(told("C5", "C6"), [])
+        self.assertEqual(told("C5", "C2"), ["line 3, in a sentence whose limits are quoted by C5 and by no other claim that was read"])
+
+    def test_the_marks_that_close_a_sentence_are_no_part_of_its_limit(self):
+        for mark in (".", ".\"", ".\u201d", ".\u2019", ".]", ".)", "?!\u201d)"):
+            desk = self.desk("Pay unless exempt" + mark)
+            self.put(desk, "C1", "Pay.", "Pay unless exempt", 1)
+            with self.subTest(mark):
+                self.assertEqual([x for x in desk.read("--claims", "claims/C1.toml")[2]["to_review"] if x.startswith("line 1")], [])
+
+    def test_a_note_names_its_claim_and_stays_with_it(self):
+        desk = self.desk()
+        self.put(desk, "C4", "Fees.", "not there", 5, more='open_points = ["Who pays?"]\n')
+        self.put(desk, "C5", "Fees are due.", "A fee is due", 5, more='open_points = ["Which fee?"]\n')
+        code, out, report = desk.read("--claims", "claims", report="many.json")
+        self.assertIn("the claim C4's open point 1: Who pays?", report["to_review"])
+        self.assertIn("passage 1 of the claim C4 was not read", out)
+        n = next(e["n"] for e in report["claims"] if e["quoted_by"] == ["C5"])
+        code, out = desk.compare("many.json", n, "many.json", n)
+        self.assertIn("Which fee?", out)
+        self.assertIn("the claim C4's open point 1: Who pays?", out)       # it stands behind no sentence, so nothing else shows it
+        n = next(e["n"] for e in report["claims"] if e["quoted_by"] == ["C2", "C3"])
+        self.assertNotIn("Which fee?", desk.compare("many.json", n, "many.json", n)[1])
+
+    def test_a_claim_about_another_source_is_named_and_not_read(self):
+        desk = self.desk()
+        desk.add("A note.", name="note.md", sid="S2")
+        self.put(desk, "C9", "A note.", "A note", 1, source="S2")
+        report = desk.read("--claims", "claims")[2]
+        self.assertEqual((report["origin"]["claims"], report["skipped"][-1]),
+                         (["C1", "C2", "C3"], "the claim C9 rests on nothing from this source, so it was not read"))
+        code, out, _ = desk.read("--claims", "claims/C9.toml")
+        self.assertEqual((code, out), (2, "ERROR no claim rests on anything from this source\n"))
+
+    def test_every_claim_that_is_wrong_is_told_and_nothing_is_written(self):
+        desk = self.desk()
+        desk.file("claims/C2.toml", "claim = 1\n")
+        desk.file("claims/C4.toml", (desk.dir / "claims" / "C1.toml").read_text(encoding="utf-8"))
+        code, out, _ = desk.read("--claims", "claims")
+        self.assertEqual([line.split(":")[0] for line in out.splitlines()][:2], ["ERROR claim 2 of 4", "ERROR claim 4 of 4"])
+        self.assertIn("nothing was written", out)
+        for args in (("--claims", "claims", "--claim", "claims/C1.toml"), ("--claim", "claims/C1.toml", "--claim", "claims/C3.toml")):
+            self.assertEqual(desk.read(*args)[0], 2)
+
+    def test_a_restricted_text_in_one_claim_stops_the_run(self):
+        desk = self.desk()
+        desk.source("R1", "closed.md", "The zebra tariff applies to seven named partner banks only.\n", access="restricted")
+        self.put(desk, "C4", "The zebra tariff applies to seven named partner banks only.", "A fee is due", 5, more='open_points = ["The zebra tariff applies to seven named partner banks only."]\n')
+        code, out, _ = desk.read("--claims", "claims")
+        self.assertEqual(code, 2)
+        self.assertNotIn("zebra", out)
+        self.assertIn("ERROR claim 4 of 4: the claim's statement repeats restricted text", out)
+        secret = "The zebra tariff applies to seven named partner banks only."
+        for statement, more, field in ((secret, "", "statement"), ("Fees.", f'inference = "{secret}"\n', "inference"),
+                                       ("Fees.", f'open_points = ["Who?", "{secret}"]\n', "open point 2")):
+            self.put(desk, "C4", statement, "A fee is due", 5, more=more)
+            for args, who in ((("--claims", "claims"), "claim 4 of 4: "), (("--claim", "claims/C4.toml"), "")):
+                with self.subTest(field, args=args):
+                    code, out, _ = desk.read(*args)
+                    self.assertEqual((code, out.splitlines()[0]), (2, f"ERROR {who}the claim's {field} repeats restricted text; rewrite it without the restricted material"))
+
+    def test_a_comparison_repeats_nothing_that_was_restricted_later(self):
+        desk = self.desk()
+        self.put(desk, "C2", "The form is blue.", "form is blue", 3, more='open_points = ["Zebra tariffs apply to seven overseas partner banks."]\n')
+        desk.read("--claims", "claims", report="many.json")
+        self.assertIn("Zebra", desk.compare("many.json", "2", "many.json", "2")[1])
+        desk.source("R1", "closed.md", "Zebra tariffs apply to seven overseas partner banks.\n", access="restricted")
+        code, out = desk.compare("many.json", "2", "many.json", "2")
+        self.assertEqual((code, out), (2, "ERROR the part of the comparison on the first report would repeat restricted text; nothing was written\n"))
+        code, out = desk.compare("many.json", "1", "many.json", "2")
+        self.assertIn("on the second report would repeat", out)
+
+    def test_a_comparison_keeps_the_notes_of_a_claim_that_could_not_be_read(self):
+        desk = self.desk("> The form is blue.")
+        self.put(desk, "C1", "The form is blue.", "not here", 1, more='open_points = ["Which form?"]\n')
+        for flag, name in (("--claim", "one.json"), ("--claims", "many.json")):
+            desk.read(flag, "claims/C1.toml", "--candidates", "S1.json", report=name)
+            code, out = desk.compare(name, "1", name, "1")
+            self.assertEqual((code, out.count("Which form?"), out.count("was not read")), (1, 2, 2), flag)
+        self.put(desk, "C2", "The form is blue.", "form is blue", 1)
+        desk.read("--claims", "claims/C1.toml", "claims/C2.toml", "--candidates", "S1.json", report="both.json")
+        code, out = desk.compare("both.json", "1", "both.json", "1")
+        self.assertEqual((code, out.count("Which form?"), out.count("was not read")), (1, 2, 2))
+
+    def test_places_of_a_quotation_that_overlap_are_all_read(self):
+        desk = self.desk("Pay unless exempt. Pay unless exempt. Pay unless exempt.")
+        self.put(desk, "C1", "Pay unless exempt.", "Pay unless exempt. Pay unless exempt.", 1)
+        report = desk.read("--claims", "claims/C1.toml")[2]
+        self.assertEqual([e["quoted_by"] for e in report["claims"]], [["C1"]] * 3)
+        self.assertTrue(any("passage 1 of the claim C1 fits 2 places" in line for line in report["to_review"]))
+
+    def test_a_comparison_takes_no_claims(self):
+        desk = self.desk()
+        desk.read("--claims", "claims", report="many.json")
+        for more in (("--claims", "claims"), ("--claim", "claims/C1.toml"), ("--report", "new.json"), ("--report", ""), ("--cues", "")):
+            code, out = desk.compare("many.json", "1", "many.json", "1", *more)
+            self.assertEqual((code, out), (2, "ERROR --compare reads two reports; besides --sources and --on, give nothing else with it\n"))
+
+    def test_a_comparison_is_searched_as_it_would_be_printed(self):
+        for points, secret in (('["Zebra tariffs apply", "seven overseas partner banks"]', "Zebra tariffs apply\n   note: the claim"),
+                               ('["Zebra\\u200b tariff"]', "Zebra\\u200b tariff")):
+            with self.subTest(points):
+                desk = self.desk()
+                self.put(desk, "C2", "The form is blue.", "form is blue", 3, more=f"open_points = {points}\n")
+                self.assertEqual(desk.read("--claims", "claims", report="many.json")[0], 1)
+                desk.source("R1", "closed.md", secret + "\n", access="restricted")
+                code, out = desk.compare("many.json", "2", "many.json", "2")
+                self.assertEqual((code, out), (2, "ERROR the comparison would repeat restricted text; nothing was written\n"))
+
+    def test_a_candidate_is_read_with_the_claims(self):
+        desk = self.desk("# Loans", "> The clerk must sign the form.", *self.LINES[2:])
+        report = desk.read("--claims", "claims/C1.toml", "claims/C2.toml", "--candidates", "S1.json")[2]
+        self.assertEqual(report["claims"][0]["from"], ["candidate 1", "claim C1 passage 1"])
+        self.assertEqual([x.split(": ")[0] for x in report["to_review"] if x.startswith("line ")], [
+            "line 3, in a sentence that C2 quotes without all its limits", "line 5, in no claim that was read", "line 6, in no claim that was read"])
+
+    def test_a_limit_that_a_candidate_holds_is_still_asked_for_the_other_claims(self):
+        desk = self.desk(*self.LINES[:2], "> " + self.LINES[2], *self.LINES[3:])
+        report = desk.read("--claims", "claims/C1.toml", "claims/C2.toml", "--candidates", "S1.json")[2]
+        self.assertEqual(next(e["from"] for e in report["claims"] if e["lines"][0] == 3), ["candidate 1", "claim C2 passage 1"])
+        self.assertTrue(any(x.startswith("line 3, in a sentence that C2 quotes without all its limits") for x in report["to_review"]))
+        desk = self.desk(*self.LINES[:4], "> " + self.LINES[4], self.LINES[5])
+        report = desk.read("--claims", "claims", "--candidates", "S1.json")[2]
+        self.assertTrue(any(x.startswith("line 5, in a candidate, and quoted by no claim that was read") for x in report["to_review"]))
 
 
 class Dates(Base):
