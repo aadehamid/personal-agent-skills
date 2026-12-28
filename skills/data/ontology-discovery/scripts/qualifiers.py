@@ -14,7 +14,9 @@ approval: none, not checked, or checked. The roster cannot say that a person did
 limit. Give at least one of
   --candidates  a report of extract.py: each sentence that a claim candidate in it touches is read whole
   --claim       a claim for trace_claim.py: each sentence that a passage quoted from this source touches is read whole,
-                also for the claim's exception, and what limits it and is missing from the claim's own words is listed
+                also for the claim's exception, and what limits it and is missing from the claim's own words is listed.
+                A passage over several blocks (paragraphs, headings, or records of a .csv or .tsv file) is read block by
+                block, and the report says so
 The tool needs no spaCy. Restricted lines, and lines that repeat restricted material, are not read, as in extract.py.
 
 For each claim the report gives its text and place, the headings above it, and the approved words in it (qualifiers):
@@ -345,11 +347,11 @@ class Page:
         self.cues, self.source = cues, source
         self.parts, self.withheld, self.names, self.runs, self.elsewhere = ex.screened(self.doc, source, sources)
         self.read_sha256 = ex.read_sha256(self.doc, self.parts)
-        self.hidden = set(self.withheld) | {n for a, b in source["ranges"] for n in range(a, b + 1)}
+        self.hidden = sorted({*self.withheld, *(n for a, b in source["ranges"] for n in range(a, b + 1))})
         self.above, stack, self.split = {}, [], {}
         for first, last in self.parts:
             line = self.doc.line(first)
-            if ex.HEADING.match(line):
+            if self.doc.heading(first):
                 level = len(line.strip()) - len(line.strip().lstrip("#"))
                 stack = [h for h in stack if h[0] < level]
                 self.above[first] = [n for _, n in stack]
@@ -362,12 +364,21 @@ class Page:
                 "lines": [self.doc.line_of(a), self.doc.line_of(b - 1)]}
 
     def part_of(self, a, b):
+        """The part that holds a passage whole, or None."""
+        found = self.parts_of(a, b)
+        return found[0] if found and found[0][0] <= self.doc.line_of(a) and self.doc.line_of(b - 1) <= found[0][1] else None
+
+    def parts_of(self, a, b):
+        """The parts that a passage touches, or none when one of its lines may not be read."""
         first, last = self.doc.line_of(a), self.doc.line_of(b - 1)
-        return next(((x, y) for x, y in self.parts if x <= first and last <= y), None)
+        if bisect.bisect_left(self.hidden, first) < bisect.bisect_right(self.hidden, last):
+            return []
+        from_ = bisect.bisect_left(self.parts, first, key=lambda p: p[1])
+        return self.parts[from_:bisect.bisect_right(self.parts, last, key=lambda p: p[0])]
 
     def around(self, a, b):
         """Each sentence that a passage touches, whole, so that nothing after a shortened quotation is missed."""
-        return [p for p in self.sentences_of(self.part_of(a, b)) if p[0] < b and a < p[1]]
+        return [p for part in self.parts_of(a, b) for p in self.sentences_of(part) if p[0] < b and a < p[1]]
 
     def sentences_of(self, part):
         """The place of each sentence in a part, worked out once."""
@@ -387,7 +398,7 @@ class Page:
         a heading, or None before the first heading."""
         out = []
         for first, last in self.parts:
-            section = first if ex.HEADING.match(self.doc.line(first)) else (self.above[first] or [None])[-1]
+            section = first if self.doc.heading(first) else (self.above[first] or [None])[-1]
             for a, b in self.sentences_of((first, last)):
                 qualifiers = self.read(a, b)
                 if limiting(qualifiers):
@@ -406,15 +417,23 @@ def touches(sentence, span):
 
 
 def quoted(page, passage):
-    """For each place of a claim's quotation in the lines it gives, where they may be read: the sentences it touches."""
+    """For each place of a claim's quotation in the lines it gives, where they may be read: the sentences it touches, and
+    the number of blocks that they stand in."""
     a, b = passage["lines"]
     if b > len(page.doc.starts):
         return []
-    start = page.doc.first(a)
-    text = page.doc.text[start:page.doc.ends[b - 1]]
-    pattern = r"\s+".join(re.escape(w) for w in passage["quote"].split())
-    at = [(start + m.start(), start + m.end()) for m in re.finditer(pattern, text) if tc.whole(text, *m.span())]
-    return [page.around(*x) for x in at if page.part_of(*x)]
+    pattern = re.compile(r"\s+".join(re.escape(w) for w in passage["quote"].split()))
+    out, hidden = [], page.hidden[bisect.bisect_left(page.hidden, a):bisect.bisect_right(page.hidden, b)]
+    for first, last in zip((a, *(n + 1 for n in hidden)), (*(n - 1 for n in hidden), b)):
+        if first > last:
+            continue
+        start = page.doc.first(first)       # no search over a withheld line, whose words could change what is found
+        text = page.doc.text[start:page.doc.ends[last - 1]]
+        for m in pattern.finditer(text):
+            parts = page.parts_of(start + m.start(), start + m.end())
+            if tc.whole(text, *m.span()) and parts:
+                out.append((page.around(start + m.start(), start + m.end()), len(parts)))
+    return out
 
 
 # Comparing.
@@ -479,7 +498,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path, author
     hit = ex.screen(page.names, page.runs)
     if any(hit(p) for p in cues["phrases"]):
         raise Invalid("a phrase in the cues file repeats restricted material; ask the steward to remove it")
-    skipped, to_review = ex.withheld_notes(source, sources, page.withheld, page.elsewhere)
+    skipped, to_review = ex.withheld_notes(source, sources, page.withheld, page.elsewhere, page.doc.broken)
     if cues["approval"] == "none":
         to_review.insert(0, ex.unapproved("cues file"))
     spans, origin = {}, {}
@@ -521,7 +540,10 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path, author
             if len(places) > 1:
                 to_review.append(f"passage {k} of the claim fits {len(places)} places in its lines, and each was "
                                  "read; a person says which one the claim rests on")
-            for at in dict.fromkeys(s for place in places for s in place):
+            if any(blocks > 1 for _, blocks in places):
+                to_review.append(f"passage {k} of the claim runs over several blocks of text (paragraphs, headings or "
+                                 "records), and each was read by itself; a person says whether a limit in one reaches the others")
+            for at in dict.fromkeys(s for place, _ in places for s in place):
                 if f"claim passage {k}" not in spans.setdefault(at, []):
                     spans[at].append(f"claim passage {k}")
                 quotes.append((what, at))
@@ -531,7 +553,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_path, author
     limits, entries = page.sentences(), []
     for n, (span, names) in enumerate(sorted(spans.items()), 1):
         first = page.part_of(*span)[0]
-        sections = page.above[first] + ([first] if ex.HEADING.match(page.doc.line(first)) else [])
+        sections = page.above[first] + ([first] if page.doc.heading(first) else [])
         entry = {"n": n, "from": names, **page.place(*span), "sections": sections,
                  "headings": [page.doc.line(h).strip() for h in sections], "qualifiers": page.read(*span)}
         own = limiting(entry["qualifiers"]) or len(forces(entry)) > 1
