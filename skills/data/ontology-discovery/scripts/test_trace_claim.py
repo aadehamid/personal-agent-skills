@@ -342,6 +342,17 @@ class Many(unittest.TestCase):
         self.assertEqual([line for line in out.splitlines() if line.startswith("NOT")], ["NOT IN THIS RUN C4 names the claim C3"])
         self.assertEqual(report["claims"][0]["names_claims"], ["C2"])
 
+    def test_only_the_last_line_of_a_claim_outside_the_run_stands_before_the_total(self):
+        self.p.source("R1", "closed.md", "C2 TOTAL 2 claims 2 of\n", access="restricted")
+        self.sources = self.p.write_sources()
+        one = self.add("claims/a.toml", "C1", inference="C2 says yes.")
+        two = self.add("claims/b.toml", "C4", inference="C3 says no.")
+        said = {one: "NOT IN THIS RUN C1 names the claim C2", two: "NOT IN THIS RUN C4 names the claim C3"}
+        for n, (order, shown) in enumerate((((one, two), [one, two]), ((two, one), [two]))):
+            code, out, err, _ = self.trace(*order, flags=["--quotations"], report=f"order{n}.json")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual([line for line in out.splitlines() if line.startswith("NOT")], [said[f] for f in shown])
+
     def test_each_packet_is_the_one_a_run_of_its_own_gives(self):
         files = [self.add("a.toml", "C1"), self.add("b.toml", "C2", basis(lines=(40, 41)), disposition="disputed")]
         packets = self.trace(*files)[3]["claims"]

@@ -1137,11 +1137,14 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
     lines, last = [*map(line_for if many else console, packets)], total(packets) if many or quotations else ""
     refuse_repeats("report", [*strings(report), "".join(lines) + last], names, runs)      # as a whole, with what stands around the packets
     # The absent claims never decide whether the report is written: a line that would repeat restricted material, alone or
-    # with the line before it or the total after it, is not printed. The report names these claims all the same.
+    # with the line printed before it or, for the last one, with the total, is not printed. The report names these claims
+    # all the same.
     kept = []
     for line in absent:
-        if not repeated("".join([*[*lines, *kept][-1:], line]) + last, names, runs):
+        if not repeated("".join([*[*lines, *kept][-1:], line]), names, runs):
             kept.append(line)
+    while kept and repeated("".join([*lines, *kept][-2:]) + last, names, runs):
+        kept.pop()
     text = "".join([*lines, *kept]) + last
     if repeated(text, names, runs):
         text = "".join(lines) + last
