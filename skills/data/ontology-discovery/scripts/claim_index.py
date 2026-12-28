@@ -52,8 +52,8 @@ PAGE = re.compile(r"\b(page|slide)s? (\d+(?:, \d+)*)\b")     # "comment 1 on pag
 
 
 def plain(text):
-    """A text as one line of Markdown that shows its characters, an invisible one as its code. Two texts never give
-    the same line."""
+    """A text as one line of Markdown that shows its characters, and a control or format character as its code. Two texts
+    never give the same line."""
     return tc.visible(re.sub(r"([\\`*_\[\]<>|&#~])", r"\\\1", text))
 
 
@@ -161,8 +161,11 @@ def write(path, text):
     expects that nothing else writes the file meanwhile."""
     if len(text.encode("utf-8")) > LIMIT:
         raise tc.Invalid("the index is larger than this tool reads; nothing is replaced")
-    if os.path.islink(path):
-        path = os.path.realpath(path)       # the link stays, and the file it leads to is the index
+    for _ in range(40):     # the link stays, and the file it leads to is the index
+        if not os.path.islink(path):
+            break
+        # Not realpath: it would drop "missing/.." from a link that leads nowhere, and so reach another file.
+        path = os.path.join(os.path.dirname(path), os.readlink(path))
     new = not os.path.lexists(path)
     if not new:
         old = tc.split_lines(read(path, "index"))
@@ -177,7 +180,9 @@ def write(path, text):
         if new:
             with open(path, "xb"):      # refuses a file that appeared meanwhile
                 begun = True
-        with tempfile.NamedTemporaryFile("wb", dir=os.path.dirname(os.path.abspath(path)), delete=False) as f:
+        # The file is there by now, so its folder is too. abspath would drop "link/.." before it follows the link.
+        folder = os.path.realpath(os.path.dirname(path) or ".", strict=True)
+        with tempfile.NamedTemporaryFile("wb", dir=folder, delete=False) as f:
             made = f.name
             f.write(text.encode("utf-8"))
         os.chmod(made, stat.S_IMODE(os.stat(path).st_mode))      # the earlier file's, or what a new file gets here

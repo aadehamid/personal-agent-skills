@@ -112,6 +112,31 @@ class Index(unittest.TestCase):
         self.assertEqual(self.call("--write", target)[:2], (2, ""))
         self.assertEqual(sorted(self.p.dir.iterdir()), before)
 
+    @unittest.skipIf(sys.platform == "win32", "Windows reads these paths in another way")
+    def test_a_path_through_a_link_leads_where_the_system_says(self):
+        d = self.p.dir
+        self.add("C1")
+        self.trace()
+        for folder in ("real/sub", "real/out"):
+            (d / folder).mkdir(parents=True)
+        (d / "link").symlink_to("real/sub")
+        (d / "alias.md").symlink_to("missing/../index.md")
+        (d / "later.md").symlink_to("real/later.md")
+        (d / "round.md").symlink_to("round.md")
+        through = f"{d}/link/../out/index.md"
+        for path in (d / "index.md", through, d / "later.md"):
+            self.assertEqual(self.call("--write", path)[0], 0, path)
+        self.assertTrue((d / "real/later.md").is_file() and (d / "later.md").is_symlink())
+        self.add("C2")
+        self.trace()
+        before = (d / "index.md").read_bytes()
+        for path in (d / "alias.md", d / "round.md"):
+            self.assertEqual(self.call("--write", path)[:2], (2, ""))
+        self.assertEqual((d / "index.md").read_bytes(), before)
+        self.assertEqual(self.call("--write", through)[0], 0)
+        self.assertEqual(self.call("--check", d / "real/out/index.md")[0], 0)
+        self.assertEqual([p.name for p in (d / "real/out").iterdir()], ["index.md"])
+
     def test_an_id_keeps_its_characters(self):
         self.add("C-__ONE__")
         self.add("LO_C2")
