@@ -809,16 +809,23 @@ class Intake(unittest.TestCase):
             self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], "unresolved", text)
         for old, new in ((b"</commentList>", b"<other/></commentList>"), (b"<commentList>", b"<other/><commentList>"),
                          (b"</commentList>", b"words</commentList>"),
+                         (b"</authors>", b'<comment xmlns="" ref="B3"><text><t>other</t></text></comment></authors>'),
                          (b"</comment>", b'<comment ref="B3"><text><t>other</t></text></comment></comment>'),
                          (b"</comment>", b'<comment xmlns="" ref="B3"><text><t>other</t></text></comment></comment>')):
             self.assertEqual(self.commented({"B2": "x"}, change=swap(old, new))[1], 2, new)
         # The look of a comment's box is no part of its text; anything else beside the text could be.
         look = (b'<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
-                b"<mc:Choice><commentPr><anchor>7</anchor></commentPr></mc:Choice></mc:AlternateContent></comment>")
+                b'<mc:Choice Requires="v2"><commentPr defaultSize="0"><anchor moveWithCells="1" '
+                b'xmlns:x="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><x:from><x:col>7</x:col>'
+                b"<x:colOff>-15</x:colOff></x:from></anchor></commentPr></mc:Choice><mc:Fallback/></mc:AlternateContent></comment>")
         for beside, kind in ((look, "text"), (b"<other>words</other></comment>", "unresolved"),
                              (b"<extLst><t>words</t></extLst></comment>", "unresolved"),
                              (b'<extLst><n:note xmlns:n="urn:n">words</n:note></extLst></comment>', "unresolved"),
-                             (look.replace(b"7", b"words"), "unresolved"),
+                             (look.replace(b">7<", b">words<"), "unresolved"), (look.replace(b"<x:from>", b"<x:from>7"), "unresolved"),
+                             (look.replace(b"x:col>", b"x:text>"), "unresolved"), (b"<extLst/></comment>", "text"),
+                             (b"<commentPr><text><t>12345</t></text></commentPr></comment>", "unresolved"),
+                             (b"<extLst>7</extLst></comment>", "unresolved"),
+                             (b'<extLst><n:subcomment xmlns:n="urn:n"/></extLst></comment>', "unresolved"),
                              (b"words</comment>", "unresolved")):
             report = self.commented({"B2": "hello"}, change=swap(b"</comment>", beside))[3]
             self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], kind, beside)

@@ -389,9 +389,20 @@ def rich_text(element):
 
 
 # What a comment may hold beside its text: how its box looks, which some programs wrap in a choice of two forms.
-# Its only words are the numbers that place the box.
+# Its only words are the numbers that place the box, each in an element of its own.
 BESIDE_TEXT = (MAIN + "commentPr",
                "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent")
+PLACES = {"{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}" + name
+          for name in ("col", "colOff", "row", "rowOff")}
+
+
+def only_looks(element):
+    """Whether something beside a comment's text says only how its box looks, or is an empty list of extensions."""
+    if element.tag == MAIN + "extLst":
+        return not len(element) and not loose_text(element)
+    return element.tag in BESIDE_TEXT and all(
+        not loose_text(e) or e.tag in PLACES and not len(e) and re.fullmatch(r"\s*-?[0-9]+\s*", e.text, re.ASCII)
+        for e in element.iter())
 
 
 def comment_text(comment):
@@ -400,8 +411,7 @@ def comment_text(comment):
         return None
     texts = comment.findall(MAIN + "text")
     others = [e for e in comment if e.tag != MAIN + "text"]
-    if len(texts) != 1 or any(e.tag not in BESIDE_TEXT or re.search(r"[^-0-9 \t\r\n]", "".join(e.itertext()))
-                              for e in others):
+    if len(texts) != 1 or not all(map(only_looks, others)):
         return None
     runs = rich_text(texts[0])
     return None if runs is None else plain_text(*runs)
@@ -575,10 +585,11 @@ class Sheet:
             # Beside the comments, only the authors and one kind of extension may stand, with no comment inside.
             aside = {*top, *(lists[0] if lists else ())} - {*lists, *items}
             # No comment may stand inside another one.
-            nested = any(inner is not e and inner.tag.endswith(item.rpartition("}")[2]) for e in items for inner in e.iter())
+            name = item.rpartition("}")[2]
+            nested = any(inner is not e and inner.tag.rpartition("}")[2] == name for e in items for inner in e.iter())
             if not top.tag.endswith(root) or len(lists) != 1 or nested or any(map(loose_text, {top, *lists})) or any(
                     not (e.tag == MAIN + "authors" or e.tag.endswith("}extLst")) or
-                    any(inner.tag.endswith(item) for inner in e.iter()) for e in aside):
+                    any(inner.tag.rpartition("}")[2] == name for inner in e.iter()) for e in aside):
                 raise Invalid("the sheet holds comments in markup this tool does not read")
             for e in items:
                 m = CELL.fullmatch(e.get("ref", ""))
