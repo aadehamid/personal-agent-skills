@@ -11,17 +11,15 @@ exception, then each passage with its status and these lines of its source:
   - in a text file, the headings above it (lines that start with #) and the first paragraph of its section, or
     of the file when no heading stands above it;
   - in a table, the first row, the whole row, and the paragraph under the table, or under the last of several tables
-    that follow each other. A table is one in a Word or PowerPoint
-    file, or lines of a text file that start with |.
+    that follow each other. A table is one in a Word or PowerPoint file, or lines of a text file that start with |.
 Blank lines are not printed. What it cannot find is left to the reader: the headings and tables of a PDF, the headings of
 a Word file, notes under a table after the first paragraph there, and the footnotes and endnotes that belong to the
 lines.
 
 A line is not printed when it is restricted, takes part in a repeat of restricted text or of a restricted name, or cannot
-be read. Then that
-passage prints no line numbers, and a note says that something may be missing but not where. Any such line above the
-passage may be a heading, up to the nearest heading with one #, so it counts too. The numbers of other passages can still
-narrow down where such a line is.
+be read. Then that passage prints no line numbers, and a note says that something may be missing but not where. Any such
+line above the passage may be a heading, up to the nearest heading with one #, so it counts too. The numbers of other
+passages can still narrow down where such a line is.
 
 A withheld passage prints no line and no source. The lines around a passage are not printed either when the file is not
 the one recorded, the cited lines run past its end or cannot be read, or a compiled copy differs from its original. A
