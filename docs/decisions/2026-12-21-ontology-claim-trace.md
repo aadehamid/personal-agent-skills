@@ -132,6 +132,29 @@ The owner has approved fixing reported problems: "please you have my approval to
 - A run of many also prints each named claim that is not in the run. That is no error, because a project may trace one batch at a time.
 - A claim that names another now exits 1 where it exited 0 before. With `--quotations` the exit code still depends on the quotations alone. A named claim that is not in the run never decides whether the report is written: when its line would repeat restricted text, the line is left out.
 
+## Amendment, 27 December 2026: the index of claims is generated
+
+This is the agent's account. A project that uses the skill kept sentences about its claims by hand: a count by disposition, a range of ids, which claims cite which source. Each was true when it was written. Later claims made them wrong, and reviewers held two pull requests for it and asked for changes in four more review rounds.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- `scripts/claim_index.py` writes the index from the report of a trace of all the claims. It reads no source and no claim file, and a withheld passage names no source. It cannot screen the index for restricted text, so a person with access looks at the index before it is shared when the record holds such material.
+- `--check` tells whether a written index is still current, for the project's check script. The index is as current as the report it is made from, so the check traces the claims first.
+- `--write` replaces an index and keeps any other file. The last line of an index is the digest of the lines above it, so an index that somebody edited is kept too. The digest guards against a mistake, not against somebody who computes it for another text.
+- For a PDF the index gives the pages that hold a cited passage. The project asked for the chapters. The report does not hold them, and a file does not always say where its chapters start.
+- The skill now tells the agent to link to the index, and to keep counts, ranges and lists of coverage out of other documents.
+
+## Amendment, 27 December 2026: the text around each passage can be printed
+
+This is the agent's account. A project that uses the skill had 71 claims reviewed against their sources. Every quotation was right, and 48 claims needed a change, almost always because the statement left out a limit that stands near the quotation. The project then told its drafting agents to read around each passage. That reduced the fault, and a second review still found 14 more. It asked for a tool that prints the text around each passage, so that a drafter and a reviewer read the same context.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- `scripts/read_around.py` prints, for each passage of a claim, the lines that step 8 of the skill names, as far as it can find them. It does not find the headings of a Word or PDF file, the tables of a PDF, the notes under a table after the first paragraph there, or the notes that belong to a line, and its docstring says so.
+- It is a script of its own, and the packet does not change. A packet goes to people who may not need the source's text, and the digest that a mark records covers what the packet shows.
+- It prints no line that is restricted, repeats restricted material or cannot be read. Then the lines of that passage lose their numbers, because a gap in the numbers would show where the line is.
+- It judges nothing. Exit 1 says that some text could not be printed, and says nothing about the claim.
+
 ## Amendment, 27 December 2026: a definition is read beside its claims
 
 This is the agent's account. A project that uses the skill drafted a glossary of 580 entries from accepted claims, and every check passed. A reviewer then read 30 entries and found a fault in 15. Almost always the claim held a condition, a scope, an exception or an open point, and the definition left it out. After a second pass over all entries, another sample of 30 still had 8 with a fault.

@@ -53,7 +53,7 @@ inputs:
     note: "The circulation procedure list is the hierarchy. One loans export and no holds export, so holds stay out of the first release."
   reusable_vocabularies:
     status: missing
-    note: "Not surveyed yet; Step 0 does it."
+    note: "None was supplied. No external mapping can be chosen until Step 0 finds which vocabularies cover the library's terms."
   semantic_evidence:
     status: have
     note: "The published lending policy, edition 2026-01."

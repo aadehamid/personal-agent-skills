@@ -19,13 +19,14 @@ You propose; people decide. You read sources the owner permits, propose a claim 
 word you quote from them. `scripts/trace_claim.py` opens every cited passage and writes the review packet.
 `scripts/extract.py`, optional, finds candidates in a permitted document with spaCy's rules, and `scripts/score.py`
 measures what it finds and misses against a key that somebody else wrote. `scripts/find_exceptions.py`, optional, lets
-two open models on this computer point at sentences that may state an exception. `scripts/qualifiers.py`
-lists what limits each claim. `scripts/workbook.py`
+two open models on this computer point at sentences that may state an exception. `scripts/read_around.py`
+prints the text around each passage that a claim cites, and `scripts/qualifiers.py` lists what limits each claim. `scripts/workbook.py`
 reads a permitted workbook's cells as typed evidence, `scripts/documents.py` gives a Word, PowerPoint, email, PDF or
 transcript file numbered lines with their places, `scripts/reconcile.py` puts a clause beside a cell,
 `scripts/terms.py` finds approved vocabulary terms in a document, `scripts/reuse.py` compares a term with existing
-ones, `scripts/views.py` shows where one item belongs in several classifications, and `scripts/glossary.py` checks a
-proposed glossary against the claims it rests on. Each docstring holds its file formats, rules and exit codes.
+ones, `scripts/views.py` shows where one item belongs in several classifications, `scripts/glossary.py` checks a
+proposed glossary against the claims it rests on, and `scripts/claim_index.py` writes the index of a project's claims.
+Each docstring holds its file formats, rules and exit codes.
 
 Use Python 3.11 or later for the TOML files. If uv picks an older interpreter,
 set `UV_PYTHON` to a compatible version for this session.
@@ -168,6 +169,9 @@ set `UV_PYTHON` to a compatible version for this session.
      out of the statement and write the question in `open_points`.
    When a line there is withheld or cannot be read, write in `open_points` that not all of the text around the passage
    was read. Never say which line.
+   Once the claim file names its passages, print most of this with
+   `uv run --no-project --python=">=3.11" python scripts/read_around.py --sources sources.toml --claims claim.toml` (PDF: add `--with pypdf==7.4.2`)
+   and read it beside the statement. Its docstring lists what it cannot find; look for that in the file.
    Look for a condition, an exception, a step that must come first, a choice, and a list that is not complete.
    Then write the statement in your own words, so that it says no more than the source does with those limits. For each
    passage it relies on, each limit included, give the lines and copy the words exactly. Put what you conclude beyond
@@ -184,7 +188,10 @@ set `UV_PYTHON` to a compatible version for this session.
    and add `--candidates <candidates>.json` to read every claim that step 2 found. The tool reads the whole sentence
    around each quotation. When it says that your words leave something out, put it back: a condition, an exception, an
    amount or a date belongs in the statement, or in `[exception]`. The tool settles no limit, and neither do you:
-   take each one, and what stands beside the claim, to a person. Put each sign-off that is still missing in the claim's
+   take each one, and what stands beside the claim, to a person. For many claims about one source, give `--claims` with
+   files and folders in place of `--claim`: the document is read for all of them together, and each limit that no
+   claim quotes is listed once. A claim whose basis and exception quote nothing from this source is named under SKIPPED,
+   not read. Put only claims that one route allows in one run. Put each sign-off that is still missing in the claim's
    `open_points`, so that the trace repeats it. For two versions of a rule, run it with `--compare`
    and show each line that differs.
    Done when the report exists, no `leave out` line remains without a person's reason, and every other `to_review` line
@@ -243,6 +250,14 @@ set `UV_PYTHON` to a compatible version for this session.
    a new path after `--write`: that page gives the measurement, and is the one for the reviewer.
    Done when it exits 0 and the reviewer has the page with the last measurement at its top. Whether a definition says
    what its claims say is their call.
+14. **Generate the index of claims.** When a project keeps its claims as files, trace all of them in one run
+   (`--claims`, step 11; PDF: add `--with pypdf==7.4.2`), and write the index from that report:
+   `uv run --no-project --python=">=3.11" python scripts/claim_index.py --packets <the report>.json --write <index>.md`
+   It holds the counts by disposition, what each claim cites, and which claims cite each source, with the pages of a PDF.
+   Run it again when a claim or a source changes. In the project's check script, run the trace to a new report and then
+   the same command with `--check` in place of `--write`.
+   When the sources record holds restricted material, have a person with access look at the index before it is shared.
+   Done when `--check` exits 0 on a report of all the claims as they are now.
 
 ## Rules
 
@@ -255,6 +270,9 @@ set `UV_PYTHON` to a compatible version for this session.
   line. Where the source breaks a line, write one space, and cite every line the words are on: `lines = [1, 2]` for
   words that start on line 1 and end on line 2. When the check reports a mismatch, fix the quote or the lines from the source. Never edit the source to
   match the quote.
+- **Point at the index; do not retell it.** Leave counts, ranges of claim ids and lists of what a claim or a source
+  covers out of other documents, and link to the generated index. When a document must say what was read, name the claims
+  that show it. A source that no claim cites may have been read all the same: say who read what, and when.
 - **Unreadable stays unresolved.** A missing or changed file, lines past the end, or bytes that are not text
   produce no wording. Report them as unresolved, and never reconstruct the words yourself.
 - **The original is authoritative.** A compiled copy whose words differ from the original's in any way is

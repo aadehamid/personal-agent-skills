@@ -108,9 +108,9 @@ its rules, and a "done when" gate in `SKILL.md`. Do not start a step until
 the previous gate is met, unless the gate itself says what may go on while
 it stays open: an answer the owner has not given yet (`governance.md`, rule
 3), or a registry search that cannot run offline (`external-ontologies.md`,
-"Offline"), which leaves Step 0 open and lets Step 1 start. The order
-matters: identity before taxonomy, taxonomy before relationships,
-relationships before responsibilities, responsibilities before interfaces,
+"Offline"), which leaves Step 0 open and lets Step 1 start only when such
+searches are all that is still open there. The order matters: identity before taxonomy, taxonomy
+before relationships, relationships before responsibilities, responsibilities before interfaces,
 integration before validation, and validation before publication. The one
 exception to the order is Step 8, the scope review. Do it early, right after
 Step 0.
