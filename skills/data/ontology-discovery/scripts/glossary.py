@@ -20,6 +20,7 @@ GLOSSARY (ontology-glossary/1, templates/glossary.toml) holds a title and one or
                  of reuse.py. The tool does not open it. The console and the page of --write count the entries without it
 and optionally a [sample]: how many entries somebody read against their claims, and in how many they found a fault, as
 {by, date, read, faults}. The page of --write then says so at its top. The date cannot be in the future.
+by is refused when it holds an invisible character, or any space but one between two words: the page could not show it.
 
 An entry is out of order when
   - it rests on a claim that the report does not hold, that is not accepted-for-review, whose mark is out of date or
@@ -84,6 +85,13 @@ def read_glossary(path):
             "sample": read_sample(g["sample"], len(entries)) if "sample" in g else None}
 
 
+def plain(value, where):
+    """A text of which a page shows every character, so that two different ones never look alike by what is hidden."""
+    if tc.text(value, where) != " ".join(value.split()) or UNSEEN.search(value) or any(unicodedata.category(ch) in ("Cc", "Cf", "Cn", "Co", "Cs") for ch in value):
+        raise Invalid(f"{where} must hold no invisible character, and no space but one between two words")
+    return value
+
+
 def read_sample(s, entries):
     tc.fields(s, "the sample", ("by", "date", "read", "faults"))
     try:
@@ -95,7 +103,7 @@ def read_sample(s, entries):
         raise Invalid("the sample's date is in the future")
     if type(s["read"]) is not int or type(s["faults"]) is not int or not 0 <= s["faults"] <= s["read"] or not 0 < s["read"] <= entries:
         raise Invalid("the sample must give how many entries were read, from 1 to all of them, and in how many a fault was found")
-    return {"by": tc.text(s["by"], "the sample's by"), "date": date, "read": s["read"], "faults": s["faults"]}
+    return {"by": plain(s["by"], "the sample's by"), "date": date, "read": s["read"], "faults": s["faults"]}
 
 
 def read_entry(e, where):
@@ -287,8 +295,8 @@ def uncompared(glossary):
 
 
 def literal(text):
-    """A text on one line that Markdown shows as it is: a backslash before each ASCII punctuation mark takes away its meaning."""
-    return re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", tc.visible(text.strip()))
+    """A text from plain() that Markdown shows as it is: a backslash before each ASCII punctuation mark takes away its meaning."""
+    return re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", text)
 
 
 def page(glossary):

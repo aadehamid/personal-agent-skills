@@ -350,9 +350,9 @@ Limits that the entry gives:
                       (self.dir / "page.md").read_text(encoding="utf-8"))
         self.assertEqual(self.check(table(by="<!-- _Reader_"), self.entry(now), traces=traces, write="hidden.md", head=head)[0], 0)
         self.assertIn(r"\<\!\-\- \_Reader\_ read 1 of", (self.dir / "hidden.md").read_text(encoding="utf-8"))
-        self.assertEqual(self.check(table(by="    1. www.example.org"), self.entry(now), traces=traces, write="list.md", head=head)[0], 0)
+        self.assertEqual(self.check(table(by="1. www.example.org"), self.entry(now), traces=traces, write="list.md", head=head)[0], 0)
         self.assertIn("\n1\\. www\\.example\\.org read 1 of", (self.dir / "list.md").read_text(encoding="utf-8"))
-        for bad in ({"read": 2}, {"read": 0, "faults": 0}, {"faults": 2}, {"faults": -1}, {"date": "today"}, {"date": "9999-12-31"}, {"by": ""}, {"more": "x"}, {"read": True}):
+        for bad in ({"read": 2}, {"read": 0, "faults": 0}, {"faults": 2}, {"faults": -1}, {"date": "today"}, {"date": "9999-12-31"}, {"by": ""}, *({"by": f"A{hidden}B"} for hidden in ("\u200b", "\u3164", "\ufe0f", "  ", "\u00a0", "\t")), {"by": "\u3164"}, {"by": " A"}, {"more": "x"}, {"read": True}):
             self.assertEqual(self.check(table(**bad), self.entry(now), traces=traces, head=head)[0], 2, bad)
 
 
