@@ -452,7 +452,8 @@ sources. Make it decide the same way every time:
    one tier (`stages.md`, "One published product").
 2. **Give every cited source exactly one tier, and every tier one rank.**
    Record the tiers as data in the integration package, not as prose, so a
-   query can say which source wins.
+   query can say which source wins. A source that an ontology of one
+   published product cites only on a mapping carries no tier.
 3. **Let the best tier win, concept by concept.** Keep the losing
    definition in the graph, cited and marked as the one that lost, so a
    reviewer sees the disagreement instead of finding it later.

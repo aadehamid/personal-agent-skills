@@ -57,7 +57,7 @@ In an industry reference, a system is a generic capability, never one organizati
 ## Placement, authority and consumers
 
 25. **Say what each placing link claims, in a form a query reads.** Annotate every property that places a measure, data product or system on a process with a placement kind: **certification** (the link names one end's owning process) or **context** (it says only where one thing is used or placed). Only an owning link certifies. *Why:* consumers otherwise read every placement as ownership.
-26. **Give every cited source its evidence tier (`foundations.md`, policy 3), and test that no cited source lacks one.** *Why:* when two sources of one concept disagree, the best tier wins, and a query can say which.
+26. **Give every cited source its evidence tier (`foundations.md`, policy 3), and test that no cited source lacks one.** In an ontology of one published product, a source cited only on a mapping carries none, and the test leaves it out (`stages.md`, "One published product"). *Why:* when two sources of one concept disagree, the best tier wins, and a query can say which.
 27. **Write down the rules for the graph's consumers:**
     - **The catalog binding:** a row binds a measure to the data product that publishes its values only when both ends are defined first, checked by a shape.
     - **What an agent may answer from the graph alone:** what a thing is; what it is not; where it sits and what the placement claims; what a series is built from; who is responsible; which source says so and which wins; what a measure includes and excludes, where its source says.
