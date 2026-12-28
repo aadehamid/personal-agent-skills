@@ -11,7 +11,8 @@ reviewed_by = 'the role or person who checked this profile'
 
 # One table per column to read. type: text, number, integer, boolean, date, datetime, time or duration. It says what
 # you expect: a cell of another type is kept as it is and listed for review. unit is optional. A column left out is
-# not read; the report gives only how many there were.
+# not read; the report gives only how many there were. comments = true, also optional, reads the comment on each cell
+# of the column, the header included: a publisher may keep a column's technical name there.
 [[column]]
 column = 'A'
 name = 'account'
