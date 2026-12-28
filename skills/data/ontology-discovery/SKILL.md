@@ -24,7 +24,8 @@ lists what limits each claim. `scripts/workbook.py`
 reads a permitted workbook's cells as typed evidence, `scripts/documents.py` gives a Word, PowerPoint, email, PDF or
 transcript file numbered lines with their places, `scripts/reconcile.py` puts a clause beside a cell,
 `scripts/terms.py` finds approved vocabulary terms in a document, `scripts/reuse.py` compares a term with existing
-ones, and `scripts/views.py` shows where one item belongs in several classifications. Each docstring holds its file formats, rules and exit codes.
+ones, `scripts/views.py` shows where one item belongs in several classifications, and `scripts/glossary.py` checks a
+proposed glossary against the claims it rests on. Each docstring holds its file formats, rules and exit codes.
 
 Use Python 3.11 or later for the TOML files. If uv picks an older interpreter,
 set `UV_PYTHON` to a compatible version for this session.
@@ -211,6 +212,17 @@ set `UV_PYTHON` to a compatible version for this session.
    trace then says that the claim needs a new one, and nobody takes the old mark for the new words.
    Done when every `to_review` line is in your summary, every mark given is in its claim, and you have called nothing
    approved.
+13. **Propose the glossary.** When claims are accepted for review and the project needs its terms defined, copy
+   `templates/glossary.toml` and write one entry for each term: what its claims say, the digest of each claim it rests on,
+   and what the claims leave out. In one sitting, run step 11's trace again with `--claims` and a new report path
+   (PDF: add `--with pypdf==7.4.2`), because the check reads the claims from that report and not from their files. Then run
+   `uv run --no-project --python=">=3.11" python scripts/glossary.py --glossary glossary.toml --traces <report>.json --write <new-file>.md`
+   Exit 1 lists each entry that rests on a claim nobody accepted, on one whose content changed since, on one with a
+   passage that is not verified, or on one whose mark is out of date. It also lists a definition or a difference that
+   names a claim the entry does not rest on, a limit that names one it neither rests on nor waits for, and a limit
+   that waits for a claim accepted by now or absent from the traces. Read the claim again before you record its new
+   digest.
+   Done when it exits 0 and the reviewer has the page. Whether a definition says what its claims say is their call.
 
 ## Rules
 
