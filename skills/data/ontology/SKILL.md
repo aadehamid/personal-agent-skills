@@ -38,7 +38,7 @@ The owner chooses one of three input modes at intake, recorded in `input_mode` i
 
 Keep the order, except Step 8, which runs right after Step 0; Step 1 may also start while Step 0 waits only on offline registry searches. Before you work on a step, read the reference it names. When the user asks why the method works this way, or wants it explained step by step with an example, read `references/playbook.md`, the narrative guide; the references below hold the rules.
 
-0. **Reference framework and existing ontologies.** Read `references/foundations.md` and `references/external-ontologies.md`; record in `templates/survey-register.md`.
+0. **Reference framework and existing ontologies.** Read `references/foundations.md` and `references/external-ontologies.md`; record in `templates/survey-register.md`. List what the project's own research already names before you search.
    Done when: every cited framework ID is verified against the publisher's copy (or the framework's absence is a recorded finding), every divergence has a boundary note, and the survey meets the "Done when" in `references/external-ontologies.md`. Offline, a registry search recorded as "not run (offline)" with its date leaves this step open and still lets Step 1 start (`references/external-ontologies.md`, "Offline").
 1. **Foundations: the ten policies.** Read `references/foundations.md`; for target formats, `references/lpg-projection.md`. Record in `templates/policies.md`.
    Done when: all ten policies are recorded with their reasons and none is marked ASSUMED, and the owner has approved and locked the competency questions. If policy 10 says the ontology will be projected, it also records the Rule 4 option and its reason, and `ontology-to-lpg`'s design rules have been read.

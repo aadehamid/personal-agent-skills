@@ -26,6 +26,14 @@ Checked <YYYY-MM-DD>.
 |---|---|---|---|---|
 | <local term> | <ID and name> | <what the local term includes or excludes that the framework does not> | <the evidence, by tier> | <match> |
 
+## Candidates the project already names
+
+<!-- Fill this before any search (external-ontologies.md, "Where to look"). One row per ontology, vocabulary, standard or code list that the owner's inputs or the project's earlier decisions name. If none does, write "None named" with the documents you looked through. What a document decides is a lead: the survey table below holds your own treatment, from the publisher's copy. -->
+
+| Candidate | Named in (document and place) | What each document decides, in its own words | Do the documents agree? |
+|---|---|---|---|
+| <name> | <path, section or lines> | <document: decision, or "names it only"> | <yes, no and how they differ, or "one document"> |
+
 ## Registry searches
 
 <!-- One row per core registry in references/external-ontologies.md, "The registries to search", one per further registry there that fits the domain, and one per further search you ran. Note anything about the run itself, such as where it ran or a changed endpoint, beside the registry's name. These cells record what you did, not a publisher's fact: the date, the exact query terms, and the hits by name as the registry listed them. "no hits" is a complete answer for a search that found nothing; never leave the row out. A search you could not run is "not run (offline)", or "not run" with another reason, dated the day you recorded it, with the terms you would use; Step 0 then stays open and Step 1 may start (external-ontologies.md, "Offline"). -->
