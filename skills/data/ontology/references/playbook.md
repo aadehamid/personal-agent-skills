@@ -165,6 +165,9 @@ evidence order governs (`stages.md`, "Input modes"):
   standard or a generic framework may fill it, cited at its tier of
   policy 3; or the owner answers it, and the answer is saved word for
   word.
+  An ontology of one published product also uses this mode, with the
+  publisher's documentation first and no gap filled from tiers 2 to 4
+  (`stages.md`, "One published product").
 - **Minimal internal documents, relying on industry standards
   (`industry`).** A reference for a whole industry. Standards and sector
   bodies come first, then the public disclosures of three or more
