@@ -101,13 +101,15 @@ class Reading:
     """The lines of a file, the place of each, and what was left out. A line is None when the file does not say how to
     read all of it; loose then still holds the words that can be read, for spotting restricted ones. unread holds the
     words of what was left out, as far as they can be read, for the same use only. holes counts what is missing within
-    the text itself."""
+    the text itself. within gives for each table of a Word file the place that it stands in, such as a cell of another
+    table; it is no part of the digest."""
 
     def __init__(self, include=()):
         self.include, self.lines, self.places = frozenset(include), [], []
         self.loose = []
         self.left_out = collections.Counter()
         self.unread, self.holes = [], 0
+        self.within = {}
 
     def add(self, text, place, apart=True):
         """One line, unless it holds no text."""
@@ -322,6 +324,7 @@ class Word:
                 self.paragraph(el, where or f"paragraph {self.paragraphs}", gone, depth)
             elif el.tag == W + "tbl":
                 self.tables += 1
+                self.out.within[f"table {self.tables}"] = where
                 self.conceal(self.style_hides("table", el, f"{W}tblPr/{W}tblStyle"), self.table, el,
                              f"table {self.tables}", gone, depth)
             elif el.tag in self.PASS or el.tag in self.GONE:

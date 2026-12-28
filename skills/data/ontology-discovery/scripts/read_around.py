@@ -104,15 +104,19 @@ def sections(lines, first, last):
     return out
 
 
-def number(cell):
-    """The number of a cell's table. A table within a cell has a higher one than the table around it."""
-    return int(cell[0].rsplit(" ", 1)[1])
+def cells_around(place, within):
+    """The cells that a place stands in, as (table, row), the inner one first. within: the place of each table."""
+    out = []
+    while place and (found := CELL.match(place)):
+        out.append(found.groups())
+        place = within.get(found[1])
+    return out
 
 
-def tables(lines, places, first, last):
+def tables(lines, places, within, first, last):
     """For each table that the passage touches: its first row, the rows of the passage and the paragraph under it. An
-    unknown line may be a row, so a table goes on over it. A table within a cell is a part of that cell's row, so a passage in it
-    also gives the rows around it."""
+    unknown line may be a row, so a table in a text file goes on over it. A table within a cell is a part of that cell's
+    row, so a passage in it also gives the rows around it."""
     out = set()
     if not places:
         def inside(n):
@@ -127,41 +131,26 @@ def tables(lines, places, first, last):
                 out |= {m for m in range(top, end + 1) if lines[m - 1] is None}
                 out |= {next(m for m in range(top, end + 1) if lines[m - 1] is not None), n, *paragraph(lines, end + 1)}
         return out
-    cells = {n: found.groups() for n, place in enumerate(places, 1) if place and (found := CELL.match(place))}
-    cited, by_table = [n for n in range(first, last + 1) if n in cells], {}
-    for n, cell in cells.items():
-        by_table.setdefault(cell[0], []).append(n)
-    for table, within in by_table.items():
-        def inner(n):       # a line between or in the tables within this one; a table right after it cannot be told from these
-            return 1 <= n <= len(lines) and (lines[n - 1] == "" or n in cells and number(cells[n]) > number((table,)))
-        before, after = within[0] - 1, within[-1] + 1
-        while inner(before):
-            before -= 1
-        while inner(after):
-            after += 1
-        touched = [n for n in cited if before < n < after]       # its own cells, and those of the tables within it
-        if not touched:
-            continue
-        rows = []           # [row, its first line, its last line]
-        for n in within:
-            if rows and rows[-1][0] == cells[n][1]:
-                rows[-1][2] = n
-            else:
-                rows.append([cells[n][1], n, n])
-        # The places do not say to which of two rows a table between them belongs, so it is printed with either.
-        for i in range(len(rows)):
-            span = range(rows[i - 1][2] + 1 if i else before + 1, rows[i + 1][1] if i + 1 < len(rows) else after)
-            if i == 0 or any(n in span for n in touched):
-                out.update(span)
-        out.update(paragraph(lines, after))
+    cells = {n: found for n, place in enumerate(places, 1) if (found := cells_around(place, within))}
+    cited = {cell for n in range(first, last + 1) for cell in cells.get(n, ())}
+    for table in {table for table, _ in cited}:
+        rows = {}           # each row with its first line and its last, those of the tables within it too
+        for n, found in cells.items():
+            for row in (row for at, row in found if at == table):
+                rows[row] = (rows.get(row, (n,))[0], n)
+        top = next(iter(rows))
+        for row, (start, end) in rows.items():
+            if row == top or (table, row) in cited:
+                out.update(range(start, end + 1))
+        out.update(paragraph(lines, max(end for _, end in rows.values()) + 1))
     return out
 
 
-def around(lines, places, first, last):
+def around(lines, places, within, first, last):
     """The numbers of the lines to print for a passage. An unknown line among them means that something may be missing. It
     is judged by its place alone, never by what it holds."""
     near = range(max(1, first - BEFORE), min(len(lines), last + AFTER) + 1)
-    return sorted({*near, *([] if places else sections(lines, first, last)), *tables(lines, places, first, last)})
+    return sorted({*near, *([] if places else sections(lines, first, last)), *tables(lines, places, within, first, last)})
 
 
 def passage_text(where, item, doc, known, names, runs):
@@ -172,7 +161,7 @@ def passage_text(where, item, doc, known, names, runs):
     sid, (first, last), status = item["locator"]["source"], item["locator"]["lines"], item["status"]
     if status not in ("verified", "mismatch"):
         return [f"{where}: {sid}, {status}", f"  The text around it is not printed: {item['reason']}"], False
-    wanted = around(known, doc.places, first, last)
+    wanted = around(known, doc.places, doc.reading.within if doc.reading else {}, first, last)
     shown = [n for n in wanted if (known[n - 1] or "").strip()]
     whole = None not in (known[n - 1] for n in wanted)
     head = f"{where}: {sid}, {f'lines {first}-{last}, ' if whole else ''}{status}"

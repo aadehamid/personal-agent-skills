@@ -174,6 +174,31 @@ class Around(unittest.TestCase):
                 self.assertIn(text, out)
             self.assertNotIn("Other row", out)
 
+    def word(self, raw, hidden, quote="Release"):
+        """What is printed around a quotation in a Word file with some lines restricted."""
+        reading = documents.read(raw, "docx")
+        self.p.sources.clear()
+        self.p.source("S1", "t.docx", raw, format="docx", reading=reading.digest(), restricted_lines=hidden or None)
+        return self.read(self.cite(reading.lines.index(quote) + 1, quote))[:2]
+
+    def test_a_restricted_blank_line_beside_a_table_hides_nothing_in_silence(self):
+        row = "<w:tr><w:tc>{}</w:tc></w:tr>".format
+        raw = word("<w:tbl>" + row(para("Outer heading"))
+                   + row(para("Only in May") + table([["Inner heading"]] + [["pad"]] * 5 + [["Release"]]) + para(""))
+                   + "</w:tbl>" + para("Outer note"))
+        for hidden, may, code in (([], True, 0), ([[4, 4]], True, 1), ([[3, 4]], False, 1), ([[3, 3]], False, 1), ([[2, 2]], True, 0)):
+            got, out = self.word(raw, hidden)
+            self.assertEqual((got, "Only in May" in out, "Outer heading" in out, "Outer note" in out), (code, may, True, True), hidden)
+
+    def test_a_table_beside_another_is_not_within_it(self):
+        raw = word(table([["First"]] + [["pad"]] * 6) + table([["Second"], ["Release"]]) + para("After"))
+        for hidden in ([], [[1, 1]]):
+            code, out = self.word(raw, hidden)
+            self.assertEqual((code, "First" in out, "Second" in out, "After" in out), (0, False, True, True))
+        raw = word(table([["First"], ["Release"]]) + table([["pad"]] * 10 + [["Secret"]]) + para("After"))
+        code, out = self.word(raw, [[25, 25]])
+        self.assertEqual((code, "First" in out, "Secret" in out), (0, True, False))
+
     def test_two_claims_with_one_id_are_refused(self):
         self.p.source("S1", "guide.md", GUIDE)
         text = self.p.claim([self.cite(3, "Orders apply")]).read_text(encoding="utf-8")
