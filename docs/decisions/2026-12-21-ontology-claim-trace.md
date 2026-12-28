@@ -131,3 +131,15 @@ The owner has approved fixing reported problems: "please you have my approval to
 - An id counts when it has the form of the claim's own id with other digits. The tool knows no other form, and a claim traced alone then gives the same packet as in a run of many. An id without a digit is not found, because it could be any word. Of a range such as C3-C5, the two ends are listed.
 - A run of many also prints each named claim that is not in the run. That is no error, because a project may trace one batch at a time.
 - A claim that names another now exits 1 where it exited 0 before. With `--quotations` the exit code still depends on the quotations alone. A named claim that is not in the run never decides whether the report is written: when its line would repeat restricted text, the line is left out.
+
+## Amendment, 27 December 2026: the index of claims is generated
+
+This is the agent's account. A project that uses the skill kept sentences about its claims by hand: a count by disposition, a range of ids, which claims cite which source. Each was true when it was written. Later claims made them wrong, and reviewers held two pull requests for it and asked for changes in four more review rounds.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- `scripts/claim_index.py` writes the index from the report of a trace of all the claims. It reads no source and no claim file, and a withheld passage names no source. It cannot screen the index for restricted text, so a person with access looks at the index before it is shared when the record holds such material.
+- `--check` tells whether a written index is still current, for the project's check script. The index is as current as the report it is made from, so the check traces the claims first.
+- `--write` replaces an index and keeps any other file. The last line of an index is the digest of the lines above it, so an index that somebody edited is kept too. The digest guards against a mistake, not against somebody who computes it for another text.
+- For a PDF the index gives the pages that hold a cited passage. The project asked for the chapters. The report does not hold them, and a file does not always say where its chapters start.
+- The skill now tells the agent to link to the index, and to keep counts, ranges and lists of coverage out of other documents.
