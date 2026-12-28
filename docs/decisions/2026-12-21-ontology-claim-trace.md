@@ -120,3 +120,15 @@ This is the agent's account. The skill lets a claim link a glossary entry, but d
 - It reads the report and not the claim files. So it needs no second reader for claims and sources, and never sees restricted evidence. The report has to be made in the same sitting, and the skill says so.
 - It writes the page for the reviewer only when every entry is in order.
 - It approves nothing, and cannot tell whether a definition says what its claims say.
+
+## Amendment, 27 December 2026: a definition is read beside its claims
+
+This is the agent's account. A project that uses the skill drafted a glossary of 580 entries from accepted claims, and every check passed. A reviewer then read 30 entries and found a fault in 15. Almost always the claim held a condition, a scope, an exception or an open point, and the definition left it out. After a second pass over all entries, another sample of 30 still had 8 with a fault.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- `glossary.py --beside` puts each sentence of a definition beside what its claims say: the statement, the inference, the exception, the contrary evidence, the open points and the quotations. It judges nothing. With the list of limiting words it also lists those words, as an aid to reading.
+- It writes that page for entries that are out of order too, because it serves the drafting. The page for the reviewer still needs every entry in order.
+- `--sample` lets the digest of the glossary choose the entries. Nobody picks them by hand, and a corrected glossary gives another sample. Somebody who changes the file until they like the sample is not stopped.
+- `[sample]` records the last measurement, and the reviewer's page gives it. The tool cannot tell whether the reading took place, or whether the glossary changed after it.
+- The skill names the recurring faults as drafting rules. The sample size of 30 is the one the project used. It is no promise about the other entries.

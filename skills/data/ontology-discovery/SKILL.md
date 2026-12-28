@@ -223,7 +223,17 @@ set `UV_PYTHON` to a compatible version for this session.
    names a claim the entry does not rest on, a limit that names one it neither rests on nor waits for, and a limit
    that waits for a claim accepted by now or absent from the traces. Read the claim again before you record its new
    digest.
-   Done when it exits 0 and the reviewer has the page. Whether a definition says what its claims say is their call.
+   A definition restates claims, so write each sentence with its claims open, and name them in it. Keep a condition, a
+   scope and an exception in the sentence they limit. "Can" stays "can", and an example list stays a list of examples.
+   Say what is your own inference, and state an open point as open. Search all claims before you write that none says
+   something.
+   Then read every sentence against its claims. The same command with `--beside <new-file>.md` in place of `--write` puts
+   them side by side; add `--cues cues.toml` for the words that may limit a claim. Before the glossary goes to its
+   reviewer, have somebody who did not draft it read a sample with `--beside` and `--sample 30`, or all entries when there
+   are fewer. Record who read how many, and in how many they found a fault, in `[sample]`. Correct a kind of fault in all
+   entries, not only in the sample, and then read a new sample.
+   Done when it exits 0, `[sample]` holds the last measurement, and the reviewer has the page. Whether a definition says
+   what its claims say is their call.
 
 ## Rules
 

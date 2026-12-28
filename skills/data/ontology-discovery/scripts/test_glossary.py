@@ -59,6 +59,22 @@ class Case(unittest.TestCase):
             text += "[[entry.confused_with]]\n" + toml_fields(other)
         return text
 
+    def beside(self, *entries, traces, more=(), name="beside.md", head='glossary = "ontology-glossary/1"\ntitle = "Loans"\n'):
+        """The reading page, with the exit code and what was said."""
+        (self.dir / "glossary.toml").write_text(head + "".join(entries), encoding="utf-8")
+        (self.dir / name).unlink(missing_ok=True)
+        r = subprocess.run([sys.executable, "-B", str(HERE / "glossary.py"), "--glossary", str(self.dir / "glossary.toml"), "--traces", str(traces),
+                            "--beside", str(self.dir / name), *more], capture_output=True, text=True, encoding="utf-8")
+        return r.returncode, (self.dir / name).read_text(encoding="utf-8") if (self.dir / name).exists() else None, r.stdout + r.stderr
+
+    def full_claim(self):
+        """C1 with an inference, an exception, contrary evidence and an open point."""
+        path = self.dir / "claims" / "C1.toml"
+        passage = '[[{}]]\nsource = "S1"\nlines = [2, 2]\nquote = "A renewal needs one approval only."\n'.format
+        path.write_text(path.read_text(encoding="utf-8").replace("Large loans need two approvals.", "Loans need two approvals if they are large.").replace(
+            "disposition", 'inference = "Large means above one million."\nopen_points = ["Who signs?"]\ndisposition', 1)
+            + passage("contrary") + 'note = "Renewals differ."\n[exception]\nstatement = "Renewals need one."\n' + passage("exception.basis"), encoding="utf-8")
+
     def check(self, *entries, traces, write=None, head='glossary = "ontology-glossary/1"\ntitle = "Loans"\n'):
         path = self.dir / "glossary.toml"
         path.write_text(head + "".join(entries), encoding="utf-8")
@@ -183,6 +199,90 @@ T1. Kind: rule. Other names: dual approval.
         code, out, _ = self.check(self.entry({}), traces=traces, write="page.md")
         self.assertEqual((code, (self.dir / "page.md").exists()), (1, False))
         self.assertIn("No page was written.\n", out)
+
+
+class Beside(Case):
+    def test_each_sentence_stands_beside_what_its_claims_say(self):
+        self.full_claim()
+        traces, now = self.traces()
+        code, page, said = self.beside(self.entry(now, ("C1", "C2"), definition="Loans need two approvals (C1). It is a rule.",
+                                                  limits=[{"text": "Nobody says who signs."}]), traces=traces)
+        self.assertEqual(code, 1, said)         # C2 is not accepted; the page is for drafting, so it is written all the same
+        self.assertEqual(page.split("\n\n", 3)[3], """## T1: second approval T1
+
+> Loans need two approvals (C1).
+
+- **C1**, accepted-for-review
+  - Statement: Loans need two approvals if they are large.
+  - The drafter's inference: Large means above one million.
+  - Exception: Renewals need one.
+  - Contrary evidence: Renewals differ.
+  - Open point: Who signs?
+  - Source: "needs two approvals"
+  - Source of the exception: "A renewal needs one approval only."
+  - Source of the contrary evidence: "A renewal needs one approval only."
+
+> It is a rule.
+
+- This sentence names no claim.
+
+No sentence names these claims:
+
+- **C2**, disputed
+  - Statement: Large loans need two approvals.
+  - Source: "A renewal needs one approval only."
+
+Limits that the entry gives:
+
+- Nobody says who signs.
+""")
+
+    def test_the_words_that_may_limit_a_claim_are_listed_with_an_approved_list(self):
+        self.full_claim()
+        traces, now = self.traces()
+        cues = ("--cues", str(HERE.parent / "templates" / "cues.toml"))
+        page = self.beside(self.entry(now), traces=traces, more=cues)[1]
+        self.assertIn("  - Statement: Loans need two approvals if they are large.\n    - May limit it: two approvals, if\n", page)
+        self.assertNotIn("May limit it", self.beside(self.entry(now), traces=traces)[1])
+        self.assertEqual(self.beside(self.entry(now), traces=traces, more=("--cues", str(self.dir / "none.toml")))[:2], (2, None))
+
+    def test_a_claim_that_is_not_there_and_a_withheld_passage(self):
+        self.full_claim()
+        self.source(POLICY, restricted_lines=[[2, 2]])
+        traces, now = self.traces()
+        page = self.beside(self.entry(now, definition="Two (C1, C9)."), traces=traces)[1]
+        self.assertIn("- **C9** is not in the traces.\n", page)
+        self.assertIn("  - Source of the contrary evidence: a passage that is withheld\n", page)
+        self.assertNotIn("A renewal needs", page)
+
+    def test_a_sample_is_chosen_by_the_glossary_and_not_by_a_person(self):
+        traces, now = self.traces()
+        entries = [self.entry(now, eid=f"T{n}") for n in range(1, 21)]
+        ids = lambda page: [line.split(":")[0][3:] for line in page.splitlines() if line.startswith("## ")]
+        first = ids(self.beside(*entries, traces=traces, more=("--sample", "5"))[1])
+        self.assertEqual((len(first), first), (5, sorted(first, key=lambda t: int(t[1:]))))
+        self.assertEqual(first, ids(self.beside(*entries, traces=traces, more=("--sample", "5"))[1]))
+        self.assertLess(set(first), set(ids(self.beside(*entries, traces=traces, more=("--sample", "9"))[1])))
+        others = {tuple(ids(self.beside(*entries, self.entry(now, eid="T21", term=f"term {n}"), traces=traces, more=("--sample", "5"))[1])) for n in range(4)}
+        self.assertGreater(len(others), 1)
+        for more in (("--sample", "0"), ("--sample", "21"), ("--sample", "x"), ("--write", str(self.dir / "page.md"))):
+            self.assertEqual(self.beside(*entries, traces=traces, more=more)[:2], (2, None), more)
+        (self.dir / "beside.md").write_text("kept", encoding="utf-8")
+        self.assertEqual(self.check(*entries, traces=traces)[0], 0)
+        r = subprocess.run([sys.executable, "-B", str(HERE / "glossary.py"), "--glossary", str(self.dir / "glossary.toml"), "--traces", str(traces),
+                            "--beside", str(self.dir / "beside.md")], capture_output=True)
+        self.assertEqual((r.returncode, (self.dir / "beside.md").read_text(encoding="utf-8")), (2, "kept"))
+
+    def test_the_page_gives_the_measured_faults(self):
+        traces, now = self.traces()
+        head = 'glossary = "ontology-glossary/1"\ntitle = "Loans"\n'
+        sample = {"by": "R. Reader", "date": "2026-12-27", "read": 1, "faults": 1}
+        table = lambda **change: "[sample]\n" + toml_fields({**sample, **change})
+        self.assertEqual(self.check(table(), self.entry(now), traces=traces, write="page.md", head=head)[0], 0)
+        self.assertIn("R. Reader read 1 of the 1 entries against their claims on 2026-12-27 and found a fault in 1. Other entries may have faults too.",
+                      (self.dir / "page.md").read_text(encoding="utf-8"))
+        for bad in ({"read": 2}, {"read": 0, "faults": 0}, {"faults": 2}, {"faults": -1}, {"date": "today"}, {"by": ""}, {"more": "x"}, {"read": True}):
+            self.assertEqual(self.check(table(**bad), self.entry(now), traces=traces, head=head)[0], 2, bad)
 
 
 class Input(Case):

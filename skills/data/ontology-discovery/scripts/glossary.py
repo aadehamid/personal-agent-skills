@@ -3,6 +3,7 @@
 
     uv run --no-project --python=">=3.11" python trace_claim.py --sources SOURCES.toml --claims CLAIMS... --report NEW.json
     uv run --no-project --python=">=3.11" python glossary.py --glossary GLOSSARY.toml --traces NEW.json [--write NEW.md]
+    uv run --no-project --python=">=3.11" python glossary.py --glossary GLOSSARY.toml --traces NEW.json --beside NEW.md [--sample N] [--cues CUES.toml]
     a PDF source also needs, for trace_claim.py: --with pypdf==7.4.2
 
 Trace the claims first, in the same sitting: this tool reads the claims from that report, not from their files.
@@ -15,6 +16,8 @@ GLOSSARY (ontology-glossary/1, templates/glossary.toml) holds a title and one or
   limits         what the claims leave out, each as {text} or {text, waits_for = [claim ids]}
   confused_with  optional: other terms, each as {term} or {term, difference}
   other_names    optional: other names of the term
+and optionally a [sample]: how many entries somebody read against their claims, and in how many they found a fault, as
+{by, date, read, faults}. The page then says so at its top.
 
 An entry is out of order when
   - it rests on a claim that the report does not hold, that is not accepted-for-review, whose mark is out of date or
@@ -26,17 +29,27 @@ An entry is out of order when
     C9 beside C1, name a claim that the report does not hold
   - a limit waits for a claim that is accepted by now, or that the report does not hold
 
+--beside writes a reading page, whether the entries are in order or not. It gives each sentence of a definition with the
+claims that it names, and for each claim its statement, inference, exception, contrary evidence, open points and verified
+quotations, so that a dropped condition can be seen. A sentence that names no claim is told, and so is a claim that the
+entry rests on and no sentence names. With --cues, the approved list of limiting words (templates/cues.toml), it also
+lists the words in those texts that may limit the claim. That is an aid to reading: no word found does not mean no limit.
+--sample N gives N entries only. The digest of the glossary chooses them, so nobody picks them by hand, everybody gets
+the same ones, and a corrected glossary gives others. The page shows words of the report, so it is for the same people.
+
 The tool cannot tell whether a definition says what its claims say, and it approves nothing: both are for the reviewer.
 It has no access to the sources record, so it does not screen your words for restricted material.
 
 Exit codes: 0 every entry is in order; 1 the console lists what is not; 2 invalid input or an existing page: nothing is
-written. A report may have 256 MiB. The page is written with exit 0 only. The console names entries and claims by id, and never repeats a text.
+written. A report may have 256 MiB. The page of --write is written with exit 0 only. The console names entries and claims by id, and never repeats a text.
 """
+import hashlib
 import json
 import os
 import re
 import sys
 
+import qualifiers
 import trace_claim as tc
 from trace_claim import Invalid
 
@@ -47,7 +60,8 @@ REPORT_NEEDED = "the traces must be a report that trace_claim.py wrote with --cl
 
 
 def read_glossary(path):
-    g = tc.fields(tc.read_toml(path, "glossary"), "the glossary", ("glossary", "title", "entry"))
+    data, sha256 = tc.toml_and_digest(path, "glossary")
+    g = tc.fields(data, "the glossary", ("glossary", "title", "entry"), ("sample",))
     if g["glossary"] != GLOSSARY_VERSION:
         raise Invalid(f'the glossary must say glossary = "{GLOSSARY_VERSION}"')
     entries = [read_entry(e, f"entry {i}") for i, e in enumerate(tc.table_list(g["entry"], "entry"), 1)]
@@ -56,7 +70,19 @@ def read_glossary(path):
         for i, e in enumerate(entries, 1):
             if seen.setdefault(e[key].casefold(), i) != i:
                 raise Invalid(f"entry {i} has the same {what} as entry {seen[e[key].casefold()]}")
-    return {"title": tc.text(g["title"], "the glossary's title"), "entries": entries}
+    return {"title": tc.text(g["title"], "the glossary's title"), "entries": entries, "sha256": sha256,
+            "sample": read_sample(g["sample"], len(entries)) if "sample" in g else None}
+
+
+def read_sample(s, entries):
+    tc.fields(s, "the sample", ("by", "date", "read", "faults"))
+    try:
+        date = tc.day(s["date"])
+    except Invalid:
+        raise Invalid("the sample's date must be a day as YYYY-MM-DD") from None
+    if type(s["read"]) is not int or type(s["faults"]) is not int or not 0 <= s["faults"] <= s["read"] or not 0 < s["read"] <= entries:
+        raise Invalid("the sample must give how many entries were read, from 1 to all of them, and in how many a fault was found")
+    return {"by": tc.text(s["by"], "the sample's by"), "date": date, "read": s["read"], "faults": s["faults"]}
 
 
 def read_entry(e, where):
@@ -125,10 +151,25 @@ def read_traces(path):
                 "disposition": c["disposition"], "digest": c["content_sha256"],
                 "old_mark": "mark" in c and c["mark"]["current"] is not True,
                 "other_mark": "mark" in c and c["mark"]["disposition"] != c["disposition"],
-                "unverified": {item["status"] for _, item in tc.unverified(packet)}}
+                "unverified": {item["status"] for _, item in tc.unverified(packet)}, "says": says(packet)}
         return claims
     except (KeyError, TypeError, AttributeError):
         raise Invalid(REPORT_NEEDED) from None
+
+
+def says(packet):
+    """What a claim says, as (what it is, text), for a person who compares a definition with it."""
+    c, exception = packet["claim"], packet["exception"]
+    out = [("Statement", c["statement"])]
+    out += [("The drafter's inference", c["inference"])] if c["inference"] else []
+    out += [("Exception", exception["statement"])] if exception else []
+    out += [("Contrary evidence", item["note"]) for item in packet["contrary"] if "note" in item]
+    out += [("Open point", p) for p in c["open_points"]]
+    for what, items in (("Source", packet["basis"]), ("Source of the exception", exception["basis"] if exception else []),
+                        ("Source of the contrary evidence", packet["contrary"])):
+        out += [(what, f'"{tc.spaced(item["original_wording"])}"' if item["status"] == "verified" else f"a passage that is {item['status']}")
+                for item in items]
+    return out
 
 
 def named(text, claims):
@@ -173,9 +214,57 @@ def problems(entry, claims):
     return out
 
 
+def chosen(glossary, number):
+    """The entries of a sample, in the glossary's order. The digest of the glossary decides, and not a person."""
+    entries = glossary["entries"]
+    rank = sorted(entries, key=lambda e: hashlib.sha256(f"{glossary['sha256']} {e['id']}".encode()).digest())
+    ids = {e["id"] for e in rank[:number]}
+    return [e for e in entries if e["id"] in ids]
+
+
+def beside(glossary, claims, number, cues):
+    """The reading page: each sentence of a definition with what the claims that it names say."""
+    entries = chosen(glossary, number)
+    out = [f"# {glossary['title']}: definitions beside their claims", "",
+           f"{len(entries)} of {len(glossary['entries'])} entries. Glossary sha256 {glossary['sha256']}.", "",
+           "For each sentence: does it keep every condition, exception and doubt of its claims, and say no more than they do?"]
+    for e in entries:
+        out += ["", f"## {e['id']}: {e['term']}"]
+        left = dict.fromkeys(e["rests_on"])
+        definition = e["definition"]
+        for a, b in qualifiers.sentences(definition, []):
+            sentence = definition[a:b].strip()
+            names = sorted(named(sentence, {*claims, *e["rests_on"]}))
+            out += ["", f"> {sentence}", ""]
+            out += [line for c in names for line in shown(c, claims, cues)] or ["- This sentence names no claim."]
+            for c in names:
+                left.pop(c, None)
+        if left:
+            out += ["", "No sentence names these claims:", ""] + [line for c in left for line in shown(c, claims, cues)]
+        if e["limits"]:
+            out += ["", "Limits that the entry gives:", ""] + [f"- {t}" for t, _ in e["limits"]]
+    return "\n".join(out) + "\n"
+
+
+def shown(claim, claims, cues):
+    """The lines of one claim on the reading page."""
+    if claim not in claims:
+        return [f"- **{claim}** is not in the traces."]
+    out = [f"- **{claim}**, {claims[claim]['disposition']}"]
+    for what, text in claims[claim]["says"]:
+        out.append(f"  - {what}: {text}")
+        if cues:
+            words = dict.fromkeys(text[c["start"]:c["end"]] for c in qualifiers.limiting(qualifiers.cues_in(text, cues)))
+            out += [f"    - May limit it: {', '.join(words)}"] if words else []
+    return out
+
+
 def page(glossary):
     """The glossary as Markdown, one heading for each term, so that a claim can link its entry."""
     out = [f"# {glossary['title']}", "", "Proposed. Nothing here is approved: that is for the owner of the terms."]
+    if s := glossary["sample"]:
+        out += ["", f"{s['by']} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
+                    f"found a fault in {s['faults']}. Other entries may have faults too."]
     for e in glossary["entries"]:
         out += ["", f"## {e['term']}", "", f"{e['id']}. Kind: {e['kind']}."
                 + (f" Other names: {', '.join(e['other_names'])}." if e["other_names"] else ""),
@@ -190,15 +279,24 @@ def page(glossary):
     return "\n".join(out) + "\n"
 
 
-def run(glossary_path, traces_path, page_path=None):
-    if page_path is not None and (not page_path or os.path.lexists(page_path)):
+def run(glossary_path, traces_path, page_path=None, beside_path=None, number=None, cues_path=None):
+    if any(p is not None and (not p or os.path.lexists(p)) for p in (page_path, beside_path)):
         raise Invalid("the page path is empty or already exists; nothing is replaced")
+    if page_path is not None and beside_path is not None:
+        raise Invalid("give --write or --beside, not both")
+    if beside_path is None and (number is not None or cues_path is not None):
+        raise Invalid("--sample and --cues go with --beside")
     glossary, claims = read_glossary(glossary_path), read_traces(traces_path)
+    if number is not None and not 0 < number <= len(glossary["entries"]):
+        raise Invalid("--sample must be a number from 1 to the number of entries")
+    cues = qualifiers.read_cues(cues_path) if cues_path is not None else None
     found = [(e["id"], problems(e, claims)) for e in glossary["entries"]]
     lines = [f"OUT OF ORDER {eid}: {why}" for eid, whys in found for why in whys]
     bad = sum(bool(whys) for _, whys in found)
     if page_path is not None and not bad:
         tc.write_file(page_path, page(glossary).encode("utf-8"), "page")
+    if beside_path is not None:
+        tc.write_file(beside_path, beside(glossary, claims, number, cues).encode("utf-8"), "page")
     lines.append(f"TOTAL {len(found)} entries: {len(found) - bad} in order, {bad} not. Whether a definition says what its "
                  "claims say is for the reviewer.")
     if page_path is not None and bad:
@@ -207,7 +305,7 @@ def run(glossary_path, traces_path, page_path=None):
 
 
 class Arguments(tc.Arguments):
-    needs = "--glossary and --traces, and optionally --write, each with one path"
+    needs = "--glossary and --traces, and optionally --write or --beside, each with one path; --beside takes --sample N and --cues"
 
 
 def main(argv=None):
@@ -218,9 +316,12 @@ def main(argv=None):
     parser.add_argument("--glossary", required=True)
     parser.add_argument("--traces", required=True)
     parser.add_argument("--write")
+    parser.add_argument("--beside")
+    parser.add_argument("--sample", type=int)
+    parser.add_argument("--cues")
     args = parser.parse_args(argv)
     try:
-        code, summary = run(args.glossary, args.traces, args.write)
+        code, summary = run(args.glossary, args.traces, args.write, args.beside, args.sample, args.cues)
     except Invalid as exc:
         print(f"ERROR {tc.visible(str(exc))}", file=sys.stderr)
         return 2

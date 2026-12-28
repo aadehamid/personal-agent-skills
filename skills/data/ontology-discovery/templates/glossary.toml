@@ -6,6 +6,14 @@
 glossary = 'ontology-glossary/1'
 title = 'Proposed glossary: loans'
 
+# When somebody who did not draft the entries has read a sample of them against their claims (--beside, --sample), say who,
+# when, how many they read and in how many they found a fault. The page says so at its top.
+# [sample]
+# by = 'the name of the reader'
+# date = 2026-12-27
+# read = 30
+# faults = 4
+
 [[entry]]
 id = 'T001'
 term = 'second approval'
