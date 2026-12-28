@@ -455,6 +455,16 @@ class Places(Base):
         desk = Desk(self, 'Pay,"open', 'Must sign,"', "secret zebra", "3;File", name="rules.csv", restricted_lines=[[3, 3]])
         self.assertIn("does not show where each record ends", desk.claim("Pay.", "Pay", (1, 1))[1])
 
+    def test_a_quoted_field_with_a_blank_line_keeps_its_condition_when_records_are_not_certain(self):
+        for last in ("3;File", "3,File"):
+            desk = Desk(self, 'Pay,"provided', "", 'that a clerk signs"', "secret zebra", last, name="rules.csv", restricted_lines=[[4, 4]])
+            code, out, report = desk.claim("Pay.", "Pay", (1, 1))
+            self.assertEqual([(e["lines"], e["reading"]) for e in report["claims"]], [([1, 3], "to confirm")])
+            self.assertIn("provided", out)
+            self.assertNotIn("zebra", out)
+        around = Desk(self, "", "Pay;now", '1,"x', "", "y", "", name="rules.csv")       # blank lines around it are no part of it
+        self.assertEqual([e["lines"] for e in around.claim("Pay.", "Pay", (2, 2))[2]["claims"]], [[2, 5]])
+
     def test_records(self):
         for lines, want in ((["a,b", '1,"x', 'y"'], [(1, 1), (2, 3)]), (["a", '"x', 'y"'], [(1, 1), (2, 3)]), (["a,b,c", "1,x"], [(1, 1), (2, 2)]),
                             (["a", "b"], [(1, 1), (2, 2)]), (['1,2;"a', 'b";3,4'], None), (["a,b", '1,"x'], None), (["a;b", '1,"x', 'y"'], None)):
