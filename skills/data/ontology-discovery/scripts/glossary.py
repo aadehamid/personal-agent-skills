@@ -16,8 +16,8 @@ GLOSSARY (ontology-glossary/1, templates/glossary.toml) holds a title and one or
   other_names    optional: other names of the term
 
 An entry is out of order when
-  - it rests on a claim that the report does not hold, that is not accepted-for-review, whose mark is out of date, or
-    that cites a passage which is not verified. A withheld passage is not: trace with a sources record for people who
+  - it rests on a claim that the report does not hold, that is not accepted-for-review, whose mark is out of date or
+    gives another disposition, or that cites a passage which is not verified. A withheld passage is not: trace with a sources record for people who
     may read it
   - a claim that it rests on has another content_sha256 now: read the claim again, then the entry, then record the digest
   - its definition or a difference names a claim that it does not rest on, or a limit names one that it neither rests on
@@ -113,14 +113,17 @@ def read_traces(path):
         claims = {}
         for packet in report["claims"]:
             c = packet["claim"]
-            # The tracer's own digest covers all that a packet shows of a claim. When it does not match, the report was
-            # changed after the tracer wrote it.
+            # The tracer's own digest covers the claim's words and what its passages say, with their sources and lines.
+            # When it does not match, those were changed after the tracer wrote the report. It does not cover the rest,
+            # such as a source's title, and it reads an empty value of any kind as an empty list.
             if tc.ident(c["id"], "a claim's id in the traces") in claims or not packet["basis"] or (
+                    not isinstance(packet["contrary"], list)) or (
                     tc.content_digest(c, packet["basis"], packet["exception"], packet["contrary"]) != c["content_sha256"]):
                 raise Invalid(REPORT_NEEDED)
             claims[c["id"]] = {
                 "disposition": c["disposition"], "digest": c["content_sha256"],
                 "old_mark": "mark" in c and c["mark"]["current"] is not True,
+                "other_mark": "mark" in c and c["mark"]["disposition"] != c["disposition"],
                 "unverified": {item["status"] for _, item in tc.unverified(packet)}}
         return claims
     except (KeyError, TypeError, AttributeError):
@@ -147,6 +150,8 @@ def problems(entry, claims):
             out.append(f"it rests on {claim}, which is not {ACCEPTED}")
         if now["old_mark"]:
             out.append(f"it rests on {claim}, whose mark is out of date")
+        if now["other_mark"]:
+            out.append(f"it rests on {claim}, whose mark gives another disposition")
         if now["unverified"]:
             out.append(f"it rests on {claim}, which cites a passage that is "
                        + ("withheld" if now["unverified"] == {"withheld"} else "not verified"))

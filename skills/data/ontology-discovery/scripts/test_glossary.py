@@ -98,6 +98,10 @@ class Order(Case):
         now = self.traces()[1]
         self.claim("C1", disposition="accepted-for-review", mark=now["C1"])
         self.assertEqual(self.told(self.entry(now), traces=self.traces()[0]), [])
+        path = self.dir / "claims" / "C1.toml"
+        head, mark = path.read_text(encoding="utf-8").split("[mark]")
+        path.write_text(head + "[mark]" + mark.replace("accepted-for-review", "rejected"), encoding="utf-8")
+        self.assertEqual(self.told(self.entry(now), traces=self.traces()[0]), ["T1: it rests on C1, whose mark gives another disposition"])
         self.claim("C1", disposition="accepted-for-review", mark="0" * 64)
         self.assertEqual(self.told(self.entry(now), traces=self.traces()[0]), ["T1: it rests on C1, whose mark is out of date"])
         self.claim("C1", disposition="accepted-for-review", quote="needs three approvals")
@@ -210,7 +214,7 @@ class Input(Case):
         for drop in (lambda p: p["basis"][0].pop("original_wording"), lambda p: p["basis"][0].pop("locator"),
                      lambda p: p["claim"].pop("statement"), lambda p: p["claim"].update(content_sha256=None),
                      lambda p: p["claim"].update(statement="Other."), lambda p: p["basis"][0].update(status="mismatch"),
-                     lambda p: p.update(contrary=p["basis"])):
+                     lambda p: p.update(contrary=p["basis"]), lambda p: p.update(contrary={}), lambda p: p.update(contrary="")):
             other = json.loads(json.dumps(whole))
             drop(other["claims"][0])
             changed.append(json.dumps(other))
