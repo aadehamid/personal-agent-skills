@@ -125,7 +125,7 @@ def read_entry(e, where):
                                      tc.text(other["difference"], f"{at}: difference") if "difference" in other else None))
     out["other_names"] = [tc.text(n, f"{where}: other_names") for n in listed(e, "other_names", where)]
     out["compared"] = tc.text(e["compared"], f"{where}: compared") if "compared" in e else None
-    if out["compared"] is not None and not any(ch.isalnum() for ch in out["compared"]):
+    if out["compared"] is not None and not any(ch.isalpha() or ch.isdecimal() for ch in out["compared"]):
         raise Invalid(f"{where}: compared must hold a letter or a digit")
     return out
 
