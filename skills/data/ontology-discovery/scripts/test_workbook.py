@@ -537,7 +537,7 @@ class Intake(unittest.TestCase):
             code, out = workbook.run(p.write_sources(), p.profile(), report)
         self.assertEqual(code, 1, out)
         self.assertNotIn("91000", shown(report.read_text(encoding="utf-8"), out))
-        self.assertEqual([call.args[1] for call in decoded.call_args_list], ["K1"])
+        self.assertEqual([call.args[1] for call in decoded.call_args_list], [["K1"]])
 
     KEY = '<c r="A2" t="inlineStr"><is><t>K1</t></is></c>'
     KEY3 = '<c r="A3" t="inlineStr"><is><t>K2</t></is></c>'
@@ -653,6 +653,264 @@ class Intake(unittest.TestCase):
         code, out, report = p.intake()
         name = next(c[1] for c in columns if c[0] == column)
         return code, out, report and record(report, "K1")["cells"][name], report
+
+    COMMENTS = [(*c, True) for c in COLUMNS]
+
+    def commented(self, comments, rows=ROWS, protected=("E",), columns=None, change=None, header_row=1,
+                  name="limits.xlsx"):
+        """The intake of a workbook with these comments, by cell. change alters or adds parts of the file."""
+        import openpyxl
+        from openpyxl.comments import Comment
+        p = Project(self)
+        path = make_workbook(p.dir / name, rows)
+        wb = openpyxl.load_workbook(path)
+        for ref, text in comments.items():
+            wb["Limits"][ref].comment = Comment(text, "Ann Author")
+        wb.save(path)
+        if change:
+            with zipfile.ZipFile(path) as z:
+                parts = change({n: z.read(n) for n in z.namelist()})
+            with zipfile.ZipFile(path, "w") as z:
+                for part, data in parts.items():
+                    z.writestr(part, data)
+        p.entry("W1", name, "workbook", protected_columns=list(protected) if protected else None)
+        body = p.profile([c[:4] for c in columns or self.COMMENTS], header_row=header_row).read_text(encoding="utf-8")
+        for c in columns or self.COMMENTS:
+            if c[4]:
+                body = body.replace(f'column = "{c[0]}"\n', f'column = "{c[0]}"\ncomments = true\n')
+        p.file("profile.toml", body)
+        return p, *p.intake()
+
+    def test_a_comment_is_given_beside_its_cell_and_its_header(self):
+        _, code, out, report = self.commented({"B1": "Technical name: LIMIT_AMT\nThe credit limit.",
+                                               "B2": "Set in March"})
+        self.assertEqual(code, 1, out)    # the protected column asks for a check
+        self.assertEqual(report["columns"][1]["header"]["comment"],
+                         {"type": "text", "value": "Technical name: LIMIT_AMT\nThe credit limit."})
+        cell = record(report, "00123")["cells"]["limit"]
+        self.assertEqual((cell["cell"], cell["value"], cell["comment"]["value"]), ("B2", 5000, "Set in March"))
+        self.assertNotIn("comment", record(report, "00789")["cells"]["limit"])
+        self.assertNotIn("Ann Author", shown(report, out))
+        self.assertTrue(report["sheet_has_comments"])
+
+    def test_a_comment_nobody_asked_for_is_reported_as_there_and_not_shown(self):
+        _, code, out, report = self.commented({"B2": "Set in March"}, protected=(),
+                                              columns=[(*c, False) for c in COLUMNS])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("Set in March", shown(report, out))
+        self.assertTrue(report["sheet_has_comments"])
+        self.assertIs(self.commented({})[3]["sheet_has_comments"], False)
+
+        def emptied(parts):
+            return {n: re.sub(b"<comment .*</comment>", b"", d) if "comments/" in n else d for n, d in parts.items()}
+        self.assertIs(self.commented({"B2": "x"}, change=emptied)[3]["sheet_has_comments"], False)
+        # Comments that cannot be read stop only a profile that asks for them.
+        damaged = lambda parts: {n: b"<comments" if "comments/" in n else d for n, d in parts.items()}
+        _, code, out, report = self.commented({"B2": "x"}, protected=(), change=damaged,
+                                              columns=[(*c, False) for c in COLUMNS])
+        self.assertEqual((code, report["sheet_has_comments"]), (0, None), out)
+        self.assertEqual(self.commented({"B2": "x"}, change=damaged)[1], 2)
+
+    def test_one_link_the_library_cannot_read_hides_no_comment_and_no_pivot_table(self):
+        rels = "xl/worksheets/_rels/sheet1.xml.rels"
+        odd = b'<Relationship Id="bad" Type="urn:extra" Target="file.xml" bogus="x"/></Relationships>'
+
+        def add(parts):
+            return {**parts, rels: parts[rels].replace(b"</Relationships>", odd)}
+        report = self.commented({"B2": "Set in March"}, change=add)[3]
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["value"], "Set in March")
+
+        def pivot(parts):
+            link = REL.format("p1", "pivotTable", "../pivotTables/pivotTable1.xml").encode()
+            return {**add(parts), rels: parts[rels].replace(b"</Relationships>", link + odd)}
+        _, code, out, _ = self.commented({"B2": "x"}, change=pivot)
+        self.assertEqual(code, 2, out)
+        self.assertIn("pivot table", out)
+
+        def renamed(parts):
+            return {n.replace("sheets/sheet1", "sheets/SHEET1").replace("_rels/sheet1", "_rels/Sheet1"): d
+                    for n, d in parts.items()}
+        report = self.commented({"B2": "Set in March"}, change=renamed)[3]
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["value"], "Set in March")
+        self.assertIn("pivot table", self.commented({"B2": "x"}, change=lambda parts: renamed(pivot(parts)))[2])
+
+        def outside(parts):
+            return {**parts, rels: parts[rels].replace(b'comments/comment1.xml"', b'c.xml" TargetMode="External"')}
+        self.assertEqual(self.commented({"B2": "x"}, change=outside)[1], 2)
+
+    def test_a_cell_with_text_that_cannot_be_read_whole_is_unresolved(self):
+        for cell in (*(f'<c r="B2" t="inlineStr"><is>{runs}</is></c>' for runs in (
+                "<r><t>visible</t></r><r/>", "<t>visible</t><other/>", "<r><t>visible<other/>more</t></r>",
+                "<r><rPr>lost</rPr><t>visible</t></r>", '<t xmlns="">visible</t>')),
+                     '<c r="B2"><v>5<other/>6</v></c>'):
+            code, out, entry, _ = self.one(cell)
+            self.assertEqual((code, entry["type"], entry["value"]), (1, "unresolved", None), out)
+        for cell in ('<c r="B2">5</c>', '<c r="B2"><v xmlns="">5</v></c>', '<c r="B2"><f>1<other/>+1</f><v>2</v></c>'):
+            code, out, _, _ = self.one(cell)
+            self.assertEqual(code, 2, out)
+
+    def test_an_escape_does_not_reach_over_two_runs(self):
+        runs = "<r><t>_x00</t></r><r><t>41_</t></r><r><t> _x0042_ secret</t></r>"
+        self.assertEqual(self.one(f'<c r="B2" t="inlineStr"><is>{runs}</is></c>')[2]["value"], "_x0041_ B secret")
+        report = self.commented({"B2": "x"}, change=lambda parts: {
+            n: d.replace(b"<t>x</t>", runs.encode()) if "comments/" in n else d for n, d in parts.items()})[3]
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["value"], "_x0041_ B secret")
+
+    def test_a_comment_on_a_protected_column_is_not_decoded(self):
+        _, code, out, report = self.commented({"E1": "PAY_SECRET", "E2": "raised to 91000", "B2": "Set in March"})
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("PAY_SECRET", shown(report, out))
+        self.assertNotIn("raised", shown(report, out))
+        with unittest.mock.patch.object(workbook, "plain_text", side_effect=AssertionError("decoded")):
+            import openpyxl
+            import openpyxl.formula.translate
+            import openpyxl.utils.datetime
+            path = Project(self).dir / "w.xlsx"
+            wb = openpyxl.Workbook()
+            wb.active["E1"].comment = openpyxl.comments.Comment("PAY_SECRET", "x")
+            wb.save(path)
+            self.assertEqual(workbook.Sheet(openpyxl, path.read_bytes(), "Sheet", [2], True, {2}).comments, {})
+
+    def test_a_comment_is_withheld_when_it_repeats_restricted_text_or_its_cell_is_withheld(self):
+        p, *_ = self.commented({"B2": f"See: {SECRET}", "D2": "the result is 7"},
+                               [*ROWS[:1], ("00123", 5000, True, "=E2", 91000, "")])
+        p.document("S9", "minutes.txt", SECRET + "\n", access="restricted")
+        code, out, report = p.intake("second.json")
+        self.assertEqual(code, 1, out)
+        cells = record(report, "00123")["cells"]
+        self.assertEqual(cells["limit"]["value"], 5000)
+        for name in ("limit", "reviewed"):
+            self.assertEqual(cells[name]["comment"], {"type": "withheld", "value": None})
+        self.assertNotIn(SECRET, shown(report, out))
+        self.assertNotIn("the result is 7", shown(report, out))
+        self.assertIn("cells B2 and D2: the comment repeats restricted material, or its cell is withheld", out)
+
+    def test_a_comment_on_a_row_that_is_not_recorded_is_listed(self):
+        rows = [("Report", None), *ROWS[:3], (None, 7)]
+        _, code, out, report = self.commented({"B1": "above", "B5": "no identifier", "B9": "below"}, rows, (),
+                                              header_row=2)
+        self.assertEqual(code, 1, out)
+        self.assertIn("cells B1, B5 and B9: holds a comment on a row that is not recorded", out)
+        for text in ("above", "no identifier", "below"):
+            self.assertNotIn(f'"{text}"', shown(report, out))
+
+    def test_a_comment_the_file_does_not_state_clearly_is_not_guessed(self):
+        def swap(old, new):
+            return lambda parts: {n: d.replace(old, new) if "comments/" in n else d for n, d in parts.items()}
+        _, code, out, report = self.commented({"B2": "hello"}, protected=(), change=swap(b"</text>", b"</text><text/>"))
+        self.assertEqual(code, 1, out)
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"], {"type": "unresolved", "value": None})
+        self.assertIn("cell B2: the comment cannot be read", out)
+        for text in (b"<r><t>hello</t></r><r/>", b"<t>hello</t><other/>", b"<r><t>hello</t><other/></r>",
+                     b"<r><t>hello<other/>world</t></r>", b"<r><t>hello</t>world</r>", b"<t>hello</t>world",
+                     b"<r><rPr>lost</rPr><t>hello</t></r>", b"<r><t>hello</t></r>&#160;<r><t>world</t></r>",
+                     b'<t xmlns="">hello</t>', b"<t>hello</t></text>world<text><t>x</t>"):
+            report = self.commented({"B2": "hello"}, change=swap(b"<t>hello</t>", text))[3]
+            self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], "unresolved", text)
+        for old, new in ((b"</commentList>", b"<other/></commentList>"), (b"<commentList>", b"<other/><commentList>"),
+                         (b"</commentList>", b"words</commentList>"),
+                         (b"</authors>", b'<comment xmlns="" ref="B3"><text><t>other</t></text></comment></authors>'),
+                         (b"</comment>", b'<comment ref="B3"><text><t>other</t></text></comment></comment>'),
+                         (b"</comment>", b'<comment xmlns="" ref="B3"><text><t>other</t></text></comment></comment>')):
+            self.assertEqual(self.commented({"B2": "x"}, change=swap(old, new))[1], 2, new)
+        # The look of a comment's box is no part of its text; anything else beside the text could be.
+        look = (b'<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+                b'<mc:Choice Requires="v2"><commentPr defaultSize="0"><anchor moveWithCells="1" '
+                b'xmlns:x="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><x:from><x:col>7</x:col>'
+                b"<x:colOff>-15</x:colOff></x:from></anchor></commentPr></mc:Choice><mc:Fallback/></mc:AlternateContent></comment>")
+        for beside, kind in ((look, "text"), (b"<other>words</other></comment>", "unresolved"),
+                             (b"<extLst><t>words</t></extLst></comment>", "unresolved"),
+                             (b'<extLst><n:note xmlns:n="urn:n">words</n:note></extLst></comment>', "unresolved"),
+                             (look.replace(b">7<", b">words<"), "unresolved"), (look.replace(b"<x:from>", b"<x:from>7"), "unresolved"),
+                             (look.replace(b"x:col>", b"x:text>"), "unresolved"), (b"<extLst/></comment>", "text"),
+                             (b"<commentPr><text><t>12345</t></text></commentPr></comment>", "unresolved"),
+                             (b"<extLst>7</extLst></comment>", "unresolved"),
+                             (b'<extLst><n:subcomment xmlns:n="urn:n"/></extLst></comment>', "unresolved"),
+                             (b"words</comment>", "unresolved")):
+            report = self.commented({"B2": "hello"}, change=swap(b"</comment>", beside))[3]
+            self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], kind, beside)
+        for wrap in (b"extLst", b"authors"):
+            def wrapped(parts):
+                inside = b"<%s>\\1</%s>" % (wrap, wrap)
+                return {n: re.sub(b"(<comment .*</comment>)", inside, d) if "comments/" in n else d
+                        for n, d in parts.items()}
+            self.assertEqual(self.commented({"B2": "x"}, change=wrapped)[1], 2, wrap)
+        for old, new, why in ((b'ref="B3"', b'ref="B2"', "two comments"), (b'ref="B3"', b'ref="B"', "cannot find"),
+                              (b"spreadsheetml/2006/main", b"spreadsheetml/2006/other", "markup")):
+            _, code, out, _ = self.commented({"B2": "hello", "B3": "there"}, change=swap(old, new))
+            self.assertEqual(code, 2, out)
+            self.assertIn(why, out)
+
+    def test_a_comment_in_the_form_spreadsheet_programs_write_is_read_whole(self):
+        form = '<rPr>{}<sz val="9"/><color indexed="81"/><rFont val="Tahoma"/><family val="2"/></rPr>'
+        body = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
+                '<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="xr" '
+                'xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision"><authors><author>Ann Author'
+                '</author></authors><commentList><comment ref="B1" authorId="0" shapeId="0" '
+                'xr:uid="{00000000-0006-0000-0000-000001000000}"><text><r>' + form.format("<b/>") +
+                '<t>Steward:</t></r><r>' + form.format("") + '<t xml:space="preserve">\nTechnical name: LIMIT_AMT </t></r>'
+                '</text></comment></commentList></comments>')
+        _, code, out, report = self.commented({"B1": "x"}, protected=(), change=lambda parts: {
+            n: body.encode() if "comments/" in n else d for n, d in parts.items()})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(report["columns"][1]["header"]["comment"],
+                         {"type": "text", "value": "Steward:\nTechnical name: LIMIT_AMT "})
+
+    def test_a_threaded_comment_is_read_from_its_plain_copy_and_listed(self):
+        link = ('<Relationship Id="t1" Type="http://schemas.microsoft.com/office/2017/10/relationships/'
+                'threadedComment" Target="/xl/threadedComments/threadedComment1.xml"/>')
+
+        def thread(parts, extra=""):
+            rels = "xl/worksheets/_rels/sheet1.xml.rels"
+            parts[rels] = parts[rels].replace(b"</Relationships>", link.encode() + b"</Relationships>")
+            body = ('<ThreadedComments xmlns="urn:t"><threadedComment ref="B2"/><threadedComment ref="B2"/>{}'
+                    '</ThreadedComments>')
+            return {**parts, "xl/threadedComments/threadedComment1.xml": body.format(extra).encode()}
+
+        def only_thread(parts):
+            rels = "xl/worksheets/_rels/sheet1.xml.rels"
+            return {**thread(parts), rels: RELS.format(link).encode()}
+        _, code, out, report = self.commented({"B2": "[Threaded comment] Set in March"}, protected=(), change=thread)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["value"],
+                         "[Threaded comment] Set in March")
+        self.assertIn("cell B2: the comment is the plain copy of a thread", out)
+        # Nothing is said of a thread when no comment is shown.
+        _, code, out, report = self.commented({"B2": "x"}, [*ROWS[:1], ("00123", "=E2", True, None, 91000, "")],
+                                              change=thread)
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"]["type"], "withheld", out)
+        self.assertNotIn("thread", out)
+        # A thread without a plain copy, or with an empty one, cannot be read, whatever other cells have.
+        report = self.commented({"B2": "x"}, change=lambda parts: {
+            n: d.replace(b"<t>x</t>", b"") if "comments/" in n else d for n, d in thread(parts).items()})[3]
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"], {"type": "unresolved", "value": None})
+        _, code, out, report = self.commented({"B2": "x"}, protected=(), change=only_thread)
+        self.assertEqual(record(report, "00123")["cells"]["limit"]["comment"], {"type": "unresolved", "value": None})
+        _, code, out, report = self.commented({"B2": "x"}, protected=(),
+                                              change=lambda parts: thread(parts, '<threadedComment ref="B3"/>'))
+        self.assertEqual(code, 1, out)
+        self.assertIn("cell B3: the comment cannot be read", out)
+        self.assertEqual(record(report, "00456")["cells"]["limit"]["comment"]["type"], "unresolved")
+
+        def unknown(parts):
+            return {n: b"<unknown/>" if "threadedComments/" in n else d for n, d in only_thread(parts).items()}
+        plain = [(*c, False) for c in COLUMNS]
+        _, code, out, report = self.commented({"B2": "x"}, protected=(), change=unknown, columns=plain)
+        self.assertEqual((code, report["sheet_has_comments"]), (0, None), out)
+        self.assertEqual(self.commented({"B2": "x"}, change=unknown)[1], 2)
+
+    def test_a_macro_enabled_workbook_is_read_and_its_macros_are_left_alone(self):
+        plain, macro = (b"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+                        b"application/vnd.ms-excel.sheet.macroEnabled.main+xml")
+
+        def macros(parts):
+            self.assertIn(plain, parts["[Content_Types].xml"])
+            types = parts["[Content_Types].xml"].replace(plain, macro)
+            return {**parts, "[Content_Types].xml": types, "xl/vbaProject.bin": b"not a real macro"}
+        _, code, out, report = self.commented({"A1": "ACCOUNT_ID"}, protected=(), change=macros, name="limits.xlsm")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(report["columns"][0]["header"]["comment"]["value"], "ACCOUNT_ID")
 
     def test_a_sheet_the_reader_would_rename_is_not_confused_with_another(self):
         # openpyxl names a sheet without a name "Sheet", and then renames the real Sheet to Sheet1.
@@ -1073,6 +1331,14 @@ class WithoutOpenpyxl(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("give --sources, --profile and --report", r.stderr)
         self.assertNotIn("91000", r.stderr)
+
+    def test_comments_must_be_true_or_false(self):
+        p = self.project()
+        p.profile(extra="")
+        p.file("profile.toml", (p.dir / "profile.toml").read_text(encoding="utf-8") + 'comments = "yes"\n')
+        code, out, _ = p.intake()
+        self.assertEqual(code, 2, out)
+        self.assertIn("comments must be true or false", out)
 
     def test_a_column_or_a_name_given_twice_is_refused(self):
         for second in (("A", "other", "text", None), ("B", "account", "text", None)):

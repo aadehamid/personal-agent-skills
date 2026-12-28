@@ -24,7 +24,8 @@ prints the text around each passage that a claim cites, and `scripts/qualifiers.
 reads a permitted workbook's cells as typed evidence, `scripts/documents.py` gives a Word, PowerPoint, email, PDF or
 transcript file numbered lines with their places, `scripts/reconcile.py` puts a clause beside a cell,
 `scripts/terms.py` finds approved vocabulary terms in a document, `scripts/reuse.py` compares a term with existing
-ones, and `scripts/views.py` shows where one item belongs in several classifications. Each docstring holds its file formats, rules and exit codes.
+ones, `scripts/views.py` shows where one item belongs in several classifications, and `scripts/glossary.py` checks a
+proposed glossary against the claims it rests on. Each docstring holds its file formats, rules and exit codes.
 
 Use Python 3.11 or later for the TOML files. If uv picks an older interpreter,
 set `UV_PYTHON` to a compatible version for this session.
@@ -84,7 +85,10 @@ set `UV_PYTHON` to a compatible version for this session.
    column and the columns to read, and have someone who knows the sheet review it. Then run
    `uv run --no-project --python=">=3.11" --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python scripts/workbook.py --sources sources.toml --profile workbook-profile.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    Each value keeps its cell, type, number format and unit. Give each value with its cell reference, exactly as the
-   report has it: an `empty` cell is empty, not zero, and a `held` record is not one row or the other. Exit 3 means
+   report has it: an `empty` cell is empty, not zero, and a `held` record is not one row or the other. When
+   `sheet_has_comments` is not false, a comment may explain a cell: to read them, set `comments = true` on those columns of the profile. No claim can rest on a cell
+   or a comment, because `trace_claim.py` cites lines: give what only a cell says from this report, with the
+   workbook, sheet and cell, as proposed, and compare it with a document's clause in step 4. Exit 3 means
    openpyxl is missing: say so, and record the cells by hand as the report describes.
    Done when the report exists and every `to_review` line is settled by a person or carried into your summary.
 4. **Compare a clause with a cell, when a document and a workbook speak of the same thing.** Copy
@@ -197,7 +201,9 @@ set `UV_PYTHON` to a compatible version for this session.
    To trace many claims in one run, give `--claims` with files and folders in place of `--claim`. It prints one line
    for each claim and a total, and the report holds every packet. To gate on the quotations alone, add `--quotations`:
    exit 0 then means that every cited passage is verified. It does not mean that a claim is accepted, and what a person
-   must settle is still in the report.
+   must settle is still in the report. When a claim's own words name another claim by an id of the same form (`LO-C7`
+   in the claim `LO-C1`), the report says where: open that claim and compare. In a run of all your claims,
+   `NOT IN THIS RUN` means that no claim has the id.
    Done when it exits 0 or 1 and the report exists. Exit 2 is an input to fix: read each ERROR line, correct the
    record or the claim, and run again with a new report path.
 12. **Hand over the packet.** Give the reviewer the report path and, from it, for each claim: the claim as proposed, each verified
@@ -212,6 +218,17 @@ set `UV_PYTHON` to a compatible version for this session.
    trace then says that the claim needs a new one, and nobody takes the old mark for the new words.
    Done when every `to_review` line is in your summary, every mark given is in its claim, and you have called nothing
    approved.
+13. **Propose the glossary.** When claims are accepted for review and the project needs its terms defined, copy
+   `templates/glossary.toml` and write one entry for each term: what its claims say, the digest of each claim it rests on,
+   and what the claims leave out. In one sitting, run step 11's trace again with `--claims` and a new report path
+   (PDF: add `--with pypdf==7.4.2`), because the check reads the claims from that report and not from their files. Then run
+   `uv run --no-project --python=">=3.11" python scripts/glossary.py --glossary glossary.toml --traces <report>.json --write <new-file>.md`
+   Exit 1 lists each entry that rests on a claim nobody accepted, on one whose content changed since, on one with a
+   passage that is not verified, or on one whose mark is out of date. It also lists a definition or a difference that
+   names a claim the entry does not rest on, a limit that names one it neither rests on nor waits for, and a limit
+   that waits for a claim accepted by now or absent from the traces. Read the claim again before you record its new
+   digest.
+   Done when it exits 0 and the reviewer has the page. Whether a definition says what its claims say is their call.
 
 ## Rules
 
