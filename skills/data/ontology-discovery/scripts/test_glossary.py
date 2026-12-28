@@ -180,7 +180,7 @@ T1. Kind: rule. Other names: dual approval.
 
 **Rests on.** C1.
 
-**Compared with existing terms.** R1
+**Comparison with existing terms, as the entry names it.** R1
 
 **Limits.**
 
@@ -323,8 +323,14 @@ Limits that the entry gives:
                 self.assertEqual("NOT COMPARED 1 of 2 entries name no comparison" in out, bool(count), out)
                 self.assertEqual("1 of the 2 entries name no comparison with existing terms." in page, bool(count), page)
                 self.assertEqual(("NOT COMPARED" in out, "no comparison" in page), (bool(count),) * 2)
-                self.assertEqual(page.count("**Compared with existing terms.** reuse/T2.json"), 1)
-        self.assertEqual(self.check(self.entry(now, compared=""), traces=traces)[0], 2)
+                self.assertEqual(page.count("**Comparison with existing terms, as the entry names it.** reuse/T2.json"), 1)
+        for bad in ("", "\u200b", " - "):
+            self.assertEqual(self.check(self.entry(now, compared=bad), traces=traces)[0], 2, ascii(bad))
+
+    def test_the_page_shows_a_comparison_as_the_entry_names_it(self):
+        traces, now = self.traces()
+        self.assertEqual(self.check(self.entry(now, compared="reuse/loan[1](2)_a*b\u200b.json"), traces=traces, write="path.md")[0], 0)
+        self.assertIn(r"names it.** reuse/loan\[1\]\(2\)\_a\*b\\u200b.json" + "\n", (self.dir / "path.md").read_text(encoding="utf-8"))
 
     def test_a_glossary_may_hold_many_terms(self):
         traces, now = self.traces()

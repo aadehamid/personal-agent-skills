@@ -125,6 +125,8 @@ def read_entry(e, where):
                                      tc.text(other["difference"], f"{at}: difference") if "difference" in other else None))
     out["other_names"] = [tc.text(n, f"{where}: other_names") for n in listed(e, "other_names", where)]
     out["compared"] = tc.text(e["compared"], f"{where}: compared") if "compared" in e else None
+    if out["compared"] is not None and not any(ch.isalnum() for ch in out["compared"]):
+        raise Invalid(f"{where}: compared must hold a letter or a digit")
     return out
 
 
@@ -284,21 +286,25 @@ def uncompared(glossary):
     return sum(e["compared"] is None for e in glossary["entries"])
 
 
+def literal(text):
+    """A text on one line that Markdown shows as it is. A backslash before any other character than these would be shown."""
+    return re.sub(r"([!-+\-:-@\[-`{-~])", r"\\\1", tc.visible(text))
+
+
 def page(glossary):
     """The glossary as Markdown, one heading for each term, so that a claim can link its entry."""
     out = [f"# {glossary['title']}", "", "Proposed. Nothing here is approved: that is for the owner of the terms."]
     if n := uncompared(glossary):
         out += ["", f"{n} of the {len(glossary['entries'])} entries name no comparison with existing terms."]
     if s := glossary["sample"]:
-        by = re.sub(r"([^\w\s.,]|_)", r"\\\1", s["by"])
-        out += ["", f"{by} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
+        out += ["", f"{literal(s['by'])} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
                     f"found a fault in {s['faults']}. Other entries may have faults too."]
     for e in glossary["entries"]:
         out += ["", f"## {e['term']}", "", f"{e['id']}. Kind: {e['kind']}."
                 + (f" Other names: {', '.join(e['other_names'])}." if e["other_names"] else ""),
                 "", f"**Proposed definition.** {e['definition']}", "", f"**Rests on.** {', '.join(e['rests_on'])}."]
         if e["compared"]:
-            out += ["", f"**Compared with existing terms.** {e['compared']}"]
+            out += ["", f"**Comparison with existing terms, as the entry names it.** {literal(e['compared'])}"]
         if e["limits"]:
             out += ["", "**Limits.**", ""]
             out += [f"- {t}" + (f" (Waits for {', '.join(waits)}.)" if waits else "") for t, waits in e["limits"]]
