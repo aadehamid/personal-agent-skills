@@ -31,7 +31,7 @@ the report lists it for review. Blocks of text are processed apart: a blank line
 when a quoted field runs over several lines, because rows are not sentences. The fields of a .csv file may be separated
 by commas, semicolons or tabs: each of these that occurs must give the same records. Where they do not, where the
 quotation marks do not fit, or where lines with quotation marks follow a withheld line, all lines up to the next
-withheld one are read as one text, blank ones too, and the report says so.
+withheld one or the end are read as one text, blank ones too, and the report says so.
 
 spaCy runs as spacy.blank(language) with a sentencizer and a span ruler, and nothing else: no trained component,
 model download or network. Each match is kept, including nested and competing ones:
@@ -83,8 +83,8 @@ LABELS = ("term", "claim", "exception")
 PIPELINE = ("sentencizer", "span_ruler")
 LANGUAGE = re.compile(r"[a-z]{2,3}")
 HEADING = re.compile(r"\s*#")
-BROKEN_NOTE = ("this table does not show where each record ends, so its rows were read together as one text; a limit "
-               "that is listed for a claim may belong to another row, and a person must say which")
+BROKEN_NOTE = ("in this table or a part of it, the end of a record is not certain; the rows there were read together as one text, "
+               "and a limit that is listed for a claim there may belong to another row: a person must say which")
 REPORT_LIMIT = 64 << 20
 MANUAL = ("record the source in the sources record, write the claim by hand from templates/claim.toml and check it "
           "with trace_claim.py, which needs no spaCy")
@@ -317,8 +317,8 @@ def records(lines, separators):
 
 def table_blocks(doc, source, runs, names):
     """blocks() for a table: each record is a block. Only lines that may be read say where a record ends, so that nothing
-    shows what a withheld line holds. Where that is not certain, all lines up to the next withheld one are read as one
-    text, blank ones too, because a quoted field may hold a blank line. A limit may then be listed for another row."""
+    shows what a withheld line holds. Where that is not certain, all lines up to the next withheld one or the end are read as
+    one text, blank ones too, because a quoted field may hold a blank line. A limit may then be listed for another row."""
     withheld, seen = set(), []
     for first, last in permitted_runs(len(doc.starts), source["ranges"]):
         repeating = repeating_lines(doc, first, last, runs, names)
@@ -342,8 +342,8 @@ def table_blocks(doc, source, runs, names):
 
 def blocks(doc, source, runs, names=()):
     """The blocks of lines spaCy may read, as (first, last), and the lines withheld for repeating restricted words.
-    A blank line ends a block, a heading line is a block of its own, and a withheld line ends a block. In a table each
-    record is a block."""
+    A blank line ends a block, a heading line is a block of its own, and a withheld line ends a block. See
+    table_blocks() for a table."""
     if doc.table:
         return table_blocks(doc, source, runs, names)
     out, withheld = [], set()
@@ -691,8 +691,8 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None, autho
                                              if doc.document else "original file; ")
                                           + "start included, end excluded",
                                "blocks": "a blank line ends a block and a heading line is a block of its own; in a .csv or "
-                                         ".tsv file each record is a block instead, or all lines between two withheld ones "
-                                         "where the file does not show where its records end; a sentence ends at spaCy's sentencizer punctuation"},
+                                         ".tsv file each record is a block instead or, where the file does not show where "
+                                         "its records end, all lines up to the next withheld one or the end; a sentence ends at spaCy's sentencizer punctuation"},
                    "note": NOTE, "skipped": skipped, "items": items, "to_review": to_review})
     return finish(report, names, runs, report_path, (draft_path, draft) if draft else None,
                   1 if to_review else 0)

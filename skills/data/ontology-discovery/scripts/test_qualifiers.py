@@ -421,11 +421,11 @@ class Places(Base):
             desk = Desk(self, bad, "two,Require a receipt", 'three,"Must be signed"', name="rules.csv")
             code, out, report = desk.claim("File when due.", "when due", (1, 1))
             self.assertEqual([e["lines"] for e in report["claims"]], [[1, 3]], out)
-            self.assertIn("does not show where each record ends", out)
+            self.assertIn("the end of a record is not certain", out)
         for plain in ('one,5" pipe,"a, b"', 'one, "a pipe" x, "now'):       # these marks open no quoted field
             desk = Desk(self, plain, "two,Must sign", name="rules.csv")
             self.assertEqual(desk.claim("A pipe.", "pipe", (1, 1))[2]["claims"][0]["lines"], [1, 1])
-            self.assertNotIn("does not show where each record ends", desk.claim("A pipe.", "pipe", (1, 1))[1])
+            self.assertNotIn("the end of a record is not certain", desk.claim("A pipe.", "pipe", (1, 1))[1])
 
     def test_one_character_separates_the_fields_of_a_table(self):
         for name, sep, other in (("rules.csv", ",", "; "), ("rules.tsv", "\t", ","), ("rules.csv", ";", ", ")):
@@ -445,15 +445,15 @@ class Places(Base):
             code, out, report = Desk(self, *lines, name="rules.csv").claim("File.", quote, at)
             self.assertIn(limit.lower(), json.dumps(report["claims"][0]).lower(), lines)
             if limit != "as long as" or "a;b" not in lines[-1]:
-                self.assertIn("does not show where each record ends", out, lines)
+                self.assertIn("the end of a record is not certain", out, lines)
 
     def test_lines_after_a_withheld_one_may_stand_in_a_quoted_field(self):
         desk = Desk(self, '1,"secret zebra seven', 'File;"', '2,Must sign;"', name="rules.csv", restricted_lines=[[1, 1]])
-        self.assertIn("does not show where each record ends", desk.claim("File.", "File", (2, 2))[1])
+        self.assertIn("the end of a record is not certain", desk.claim("File.", "File", (2, 2))[1])
 
     def test_a_separator_beyond_a_withheld_line_counts_too(self):
         desk = Desk(self, 'Pay,"open', 'Must sign,"', "secret zebra", "3;File", name="rules.csv", restricted_lines=[[3, 3]])
-        self.assertIn("does not show where each record ends", desk.claim("Pay.", "Pay", (1, 1))[1])
+        self.assertIn("the end of a record is not certain", desk.claim("Pay.", "Pay", (1, 1))[1])
 
     def test_a_quoted_field_with_a_blank_line_keeps_its_condition_when_records_are_not_certain(self):
         for last in ("3;File", "3,File"):
@@ -489,7 +489,7 @@ class Places(Base):
                 lines = ["one,File when due", "two,Must sign"]
                 lines.insert(at - 1, hidden)
                 out = Desk(self, *lines, name="rules.csv", restricted_lines=[[at, at]]).claim("File when due.", "when due", (3 - at, 3 - at))[1]
-                self.assertNotIn("does not show where each record ends", out)
+                self.assertNotIn("the end of a record is not certain", out)
                 self.assertNotIn("leave out", out)
 
     def test_a_large_table_is_read_in_time(self):
