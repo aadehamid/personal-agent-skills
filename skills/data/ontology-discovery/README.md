@@ -40,7 +40,7 @@ An optional tenth tool, `scripts/find_exceptions.py`, says where to look first. 
 
 An interview transcript is a source too, with its speaker, attribution, date and scope. A claim that rests only on interviews is flagged as needing an authoritative source. The tool never approves a claim; its disposition stays with the claim's owner.
 
-The skill's entry, `scripts/check_request.py`, runs the same request checks as ontology-engineering's coordinator, so a request gets the same route either way. `trace_claim.py`, `reuse.py`, `views.py`, `qualifiers.py`, `score.py` and `documents.py` need only Python 3.11 or later, unless `sources.toml` lists a PDF. Every tool that opens a PDF source needs pypdf 7.4.2 as well. `extract.py` and matching with `terms.py` also need spaCy 3.8.21, `find_exceptions.py` needs spaCy and at least one of its two models, building a matcher needs rdflib, and `workbook.py` and `reconcile.py` need openpyxl 3.1.5 with et-xmlfile 2.0.0, each fetched by uv on the command line. None of the tools reads the network while it runs; `find_exceptions.py` talks to a model server on the same computer when you name one.
+The skill's entry, `scripts/check_request.py`, runs the same request checks as ontology-engineering's coordinator, so a request gets the same route either way. `trace_claim.py`, `reuse.py`, `views.py`, `qualifiers.py`, `score.py`, `glossary.py` and `documents.py` need only Python 3.11 or later, unless `sources.toml` lists a PDF. Every tool that opens a PDF source needs pypdf 7.4.2 as well. `extract.py` and matching with `terms.py` also need spaCy 3.8.21, `find_exceptions.py` needs spaCy and at least one of its two models, building a matcher needs rdflib, and `workbook.py` and `reconcile.py` need openpyxl 3.1.5 with et-xmlfile 2.0.0, each fetched by uv on the command line. None of the tools reads the network while it runs; `find_exceptions.py` talks to a model server on the same computer when you name one.
 
 This README is for people. Agents read `SKILL.md`.
 
@@ -130,6 +130,7 @@ On each change, CI runs the tests of these scripts, those with spaCy and openpyx
 - **Compares a term with existing ones** and records an expert's ruling, or says why the decision is still open.
 - **Shows one item in several classifications**, with what is left out and what each use can rely on.
 - **Shows what limits each claim**, what a draft left out, and how two versions of a rule differ.
+- **Checks a proposed glossary** against the claims that each entry rests on, and writes the page for its reviewer. Whether a definition says what its claims say is for the reviewer.
 - **Open items:**
   - Documents: text, Word, PowerPoint, email, WebVTT and PDF files can be quoted themselves. A scan holds no text, and neither does an old `.doc` file for these tools. Its text copy, recorded as a compiled copy, stays unresolved, because its words have to match an original the tool can read in full.
   - A compiled copy must match its original word for word. A converter that changes markup (Markdown to plain text, for example) fails that comparison.
