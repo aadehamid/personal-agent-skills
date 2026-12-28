@@ -30,8 +30,8 @@ the report lists it for review. Blocks of text are processed apart: a blank line
 (starting with #) is a block of its own. A file named .csv or .tsv is a table: each record is a block of its own, also
 when a quoted field runs over several lines, because rows are not sentences. The fields of a .csv file may be separated
 by commas, semicolons or tabs: each of these that occurs must give the same records. Where they do not, where the
-quotation marks do not fit, or where lines with quotation marks follow a withheld line, lines that follow each other
-are read as one text, and the report says so.
+quotation marks do not fit, or where lines with quotation marks follow a withheld line, all lines up to the next
+withheld one are read as one text, blank ones too, and the report says so.
 
 spaCy runs as spacy.blank(language) with a sentencizer and a span ruler, and nothing else: no trained component,
 model download or network. Each match is kept, including nested and competing ones:
@@ -83,7 +83,7 @@ LABELS = ("term", "claim", "exception")
 PIPELINE = ("sentencizer", "span_ruler")
 LANGUAGE = re.compile(r"[a-z]{2,3}")
 HEADING = re.compile(r"\s*#")
-BROKEN_NOTE = ("this table does not show where each record ends, so lines that follow each other were read as one text; a limit "
+BROKEN_NOTE = ("this table does not show where each record ends, so its rows were read together as one text; a limit "
                "that is listed for a claim may belong to another row, and a person must say which")
 REPORT_LIMIT = 64 << 20
 MANUAL = ("record the source in the sources record, write the claim by hand from templates/claim.toml and check it "
@@ -315,22 +315,10 @@ def records(lines, separators):
     return list(found.pop()) if len(found) == 1 else None
 
 
-def paragraphs(lines):
-    """The stretches of lines without a blank one, as (first, last) from 1."""
-    out = []
-    for n, line in enumerate(lines, 1):
-        if line.strip():
-            if out and out[-1][1] == n - 1:
-                out[-1] = (out[-1][0], n)
-            else:
-                out.append((n, n))
-    return out
-
-
 def table_blocks(doc, source, runs, names):
     """blocks() for a table: each record is a block. Only lines that may be read say where a record ends, so that nothing
-    shows what a withheld line holds. Where that is not certain, lines that follow each other are read as one text: a
-    limit may then be listed for another row, and none is lost."""
+    shows what a withheld line holds. Where that is not certain, all lines up to the next withheld one are read as one
+    text, blank ones too, because a quoted field may hold a blank line. A limit may then be listed for another row."""
     withheld, seen = set(), []
     for first, last in permitted_runs(len(doc.starts), source["ranges"]):
         repeating = repeating_lines(doc, first, last, runs, names)
@@ -344,7 +332,8 @@ def table_blocks(doc, source, runs, names):
             # Lines that follow a withheld one may stand within a quoted field that began there.
             found = None if quoted and seen[start] != 1 else records(lines, separators)
             if found is None:
-                found = paragraphs(lines)
+                full = [n for n, line in enumerate(lines, 1) if line.strip()]
+                found = [(full[0], full[-1])] if full else []
                 doc.broken |= len(lines) > 1
             out += [(seen[start + a - 1], seen[start + b - 1]) for a, b in found]
             start = i
@@ -702,8 +691,8 @@ def run(sources_path, patterns_path, chosen, report_path, draft_path=None, autho
                                              if doc.document else "original file; ")
                                           + "start included, end excluded",
                                "blocks": "a blank line ends a block and a heading line is a block of its own; in a .csv or "
-                                         ".tsv file that shows where its records end, each record is a block instead; a "
-                                         "sentence ends at spaCy's sentencizer punctuation"},
+                                         ".tsv file each record is a block instead, or all lines between two withheld ones "
+                                         "where the file does not show where its records end; a sentence ends at spaCy's sentencizer punctuation"},
                    "note": NOTE, "skipped": skipped, "items": items, "to_review": to_review})
     return finish(report, names, runs, report_path, (draft_path, draft) if draft else None,
                   1 if to_review else 0)
