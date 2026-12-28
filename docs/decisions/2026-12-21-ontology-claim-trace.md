@@ -109,3 +109,14 @@ This is the agent's account. A project that uses the skill had its claims marked
 - When the packet shows something else, or the disposition is not the one marked, `to_review` says so. No new disposition is needed: a redrafted claim is one whose mark is out of date.
 - A claim without a mark is treated as before, so no existing claim changes its result.
 - The tool cannot tell whether the named person gave the mark, and a mark approves nothing. The packet and the console say both beside each mark. The line for a claim in a run of many says only that a mark is out of date. A new version of a source leaves the mark as it is when the packet shows the same words.
+
+## Amendment, 27 December 2026: a glossary built from claims
+
+This is the agent's account. The skill lets a claim link a glossary entry, but did not say what an entry holds. A project that uses the skill made its own format and its own check for 70 terms. The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- `templates/glossary.toml` gives the format `ontology-glossary/1`: a term, its kind, a definition, the claims it rests on, its limits, and the terms it is confused with.
+- `scripts/glossary.py` checks it against a report of `trace_claim.py --claims`. An entry may rest only on claims that are accepted for review, whose marks are current and whose passages are all verified. A withheld passage is not: the glossary is then traced with a sources record for people who may read it. It keeps the digest of each claim as it was read, so a claim whose content changes later puts the entry out of order. A change of a link alone does not, because the digest leaves the links out.
+- A limit that names a claim which the entry does not rest on must say that it waits for it. When that claim is accepted, the check says so, because the limit may be out of date.
+- It reads the report and not the claim files. So it needs no second reader for claims and sources, and never sees restricted evidence. The report has to be made in the same sitting, and the skill says so.
+- It writes the page for the reviewer only when every entry is in order.
+- It approves nothing, and cannot tell whether a definition says what its claims say.
