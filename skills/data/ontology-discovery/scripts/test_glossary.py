@@ -254,6 +254,12 @@ Limits that the entry gives:
             self.assertEqual([line for line in page.splitlines() if line.startswith("> ")],
                              ["> Loans start on 31 Jan. 2026 (C1).", "> They end in May. (C1) It is a rule."])
             self.assertNotIn("names no claim", page)
+        text = "Approval is required (C1). 1 approval suffices for renewals (C1). The fee is due. 3 people sign. It ends (C1). (Nobody asked.)"
+        page = self.beside(self.entry(now, definition=text), traces=traces)[1]
+        self.assertEqual([line for line in page.splitlines() if line.startswith("> ")],
+                         ["> Approval is required (C1).", "> 1 approval suffices for renewals (C1).", "> The fee is due.", "> 3 people sign.",
+                          "> It ends (C1).", "> (Nobody asked.)"])
+        self.assertEqual(page.count("names no claim"), 3)
 
     def test_markdown_hides_nothing(self):
         self.source("Approval is required <!-- except\u200b for renewals -->.\n")
@@ -262,7 +268,11 @@ Limits that the entry gives:
         traces, now = self.traces()
         page = self.beside(self.entry(now, definition="Approval [is](x) *required* (C1)."), traces=traces)[1]
         self.assertIn(r"> Approval \[is\](x) \*required\* (C1).", page)
-        self.assertIn(r'  - Source: "required \<!-- except\u200b for renewals --\>"', page)
+        self.assertIn(r'  - Source: "required \<!-- except`U+200B` for renewals --\>"', page)
+        for text, shown in (("- 5% applies", r"\- 5% applies"), ("+ 5%", r"\+ 5%"), ("1. Pay", r"1\. Pay"), ("2) Pay", r"2\) Pay"), (r"if \u200b", r"if \\u200b")):
+            page = self.beside(self.entry(now, definition=f"{text} (C1).", limits=[{"text": text}]), traces=traces)[1]
+            self.assertIn(f"\n> {shown} (C1).\n", page)
+            self.assertIn(f"\n- {shown}\n", page)
 
     def test_a_report_whose_texts_are_no_texts_is_invalid(self):
         self.full_claim()

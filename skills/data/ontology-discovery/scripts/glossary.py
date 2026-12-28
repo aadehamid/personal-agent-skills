@@ -34,9 +34,11 @@ claims that it names, and for each claim its statement, inference, exception, co
 quotations, so that a dropped condition can be seen. A sentence that names no claim is told, and so is a claim that the
 entry rests on and no sentence names. With --cues, the approved list of limiting words (templates/cues.toml), it also
 lists the words in those texts that may limit the claim. That is an aid to reading: no word found does not mean no limit.
-A sentence ends at a full stop, question mark, exclamation mark or ellipsis before a space, but not when a small letter, a
-digit or a bracket follows, so "31 Jan. 2026" stays whole. Another abbreviation can still cut one: read the parts together.
-The signs of Markdown are escaped, so that nothing in a text is hidden when the page is rendered.
+A sentence ends at a full stop, question mark, exclamation mark or ellipsis before a space. It does not end at a few English
+abbreviations before a digit or a small letter, as in "31 Jan. 2026" or "No. 5", nor at a date that --cues knows. A bracket
+after it goes with it when it names no claim yet, and a number such as "1." goes with what follows. Another abbreviation can still cut a sentence: read the parts together.
+The signs of Markdown are escaped, so that nothing in a text is hidden when the page is rendered. An invisible character is
+shown as its number in code style, such as `U+200B`.
 --sample N gives N entries only. The digest of the glossary chooses them, so nobody picks them by hand and everybody gets
 the same ones. A changed glossary is drawn from again, and an entry can come up twice. The page shows words of the report, so it is for the same people.
 
@@ -52,6 +54,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 
 import qualifiers
 import trace_claim as tc
@@ -60,6 +63,8 @@ from trace_claim import Invalid
 GLOSSARY_VERSION = "ontology-glossary/1"
 ACCEPTED = "accepted-for-review"
 REPORT_LIMIT = 256 << 20       # the traces of many claims, with every passage
+# Abbreviations that seldom end a sentence when a digit or a small letter follows.
+SHORT = re.compile(r"(?<!\w)(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|Nos?|Art|Sec|Fig|Vol|pp?|para|approx|ca|cf|vs|etc|e\.g|i\.e)\.$")
 REPORT_NEEDED = "the traces must be a report that trace_claim.py wrote with --claims"
 
 
@@ -232,13 +237,14 @@ def chosen(glossary, number):
     return [e for e in entries if e["id"] in ids]
 
 
-def sentences(definition, cues):
-    """The sentences of a definition. One that seems to begin with a small letter, a digit or a bracket goes with the one
-    before it: it is more likely the rest of a date or the claim that the sentence names."""
+def sentences(definition, cues, ids):
+    """The sentences of a definition. What follows a known abbreviation, or names the claim of a sentence in a bracket
+    after its full stop, goes with the sentence before it."""
     out = []
     for a, b in qualifiers.sentences(definition, qualifiers.cues_in(definition, cues) if cues else []):
         piece = definition[a:b].strip()
-        if out and (piece[0].islower() or piece[0].isdigit() or piece[0] in "(["):
+        if out and (not re.search(r"[^\W\d_]", out[-1]) or (piece[0].islower() or piece[0].isdigit()) and SHORT.search(out[-1]) or
+                    piece[0] in "([" and not named(out[-1], ids) and named(piece, ids)):
             out[-1] += f" {piece}"
         else:
             out.append(piece)
@@ -246,8 +252,11 @@ def sentences(definition, cues):
 
 
 def plain(text):
-    """A text on one line that Markdown shows as it is, with nothing hidden or styled."""
-    return tc.visible(re.sub(r"([\\`*_\[\]<>|&#~$])", r"\\\1", tc.spaced(text)))
+    """A text on one line that Markdown shows as it is, with nothing hidden or styled. A sign that would begin a list or a
+    line is escaped at the start. A mark in code style cannot come from the text, because its own backticks are escaped."""
+    text = re.sub(r"([\\`*_\[\]<>|&#~$])", r"\\\1", tc.spaced(text))
+    text = re.sub(r"^([0-9]*)([-+=.)])", r"\1\\\2", text)
+    return "".join(f"`U+{ord(ch):04X}`" if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch for ch in text)
 
 
 def beside(glossary, claims, number, cues):
@@ -259,7 +268,7 @@ def beside(glossary, claims, number, cues):
     for e in entries:
         out += ["", f"## {e['id']}: {plain(e['term'])}"]
         left = dict.fromkeys(e["rests_on"])
-        for sentence in sentences(e["definition"], cues):
+        for sentence in sentences(e["definition"], cues, {*claims, *e["rests_on"]}):
             names = sorted(named(sentence, {*claims, *e["rests_on"]}))
             out += ["", f"> {plain(sentence)}", ""]
             out += [line for c in names for line in shown(c, claims, cues)] or ["- This sentence names no claim."]
