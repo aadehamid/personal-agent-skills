@@ -2,6 +2,7 @@
 # Copy this file, one [[entry]] for each term. Trace the claims, check the glossary, and give the page to the reviewer:
 #   uv run --no-project --python=">=3.11" python scripts/trace_claim.py --sources sources.toml --claims claims/ --report traces.json
 #   uv run --no-project --python=">=3.11" python scripts/glossary.py --glossary glossary.toml --traces traces.json --write glossary.md
+# A PDF source also needs --with pypdf==7.4.2 after the first uv run.
 glossary = 'ontology-glossary/1'
 title = 'Proposed glossary: loans'
 

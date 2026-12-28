@@ -3,6 +3,7 @@
 
     uv run --no-project --python=">=3.11" python trace_claim.py --sources SOURCES.toml --claims CLAIMS... --report NEW.json
     uv run --no-project --python=">=3.11" python glossary.py --glossary GLOSSARY.toml --traces NEW.json [--write NEW.md]
+    a PDF source also needs, for trace_claim.py: --with pypdf==7.4.2
 
 Trace the claims first, in the same sitting: this tool reads the claims from that report, not from their files.
 
