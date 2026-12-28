@@ -18,8 +18,8 @@ limit. Give at least one of
                 A passage over several blocks (paragraphs, headings, or records of a .csv or .tsv file) is read block by
                 block, and the report says so
   --claims      many claims about this source, as files and folders. The document is read for all of them together, and what stands in no
-                claim is listed once for all of them. quoted_by names the claims that quote a part of each sentence, and a limit that
-                only some of them quote is listed for the others. At least one must rest on this source; one that does
+                claim is listed once for all of them. quoted_by names the claims that quote a part of each sentence. A
+                sentence is listed too unless every claim quotes all the limits in it. At least one must rest on this source; one that does
                 not is named under SKIPPED and not read. Give only claims that one route allows: the
                 report shows them side by side. Nothing is kept from one run for the next
 The tool needs no spaCy. Restricted lines, and lines that repeat restricted material, are not read, as in extract.py.
@@ -422,8 +422,8 @@ def touches(sentence, span):
 
 
 def quoted(page, passage):
-    """For each place of a claim's quotation in the lines it gives, where they may be read: the sentences it touches, and
-    the number of blocks that they stand in."""
+    """For each place of a claim's quotation in the lines it gives, where they may be read: the sentences it touches, the
+    number of blocks that they stand in, and the place itself."""
     a, b = passage["lines"]
     if b > len(page.doc.starts):
         return []
@@ -439,7 +439,7 @@ def quoted(page, passage):
         for m in pattern.finditer(text):
             at, end = start + m.start(1), start + m.end(1)
             if tc.whole(text, *m.span(1)) and (parts := page.parts_of(at, end)):
-                out.append((page.around(at, end), len(parts)))
+                out.append((page.around(at, end), len(parts), (at, end)))
     return out
 
 
@@ -526,9 +526,9 @@ def cites(claim, chosen):
 
 
 def read_quotes(page, claim, chosen, who):
-    """Each sentence that a claim's quotations touch, as (number of the passage, what it stands behind, place), and what
-    a person must know of the claim before its limits."""
-    quotes, notes = [], [f"{who}'s open point {i}: {p}" for i, p in enumerate(claim["open_points"], 1)]
+    """Each sentence that a claim's quotations touch, as (number of the passage, what it stands behind, place), what a
+    person must know of the claim before its limits, and the place of each quotation."""
+    quotes, words, notes = [], [], [f"{who}'s open point {i}: {p}" for i, p in enumerate(claim["open_points"], 1)]
     for k, (what, p) in enumerate(passages(claim), 1):
         if p["source"] != chosen:
             continue
@@ -540,30 +540,43 @@ def read_quotes(page, claim, chosen, who):
         if len(places) > 1:
             notes.append(f"passage {k} of {who} fits {len(places)} places in its lines, and each was "
                          "read; a person says which one the claim rests on")
-        if any(blocks > 1 for _, blocks in places):
+        if any(blocks > 1 for _, blocks, _ in places):
             notes.append(f"passage {k} of {who} runs over several blocks of text (paragraphs, headings or "
                          "records), and each was read by itself; a person says whether a limit in one reaches the others")
-        quotes += [(k, what, at) for at in dict.fromkeys(s for place, _ in places for s in place)]
-    return quotes, notes
+        quotes += [(k, what, at) for at in dict.fromkeys(s for place, *_ in places for s in place)]
+        words += [place for *_, place in places]
+    return quotes, notes, words
+
+
+def quotes_limits(sentence, words):
+    """Whether these places of a claim's quotations hold every limit of a sentence: the words of the cue, and for one that
+    reaches further the rest of the sentence, but for the marks at its end."""
+    text = sentence["text"]
+    end = sentence["chars"][1] - (len(text) - len(text.rstrip(" \t\r\n.!?\"')")))
+    return all(any(a <= q["chars"][0] and max(q["chars"][1], end if "rest" in q else 0) <= b for a, b in words)
+               for q in limiting(sentence["qualifiers"]))
 
 
 def unlinked(limits, spans, owners):
     """A line for each sentence with a limit that some claim does not quote. A sentence that a candidate holds is read
-    with it. owners: for each claim of a run of many, the places that it quotes."""
+    with it. owners: for each claim of a run of many, the places of its quotations."""
     out = []
     for s in limits:
         held = [span for span in spans if touches(s, span)]
-        by = [cid for cid, places in owners.items() if any(span in places for span in held)]
+        partly = [cid for cid, words in owners.items() if any(touches(s, place) for place in words)]
+        by = [cid for cid in partly if quotes_limits(s, owners[cid])]
         if not held:
             where = "in no claim that was read"
-        elif owners and not by:
+        elif owners and not partly:
             where = "in a candidate, and quoted by no claim that was read"
+        elif owners and not by:
+            where = f"in a sentence that {', '.join(partly)} quote{'s' * (len(partly) == 1)} without all its limits"
         elif len(by) < len(owners):
-            where = f"in a sentence quoted by {', '.join(by)} and by no other claim that was read"
+            where = f"in a sentence whose limits are quoted by {', '.join(by)} and by no other claim that was read"
         else:
             continue
         out.append(f"line {s['lines'][0]}, {where}: \"{tc.spaced(s['text'])}\"; a person "
-                   f"says which {'other ' if held else ''}claims it limits")
+                   f"says which {'other ' if by else ''}claims it limits")
     return out
 
 
@@ -603,7 +616,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
                 for at in page.around(*i["chars"]):   # a candidate may stop before the end of its sentence
                     spans.setdefault(at, []).append(f"candidate {i['n']}")
         origin["candidates"] = seal
-    claims, notes_of, quotes = claims_from(claim_paths, sources, chosen, many, page), {}, {}
+    claims, notes_of, quotes, words = claims_from(claim_paths, sources, chosen, many, page), {}, {}, {}
     if many:
         about = [c for c in claims if cites(c, chosen)]
         skipped += [f"the claim {c['id']} rests on nothing from this source, so it was not read" for c in claims if c not in about]
@@ -611,7 +624,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
     elif claims:
         origin["claim"] = claims[0]["id"]
     for c in claims:
-        quotes[c["id"]], notes_of[c["id"]] = read_quotes(page, c, chosen, f"the claim {c['id']}" if many else "the claim")
+        quotes[c["id"]], notes_of[c["id"]], words[c["id"]] = read_quotes(page, c, chosen, f"the claim {c['id']}" if many else "the claim")
         for k, _, at in quotes[c["id"]]:
             name = f"claim {c['id']} passage {k}" if many else f"claim passage {k}"
             if name not in spans.setdefault(at, []):
@@ -642,7 +655,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
         if near:
             to_review.append(f"claim {e['n']}: a person says whether what stands beside it limits it: "
                              + some(near, "line {}", "sentence"))
-    to_review += unlinked(limits, spans, {c: {at for *_, at in found} for c, found in quotes.items()} if many else {})
+    to_review += unlinked(limits, spans, words if many else {})
     number = {tuple(e["chars"]): e["n"] for e in entries}
     for c in claims:
         found = quotes[c["id"]]
