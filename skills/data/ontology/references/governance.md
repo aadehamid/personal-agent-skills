@@ -100,5 +100,5 @@ The worked example in `templates/intake/` uses a result shaped like OntoGPT's (n
 
 ## Sources, claims and scope
 
-26. **Rank sources by the evidence order and give each cited source its tier** (`foundations.md`, policy 3; for an industry reference, `industry-reference.md`, rule 3). A delegated decision rests on that order, and uses an external search only to settle an ambiguity the evidence leaves open, citing what it finds. *Why:* a decision the owner did not make must still show which evidence won.
+26. **Rank sources by the evidence order and give each cited source its tier** (`foundations.md`, policy 3, which also names the one kind of source that carries none; for an industry reference, `industry-reference.md`, rule 3). A delegated decision rests on that order, and uses an external search only to settle an ambiguity the evidence leaves open, citing what it finds. *Why:* a decision the owner did not make must still show which evidence won.
 27. **State what each skill, tool or validator the build ships does not do, and name what does.** *Why:* an agent otherwise stretches a tool past its scope. Source: `neo4j-ontology-skill` 1.0.1 (`SOURCES.md`), which routes Cypher, loading and general modelling advice to named sibling skills.

@@ -79,7 +79,7 @@ ENTRIES = {"new-work": ("ontology-discovery", "ontology"), "review": ("ontology-
 SERVES = {skill: tuple(k for k in KINDS if skill in ENTRIES[k]) for kind in KINDS for skill in ENTRIES[kind]}
 STEP = {
     "ontology-discovery": "intake: record each source with its permission, version and identity",
-    "ontology": "find where the build stands, then intake in the organization input mode to build from documents",
+    "ontology": "find where the build stands, then intake, where the owner chooses the input mode",
     "ontology-validation": "pin the candidate, then run scripts/check_answer.py on each frozen answer contract",
     "ontology-change": "check the filled change request against the released baseline",
     "ontology-lifecycle": "contain the affected release under the preapproved containment rules",

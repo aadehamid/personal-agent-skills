@@ -165,6 +165,9 @@ evidence order governs (`stages.md`, "Input modes"):
   standard or a generic framework may fill it, cited at its tier of
   policy 3; or the owner answers it, and the answer is saved word for
   word.
+  An ontology of one published product also uses this mode, with the
+  publisher's documentation as the only tier. There, a gap in what the
+  product means stays open (`stages.md`, "One published product").
 - **Minimal internal documents, relying on industry standards
   (`industry`).** A reference for a whole industry. Standards and sector
   bodies come first, then the public disclosures of three or more
@@ -445,10 +448,12 @@ sources. Make it decide the same way every time:
    organization's own governing documents first, then peers' published
    equivalents, then sector standards and sector-specific sources, then
    generic frameworks, which support a decision but never settle one alone
-   (`foundations.md`, policy 3).
+   (`foundations.md`, policy 3). An ontology of one published product has
+   one tier (`stages.md`, "One published product").
 2. **Give every cited source exactly one tier, and every tier one rank.**
    Record the tiers as data in the integration package, not as prose, so a
-   query can say which source wins.
+   query can say which source wins. A source that an ontology of one
+   published product cites only on a mapping carries no tier.
 3. **Let the best tier win, concept by concept.** Keep the losing
    definition in the graph, cited and marked as the one that lost, so a
    reviewer sees the disagreement instead of finding it later.
