@@ -9,6 +9,7 @@ wrong reason, fails here.
 """
 import contextlib
 import copy
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -44,6 +45,19 @@ SKELETON = os.path.join(TEMPLATES, "ontology-skeleton.ttl")
 SHAPES = os.path.join(TEMPLATES, "shapes-skeleton.ttl")
 REQUIREMENTS = os.path.join(TEMPLATES, "requirements.yaml")
 LIB = "https://id.example.org/library/"
+RECORD = """project = "ontology-project/1"
+name = "Lending"
+
+[next]
+action = "Read the source"
+needs = []
+
+[[artifact]]
+id = "source"
+role = "evidence"
+path = "source.md"
+sha256 = "{}"
+"""
 
 
 def lib(name):
@@ -1183,6 +1197,29 @@ class CheckScriptSkeleton(unittest.TestCase):
         self.edit_script(self.fill_taxonomy)
         self.commit()
         return modules
+
+    def test_a_stale_project_record_fails(self):
+        engineering = os.path.join(HERE, "..", "..", "ontology-engineering", "scripts")
+        if not os.path.isdir(engineering):
+            self.skipTest("the ontology-engineering skill is not beside this one")
+        os.makedirs(os.path.join(self.tmp, "scripts", "ontology"))
+        for name in ("resume.py", "project_state.py", "portable.py"):
+            shutil.copy(os.path.join(engineering, name), os.path.join(self.tmp, "scripts", "ontology"))
+        with open(os.path.join(self.tmp, "source.md"), "wb") as f:
+            f.write(b"A rule.\n")
+        with open(os.path.join(self.tmp, "project.toml"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(RECORD.format(hashlib.sha256(b"A rule.\n").hexdigest()))
+        line = "# TODO: uv run --no-project --python=\">=3.11\" python scripts/ontology/resume.py project.toml"
+        self.edit_script(lambda t: self.drop_todos(t.replace(line, line[len("# TODO: "):], 1)))
+        self.commit()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with open(os.path.join(self.tmp, "source.md"), "ab") as f:
+            f.write(b"Another rule.\n")
+        self.commit()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("all checks passed", result.stdout)
 
     def test_taxonomy_lines_are_three(self):
         with open(os.path.join(TEMPLATES, "check.sh"), encoding="utf-8") as f:

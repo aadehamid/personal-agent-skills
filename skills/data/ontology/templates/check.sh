@@ -165,6 +165,13 @@ before="$(snapshot)"
 # TODO: <the project's name check: no tracked file or path holds the owner's personal or account name>
 # TODO: <the project's figures tool, run so a figure that no longer computes fails>  >/dev/null
 
+# 8. The project record (ontology-engineering, "Resume a project"): resume.py compares every file that project.toml lists
+#    with its digest, and fails when a file, a check, an approval or an accepted decision's evidence
+#    is stale. It reads the files on disk, so commit project.toml before you push. Copy resume.py,
+#    project_state.py and portable.py from that skill to scripts/ontology/. A listed file that git ignores, such as a
+#    licensed document, is missing in CI and fails there: run this line in the pre-push hook instead, where the file is.
+# TODO: uv run --no-project --python=">=3.11" python scripts/ontology/resume.py project.toml
+
 after="$(snapshot)"  # a standalone assignment, so a failing snapshot stops the script
 if [ "$before" != "$after" ]; then
   echo "the checks changed the working tree; they must only read it:" >&2

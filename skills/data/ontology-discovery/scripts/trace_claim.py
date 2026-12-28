@@ -897,6 +897,7 @@ def build(claim, sources, docs, runs):
         "packet": PACKET_VERSION,
         "claim": {"id": claim["id"], "status": "proposed", "statement": claim["statement"],
                   "statement_is": "proposed wording, not a quotation", "inference": claim["inference"],
+                  "open_points": claim["open_points"],
                   "disposition": claim["disposition"], "glossary": claim["glossary"], "decision": claim["decision"],
                   "content_sha256": digest,
                   # Without the mark's own digest: one that is out of date may be of words that are withheld now.
@@ -1145,19 +1146,23 @@ def examine(claim, sources, docs, names, runs):
 
 
 def write_new(report_path, report):
-    data = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    write_file(report_path, (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+
+def write_file(report_path, data, what="report"):
+    """Write a new file, whole or not at all."""
     try:
         fd = os.open(report_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
-        raise Invalid("the report path already exists; nothing is replaced") from None
+        raise Invalid(f"the {what} path already exists; nothing is replaced") from None
     except OSError:
-        raise Invalid("cannot create the report: its folder is missing or cannot be written") from None
+        raise Invalid(f"cannot create the {what}: its folder is missing or cannot be written") from None
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
     except OSError:
-        # The report was created by this run, so removing it loses nothing; a part of a packet would mislead.
-        raise Invalid("cannot write the report in full; " + discard(report_path, "the part written")) from None
+        # The file was created by this run, so removing it loses nothing; a part of a packet would mislead.
+        raise Invalid(f"cannot write the {what} in full; " + discard(report_path, "the part written")) from None
 
 
 class Arguments(argparse.ArgumentParser):
