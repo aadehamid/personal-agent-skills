@@ -154,3 +154,16 @@ The owner has approved fixing reported problems: "please you have my approval to
 - It is a script of its own, and the packet does not change. A packet goes to people who may not need the source's text, and the digest that a mark records covers what the packet shows.
 - It prints no line that is restricted, repeats restricted material or cannot be read. Then the lines of that passage lose their numbers, because a gap in the numbers would show where the line is.
 - It judges nothing. Exit 1 says that some text could not be printed, and says nothing about the claim.
+
+## Amendment, 27 December 2026: a definition is read beside its claims
+
+This is the agent's account. A project that uses the skill drafted a glossary of 580 entries from accepted claims, and every check passed. A reviewer then read 30 entries and found a fault in 15. Almost always the claim held a condition, a scope, an exception or an open point, and the definition left it out. After a second pass over all entries, another sample of 30 still had 8 with a fault.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- `glossary.py --beside` puts each definition beside what its claims say: the statement, the inference, the exception, the contrary evidence, the open points and the quotations. It judges nothing, and leaves it to the reader to see which sentence rests on which claim: a tool that cut a text into sentences got it wrong in trials. With the list of limiting words it also lists those words, as an aid to reading.
+- That page is plain text. As Markdown, each viewer changed or hid some of a source's exact words.
+- It writes that page for entries that are out of order too, because it serves the drafting. The page for the reviewer still needs every entry in order.
+- `--sample` lets the digest of the glossary choose the entries. Nobody picks them by hand. A changed glossary is drawn from again, and an entry can come up twice. Somebody who changes the file until they like the sample is not stopped.
+- `[sample]` records the last measurement, and the reviewer's page gives it. The tool cannot tell whether the reading took place, or whether the glossary changed after it.
+- The skill names the recurring faults as drafting rules. The sample size of 30 is the one the project used. It is no promise about the other entries.
