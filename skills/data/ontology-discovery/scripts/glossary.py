@@ -287,8 +287,8 @@ def uncompared(glossary):
 
 
 def literal(text):
-    """A text on one line that Markdown shows as it is. A backslash before any other character than these would be shown."""
-    return re.sub(r"([!-+\-:-@\[-`{-~])", r"\\\1", tc.visible(text))
+    """A text on one line that Markdown shows as it is: a backslash before each ASCII punctuation mark takes away its meaning."""
+    return re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", tc.visible(text.strip()))
 
 
 def page(glossary):
