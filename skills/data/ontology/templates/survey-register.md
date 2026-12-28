@@ -28,11 +28,11 @@ Checked <YYYY-MM-DD>.
 
 ## Candidates the project already names
 
-<!-- Fill this before any search (external-ontologies.md, "Where to look"). One row per ontology, vocabulary, standard or code list that the owner's inputs or the project's earlier decisions name. If none does, write "None named" with the documents you looked through. What a document decides is a lead: the survey table below holds your own treatment, from the publisher's copy. -->
+<!-- Fill this before any search (external-ontologies.md, "Where to look"). If no document names a candidate, write "None named" and list the documents checked. -->
 
-| Candidate | Named in (document and place) | What each document decides, in its own words | Do the documents agree? |
+| Candidate | Named in (document and place) | What each document decides, in its own words | Disagreement, if any |
 |---|---|---|---|
-| <name> | <path, section or lines> | <document: decision, or "names it only"> | <yes, no and how they differ, or "one document"> |
+| <name> | <path, section or lines> | <document: decision, or "names it only"> | <which decisions differ, and how> |
 
 ## Registry searches
 
