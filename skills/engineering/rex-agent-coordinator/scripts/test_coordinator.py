@@ -21,8 +21,8 @@ FAKE = r'''
 import json, os, sys, time
 from pathlib import Path
 home, name, args = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
-with open(home / f"{name}.calls", "a", encoding="utf-8") as log:
-    log.write(json.dumps(args) + "\n")
+# One file for each call. Two calls at once would lose a line of a shared file on Windows, where appending is two steps.
+(home / f"{name}.call-{time.time_ns():020}-{os.getpid()}").write_text(json.dumps(args), encoding="utf-8")
 def show(file):
     path = home / file
     if not path.exists():
@@ -143,8 +143,8 @@ class Case(unittest.TestCase):
             file.write(b"".join(lines))
 
     def calls(self, name):
-        path = self.home / f"{name}.calls"
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+        texts = [path.read_text(encoding="utf-8") for path in sorted(self.home.glob(f"{name}.call-*"))]
+        return [json.loads(text) for text in texts if text]         # an empty one is being written
 
     def sends(self):
         return [args for args in self.calls("perplexity") if "exec" in args]
