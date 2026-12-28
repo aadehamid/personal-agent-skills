@@ -209,6 +209,15 @@ class Around(unittest.TestCase):
         code, out = self.word(raw, [])
         self.assertEqual((code, "Only for guests" in out, "Only in May" in out, "Third" in out), (0, True, True, False))
 
+    def test_tables_of_a_text_file_that_follow_each_other_share_the_paragraph_under_them(self):
+        text = "| Release\n" + "| pad\n" * 15 + "\n| Second\n\nOnly in May\n"
+        for hidden, may, code in (([], True, 0), ([[18, 18]], True, 1), ([[17, 17]], True, 1), ([[20, 20]], False, 1)):
+            self.p.sources.clear()
+            self.p.source("S1", "t.md", text.encode(), restricted_lines=hidden or None)
+            got, out = self.read(self.cite(1, "Release"))[:2]
+            # Without the line between them the two may be one table, and then "Second" is in the file's first paragraph.
+            self.assertEqual((got, "Only in May" in out, "Second" in out), (code, may, hidden == [[17, 17]]), hidden)
+
     def test_two_claims_with_one_id_are_refused(self):
         self.p.source("S1", "guide.md", GUIDE)
         text = self.p.claim([self.cite(3, "Orders apply")]).read_text(encoding="utf-8")

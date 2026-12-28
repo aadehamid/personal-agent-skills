@@ -131,7 +131,11 @@ def tables(lines, places, within, first, last):
                 while inside(end + 1):
                     end += 1
                 out |= {m for m in range(top, end + 1) if lines[m - 1] is None}
-                out |= {next(m for m in range(top, end + 1) if lines[m - 1] is not None), n, *paragraph(lines, end + 1)}
+                under = end + 1
+                while under <= len(lines) and (inside(under) or not lines[under - 1].strip()):      # a table that follows
+                    out |= {under} if lines[under - 1] is None else set()
+                    under += 1
+                out |= {next(m for m in range(top, end + 1) if lines[m - 1] is not None), n, *paragraph(lines, under)}
         return out
     cells = {n: found for n, place in enumerate(places, 1) if (found := cells_around(place, within))}
     cited = {cell for n in range(first, last + 1) for cell in cells.get(n, ())}
