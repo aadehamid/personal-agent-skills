@@ -2,14 +2,15 @@
 # what is installed: a missing skill stops only the requests it serves, and a missing checker blocks only its
 # own claims. Nothing is installed for you. For a skill linked from its repository, the version is the commit:
 #   git -C <skill folder> rev-parse HEAD
-# For a skill from a staged package, it is the version in the package's candidate.json.
+# scripts/check_tools.py compares these versions with what is installed. Run it when you resume, and after an update.
+# For a skill from a staged package, it is the whole commit in the package's candidate.json.
 tools = 'ontology-tools/1'
 
 # Skills that serve requests: ontology-discovery or ontology (new work), ontology-validation (review),
 # ontology-change (change), ontology-lifecycle (incident).
 [[skill]]
 name = 'ontology-validation'
-version = 'the commit or release you installed'
+version = 'the whole commit you installed'
 
 # Formal checkers: crosshair, tlc, lean.
 [[checker]]
