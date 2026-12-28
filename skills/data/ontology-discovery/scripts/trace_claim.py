@@ -251,16 +251,16 @@ def read_toml(path, what, sha256=None):
     return toml_and_digest(path, what, sha256)[0]
 
 
-def toml_and_digest(path, what, sha256=None):
+def toml_and_digest(path, what, sha256=None, limit=INPUT_LIMIT):
     """The TOML file's data and its sha256, both from one reading, which must have this digest when one is given. An
     error gives only the kind of fault and its place, never the file's words: a TOML message can quote a key, and a file
     system message the path."""
     try:
-        raw = read_regular(path, INPUT_LIMIT)
+        raw = read_regular(path, limit)
     except OSError:
         raise Invalid(f"cannot read the {what}: the file is missing or cannot be opened") from None
     except ValueError:
-        raise Invalid(f"cannot read the {what}: it is not a regular file of at most {INPUT_LIMIT} bytes") from None
+        raise Invalid(f"cannot read the {what}: it is not a regular file of at most {limit} bytes") from None
     found = hashlib.sha256(raw).hexdigest()
     if sha256 is not None and found != sha256:
         raise Invalid(f"cannot read the {what}: it is not the version expected (its sha256 differs)")

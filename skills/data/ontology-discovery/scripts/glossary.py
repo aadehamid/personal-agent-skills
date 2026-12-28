@@ -16,9 +16,11 @@ GLOSSARY (ontology-glossary/1, templates/glossary.toml) holds a title and one or
   limits         what the claims leave out, each as {text} or {text, waits_for = [claim ids]}
   confused_with  optional: other terms, each as {term} or {term, difference}
   other_names    optional: other names of the term
+  compared       optional: where the comparison of the term with existing ones is recorded, such as the path of a report
+                 of reuse.py. The tool does not open it. The console and the page of --write count the entries without it
 and optionally a [sample]: how many entries somebody read against their claims, and in how many they found a fault, as
 {by, date, read, faults}. The page of --write then says so at its top. The date cannot be in the future.
-by is refused when it holds an invisible character, or any space but one between two words: the page could not show it.
+by and compared are refused with an invisible character, or any space but one between two words: the page could not show it.
 
 An entry is out of order when
   - it rests on a claim that the report does not hold, that is not accepted-for-review, whose mark is out of date or
@@ -46,7 +48,7 @@ The tool cannot tell whether a definition says what its claims say, and it appro
 It has no access to the sources record, so it does not screen your words for restricted material.
 
 Exit codes: 0 every entry is in order; 1 the console lists what is not; 2 invalid input or an existing page: nothing is
-written. A report may have 256 MiB. The page of --write is written with exit 0 only. The console names entries and claims by id, and never repeats a text.
+written. A glossary may have 16 MiB, and a report 256 MiB. The page of --write is written with exit 0 only. The console names entries and claims by id, and never repeats a text.
 """
 import datetime
 import hashlib
@@ -69,7 +71,7 @@ REPORT_NEEDED = "the traces must be a report that trace_claim.py wrote with --cl
 
 
 def read_glossary(path):
-    data, sha256 = tc.toml_and_digest(path, "glossary")
+    data, sha256 = tc.toml_and_digest(path, "glossary", limit=tc.SOURCE_LIMIT)
     g = tc.fields(data, "the glossary", ("glossary", "title", "entry"), ("sample",))
     if g["glossary"] != GLOSSARY_VERSION:
         raise Invalid(f'the glossary must say glossary = "{GLOSSARY_VERSION}"')
@@ -105,7 +107,7 @@ def read_sample(s, entries):
 
 
 def read_entry(e, where):
-    tc.fields(e, where, ("id", "term", "kind", "definition", "rests_on", "limits"), ("confused_with", "other_names"))
+    tc.fields(e, where, ("id", "term", "kind", "definition", "rests_on", "limits"), ("confused_with", "other_names", "compared"))
     out = {"id": tc.ident(e["id"], f"{where}: id"),
            **{key: tc.text(e[key], f"{where}: {key}") for key in ("term", "kind", "definition")}}
     out["rests_on"] = {}
@@ -130,6 +132,7 @@ def read_entry(e, where):
         out["confused_with"].append((tc.text(other["term"], f"{at}: term"),
                                      tc.text(other["difference"], f"{at}: difference") if "difference" in other else None))
     out["other_names"] = [tc.text(n, f"{where}: other_names") for n in listed(e, "other_names", where)]
+    out["compared"] = exact(e["compared"], f"{where}: compared") if "compared" in e else None
     return out
 
 
@@ -284,6 +287,11 @@ def shown(claim, claims, cues):
     return out
 
 
+def uncompared(glossary):
+    """How many entries do not say where their term was compared with existing ones."""
+    return sum(e["compared"] is None for e in glossary["entries"])
+
+
 def literal(text):
     """A text from exact() that Markdown shows as it is: a backslash before each ASCII punctuation mark takes away its meaning."""
     return re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", text)
@@ -292,6 +300,8 @@ def literal(text):
 def page(glossary):
     """The glossary as Markdown, one heading for each term, so that a claim can link its entry."""
     out = [f"# {glossary['title']}", "", "Proposed. Nothing here is approved: that is for the owner of the terms."]
+    if n := uncompared(glossary):
+        out += ["", f"{n} of the {len(glossary['entries'])} entries name no comparison with existing terms."]
     if s := glossary["sample"]:
         out += ["", f"{literal(s['by'])} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
                     f"found a fault in {s['faults']}. Other entries may have faults too."]
@@ -299,6 +309,8 @@ def page(glossary):
         out += ["", f"## {e['term']}", "", f"{e['id']}. Kind: {e['kind']}."
                 + (f" Other names: {', '.join(e['other_names'])}." if e["other_names"] else ""),
                 "", f"**Proposed definition.** {e['definition']}", "", f"**Rests on.** {', '.join(e['rests_on'])}."]
+        if e["compared"]:
+            out += ["", f"**Comparison with existing terms, as the entry names it.** {literal(e['compared'])}"]
         if e["limits"]:
             out += ["", "**Limits.**", ""]
             out += [f"- {t}" + (f" (Waits for {', '.join(waits)}.)" if waits else "") for t, waits in e["limits"]]
@@ -331,6 +343,9 @@ def run(glossary_path, traces_path, page_path=None, beside_path=None, number=Non
         tc.write_file(beside_path, beside(glossary, claims, number, cues).encode("utf-8"), "page")
     lines.append(f"TOTAL {len(found)} entries: {len(found) - bad} in order, {bad} not. Whether a definition says what its "
                  "claims say is for the reviewer.")
+    if n := uncompared(glossary):
+        lines.append(f"NOT COMPARED {n} of {len(found)} entries name no comparison with existing terms. A term needs one before "
+                     "it is proposed for the ontology.")
     if page_path is not None and bad:
         lines.append("No page was written.")
     return int(bad > 0), "".join(tc.visible(line) + "\n" for line in lines)

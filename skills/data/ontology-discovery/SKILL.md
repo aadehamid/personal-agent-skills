@@ -111,7 +111,9 @@ set `UV_PYTHON` to a compatible version for this session.
    then build again. Exit 3 means rdflib or spaCy is missing: say so, and compare by hand.
    Done when a person has sampled `unmatched_lines` for new terms and settled every `to_review` line, or, without a
    report, has compared by hand. Carry what is still open into your summary.
-6. **Before proposing a new term, compare it with what exists.** Copy `templates/reuse.toml`. Search five kinds of
+6. **Before proposing a new term, compare it with what exists.** Copy `templates/reuse.toml`. One file holds one term.
+   With many terms, compare those that are to go into the ontology, and let their files share the sources record and the
+   saved results of a search. Search five kinds of
    place: this project and its releases, the owner's candidates, the sector's own sources, registries, and publishers'
    artifacts. The ontology skill's `references/external-ontologies.md` says where to look and how to read a licence.
    Search public vocabularies online without asking, and read the definitions and licences they publish: new work has
@@ -222,7 +224,9 @@ set `UV_PYTHON` to a compatible version for this session.
    trace then says that the claim needs a new one, and nobody takes the old mark for the new words.
    Done when every `to_review` line is in your summary, every mark given is in its claim, and you have called nothing
    approved.
-13. **Propose the glossary.** When claims are accepted for review and the project needs its terms defined, copy
+13. **Propose the glossary.** A glossary restates claims and proposes nothing for the ontology, so it may be drafted while
+   Step 0 of the `ontology` skill is open. A term goes into the ontology only after step 6 here, and at Step 3 there.
+   When claims are accepted for review and the project needs its terms defined, copy
    `templates/glossary.toml` and write one entry for each term: what its claims say, the digest of each claim it rests on,
    and what the claims leave out. In one sitting, run step 11's trace again with `--claims` and a new report path
    (PDF: add `--with pypdf==7.4.2`), because the check reads the claims from that report and not from their files. Then run
@@ -236,6 +240,8 @@ set `UV_PYTHON` to a compatible version for this session.
    scope and an exception in the sentence they limit. "Can" stays "can", and an example list stays a list of examples.
    Say what is your own inference, and state an open point as open. Search all claims before you write that none says
    something.
+   Name in `compared` where an entry's term was compared with existing ones. `NOT COMPARED` counts the entries that name
+   none. The tool does not open what you name. A missing one is no fault in a glossary: tell the reviewer the number.
    Then read every sentence against its claims. The same command with `--beside <new-file>.txt` in place of
    `--write <new-file>.md` gives each definition with what its claims say under it; add `--cues cues.toml` for the words that may limit a claim. Before the glossary goes to its
    reviewer, have somebody who did not draft it read a sample with `--beside` and `--sample 30`, or all entries when there

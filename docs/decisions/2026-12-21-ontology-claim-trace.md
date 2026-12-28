@@ -167,3 +167,13 @@ The owner has approved fixing reported problems: "please you have my approval to
 - `--sample` lets the digest of the glossary choose the entries. Nobody picks them by hand. A changed glossary is drawn from again, and an entry can come up twice. Somebody who changes the file until they like the sample is not stopped.
 - `[sample]` records the last measurement, and the reviewer's page gives it. The tool cannot tell whether the reading took place, or whether the glossary changed after it.
 - The skill names the recurring faults as drafting rules. The sample size of 30 is the one the project used. It is no promise about the other entries.
+
+## Amendment, 27 December 2026: a glossary of many terms
+
+This is the agent's account. A project that uses the skill drafted 675 entries before it compared any term with existing ones, and nothing said so. The tool then refused the file, because it took 1 MiB as the largest glossary. In four parts it was read, but the check that ids and terms are unique saw one part at a time.
+
+The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
+
+- A glossary may have 16 MiB, as a source may. The limit of a claim file and of a sources record stays at 1 MiB.
+- An entry may name, in `compared`, where the comparison of its term is recorded. The console and the reviewer's page count the entries without it. That is no fault: a glossary restates claims, and a term needs the comparison before it is proposed for the ontology. The tool does not open what `compared` names.
+- The record of a comparison stays one file for one term, because each ruling is an expert's answer to one question. With many terms, only those that are to go into the ontology need one.

@@ -22,6 +22,8 @@ kind = 'rule'
 # What the claims say about the term, and no more. Where they define nothing, say so in the limits.
 definition = 'The approval that a loan above one million dollars needs besides the first one (C1).'
 # other_names = ['dual approval']
+# Where the comparison of the term with existing ones is recorded (step 6 of SKILL.md), once there is one.
+# compared = 'reuse/second-approval.json'
 
 # Each claim that the definition uses. Read it in the traces, then copy its claim.content_sha256. When the claim changes
 # later, the check asks you to read both again.
