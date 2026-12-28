@@ -280,7 +280,8 @@ def page(glossary):
     """The glossary as Markdown, one heading for each term, so that a claim can link its entry."""
     out = [f"# {glossary['title']}", "", "Proposed. Nothing here is approved: that is for the owner of the terms."]
     if s := glossary["sample"]:
-        out += ["", f"{re.sub(r"([^\w\s.,]|_)", r"\\\1", s['by'])} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
+        by = re.sub(r"([^\w\s.,]|_)", r"\\\1", s["by"])
+        out += ["", f"{by} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
                     f"found a fault in {s['faults']}. Other entries may have faults too."]
     for e in glossary["entries"]:
         out += ["", f"## {e['term']}", "", f"{e['id']}. Kind: {e['kind']}."
