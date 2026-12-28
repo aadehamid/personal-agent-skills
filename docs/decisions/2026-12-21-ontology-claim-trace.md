@@ -129,6 +129,6 @@ The owner has approved fixing reported problems: "please you have my approval to
 
 - `glossary.py --beside` puts each sentence of a definition beside what its claims say: the statement, the inference, the exception, the contrary evidence, the open points and the quotations. It judges nothing. With the list of limiting words it also lists those words, as an aid to reading.
 - It writes that page for entries that are out of order too, because it serves the drafting. The page for the reviewer still needs every entry in order.
-- `--sample` lets the digest of the glossary choose the entries. Nobody picks them by hand, and a corrected glossary gives another sample. Somebody who changes the file until they like the sample is not stopped.
+- `--sample` lets the digest of the glossary choose the entries. Nobody picks them by hand. A changed glossary is drawn from again, and an entry can come up twice. Somebody who changes the file until they like the sample is not stopped.
 - `[sample]` records the last measurement, and the reviewer's page gives it. The tool cannot tell whether the reading took place, or whether the glossary changed after it.
 - The skill names the recurring faults as drafting rules. The sample size of 30 is the one the project used. It is no promise about the other entries.

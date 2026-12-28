@@ -11,8 +11,8 @@ title = 'Proposed glossary: loans'
 # [sample]
 # by = 'the name of the reader'
 # date = 2026-12-27
-# read = 30
-# faults = 4
+# read = 1
+# faults = 0
 
 [[entry]]
 id = 'T001'

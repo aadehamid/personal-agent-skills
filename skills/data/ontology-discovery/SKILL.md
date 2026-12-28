@@ -230,9 +230,10 @@ set `UV_PYTHON` to a compatible version for this session.
    Then read every sentence against its claims. The same command with `--beside <new-file>.md` in place of `--write` puts
    them side by side; add `--cues cues.toml` for the words that may limit a claim. Before the glossary goes to its
    reviewer, have somebody who did not draft it read a sample with `--beside` and `--sample 30`, or all entries when there
-   are fewer. Record who read how many, and in how many they found a fault, in `[sample]`. Correct a kind of fault in all
-   entries, not only in the sample, and then read a new sample.
-   Done when it exits 0, `[sample]` holds the last measurement, and the reviewer has the page. Whether a definition says
+   are fewer. Correct a kind of fault in all entries, not only in the sample, and then have a sample read again. Record in
+   `[sample]` who read how many the last time, and in how many they found a fault. Then run the first command once more with
+   a new path after `--write`: that page gives the measurement, and is the one for the reviewer.
+   Done when it exits 0 and the reviewer has the page with the last measurement at its top. Whether a definition says
    what its claims say is their call.
 
 ## Rules

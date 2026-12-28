@@ -246,6 +246,43 @@ Limits that the entry gives:
         self.assertNotIn("May limit it", self.beside(self.entry(now), traces=traces)[1])
         self.assertEqual(self.beside(self.entry(now), traces=traces, more=("--cues", str(self.dir / "none.toml")))[:2], (2, None))
 
+    def test_a_date_and_a_claim_after_the_full_stop_stay_with_their_sentence(self):
+        traces, now = self.traces()
+        text = "Loans start on 31 Jan. 2026 (C1). They end in May. (C1) It is a rule."
+        for more in ((), ("--cues", str(HERE.parent / "templates" / "cues.toml"))):
+            page = self.beside(self.entry(now, definition=text), traces=traces, more=more)[1]
+            self.assertEqual([line for line in page.splitlines() if line.startswith("> ")],
+                             ["> Loans start on 31 Jan. 2026 (C1).", "> They end in May. (C1) It is a rule."])
+            self.assertNotIn("names no claim", page)
+
+    def test_markdown_hides_nothing(self):
+        self.source("Approval is required <!-- except\u200b for renewals -->.\n")
+        path = self.dir / "claims" / "C1.toml"
+        path.write_text(path.read_text(encoding="utf-8").replace("needs two approvals", "required <!-- except\u200b for renewals -->"), encoding="utf-8")
+        traces, now = self.traces()
+        page = self.beside(self.entry(now, definition="Approval [is](x) *required* (C1)."), traces=traces)[1]
+        self.assertIn(r"> Approval \[is\](x) \*required\* (C1).", page)
+        self.assertIn(r'  - Source: "required \<!-- except\u200b for renewals --\>"', page)
+
+    def test_a_report_whose_texts_are_no_texts_is_invalid(self):
+        self.full_claim()
+        traces, _ = self.traces()
+        kept = json.loads(traces.read_text(encoding="utf-8"))
+        for change in (lambda p: p["claim"].update(statement=["Private text"]), lambda p: p["claim"].update(open_points="Who?"),
+                       lambda p: p["claim"].update(inference={"a": 1}), lambda p: p["contrary"][0].update(note=["x"]),
+                       lambda p: p["exception"].update(statement=5), lambda p: p["basis"][0].update(original_wording=7),
+                       lambda p: p["claim"].update(disposition=["x"])):
+            report = json.loads(json.dumps(kept))
+            packet = report["claims"][0]
+            change(packet)
+            digest = tc.content_digest(packet["claim"], packet["basis"], packet["exception"], packet["contrary"])
+            packet["claim"]["content_sha256"] = digest
+            traces.write_text(json.dumps(report), encoding="utf-8")
+            code, page, said = self.beside(self.entry({"C1": digest}), traces=traces, more=("--cues", str(HERE.parent / "templates" / "cues.toml")))
+            self.assertEqual((code, page), (2, None), said)
+            self.assertNotIn("Traceback", said)
+            self.assertNotIn("Private", said)
+
     def test_a_claim_that_is_not_there_and_a_withheld_passage(self):
         self.full_claim()
         self.source(POLICY, restricted_lines=[[2, 2]])
@@ -281,7 +318,7 @@ Limits that the entry gives:
         self.assertEqual(self.check(table(), self.entry(now), traces=traces, write="page.md", head=head)[0], 0)
         self.assertIn("R. Reader read 1 of the 1 entries against their claims on 2026-12-27 and found a fault in 1. Other entries may have faults too.",
                       (self.dir / "page.md").read_text(encoding="utf-8"))
-        for bad in ({"read": 2}, {"read": 0, "faults": 0}, {"faults": 2}, {"faults": -1}, {"date": "today"}, {"by": ""}, {"more": "x"}, {"read": True}):
+        for bad in ({"read": 2}, {"read": 0, "faults": 0}, {"faults": 2}, {"faults": -1}, {"date": "today"}, {"date": "9999-12-31"}, {"by": ""}, {"more": "x"}, {"read": True}):
             self.assertEqual(self.check(table(**bad), self.entry(now), traces=traces, head=head)[0], 2, bad)
 
 

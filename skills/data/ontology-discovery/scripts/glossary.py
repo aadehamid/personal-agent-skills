@@ -17,7 +17,7 @@ GLOSSARY (ontology-glossary/1, templates/glossary.toml) holds a title and one or
   confused_with  optional: other terms, each as {term} or {term, difference}
   other_names    optional: other names of the term
 and optionally a [sample]: how many entries somebody read against their claims, and in how many they found a fault, as
-{by, date, read, faults}. The page then says so at its top.
+{by, date, read, faults}. The page of --write then says so at its top. The date cannot be in the future.
 
 An entry is out of order when
   - it rests on a claim that the report does not hold, that is not accepted-for-review, whose mark is out of date or
@@ -34,8 +34,11 @@ claims that it names, and for each claim its statement, inference, exception, co
 quotations, so that a dropped condition can be seen. A sentence that names no claim is told, and so is a claim that the
 entry rests on and no sentence names. With --cues, the approved list of limiting words (templates/cues.toml), it also
 lists the words in those texts that may limit the claim. That is an aid to reading: no word found does not mean no limit.
---sample N gives N entries only. The digest of the glossary chooses them, so nobody picks them by hand, everybody gets
-the same ones, and a corrected glossary gives others. The page shows words of the report, so it is for the same people.
+A sentence ends at a full stop, question mark, exclamation mark or ellipsis before a space, but not when a small letter, a
+digit or a bracket follows, so "31 Jan. 2026" stays whole. Another abbreviation can still cut one: read the parts together.
+The signs of Markdown are escaped, so that nothing in a text is hidden when the page is rendered.
+--sample N gives N entries only. The digest of the glossary chooses them, so nobody picks them by hand and everybody gets
+the same ones. A changed glossary is drawn from again, and an entry can come up twice. The page shows words of the report, so it is for the same people.
 
 The tool cannot tell whether a definition says what its claims say, and it approves nothing: both are for the reviewer.
 It has no access to the sources record, so it does not screen your words for restricted material.
@@ -43,6 +46,7 @@ It has no access to the sources record, so it does not screen your words for res
 Exit codes: 0 every entry is in order; 1 the console lists what is not; 2 invalid input or an existing page: nothing is
 written. A report may have 256 MiB. The page of --write is written with exit 0 only. The console names entries and claims by id, and never repeats a text.
 """
+import datetime
 import hashlib
 import json
 import os
@@ -80,6 +84,9 @@ def read_sample(s, entries):
         date = tc.day(s["date"])
     except Invalid:
         raise Invalid("the sample's date must be a day as YYYY-MM-DD") from None
+    # The day begins first at UTC+14, so no reader anywhere has a later date.
+    if date > (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=14)).date().isoformat():
+        raise Invalid("the sample's date is in the future")
     if type(s["read"]) is not int or type(s["faults"]) is not int or not 0 <= s["faults"] <= s["read"] or not 0 < s["read"] <= entries:
         raise Invalid("the sample must give how many entries were read, from 1 to all of them, and in how many a fault was found")
     return {"by": tc.text(s["by"], "the sample's by"), "date": date, "read": s["read"], "faults": s["faults"]}
@@ -147,11 +154,14 @@ def read_traces(path):
                     not isinstance(packet["contrary"], list)) or (
                     tc.content_digest(c, packet["basis"], packet["exception"], packet["contrary"]) != c["content_sha256"]):
                 raise Invalid(REPORT_NEEDED)
+            texts = says(packet)
+            if not isinstance(c["open_points"], list) or not all(isinstance(t, str) for t in (c["disposition"], *(t for _, t in texts))):
+                raise Invalid(REPORT_NEEDED)
             claims[c["id"]] = {
                 "disposition": c["disposition"], "digest": c["content_sha256"],
                 "old_mark": "mark" in c and c["mark"]["current"] is not True,
                 "other_mark": "mark" in c and c["mark"]["disposition"] != c["disposition"],
-                "unverified": {item["status"] for _, item in tc.unverified(packet)}, "says": says(packet)}
+                "unverified": {item["status"] for _, item in tc.unverified(packet)}, "says": texts}
         return claims
     except (KeyError, TypeError, AttributeError):
         raise Invalid(REPORT_NEEDED) from None
@@ -167,7 +177,7 @@ def says(packet):
     out += [("Open point", p) for p in c["open_points"]]
     for what, items in (("Source", packet["basis"]), ("Source of the exception", exception["basis"] if exception else []),
                         ("Source of the contrary evidence", packet["contrary"])):
-        out += [(what, f'"{tc.spaced(item["original_wording"])}"' if item["status"] == "verified" else f"a passage that is {item['status']}")
+        out += [(what, '"' + tc.spaced(item["original_wording"]) + '"' if item["status"] == "verified" else f"a passage that is {item['status']}")
                 for item in items]
     return out
 
@@ -222,27 +232,43 @@ def chosen(glossary, number):
     return [e for e in entries if e["id"] in ids]
 
 
+def sentences(definition, cues):
+    """The sentences of a definition. One that seems to begin with a small letter, a digit or a bracket goes with the one
+    before it: it is more likely the rest of a date or the claim that the sentence names."""
+    out = []
+    for a, b in qualifiers.sentences(definition, qualifiers.cues_in(definition, cues) if cues else []):
+        piece = definition[a:b].strip()
+        if out and (piece[0].islower() or piece[0].isdigit() or piece[0] in "(["):
+            out[-1] += f" {piece}"
+        else:
+            out.append(piece)
+    return out
+
+
+def plain(text):
+    """A text on one line that Markdown shows as it is, with nothing hidden or styled."""
+    return tc.visible(re.sub(r"([\\`*_\[\]<>|&#~$])", r"\\\1", tc.spaced(text)))
+
+
 def beside(glossary, claims, number, cues):
     """The reading page: each sentence of a definition with what the claims that it names say."""
     entries = chosen(glossary, number)
-    out = [f"# {glossary['title']}: definitions beside their claims", "",
+    out = [f"# {plain(glossary['title'])}: definitions beside their claims", "",
            f"{len(entries)} of {len(glossary['entries'])} entries. Glossary sha256 {glossary['sha256']}.", "",
            "For each sentence: does it keep every condition, exception and doubt of its claims, and say no more than they do?"]
     for e in entries:
-        out += ["", f"## {e['id']}: {e['term']}"]
+        out += ["", f"## {e['id']}: {plain(e['term'])}"]
         left = dict.fromkeys(e["rests_on"])
-        definition = e["definition"]
-        for a, b in qualifiers.sentences(definition, []):
-            sentence = definition[a:b].strip()
+        for sentence in sentences(e["definition"], cues):
             names = sorted(named(sentence, {*claims, *e["rests_on"]}))
-            out += ["", f"> {sentence}", ""]
+            out += ["", f"> {plain(sentence)}", ""]
             out += [line for c in names for line in shown(c, claims, cues)] or ["- This sentence names no claim."]
             for c in names:
                 left.pop(c, None)
         if left:
             out += ["", "No sentence names these claims:", ""] + [line for c in left for line in shown(c, claims, cues)]
         if e["limits"]:
-            out += ["", "Limits that the entry gives:", ""] + [f"- {t}" for t, _ in e["limits"]]
+            out += ["", "Limits that the entry gives:", ""] + [f"- {plain(t)}" for t, _ in e["limits"]]
     return "\n".join(out) + "\n"
 
 
@@ -252,10 +278,10 @@ def shown(claim, claims, cues):
         return [f"- **{claim}** is not in the traces."]
     out = [f"- **{claim}**, {claims[claim]['disposition']}"]
     for what, text in claims[claim]["says"]:
-        out.append(f"  - {what}: {text}")
+        out.append(f"  - {what}: {plain(text)}")
         if cues:
             words = dict.fromkeys(text[c["start"]:c["end"]] for c in qualifiers.limiting(qualifiers.cues_in(text, cues)))
-            out += [f"    - May limit it: {', '.join(words)}"] if words else []
+            out += [f"    - May limit it: {', '.join(map(plain, words))}"] if words else []
     return out
 
 
