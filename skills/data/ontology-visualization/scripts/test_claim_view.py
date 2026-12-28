@@ -173,6 +173,7 @@ class Case(unittest.TestCase):
 
     def serve(self, view="preview.toml", who="reader"):
         server = claim_view.Server(self.viewer(view, who), 0)
+        server.daemon_threads = False   # server_close then waits until the last answer has let go of its lock files
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
         thread.start()
         self.addCleanup(server.server_close)
