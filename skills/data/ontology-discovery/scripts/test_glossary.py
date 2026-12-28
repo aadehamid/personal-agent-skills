@@ -49,8 +49,8 @@ class Case(unittest.TestCase):
         return path, {p["claim"]["id"]: p["claim"]["content_sha256"] for p in json.loads(path.read_text(encoding="utf-8"))["claims"]}
 
     def entry(self, digests, claims=("C1",), eid="T1", limits=(), confused=(), **changes):
-        e = {"id": eid, "term": f"second approval {eid}", "kind": "rule", "definition": "What a large loan needs too (C1).", **changes}
-        text = "[[entry]]\n" + toml_fields(e) + ("" if limits else "limits = []\n")
+        e = {"id": eid, "term": f"second approval {eid}", "kind": "rule", "definition": "What a large loan needs too (C1).", "compared": "R1", **changes}
+        text = "[[entry]]\n" + toml_fields({key: value for key, value in e.items() if value is not None}) + ("" if limits else "limits = []\n")
         for c in claims:
             text += "[[entry.rests_on]]\n" + toml_fields({"claim": c, "content_sha256": digests.get(c, "0" * 64)})
         for limit in limits:
@@ -179,6 +179,8 @@ T1. Kind: rule. Other names: dual approval.
 **Proposed definition.** What a large loan needs too (C1).
 
 **Rests on.** C1.
+
+**Compared with existing terms.** R1
 
 **Limits.**
 
@@ -309,6 +311,28 @@ Limits that the entry gives:
         r = subprocess.run([sys.executable, "-B", str(HERE / "glossary.py"), "--glossary", str(self.dir / "glossary.toml"), "--traces", str(traces),
                             "--beside", str(self.dir / "beside.txt")], capture_output=True)
         self.assertEqual((r.returncode, (self.dir / "beside.txt").read_text(encoding="utf-8")), (2, "kept"))
+
+    def test_entries_without_a_comparison_are_counted_and_are_no_fault(self):
+        traces, now = self.traces()
+        one, two = self.entry(now, compared=None), self.entry(now, eid="T2", compared="reuse/T2.json")
+        for name, entries, count in (("a.md", (one, two), 1), ("b.md", (two,), 0)):
+            with self.subTest(name):
+                code, out, err = self.check(*entries, traces=traces, write=name)
+                page = (self.dir / name).read_text(encoding="utf-8")
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual("NOT COMPARED 1 of 2 entries name no comparison" in out, bool(count), out)
+                self.assertEqual("1 of the 2 entries name no comparison with existing terms." in page, bool(count), page)
+                self.assertEqual(("NOT COMPARED" in out, "no comparison" in page), (bool(count),) * 2)
+                self.assertEqual(page.count("**Compared with existing terms.** reuse/T2.json"), 1)
+        self.assertEqual(self.check(self.entry(now, compared=""), traces=traces)[0], 2)
+
+    def test_a_glossary_may_hold_many_terms(self):
+        traces, now = self.traces()
+        many = [self.entry(now, eid=f"T{i}", definition="What a large loan needs too (C1). " + "x " * 2000) for i in range(700)]
+        code, out, err = self.check(*many, traces=traces, write="many.md")
+        self.assertGreater((self.dir / "glossary.toml").stat().st_size, 5 << 19)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual((self.dir / "many.md").read_text(encoding="utf-8").count("\n## "), 700)
 
     def test_the_page_gives_the_measured_faults(self):
         traces, now = self.traces()
