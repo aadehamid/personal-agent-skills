@@ -76,7 +76,8 @@ GROUPS = {"modality": ("obligation", "no_obligation", "prohibition", "permission
 PERSON, PARSER = "a person", "a person; a trained parser may propose an answer"
 NOTE = ("Each entry is a candidate for review, and a person confirms every limit: what it limits, and where it ends. "
         "No cue does not show that a claim holds without conditions. No parser was run.")
-SENTENCE_END = re.compile(r"[.!?\u2026]+[\"'\u2019\u201d)\]]*(?=\s)")
+ENDS, CLOSES = ".!?\u2026", "\"'\u2019\u201d)]"         # what ends a sentence, and what may close after it
+SENTENCE_END = re.compile(rf"[{ENDS}]+[{re.escape(CLOSES)}]*(?=\s)")
 COUNTED = ("condition", "exception", "negation")   # these reach further than their own words
 FORCE = ("obligation", "permission", "recommendation")
 PARTS = 24           # the most further parts in the amount of a threshold
@@ -552,7 +553,7 @@ def quotes_limits(sentence, words):
     """Whether these places of a claim's quotations hold every limit of a sentence: the words of the cue, and for one that
     reaches further the rest of the sentence, but for the marks at its end."""
     text = sentence["text"]
-    end = sentence["chars"][1] - (len(text) - len(text.rstrip(" \t\r\n.!?\"')")))
+    end = sentence["chars"][1] - (len(text) - len(text.rstrip(" \t\r\n" + ENDS + CLOSES)))
     return all(any(a <= q["chars"][0] and max(q["chars"][1], end if "rest" in q else 0) <= b for a, b in words)
                for q in limiting(sentence["qualifiers"]))
 

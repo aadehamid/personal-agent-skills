@@ -591,6 +591,13 @@ class Many(Base):
         self.assertEqual(told("C5", "C6"), [])
         self.assertEqual(told("C5", "C2"), ["line 3, in a sentence whose limits are quoted by C5 and by no other claim that was read"])
 
+    def test_the_marks_that_close_a_sentence_are_no_part_of_its_limit(self):
+        for mark in (".", ".\"", ".\u201d", ".\u2019", ".]", ".)", "?!\u201d)"):
+            desk = self.desk("Pay unless exempt" + mark)
+            self.put(desk, "C1", "Pay.", "Pay unless exempt", 1)
+            with self.subTest(mark):
+                self.assertEqual([x for x in desk.read("--claims", "claims/C1.toml")[2]["to_review"] if x.startswith("line 1")], [])
+
     def test_a_note_names_its_claim_and_stays_with_it(self):
         desk = self.desk()
         self.put(desk, "C4", "Fees.", "not there", 5, more='open_points = ["Who pays?"]\n')
