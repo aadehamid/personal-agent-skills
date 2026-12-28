@@ -46,7 +46,7 @@ access = 'permitted'
 # access = 'permitted'
 
 # A workbook (.xlsx or .xlsm), read cell by cell with workbook.py. protected_columns: the letters of columns whose values,
-# header and name nobody in this audience may see. They hold for every sheet. While any column is protected, no
+# header, name and comments nobody in this audience may see. They hold for every sheet. While any column is protected, no
 # formula or formula result from the workbook is shown, because it could carry a protected value.
 # [[source]]
 # id = 'W1'
