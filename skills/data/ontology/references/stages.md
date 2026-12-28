@@ -35,12 +35,13 @@ The owner chooses the input mode at intake, and the agent writes it in `input_mo
 
 **One published product (use `organization`).** When the ontology says what one party's product, application or published service means by its terms, record `organization` and name the product and its release in the purpose and the scope. The publisher takes the organization's place in policy 3:
 
-- **Tier 1 is the publisher's own documentation for the stated release.** Name in policy 3 which kinds of document that covers. The publisher's marketing pages, blogs and forum answers, and its documentation for another release, are outside the order unless the owner adds them.
+- **Tier 1 is the publisher's own documentation for the stated release.** Name in policy 3 which kinds of document that covers. The publisher's marketing pages, blogs and forum answers stay outside the order. So does its documentation for another release, unless the publisher itself says that the document applies to the stated release: record that statement beside the source.
 - **Tier 2 is empty.** Another publisher's documentation says what its own product means, not this one.
-- **Tiers 3 and 4 serve comparison and mapping.** Neither fills a gap in what the product means. Leave such a term open, or ask the owner and record the answer as the owner's words.
+- **Tiers 3 and 4 serve comparison and mapping.** Neither fills a gap in what the product means, so the best tier does not win when tier 1 is silent: the term stays open.
+- **The owner's answer settles the ontology, not the product.** The owner may decide the scope, a label or how to model a term, recorded as the owner's words. An answer about what the product means is a lead until tier 1 supports it.
 - **A customer's configuration of the product is not evidence of what the product means.** It belongs in that organization's own layer.
 
-When the documentation moves to another release, treat it as a new source version and check each claim again before you state the new release. *Why:* the publisher is the authority on its own product, so the test of 3 organizations would refuse nearly every term, and a standard would replace the product's meaning with its own.
+When the documentation moves to another release, treat it as a new source version and check each claim again before you state the new release. This mode does not make a reference for a sector: when the ontology must hold for other products too, use `industry`, where one publisher's documentation is a starting point only. *Why:* only the publisher can say what its product means in a release, and evidence of how a sector uses a word cannot show that.
 
 **Industry.** Read `industry-reference.md`: standards and sector bodies first, then the public disclosures of 3 or more independent organizations, term by term. An organization's private material may show what exists but is never cited. Step 0's survey finds the existing vocabularies to map to. The owner still locks the competency questions and the scope.
 

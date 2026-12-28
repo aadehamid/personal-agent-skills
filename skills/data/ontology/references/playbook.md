@@ -454,7 +454,10 @@ sources. Make it decide the same way every time:
    query can say which source wins.
 3. **Let the best tier win, concept by concept.** Keep the losing
    definition in the graph, cited and marked as the one that lost, so a
-   reviewer sees the disagreement instead of finding it later.
+   reviewer sees the disagreement instead of finding it later. In an
+   ontology of one published product, a term on which the publisher's
+   documentation is silent has no winner and stays open (`stages.md`, "One
+   published product").
 4. **Change a tier only by a recorded decision,** because a new tier can
    change which definition wins across the whole graph.
 
