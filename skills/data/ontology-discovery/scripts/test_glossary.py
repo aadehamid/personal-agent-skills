@@ -316,10 +316,12 @@ Limits that the entry gives:
         sample = {"by": "R. Reader", "date": "2026-12-27", "read": 1, "faults": 1}
         table = lambda **change: "[sample]\n" + toml_fields({**sample, **change})
         self.assertEqual(self.check(table(), self.entry(now), traces=traces, write="page.md", head=head)[0], 0)
-        self.assertIn("R. Reader read 1 of the 1 entries against their claims on 2026-12-27 and found a fault in 1. Other entries may have faults too.",
+        self.assertIn(r"R\. Reader read 1 of the 1 entries against their claims on 2026-12-27 and found a fault in 1. Other entries may have faults too.",
                       (self.dir / "page.md").read_text(encoding="utf-8"))
         self.assertEqual(self.check(table(by="<!-- _Reader_"), self.entry(now), traces=traces, write="hidden.md", head=head)[0], 0)
         self.assertIn(r"\<\!\-\- \_Reader\_ read 1 of", (self.dir / "hidden.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.check(table(by="    1. www.example.org"), self.entry(now), traces=traces, write="list.md", head=head)[0], 0)
+        self.assertIn("\n1\\. www\\.example\\.org read 1 of", (self.dir / "list.md").read_text(encoding="utf-8"))
         for bad in ({"read": 2}, {"read": 0, "faults": 0}, {"faults": 2}, {"faults": -1}, {"date": "today"}, {"date": "9999-12-31"}, {"by": ""}, {"more": "x"}, {"read": True}):
             self.assertEqual(self.check(table(**bad), self.entry(now), traces=traces, head=head)[0], 2, bad)
 
