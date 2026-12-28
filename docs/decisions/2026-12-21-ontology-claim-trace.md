@@ -128,6 +128,7 @@ This is the agent's account. A project that uses the skill drafted a glossary of
 The owner has approved fixing reported problems: "please you have my approval to always fix issues reported." [The answers file](2026-12-22-ontology-dated-conclusions-answers.md#the-owner-26-december-2026-on-reported-problems) has the exact words. The details are the agent's:
 
 - `glossary.py --beside` puts each definition beside what its claims say: the statement, the inference, the exception, the contrary evidence, the open points and the quotations. It judges nothing, and leaves it to the reader to see which sentence rests on which claim: a tool that cut a text into sentences got it wrong in trials. With the list of limiting words it also lists those words, as an aid to reading.
+- That page is plain text. As Markdown, each viewer changed or hid some of a source's exact words.
 - It writes that page for entries that are out of order too, because it serves the drafting. The page for the reviewer still needs every entry in order.
 - `--sample` lets the digest of the glossary choose the entries. Nobody picks them by hand. A changed glossary is drawn from again, and an entry can come up twice. Somebody who changes the file until they like the sample is not stopped.
 - `[sample]` records the last measurement, and the reviewer's page gives it. The tool cannot tell whether the reading took place, or whether the glossary changed after it.

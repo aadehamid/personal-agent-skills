@@ -227,8 +227,8 @@ set `UV_PYTHON` to a compatible version for this session.
    scope and an exception in the sentence they limit. "Can" stays "can", and an example list stays a list of examples.
    Say what is your own inference, and state an open point as open. Search all claims before you write that none says
    something.
-   Then read every sentence against its claims. The same command with `--beside <new-file>.md` in place of `--write` puts
-   them side by side; add `--cues cues.toml` for the words that may limit a claim. Before the glossary goes to its
+   Then read every sentence against its claims. The same command with `--beside <new-file>.txt` in place of
+   `--write <new-file>.md` gives each definition with what its claims say under it; add `--cues cues.toml` for the words that may limit a claim. Before the glossary goes to its
    reviewer, have somebody who did not draft it read a sample with `--beside` and `--sample 30`, or all entries when there
    are fewer. Correct a kind of fault in all entries, not only in the sample, and then have a sample read again. Record in
    `[sample]` who read how many the last time, and in how many they found a fault. Then run the first command once more with

@@ -3,7 +3,7 @@
 
     uv run --no-project --python=">=3.11" python trace_claim.py --sources SOURCES.toml --claims CLAIMS... --report NEW.json
     uv run --no-project --python=">=3.11" python glossary.py --glossary GLOSSARY.toml --traces NEW.json [--write NEW.md]
-    uv run --no-project --python=">=3.11" python glossary.py --glossary GLOSSARY.toml --traces NEW.json --beside NEW.md [--sample N] [--cues CUES.toml]
+    uv run --no-project --python=">=3.11" python glossary.py --glossary GLOSSARY.toml --traces NEW.json --beside NEW.txt [--sample N] [--cues CUES.toml]
     a PDF source also needs, for trace_claim.py: --with pypdf==7.4.2
 
 Trace the claims first, in the same sitting: this tool reads the claims from that report, not from their files.
@@ -35,8 +35,8 @@ quotations, so that a dropped condition can be seen. Which sentence rests on whi
 that the entry rests on and that its definition does not name comes after them, under a line that says so. With --cues, the
 approved list of limiting words (templates/cues.toml), it also lists the words in those texts that may limit the claim.
 That is an aid to reading: no word found does not mean no limit.
-The signs of Markdown are escaped, so that nothing in a text is hidden when the page is rendered. Invisible characters are
-shown as their numbers in code style, such as `U+200B`.
+The page is plain text, so the words of a source stand on it as they are, and its name must end in .txt. An invisible
+character is shown as its number, such as [U+200B].
 --sample N gives N entries only. The digest of the glossary chooses them, so nobody picks them by hand and everybody gets
 the same ones. A changed glossary is drawn from again, and an entry can come up twice. The page shows words of the report, so it is for the same people.
 
@@ -48,7 +48,6 @@ written. A report may have 256 MiB. The page of --write is written with exit 0 o
 """
 import datetime
 import hashlib
-import itertools
 import json
 import os
 import re
@@ -173,16 +172,19 @@ def read_traces(path):
 
 def says(packet):
     """What a claim says, as (what it is, text), for a person who compares a definition with it."""
+    def passage(item):
+        return '"' + tc.spaced(item["original_wording"]) + '"' if item["status"] == "verified" else f"a passage that is {item['status']}"
+
     c, exception = packet["claim"], packet["exception"]
     out = [("Statement", c["statement"])]
     out += [("The drafter's inference", c["inference"])] if c["inference"] else []
-    out += [("Exception", exception["statement"])] if exception else []
-    out += [("Contrary evidence", item["note"]) for item in packet["contrary"] if "note" in item]
     out += [("Open point", p) for p in c["open_points"]]
-    for what, items in (("Source", packet["basis"]), ("Source of the exception", exception["basis"] if exception else []),
-                        ("Source of the contrary evidence", packet["contrary"])):
-        out += [(what, '"' + tc.spaced(item["original_wording"]) + '"' if item["status"] == "verified" else f"a passage that is {item['status']}")
-                for item in items]
+    out += [("Source", passage(item)) for item in packet["basis"]]
+    if exception:
+        out += [("Exception", exception["statement"]), *(("Source of the exception", passage(item)) for item in exception["basis"])]
+    for i, item in enumerate(packet["contrary"], 1):
+        out.append((f"Contrary evidence {i}", passage(item)))
+        out += [(f"The drafter's note on contrary evidence {i}", item["note"])] if "note" in item else []
     return out
 
 
@@ -237,45 +239,39 @@ def chosen(glossary, number):
 
 
 def plain(text):
-    """A text on one line that Markdown shows as it is, with nothing hidden or styled. A sign that would begin a list or a
-    line is escaped at the start. A mark in code style cannot come from the text, because its own backticks are escaped."""
-    text = re.sub(r"([\\`*_\[\]<>|&#~$])", r"\\\1", tc.spaced(text))
-    text = re.sub(r"^([0-9]*)([-+=.)])", r"\1\\\2", text)
-    out = []
-    for hidden, run in itertools.groupby(text, lambda ch: unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") or bool(UNSEEN.match(ch))):
-        out.append(f"`{' '.join(f'U+{ord(ch):04X}' for ch in run)}`" if hidden else "".join(run))
-    return "".join(out)
+    """A text on one line, with the number of each character that shows nothing."""
+    return "".join(f"[U+{ord(ch):04X}]" if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") or UNSEEN.match(ch) else ch
+                   for ch in tc.spaced(text))
 
 
 def beside(glossary, claims, number, cues):
     """The reading page: each definition with what the claims that it names say."""
     entries = chosen(glossary, number)
-    out = [f"# {plain(glossary['title'])}: definitions beside their claims", "",
+    out = [f"{plain(glossary['title'])}: definitions beside their claims", "",
            f"{len(entries)} of {len(glossary['entries'])} entries. Glossary sha256 {glossary['sha256']}.", "",
            "For each sentence of a definition: do the claims under it say this? Does it keep each of their conditions, exceptions and doubts?"]
     for e in entries:
-        out += ["", f"## {e['id']}: {plain(e['term'])}"]
         names = sorted(named(e["definition"], {*claims, *e["rests_on"]}))
         left = [c for c in dict.fromkeys(e["rests_on"]) if c not in names]
-        out += ["", f"> {plain(e['definition'])}", ""]
-        out += [line for c in names for line in shown(c, claims, cues)] or ["- The definition names no claim."]
+        out += ["", "=" * 80, f"{e['id']}: {plain(e['term'])}", "", f"Definition: {plain(e['definition'])}", ""]
+        out += [line for c in names for line in shown(c, claims, cues)] or ["The definition names no claim."]
         if left:
             out += ["", "The entry rests on these claims, and its definition does not name them:", ""] + [line for c in left for line in shown(c, claims, cues)]
         if e["limits"]:
-            out += ["", "Limits that the entry gives:", ""] + [f"- {plain(t)}" for t, _ in e["limits"]]
+            out += ["", "Limits that the entry gives:"] + [f"  {plain(t)}" for t, _ in e["limits"]]
     return "\n".join(out) + "\n"
 
 
 def shown(claim, claims, cues):
     """The lines of one claim on the reading page."""
     if claim not in claims:
-        return [f"- **{claim}** is not in the traces."]
-    out = [f"- **{claim}**, {claims[claim]['disposition']}"]
+        return [f"{claim} is not in the traces."]
+    out = [f"{claim}, {claims[claim]['disposition']}"]
     for what, text in claims[claim]["says"]:
-        out.append(f"  - {what}: {plain(text)}")
+        out.append(f"  {what}: {plain(text)}")
         if cues:
             words = dict.fromkeys(text[c["start"]:c["end"]] for c in qualifiers.limiting(qualifiers.cues_in(text, cues)))
-            out += [f"    - May limit it: {', '.join(map(plain, words))}"] if words else []
+            out += [f"    May limit it: {', '.join(map(plain, words))}"] if words else []
     return out
 
 
@@ -283,7 +279,7 @@ def page(glossary):
     """The glossary as Markdown, one heading for each term, so that a claim can link its entry."""
     out = [f"# {glossary['title']}", "", "Proposed. Nothing here is approved: that is for the owner of the terms."]
     if s := glossary["sample"]:
-        out += ["", f"{plain(s['by'])} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
+        out += ["", f"{re.sub(r"([^\w\s.,])", r"\\\1", s['by'])} read {s['read']} of the {len(glossary['entries'])} entries against their claims on {s['date']} and "
                     f"found a fault in {s['faults']}. Other entries may have faults too."]
     for e in glossary["entries"]:
         out += ["", f"## {e['term']}", "", f"{e['id']}. Kind: {e['kind']}."
@@ -304,6 +300,8 @@ def run(glossary_path, traces_path, page_path=None, beside_path=None, number=Non
         raise Invalid("the page path is empty or already exists; nothing is replaced")
     if page_path is not None and beside_path is not None:
         raise Invalid("give --write or --beside, not both")
+    if beside_path is not None and not beside_path.lower().endswith(".txt"):
+        raise Invalid("the page of --beside is plain text, so its name must end in .txt")
     if beside_path is None and (number is not None or cues_path is not None):
         raise Invalid("--sample and --cues go with --beside")
     glossary, claims = read_glossary(glossary_path), read_traces(traces_path)
