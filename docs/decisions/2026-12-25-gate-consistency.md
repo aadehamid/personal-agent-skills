@@ -66,6 +66,6 @@ To take the rule out, delete that ruleset in the settings of the repository.
 - A person can record the new value without reading the entry. The check cannot prevent that.
 - The check does not see a review, or another gate that no file starts, being taken off the list.
 - The check does not show that a gate ran. It does not see a step taken out of `scripts/check.sh`, which a reviewer sees in the pull request.
-- Three more topics in the comments on issue 241 stay proposals: numerical contracts, whether a verified function is the one that runs, and whether a proof covers the case in question.
+- Three more topics in the comments on issue 241 stay proposals: numerical contracts, whether a verified function is the one that runs, and whether a proof covers the case in question. Amended on 28 December 2026: the owner approved a rule on each, with the text in [the later answers](2026-12-28-three-verification-rules-answers.md). A table that sorts kinds of calculation is not part of it.
 - The rule also covers a push straight to `main`. Nobody has tried one since.
 - The rule may not hold while the repository is private. On 22 November 2026 GitHub refused branch protection here for that reason ([the reading](2026-11-22-faster-checks.md)). Nobody has tried a ruleset on the private repository.

@@ -277,3 +277,7 @@ the versions and commands a project actually uses before applying them.
 
 - "Name the gates" in `guardrails.md` puts the owner's answer of 23 December 2026 into the skill. The answer is saved privately. [The decision record](https://github.com/aadehamid/personal-agent-skills/blob/main/docs/decisions/2026-12-25-gate-consistency.md) says what it asks for.
 - The older text said that one script "called by both CI and the hook" means "a local run and a CI run cannot differ". In personal-agent-skills they do: CI sets `REQUIRE_TLC`, so a missing TLC jar fails there, and a local run without the jar skips the model checks.
+
+## 11. Three rules on verification (2026-12-28)
+
+- Step 5 of "Name the gates" in `guardrails.md` asks for another control and for an entry for each excused check. In one project, a gate let 57 formal checks end without a result, and the repository gave no reason for any of them. [The decision record](https://github.com/aadehamid/personal-agent-skills/blob/main/docs/decisions/2026-12-28-three-verification-rules.md) quotes the question and the owner's answer.

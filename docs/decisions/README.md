@@ -63,5 +63,6 @@ skipped question as agreement is recorded here.
 | 2026-12-25 | [The quote checker reads text with a Markdown parser and an HTML parser](2026-12-25-quote-reader.md) | Decided |
 | 2026-12-25 | [The catalog names procure-to-pay-ontology, with its name and URL only](2026-12-25-procure-to-pay-catalog-entry.md) | Decided |
 | 2026-12-25 | [A new ontology project can try draft questions and search public vocabularies](2026-12-25-ontology-first-use.md) | Decided; how it is carried out is Proposed |
+| 2026-12-28 | [Three rules on what a check covers and how it runs](2026-12-28-three-verification-rules.md) | Decided; the wording is Proposed |
 
 Existing skills' source and change notes remain where their READMEs identify them.
