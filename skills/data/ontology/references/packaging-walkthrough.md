@@ -54,7 +54,7 @@ Ask these in order. Each answer goes into a copy of `templates/package-answers.y
 
 **Q11. Known gaps.** "What does this release still not cover that someone might expect? For each gap: why, and where it is recorded. 'None' is a fine answer." Example: "Holds are not modelled. Reason: no holds export exists yet. Record: parked list, trigger 'a holds export'." Why: a consumer reads what the release is not yet fit for in the same place as what changed (`release.md`, rule 18); a gap needs a reason and a record. Before you ask, look in the survey register for a search that could not run: try it again where you may search, and list it here when it is still open (`external-ontologies.md`, "Offline"). Default: none.
 
-**Q12. Approval.** "Who approved this release, where is that written down, and what were their exact words?" Example: "The ontology owner, in decisions/0003-lending-release.md: 'Approve lending 1.0.0.'" Why: the manifest quotes the approval, so a release cannot claim one it lacks (`release.md`, rules 6 and 7). Default: none, which makes it a candidate (Q2); come back when it is approved.
+**Q12. Approval.** "Who approved this release, where is that written down, and what were their exact words?" Example: "The ontology owner, in decisions/0003-lending-release.md: 'Approve lending 1.0.0.'" Why: the manifest quotes the approval, so a release cannot claim one it lacks (`release.md`, rules 6 and 7). Check that the approver saw what these answers now say. When an answer changed after the approval, such as a known gap in Q11, ask for the approval again. Default: none, which makes it a candidate (Q2); come back when it is approved.
 
 Done when every question has an answer the user has confirmed, and the answers file holds them.
 
