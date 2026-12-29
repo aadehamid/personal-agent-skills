@@ -12,10 +12,10 @@ Standards: OWL 2 Web Ontology Language Primer (Second Edition), W3C Recommendati
    |---|---|---|
    | **Code-list value** | It is one of the values a property takes from a governed list ("overdue", "lost"). | `skos:Concept` in the list's own scheme (`identity-taxonomy.md`, Step 3, rule 11) |
    | **Metadata property** | It records something about a term itself, not about the things the term describes (a graph name, a note for the people who maintain the ontology). | `owl:AnnotationProperty` (rules 5 and 8) |
-   | **Property** | It names a link between two things ("a loan's borrower") or between a thing and a value ("a loan's due date"). When the link has facts of its own that a question asks about, such as an amount, a share or a date, rule 10 decides. | `owl:ObjectProperty` or `owl:DatatypeProperty` (rules 5 to 8) |
+   | **Property** | It names a link between two things ("a loan's borrower") or between a thing and a value ("a loan's due date"). When the link has an identity of its own, or facts of its own that a question asks about, such as an amount or a date, rule 10 decides. | `owl:ObjectProperty` or `owl:DatatypeProperty` (rules 5 to 8) |
    | **Class** | Consumers' records will be instances of it, and a competency question asks about their properties or links ("which copy is this loan of?"). | `owl:Class` (rule 4) |
    | **Concept** | The business names and classifies it, and no question asks about the properties of its instances: an activity in a process hierarchy, a category, a kind used only to sort things. | `skos:Concept` in the main scheme (`identity-taxonomy.md`, Step 3) |
-   | **Reference individual** | A named real thing, or a published rule or parameter in force (one organization, a lending rule, the loan period a published policy sets). | An instance of a class, with a source and an as-of date (`foundations.md`, policy 2); a rule as rule 11 says |
+   | **Reference individual** | A named real thing, or a published rule or parameter in force (one organization, a lending rule, the 30 days that a published policy sets as its loan period). | An instance of a class, with a source and an as-of date (`foundations.md`, policy 2); a rule as rule 11 says |
 
    *Why:* SKOS concepts are OWL individuals and classes are classes; a system aware of the SKOS data model "will, however, need to appreciate the distinction" (SKOS Reference §1.3), and the SKOS Primer tells OWL DL users to keep the two "formally distinct" (§5.2). A class with `rdfs:subClassOf` makes a reasoner infer that a subclass's members are the parent's members; `skos:broader` between concepts infers no membership. Typing a naming hierarchy as classes claims memberships the business never stated; typing a record-bearing thing as a concept leaves its properties with no class to be the domain.
 2. **When no test fits, or two do and rule 10 does not settle it, put the term to the owner** with the evidence and a recommendation (`templates/decision-package.md`). *Why:* the kind decides which rules and checks apply, so a guess is a modelling decision.
@@ -39,30 +39,21 @@ Standards: OWL 2 Web Ontology Language Primer (Second Edition), W3C Recommendati
 
 ## Links with facts of their own
 
-10. **When a question asks about a fact of the link itself, let `foundations.md`, conceptual modelling rule 8, decide its kind,** and enter that kind in the identity table. One payment can settle several fines, each in part. "Which fines did this payment settle?" needs a property and nothing more. "How much of this payment went to this fine?" asks about the link.
-    - The business tracks the link as a thing of its own, with a number, a lifecycle or other records that point at it: it is a **class**, whichever option policy 10 records.
-    - Otherwise, under option 4a, it is a **class** too, a qualified relation with a property to each end. Under option 4b it is a **property**, and a reifier carries the facts.
+10. **Let `foundations.md`, conceptual modelling rule 8, decide the kind of a link that is more than a pair of ends,** and enter that kind in the identity table.
+    - The business tracks the link as a thing in its own right, with a number, a lifecycle or other records that point at it: it is a **class**, whatever the questions ask and whichever option policy 10 records.
+    - Otherwise, a question asks about a fact of the link. One payment can settle several fines, each in part, and somebody asks how much of it went to one fine. Under option 4a the link is a **class**, a qualified relation with a property to each end. Under option 4b it is a **property**, and a reifier carries the facts.
+    - Otherwise it is a **property**.
 
     *Why:* the table stops at the first test that fits, and every link fits "Property", so the amount would have no place.
 
-## Published rules
+## Published rules and parameters
 
-11. **Enter a published rule in force as a reference individual, once the owner has decided that it goes in** (`conclusions.md`). This is what policy 2 allows beside rule 9: such a rule is something the domain works by, and no record of an event. One passage can hold several of these, and each gets its own row:
+11. **A published rule or parameter in force may be a reference individual, once the owner has decided that it goes in** (`foundations.md`, policy 2; `conclusions.md`). Policy 2 allows it beside rule 9: the domain works by it, and it is no record of an event. One sentence, such as "a loan may last 30 days at most", can hold several things. Give a row to each one that the ontology needs:
+    - what takes a value, here how long a loan may last: a **property**;
+    - the value that the source fixes, here 30 days: a **reference individual**, a parameter;
+    - what the source requires, allows or forbids, here that no loan lasts longer: a **reference individual**, a rule that points at the parameter;
+    - what one library has set in its own system: no row, because it is a record (rule 9).
 
-    | The passage | Kind |
-    |---|---|
-    | requires, allows or forbids something ("a member with an unpaid fine may not borrow") | Reference individual: a rule |
-    | fixes a value or a bound ("at most 30 days") | Reference individual: a parameter |
-    | names something that an organization sets for itself ("the loan period") | Property. Only when the source also publishes the list of choices are those code-list values |
-    | tells what one organization has set in its system | None: a record, which stays out (rule 9) |
+    Write a rule in your own words with its conditions and exceptions in the same text (`quality.md`, point 4), and link it to the terms it concerns. Cite its source as `quality.md`, "Soundness checks on every change", says, with the as-of date and the edition or effective date that policy 2 asks for. When you found no exception, record who looked and where. When a later edition changes the rule or no longer names an exception, the owner decides whether the new text governs. Record that decision, and keep the earlier text. To apply rules to facts, use the ledger (`conclusions.md`), which has its own fields for all of this. *Why:* a rule folded into a definition loses its exceptions, and nobody can cite it or see that an edition changed it.
 
-    Give each rule its own IRI, as an instance of a rule class, and record:
-    - the rule in your own words, with its conditions and exceptions in the same text (`quality.md`, point 4);
-    - apart from that text, its condition, what follows, and each exception with what must be shown before it applies. When you found no exception, record who looked and where;
-    - the terms it concerns, as IRIs;
-    - its governing source, as the IRI of that source's one bibliographic record, with the edition, the place in it and the tier (`governance.md`, rule 26);
-    - the day from which it is in force and, apart from that, the day on which you checked the source.
-
-    When a question needs the rule applied to facts, keep it in the ledger of `scripts/conclusions.py` as well. When a new edition changes a rule, or no longer names an exception, put both texts to the owner: the later date does not settle whether the new text replaces the old one (`conclusions.md`, rule 8). Keep the earlier text and the reason. *Why:* a rule folded into a definition loses its exceptions, and nobody can cite it or see that an edition changed it.
-
-`templates/ontology-skeleton.ttl` shows each kind for a library (concepts, a code list, three classes, four object and datatype properties, one annotation property); `templates/shapes-skeleton.ttl` shows their shapes. `scripts/check_taxonomy.py` checks the mechanical part of rules 4 to 6 and 8, including that each object or datatype property's range matches its kind.
+`templates/ontology-skeleton.ttl` shows each kind but the reference individual for a library (concepts, a code list, three classes, four object and datatype properties, one annotation property); `templates/shapes-skeleton.ttl` shows their shapes. `scripts/check_taxonomy.py` checks the mechanical part of rules 4 to 6 and 8, including that each object or datatype property's range matches its kind.
