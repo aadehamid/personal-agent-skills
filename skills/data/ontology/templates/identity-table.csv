@@ -3,5 +3,5 @@ https://id.example.org/library/circulation,concept,,C,"minted 2026-10-22 from ""
 https://id.example.org/library/lending-activity,concept,,C-1,"minted 2026-10-22 from ""Lending""",Lending,,,T002,
 https://id.example.org/library/Loan,class,,,"minted 2026-10-22 from ""Loan""",Loan,,,T002,The records of the lending activity
 https://id.example.org/library/loanState,property,,,"minted 2026-10-22 from ""loan state""",loan state,,,T003,
-https://id.example.org/library/overdue,code value,https://id.example.org/library/loan-state,LS-2,source ID OD of the lending system,Overdue,,,T004,
+https://id.example.org/library/overdue,code value,https://id.example.org/library/loan-state,LS-2,"minted 2026-10-22 from ""Overdue""",Overdue,,,T004,
 ,left out,,,,room booking,,,T005,The scope review leaves room bookings out

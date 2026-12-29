@@ -7,8 +7,8 @@ The rules are in references/identity-taxonomy.md, "Step 2", and references/domai
 file (UTF-8, commas) with exactly these columns, as in templates/identity-table.csv:
   iri            the whole IRI, no prefix
   kind           concept, class, property, metadata property, code value, reference individual, or left out
-  scheme         the whole IRI of the concept scheme: for a code value always (its list), for a concept when the build has
-                 more than one scheme of concepts, and empty for every other kind
+  scheme         the whole IRI of the concept scheme: for a code value always (its list), for each concept as soon as one
+                 concept names one, and empty for every other kind
   notation       the source's local ID or a minted notation; may be empty
   slug_source    "source ID" and the local ID that the slug came from, or "minted YYYY-MM-DD from" and what it came from
   label          the present label
@@ -20,16 +20,18 @@ A term that does not become a node has a row of the kind "left out", with no iri
 was forgotten.
 
 Checks, by the name that each failure starts with:
-  columns   the header is as above, the table has a row, and each row has as many cells. No row is empty, and no cell
-            starts or ends with a space or holds a line break or another control character. The other checks pass over a
-            row that fails here
+  columns   the first line is the header above, the table has a row, and each row has as many cells. No line is empty, and
+            no cell starts or ends with a space or holds a line break or another control character. The other checks pass
+            over a row that fails here
   kind      each row has a kind of the list above, and a scheme where the kind asks for one
-  iri       each node has an http or https IRI, well formed by RFC 3987, that starts with --base and goes on after it. A
-            scheme's IRI follows the same rule. A row that is left out has none
+  iri       each node has an http or https IRI, well formed by RFC 3987 and without a user name, that starts with --base
+            and goes on after it. A scheme's IRI follows the same rule. A row that is left out has none
   repeated  no IRI stands in two rows, and no notation twice in one scheme. Rows that name no scheme count as one scheme
-  version   no part of an IRI is a version or a date (1.2.0, 1.0.0-rc.1, v2, 2026-01), or ends in -v2 or in a date. A last
-            part that repeats the row's notation passes. So does a row whose note has "not a version:" and a reason: a
-            person looked, and a permanent IRI is not changed for its looks
+  version   nothing after the base looks like a version or a date: "v" and a digit, two numbers with a point between, or a
+            year and a month, each at the start of a part or after "-", "_" or "." (v2, loan-1.2.0, 2026-01). A look proves
+            nothing, and a permanent IRI is never changed for its looks. So two things pass: a part that is the local ID
+            which slug_source names, ignoring case and punctuation, and a row whose note says "not a version:" and why. For
+            the row's scheme the note says "scheme not a version:" and why
   slug      each node's slug_source has one of the two forms, and the day is a real one
   label     each row has a label, and a rename gives both the prior label and its record
   left-out  a row that is left out gives its reason, and no entry in from is both left out and a node
@@ -40,11 +42,13 @@ Checks, by the name that each failure starts with:
 It compares the table with nothing but the glossary's ids. So it cannot tell whether a node of the Turtle has no row,
 whether the Turtle gives another label, notation or scheme, whether an IRI changed since the last version of the table,
 whether a batch kept to its reserved IDs, or whether a predecessor's ID was carried over. Nor can it tell whether a kind
-is the right one, whether two IRIs mean one thing, or whether something in the build finds a node by its label.
+is the right one, whether two IRIs mean one thing, whether what slug_source or a note says is true, or whether something in
+the build finds a node by its label. When the base itself looks like a version it says so in a NOTE and goes on: the owner
+decided the base (policy 4).
 
-It reads regular files of up to 16 MiB, writes nothing, and uses no network. A cell holds at most 131,072 characters. Exit
-0 when the table passes, 1 when a check fails (one line for each failure), 2 when a file cannot be read or the arguments
-are wrong.
+It reads regular files of up to 16 MiB and 200,000 lines, writes nothing, and uses no network. A cell holds at most 131,072
+characters. It stops after 1,000 failures. Exit 0 when the table passes, 1 when a check fails (one line for each failure),
+2 when a file cannot be read or the arguments are wrong.
 """
 import argparse
 import collections
@@ -59,7 +63,7 @@ import tomllib
 
 COLUMNS = ["iri", "kind", "scheme", "notation", "slug_source", "label", "prior_label", "rename_record", "from", "note"]
 KINDS = ("concept", "class", "property", "metadata property", "code value", "reference individual", "left out")
-LIMIT = 16 * 1024 * 1024
+LIMIT, LINES, FAILURES = 16 * 1024 * 1024, 200_000, 1000
 CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 # RFC 3987, section 2.2: ucschar, and the private characters that only a query may hold.
@@ -67,14 +71,17 @@ WIDE = "\u00a0-\ud7ff\uf900-\ufdcf\ufdf0-\uffef" + "".join(
     f"{chr(plane * 0x10000 + (0x1000 if plane == 14 else 0))}-{chr(plane * 0x10000 + 0xfffd)}" for plane in range(1, 15))
 PRIVATE = "\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd"
 CHAR = rf"[A-Za-z0-9._~!$&'()*+,;=:@{WIDE}-]|%[0-9A-Fa-f]{{2}}"
-HOST = rf"(?:[A-Za-z0-9._~{WIDE}-]|%[0-9A-Fa-f]{{2}})+"
-IRI = re.compile(rf"https?://{HOST}(?::[0-9]+)?(?:/(?:{CHAR}|/)*)?(?:\?(?:{CHAR}|[/?{PRIVATE}])*)?(?:#(?:{CHAR}|[/?])*)?")
+HOST = rf"(?:(?:[A-Za-z0-9._~{WIDE}-]|%[0-9A-Fa-f]{{2}})+|\[[0-9A-Fa-f:.]+\])"
+START = rf"[Hh][Tt][Tt][Pp][Ss]?://{HOST}(?::[0-9]+)?"
+IRI = re.compile(rf"{START}(?:/(?:{CHAR}|/)*)?(?:\?(?:{CHAR}|[/?{PRIVATE}])*)?(?:#(?:{CHAR}|[/?])*)?")
+BASE = re.compile(rf"{START}[/?#].*")
 
-VERSION = re.compile(r"v\d+(?:[._-]\d+)*|v?\d+(?:\.\d+)+(?:[-+][0-9a-z.+-]*)?|\d{4}-\d{2}(?:-\d{2})?", re.IGNORECASE)
-VERSION_END = re.compile(r"[-_.](?:v\d{1,9}(?:\.\d{1,9}){0,3}|\d{4}-\d{2}(?:-\d{2})?)$", re.IGNORECASE)
-NOT_A_VERSION = re.compile(r"not a version: *\S", re.IGNORECASE)
+VERSION = re.compile(r"(?:^|[-_.])(?:v[-_.]?\d|\d+\.\d|\d{4}-\d{2}(?!\d))", re.IGNORECASE)
+NOT_A_VERSION = re.compile(r"(?<!scheme )not a version: *\S", re.IGNORECASE)
+SCHEME_NOT_A_VERSION = re.compile(r"scheme not a version: *\S", re.IGNORECASE)
 MINTED = re.compile(r"minted (\d{4}-\d{2}-\d{2}) from \S.*")
-SOURCE_ID = re.compile(r"source ID \S.*")
+SOURCE_ID = re.compile(r"source ID (\S+).*")
+ENTRY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")   # as trace_claim.py reads an id
 
 
 class Unreadable(Exception):
@@ -82,39 +89,46 @@ class Unreadable(Exception):
 
 
 def read_text(path):
+    fault = Unreadable(f"cannot read {path!r}: it is no regular file of up to 16 MiB")
     try:
-        found = os.stat(path)
-        if not stat.S_ISREG(found.st_mode) or found.st_size > LIMIT:
-            raise Unreadable(f"cannot read {path!r}: it is no regular file of up to 16 MiB")
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            return f.read()
+        # Without O_NONBLOCK, opening a named pipe that nobody writes to would wait for ever.
+        with open(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise fault
+            data = f.read(LIMIT + 1)
+        if len(data) > LIMIT:
+            raise fault
+        return data.decode("utf-8-sig")
     except (OSError, ValueError) as exc:   # a path or bytes that are not text raise a ValueError
         raise Unreadable(f"cannot read {path!r}: {type(exc).__name__}") from None
 
 
 def read_table(path):
-    """The rows of the table that hold a cell, each with the line that it ends on."""
-    reader = csv.reader(io.StringIO(read_text(path), newline=""), strict=True)
+    """Each row of the table with the line that it ends on. An empty line is a row without cells."""
+    reader, rows = csv.reader(io.StringIO(read_text(path), newline=""), strict=True), []
     try:
-        return [(reader.line_num, cells) for cells in reader if cells]
+        for cells in reader:
+            rows.append((reader.line_num, cells))
+            if len(rows) > LINES:
+                raise Unreadable(f"{path!r} has more than {LINES} lines")
     except csv.Error as exc:
         raise Unreadable(f"cannot read {path!r}: line {reader.line_num}: {exc}") from None
+    return rows
 
 
 def read_glossary(path):
-    """The ids of a glossary's entries."""
+    """The ids of a glossary's entries, in order, as the keys of a dict."""
     try:
         data = tomllib.loads(read_text(path).replace("\r\n", "\n"))
     except (ValueError, RecursionError) as exc:   # tomllib gives more than its own error for a damaged file
         raise Unreadable(f"cannot read {path!r}: {type(exc).__name__}") from None
     entries = data.get("entry")
     if data.get("glossary") != "ontology-glossary/1" or not isinstance(entries, list) or not entries or not all(
-            isinstance(e, dict) and isinstance(e.get("id"), str) and re.fullmatch(r"\S+", e["id"]) for e in entries):
-        raise Unreadable(f"{path!r} is no glossary of ontology-glossary/1 with an id in each entry")
-    ids = [e["id"] for e in entries]
-    if len(set(ids)) < len(ids):
-        raise Unreadable(f"{path!r} gives one id to two entries; run glossary.py on it first")
-    return ids
+            isinstance(e, dict) and isinstance(e.get("id"), str) and ENTRY_ID.fullmatch(e["id"]) for e in entries):
+        raise Unreadable(f"{path!r} is no glossary of ontology-glossary/1 with a valid id in each entry; run glossary.py on it")
+    if len({e["id"].casefold() for e in entries}) < len(entries):
+        raise Unreadable(f"{path!r} gives one id to two entries, ignoring case; run glossary.py on it")
+    return dict.fromkeys(e["id"] for e in entries)
 
 
 def iri_fault(iri, base):
@@ -132,12 +146,9 @@ def plain(text):
     return re.sub(r"[\W_]+", "-", text.casefold())
 
 
-def versioned(iri, notation=""):
-    """Whether a part of the IRI after its host is a version or a date, or ends in one. A local ID is neither."""
-    parts = re.split(r"[/#?&;=]", iri.split("://", 1)[1])[1:]
-    if notation and plain(parts[-1]) == plain(notation):
-        parts.pop()
-    return any(VERSION.fullmatch(part) or VERSION_END.search(part) for part in parts)
+def versioned(rest, local_id=""):
+    """Whether a part of what stands after the base looks like a version or a date and is not the local ID."""
+    return any(VERSION.search(part) and not (local_id and plain(part) == plain(local_id)) for part in re.split(r"[/#?&;=]", rest))
 
 
 def slug_fault(source):
@@ -155,10 +166,10 @@ def slug_fault(source):
 
 def row_fault(cells):
     """What makes a row impossible to read, or None."""
-    if len(cells) != len(COLUMNS):
-        return f"{len(cells)} cells, and the header has {len(COLUMNS)}"
     if not any(cells):
         return "an empty row"
+    if len(cells) != len(COLUMNS):
+        return f"{len(cells)} cells, and the header has {len(COLUMNS)}"
     for name, cell in zip(COLUMNS, cells):
         if cell != cell.strip() or CONTROL.search(cell):
             return f"the cell {name} starts or ends with a space, or holds a line break or another control character"
@@ -170,17 +181,21 @@ def check(rows, base, entries=None):
     if not rows or rows[0][1] != COLUMNS:
         return [("columns", f"the first line must be: {','.join(COLUMNS)}")], {}
     fails, kinds, iris, notations, nodes, left = [], collections.Counter(), {}, {}, {}, {}
+    schemes = next((line for line, cells in rows[1:] if cells[1:2] == ["concept"] and cells[2:3] != [""]), None)
     if len(rows) == 1:
         fails.append(("columns", "the table has no row"))
     for line, cells in rows[1:]:
         def fail(name, message, line=line):
             fails.append((name, f"line {line}: {message}"))
 
+        if len(fails) >= FAILURES:
+            return fails[:FAILURES] + [("columns", f"stopped after {FAILURES} failures")], kinds
         if fault := row_fault(cells):
             fail("columns", fault)
             continue
         row = dict(zip(COLUMNS, cells))
-        kind, iri, looked = row["kind"], row["iri"], NOT_A_VERSION.search(row["note"])
+        kind, iri = row["kind"], row["iri"]
+        local_id = SOURCE_ID.fullmatch(row["slug_source"])
         kinds[kind] += 1
         for entry in row["from"].split():
             (left if kind == "left out" else nodes).setdefault(entry, line)
@@ -202,8 +217,8 @@ def check(rows, base, entries=None):
                 fail("iri", "no IRI")
             elif fault := iri_fault(iri, base):
                 fail("iri", f"{iri} {fault}")
-            elif versioned(iri, row["notation"]) and not looked:
-                fail("version", f"{iri} seems to hold a version or a date")
+            elif versioned(iri[len(base):], local_id and local_id[1]) and not NOT_A_VERSION.search(row["note"]):
+                fail("version", f"{iri} looks like it holds a version or a date")
             if iri and iris.setdefault(iri, line) != line:
                 fail("repeated", f"{iri} stands in line {iris[iri]} too")
             if fault := slug_fault(row["slug_source"]):
@@ -213,10 +228,12 @@ def check(rows, base, entries=None):
                 fail("kind", f"a row of the kind {kind} names no scheme")
             elif fault := iri_fault(row["scheme"], base):
                 fail("iri", f"the scheme {row['scheme']} {fault}")
-            elif versioned(row["scheme"]) and not looked:
-                fail("version", f"the scheme {row['scheme']} seems to hold a version or a date")
+            elif versioned(row["scheme"][len(base):]) and not SCHEME_NOT_A_VERSION.search(row["note"]):
+                fail("version", f"the scheme {row['scheme']} looks like it holds a version or a date")
         elif kind == "code value":
             fail("kind", "a code value needs the IRI of its scheme")
+        elif kind == "concept" and schemes:
+            fail("kind", f"a concept without a scheme, and the one in line {schemes} names one")
         if row["notation"] and kind != "left out":
             first = notations.setdefault((row["scheme"], row["notation"]), line)
             if first != line:
@@ -227,6 +244,8 @@ def check(rows, base, entries=None):
     for entry in entries or ():
         if entry not in nodes and entry not in left:
             fails.append(("glossary", f"the entry '{entry}' has no row"))
+    if len(fails) > FAILURES:
+        fails[FAILURES:] = [("columns", f"stopped after {FAILURES} failures")]
     return fails, kinds
 
 
@@ -237,13 +256,15 @@ def main(argv=None):
     parser.add_argument("--glossary")
     args = parser.parse_args(argv)
     try:
-        if not IRI.fullmatch(args.base) or args.base[-1] not in "/#" or args.base.endswith("://"):
-            raise Unreadable("--base must be a well-formed http or https IRI that ends in / or #")
+        if not IRI.fullmatch(args.base) or not BASE.fullmatch(args.base):
+            raise Unreadable("--base must be a well-formed http or https IRI that goes on after its host")
         entries = read_glossary(args.glossary) if args.glossary is not None else None
         fails, kinds = check(read_table(args.table), args.base, entries)
     except Unreadable as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return 2
+    if versioned(re.sub("^[^:]+://[^/?#]+", "", args.base)):
+        print("NOTE the base looks like it holds a version or a date; the owner decides on the base")
     for name, message in fails:
         print(f"FAIL {name}: {message}")
     if fails:

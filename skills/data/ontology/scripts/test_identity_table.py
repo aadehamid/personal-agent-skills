@@ -17,6 +17,7 @@ import check_identity_table as tool
 HERE = pathlib.Path(__file__).resolve().parent
 TEMPLATE = HERE.parent / "templates" / "identity-table.csv"
 BASE = "https://id.example.org/library/"
+HEADER = "iri,kind,scheme,notation,slug_source,label,prior_label,rename_record,from,note"   # what projects have in their files
 
 
 def row(**changes):
@@ -60,6 +61,10 @@ class IdentityTable(unittest.TestCase):
         path.write_text("glossary = 'ontology-glossary/1'\n" + "".join(f"[[entry]]\nid = '{i}'\n" for i in ids), encoding="utf-8")
         return "--glossary", path
 
+    def command(self, *args):
+        return subprocess.run([sys.executable, str(HERE / "check_identity_table.py"), *map(str, args)], capture_output=True, timeout=30,
+                              env={**os.environ, "PYTHONIOENCODING": "ascii"})
+
     def test_the_template_passes(self):
         code, out, _ = self.run_tool(TEMPLATE, "--base", BASE, *self.glossary("T001", "T002", "T003", "T004", "T005"))
         self.assertEqual((code, out), (0, "identity table passes: 2 concept, 1 class, 1 property, 1 code value, 1 left out\n"))
@@ -80,8 +85,15 @@ class IdentityTable(unittest.TestCase):
                 ("repeated", "stands in line 2 too", row(), row(label="Loan again")),
                 ("repeated", "the notation LS-2", row(**CODE), row(**{**CODE, "iri": BASE + "lost"})),
                 ("repeated", "the notation C", row(notation="C"), row(iri=BASE + "Copy", notation="C")),
-                *(("version", "seems to hold", row(iri=BASE + part)) for part in (
-                    "v2/Loan", "1.2.0/Loan", "1.0.0-rc.1/Loan", "Loan?v=v2", "Loan-v2", "Loan/2026-01", "Loan-2026-01-31", "V2")),
+                *(("version", "looks like", row(iri=BASE + part)) for part in (
+                    "v2/Loan", "1.2.0/Loan", "1.0.0-rc.1/Loan", "Loan?v=v2", "Loan-v2", "Loan/2026-01", "Loan-2026-01-31", "V2", "loan-1.2.0",
+                    "loan-v1.2.0-rc.1")),
+                ("version", "looks like", row(iri=BASE + "v2", notation="V2")),
+                ("version", "the scheme", row(**{**CODE, "iri": BASE + "model-v2", "scheme": BASE + "states-v2", "note": "Not a version: a name"})),
+                ("version", "library/model-v2", row(**{**CODE, "iri": BASE + "model-v2", "scheme": BASE + "states-v2",
+                                                       "note": "Scheme not a version: a name"})),
+                ("kind", "line 3: a concept without a scheme, and the one in line 2", row(kind="concept", scheme=BASE + "s", notation="C1"),
+                 row(kind="concept", iri=BASE + "b", notation="C1")),
                 ("version", "the scheme", row(**{**CODE, "scheme": BASE + "loan-state-v2"})),
                 *(("slug", "slug_source must be", row(slug_source=text)) for text in (
                     "", "from the label", "minted from the label", "minted 2026-01-31", "source ID")),
@@ -91,8 +103,8 @@ class IdentityTable(unittest.TestCase):
                 ("left-out", "no reason", row(kind="left out", iri="")),
                 ("left-out", "'T1' is left out in line 3 and a node in line 2", row(**{"from": "T1"}),
                  row(kind="left out", iri="", note="x", **{"from": "T1"})),
-                ("columns", "9 cells", row()[:9]), ("columns", "3 cells", row(), ["", "", ""]), ("columns", "no row"),
-                ("columns", "an empty row", row(), [""] * 10), ("columns", "the cell iri", row(iri=BASE + "Loan\n")),
+                ("columns", "9 cells", row()[:9]), ("columns", "3 cells", row(), ["a", "", ""]), ("columns", "no row"),
+                ("columns", "an empty row", row(), [""] * 10), ("columns", "an empty row", row(), [], row(iri=BASE + "Copy")), ("columns", "the cell iri", row(iri=BASE + "Loan\n")),
                 ("columns", "the cell label", row(label=" Loan")), ("columns", "the cell kind", row(kind="bad\nFAIL iri: invented"))):
             with self.subTest(fragment, rows=str(rows)[:120]):
                 found = self.fails(*rows)
@@ -105,10 +117,12 @@ class IdentityTable(unittest.TestCase):
                 ("one notation in two schemes of concepts", [
                     row(kind="concept", iri=BASE + part, scheme=BASE + part + "-scheme", notation="C1") for part in ("a", "b")]),
                 ("one label for an activity and a class", [row(**{"from": "T1"}), row(iri=BASE + "loan", kind="concept", **{"from": "T1"})]),
-                ("a local ID that looks like a version", [row(iri=BASE + "10.2.1", notation="10.2.1", slug_source="source ID 10.2.1")]),
-                ("a local ID in another case", [row(iri=BASE + "v2", notation="V2", slug_source="source ID V2")]),
-                ("a local ID with numbers", [row(iri=BASE + "a.1.2"), row(iri=BASE + "LND-1-2", notation="LND 1.2")]),
+                ("a local ID that looks like a version", [row(iri=BASE + "10.2.1", notation="10.2.1", slug_source="source ID 10.2.1 of the process list")]),
+                ("a local ID before a slash or a fragment", [row(iri=BASE + part, slug_source="source ID 1.2.3") for part in ("1.2.3/", "1.2.3#record")]),
+                ("a local ID in another case", [row(iri=BASE + "v2", slug_source="source ID V2")]),
+                ("a local ID with numbers", [row(iri=BASE + "a.1.2", slug_source="source ID A.1.2"), row(iri=BASE + "LND-1-2", notation="LND 1.2")]),
                 ("a name that a person looked at", [row(iri=BASE + "model-v2", note="Not a version: the product is called V2")]),
+                ("a scheme that a person looked at", [row(**{**CODE, "scheme": BASE + "states-v2", "note": "scheme not a version: a name"})]),
                 ("a rename", [row(prior_label="Lending", rename_record="D-4")]),
                 ("a letter outside ASCII", [row(iri=BASE + "prêt", label="Prêt")]),
                 ("a long IRI", [row(iri=BASE + "a" * 5000)])):
@@ -117,8 +131,9 @@ class IdentityTable(unittest.TestCase):
 
     def test_the_base(self):
         for base, good in (("https://id.example.org#", True), ("https://id.example.org/library#", True), ("http://id.example.org/", True),
-                           ("https://id.example.org:8080/x/", True), ("https://id.example.org:bad/", False), ("https:///", False),
-                           ("https://id.example.org/library", False), ("urn:x:", False), ("", False)):
+                           ("https://id.example.org:8080/x/", True), ("https://id.example.org:bad/", False), ("https:///", False), ("https://id.example.org", False),
+                           ("https://id.example.org/library/term-", True), ("https://[2001:db8::1]/library/", True), ("HTTPS://id.example.org/x/", True),
+                           ("https://id.example.org/v2/", True), ("urn:x:", False), ("", False)):
             with self.subTest(base):
                 code, out, err = self.run_tool(self.table(row(iri=base + "Loan")), "--base", base)
                 self.assertEqual((code, "Traceback" in err), (0 if good else 2, False), out + err)
@@ -139,7 +154,9 @@ class IdentityTable(unittest.TestCase):
         (self.dir / "quote.csv").write_text(",".join(tool.COLUMNS) + '\n"a"b\n', encoding="utf-8")
         head = "glossary = 'ontology-glossary/1'\n"
         damaged = {"entry": "entry = 1\n", "digits": head + "x = " + "9" * 5000 + "\n", "deep": head + ".".join("a" * 3000) + " = 1\n",
-                   "twice": head + "[[entry]]\nid = 'T1'\n" * 2, "version": "[[entry]]\nid = 'T1'\n", "space": head + "[[entry]]\nid = 'T 1'\n"}
+                   "twice": head + "[[entry]]\nid = 'T1'\n" * 2, "version": "[[entry]]\nid = 'T1'\n", "space": head + "[[entry]]\nid = 'T 1'\n",
+                   "dot": head + "[[entry]]\nid = 'T.1'\n", "case": head + "[[entry]]\nid = 'T1'\n[[entry]]\nid = 't1'\n",
+                   "escape": head + '[[entry]]\nid = "T1\\u001b[2J"\n'}
         for name, text in damaged.items():
             (self.dir / f"{name}.toml").write_text(text, encoding="utf-8")
         for args in ([self.dir / "none.csv", "--base", BASE], [self.dir / "bytes.csv", "--base", BASE], [self.dir / "quote.csv", "--base", BASE],
@@ -153,7 +170,22 @@ class IdentityTable(unittest.TestCase):
     @unittest.skipUnless(hasattr(os, "mkfifo"), "this system has no named pipes")
     def test_a_named_pipe_does_not_hang(self):
         os.mkfifo(self.dir / "pipe")
-        self.assertEqual(self.run_tool(self.dir / "pipe", "--base", BASE)[0], 2)
+        self.assertEqual(self.command(self.dir / "pipe", "--base", BASE).returncode, 2)
+
+    def test_the_header_is_the_one_that_projects_have(self):
+        self.assertEqual(",".join(tool.COLUMNS), HEADER)
+        self.assertEqual(TEMPLATE.read_text(encoding="utf-8").splitlines()[0], HEADER)
+        path = self.dir / "late.csv"
+        path.write_text("\n" + HEADER + "\n" + ",".join(row()) + "\n", encoding="utf-8")
+        self.assertIn("the first line must be", self.run_tool(path, "--base", BASE)[1])
+
+    def test_a_table_with_very_many_failures_stops(self):
+        path = self.dir / "many.csv"
+        path.write_text(HEADER + "\n" + "x\n" * 5000, encoding="utf-8")
+        out = self.run_tool(path, "--base", BASE)[1].splitlines()
+        self.assertEqual((len(out), out[-1]), (1001, "FAIL columns: stopped after 1000 failures"))
+        path.write_text(HEADER + "\n" + "x\n" * (tool.LINES + 1), encoding="utf-8")
+        self.assertEqual(self.run_tool(path, "--base", BASE)[0], 2)
 
     def test_a_table_that_excel_saved_is_read(self):
         path = self.dir / "excel.csv"
@@ -161,11 +193,15 @@ class IdentityTable(unittest.TestCase):
         self.assertEqual(self.run_tool(path, "--base", BASE)[0], 0)
 
     def test_the_command_line_gives_the_same_bytes_everywhere(self):
-        path = self.table(row(label="Prêt", prior_label="x"), row(kind="prêt"))
-        r = subprocess.run([sys.executable, str(HERE / "check_identity_table.py"), str(path), "--base", BASE], capture_output=True,
-                           env={**os.environ, "PYTHONIOENCODING": "ascii"})
-        self.assertEqual((r.returncode, r.stderr, b"\r" in r.stdout, "'prêt' is no kind".encode() in r.stdout),
-                         (1, b"3 failure(s)\n", False, True), r.stdout)
+        r = self.command(self.table(row(label="Prêt", prior_label="x"), row(iri=BASE + "b", kind="prêt")), "--base", BASE)
+        self.assertEqual((r.returncode, r.stdout.decode("utf-8"), r.stderr), (1, (
+            "FAIL label: line 2: a rename needs both the prior label and its record\n"
+            "FAIL kind: line 3: 'prêt' is no kind; use one of: concept, class, property, metadata property, code value, "
+            "reference individual, left out\n"), b"2 failure(s)\n"))
+        base = "https://id.example.org/v2/"
+        r = self.command(self.table(row(iri=base + "Loan")), "--base", base)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, (
+            b"NOTE the base looks like it holds a version or a date; the owner decides on the base\nidentity table passes: 1 class\n"), b""))
 
 
 if __name__ == "__main__":
