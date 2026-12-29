@@ -142,8 +142,9 @@ For a separately authorized [tla-py trial](tools.md#tla-py-pilot), record the
 engine, versions, translation limits, cache use and whether the Python
 cross-check ran. For fresh TLC evidence set `TLA_PY_TLC_CACHE=0`. Label
 simulation and Python-only exploration explicitly. If engines disagree,
-report `INCONCLUSIVE`, align domains, scheduling and tool versions, rerun
-fresh and investigate. Never weaken the reference model to force agreement.
+keep each result, report `INCONCLUSIVE` and investigate the domains, scheduling
+and tool versions. Run them again only after you correct a difference. Never
+weaken the reference model to force agreement.
 
 ## Record evidence
 
