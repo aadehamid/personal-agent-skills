@@ -96,9 +96,8 @@ class IdentityTable(unittest.TestCase):
                  row(kind="concept", iri=BASE + "b", notation="C1")),
                 ("version", "the scheme", row(**{**CODE, "scheme": BASE + "loan-state-v2"})),
                 *(("slug", "slug_source must be", row(slug_source=text)) for text in (
-                    "", "from the label", "minted from the label", "minted 2026-01-31")),
-                *(("slug", "must be the row's notation", row(notation=notation, slug_source=text)) for notation, text in (
-                    ("", "source ID"), ("", "source ID LS-2"), ("LS-2", "source ID LS-20"))),
+                    "", "from the label", "minted from the label", "minted 2026-01-31", "source ID")),
+                ("version", "looks like", row(iri=BASE + "v2", notation="V20", slug_source="source ID V2")),
                 ("version", "looks like", row(iri=BASE + "v2/loan", notation="V2 Loan", slug_source="source ID V2 Loan")),
                 ("slug", "is no day", row(slug_source="minted 2026-02-30 from the label")),
                 ("label", "no label", row(label="")), ("label", "a rename needs both", row(prior_label="Lending")),
@@ -128,6 +127,7 @@ class IdentityTable(unittest.TestCase):
                                                  row(iri=BASE + "lnd-1.2", notation="LND 1.2", slug_source="source ID LND 1.2 of the list")]),
                 ("a name that a person looked at", [row(iri=BASE + "model-v2", note="Not a version: the product is called V2")]),
                 ("a scheme that a person looked at", [row(**{**CODE, "scheme": BASE + "states-v2", "note": "scheme not a version: a name"})]),
+                ("a source ID beside a minted notation", [row(**{**CODE, "slug_source": "source ID OD"})]),
                 ("a rename", [row(prior_label="Lending", rename_record="D-4")]),
                 ("a letter outside ASCII", [row(iri=BASE + "prêt", label="Prêt")]),
                 ("a long IRI", [row(iri=BASE + "a" * 5000)])):
@@ -203,6 +203,8 @@ class IdentityTable(unittest.TestCase):
         self.assertEqual((code, len(out.splitlines()), err), (1, 1000, "more than 1000 failures\n"))
         path.write_text(HEADER + "\n" + "x\n" * (tool.LINES - 1) + "x", encoding="utf-8")
         self.assertEqual(self.run_tool(path, "--base", BASE)[0], 2)
+        path.write_bytes((HEADER + "\n" + "x\n" * (tool.LINES // 2) + "x\r" * (tool.LINES // 2)).encode())
+        self.assertEqual(self.run_tool(path, "--base", BASE)[0], 2)
         path.write_text(HEADER + '\n"' + "\n" * (tool.LINES + 1) + '"\n', encoding="utf-8")
         self.assertEqual(self.run_tool(path, "--base", BASE)[0], 2)
         out = self.run_tool(self.table(row(**{"from": "X " * 5000 + "X"})), "--base", BASE, *self.glossary("T1"))[1].splitlines()
@@ -219,6 +221,7 @@ class IdentityTable(unittest.TestCase):
             "FAIL label: line 2: a rename needs both the prior label and its record\n"
             "FAIL kind: line 3: 'prêt' is no kind; use one of: concept, class, property, metadata property, code value, "
             "reference individual, left out\n"), b"2 failure(s)\n"))
+        self.assertIn("NOTE the base", self.run_tool(self.table(row(iri="https://v2.example.org/Loan")), "--base", "https://v2.example.org/")[1])
         base = "https://id.example.org/v2/"
         r = self.command(self.table(row(iri=base + "Loan")), "--base", base)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, (

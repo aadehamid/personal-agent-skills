@@ -10,8 +10,8 @@ file (UTF-8, commas) with exactly these columns, as in templates/identity-table.
   scheme         the whole IRI of the concept scheme: for a code value always (its list), for each concept as soon as one
                  concept names one, and empty for every other kind
   notation       the source's local ID or a minted notation; may be empty
-  slug_source    "source ID" and the notation, when the slug came from the source's local ID, or "minted YYYY-MM-DD from" and
-                 what it came from
+  slug_source    "source ID" and the source's local ID that the slug came from, or "minted YYYY-MM-DD from" and what it came
+                 from
   label          the present label
   prior_label    the label before a rename, with rename_record, the record that decided it; both empty when never renamed
   rename_record
@@ -31,9 +31,9 @@ Checks, by the name that each failure starts with:
   version   nothing after the base looks like a version or a date: "v" and a digit, two numbers with a point between, or a
             year and a month, each at the start of a part or after "-", "_" or "." (v2, loan-1.2.0, 2026-01). A look proves
             nothing, and a permanent IRI is never changed for its looks. So two things pass: a part that is the row's
-            whole notation, ignoring case and punctuation, when slug_source is a source ID, and a row whose note says "not a
+            whole notation, ignoring case and punctuation, when slug_source gives that same source ID, and a row whose note says "not a
             version:" and why. For the row's scheme the note says "scheme not a version:" and why
-  slug      each node's slug_source has one of the two forms, a source ID is the row's notation, and the day is a real one
+  slug      each node's slug_source has one of the two forms, and the day is a real one
   label     each row has a label, and a rename gives both the prior label and its record
   left-out  a row that is left out gives its reason, and no entry in from is both left out and a node
   glossary  with --glossary, a file for ontology-discovery's glossary.py: each entry has a row, and each id in from is an
@@ -81,6 +81,7 @@ ONLY_HOST = re.compile(START)
 VERSION = re.compile(r"(?:^|[-_.])(?:v[-_.]?\d|\d+\.\d|\d{4}-\d{2}(?!\d))", re.IGNORECASE)
 NOT_A_VERSION = re.compile(r"(?<!scheme )not a version: *\S", re.IGNORECASE)
 SCHEME_NOT_A_VERSION = re.compile(r"scheme not a version: *\S", re.IGNORECASE)
+SOURCE_ID = re.compile(r"source ID \S.*")
 MINTED = re.compile(r"minted (\d{4}-\d{2}-\d{2}) from \S.*")
 ENTRY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")   # as trace_claim.py reads an id
 
@@ -108,7 +109,7 @@ def read_text(path):
 def read_table(path):
     """Each row of the table with the line that it ends on. An empty line is a row without cells."""
     text = read_text(path).removeprefix("\ufeff")   # Excel starts a CSV file with this mark
-    if max(text.count("\n"), text.count("\r")) + (text[-1:] not in "\r\n") > LINES:
+    if len(re.findall(r"\r\n|\r|\n", text)) + (text[-1:] not in "\r\n") > LINES:
         raise Unreadable(f"{path!r} has more than {LINES} lines")
     reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     try:
@@ -156,7 +157,7 @@ def plain(text):
 
 
 def from_source(row):
-    """Whether the row says that its slug came from the source's local ID, which is its notation."""
+    """Whether the row says that its slug came from a source ID, and that ID is its notation."""
     return bool(row["notation"]) and (row["slug_source"] + " ").startswith(f"source ID {row['notation']} ")
 
 
@@ -167,10 +168,8 @@ def versioned(rest, local_id=""):
 
 def slug_fault(row):
     """What is wrong with the account of where a slug came from, or None."""
-    if from_source(row):
+    if SOURCE_ID.fullmatch(row["slug_source"]):
         return None
-    if row["slug_source"].startswith("source ID"):
-        return "a source ID must be the row's notation"
     if found := MINTED.fullmatch(row["slug_source"]):
         try:
             datetime.date.fromisoformat(found[1])
@@ -276,7 +275,7 @@ def main(argv=None):
     except Unreadable as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return 2
-    if versioned(re.sub("^[^:]+://[^/?#]+", "", args.base)):
+    if versioned(args.base.split("://", 1)[1]):
         print("NOTE the base looks like it holds a version or a date; the owner decides on the base")
     for name, message in fails[:FAILURES]:
         print(f"FAIL {name}: {message}")
