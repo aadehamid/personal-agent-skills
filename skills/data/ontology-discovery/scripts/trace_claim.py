@@ -824,7 +824,7 @@ PAGE_NAMES = (".html", ".htm", ".xhtml")
 def page_notice(ids, sources):
     """One line that names the sources whose file is a web page read as plain text, or nothing."""
     pages = sorted(sid for sid in ids if "format" not in sources[sid] and sources[sid]["path"].lower().endswith(PAGE_NAMES))
-    return (f"NOTICE {', '.join(pages)}: a web page by its file name, and read as plain text, so any tags, widths and ids in it "
+    return (f"NOTICE {', '.join(pages)}: a web page by its file name; it is treated as plain text, so any tags, widths and ids in it "
             "count as words; record a copy of the page as text or PDF, and cite that\n") if pages else ""
 
 

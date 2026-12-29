@@ -134,7 +134,7 @@ On each change, CI runs the tests of these scripts, those with spaCy and openpyx
 - **Compares a term with existing ones** and records an expert's ruling, or says why the decision is still open.
 - **Shows one item in several classifications**, with what is left out and what each use can rely on.
 - **Prints the text around each passage** that a claim cites, so that a drafter and a reviewer read the same context.
-- **Shows what limits each claim**, what a draft left out, and how two versions of a rule differ.
+- **Shows what limits each claim**, which limits it does not find in a draft's own words, and how two versions of a rule differ.
 - **Checks a proposed glossary** against the claims that each entry rests on, puts each definition beside what its claims say, and writes the page for its reviewer. Whether a definition says what its claims say is for the reviewer.
 - **Generates the index of a project's claims** from the report of a trace of all of them: the counts, what each claim cites and which claims cite each source. It also checks that a written index is still current.
 - **Open items:**

@@ -14,7 +14,7 @@ approval: none, not checked, or checked. The roster cannot say that a person did
 limit. Give at least one of
   --candidates  a report of extract.py: each sentence that a claim candidate in it touches is read whole
   --claim       a claim for trace_claim.py: each sentence that a passage quoted from this source touches is read whole,
-                also for the claim's exception, and what limits it and is missing from the claim's own words is listed.
+                also for the claim's exception, and each limit that is not found in the claim's own words is listed.
                 A passage over several blocks (paragraphs, headings, or records of a .csv or .tsv file) is read block by
                 block, and the report says so
   --claims      many claims about this source, as files and folders. The document is read for all of them together, and what stands in no

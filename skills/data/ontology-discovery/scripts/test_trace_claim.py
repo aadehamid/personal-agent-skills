@@ -304,6 +304,14 @@ class Many(unittest.TestCase):
         code, out, err, again = self.trace(self.p.dir / "claims", report="again.json")
         self.assertEqual((code, err, told(out), again), (0, "", [], report))
 
+    def test_a_web_page_whose_cited_line_is_withheld_is_not_named(self):
+        self.p.source("S2", "page.html", "Open.\nSecret margin table.\n", restricted_lines=[[2, 2]])
+        self.sources = self.p.write_sources()
+        self.add("claims/a.toml", "C1", basis(), basis(source="S2", lines=(2, 2), quote="Secret margin table."))
+        out, _, report = self.trace(self.p.dir / "claims")[1:]
+        self.assertEqual((report["claims"][0]["withheld"], [s["id"] for s in report["claims"][0]["sources"]]), (1, ["S1"]))
+        self.assertNotIn("S2", out)
+
     def test_a_web_page_is_known_by_its_name_alone(self):
         for source, told in (({"path": "a.html"}, True), ({"path": "b/a.XHTML"}, True), ({"path": "a.htm"}, True), ({"path": "a.md"}, False),
                              ({"path": "html"}, False), ({"path": "a.html", "format": "word"}, False)):

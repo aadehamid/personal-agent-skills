@@ -276,6 +276,13 @@ class Variants(Base):
         found = Desk(self, "Pay. Refund 5 days.").claim("Pay.", "Pay", (1, 1), exception="Refund.", quote="Refund 5 days")[2]["to_review"]
         self.assertTrue(any(x.startswith("the claim: quoted, but not found") and '"5 days"' in x for x in found), found)
 
+    def test_a_limit_that_is_quoted_in_part_stands_beside_the_quotation(self):
+        line = "Pay at least 5 days after approval."
+        for quote in ("Pay at least", "days after approval."):
+            with self.subTest(quote):
+                lines = Desk(self, line).claim("Pay.", quote, (1, 1))[2]["to_review"]
+                self.assertTrue(any(x.startswith("the claim: beside its quotation, but not found") and "at least 5 days" in x for x in lines), lines)
+
     def test_a_date_word_without_a_date_is_nothing_that_a_claim_lost(self):
         line = "The clerk takes the form from the desk."
         out, report = Desk(self, line).claim("The clerk takes the form.", line, (1, 1))[1:]

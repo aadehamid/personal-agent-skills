@@ -205,9 +205,10 @@ set `UV_PYTHON` to a compatible version for this session.
    - each `quoted` line, and each quoted date word without a date that the console counts, is put back or has a person's
      reason;
    - somebody who did not draft the claims has read at least 30 of the `beside its quotation` lines and at least 30 of the
-     others, each sample spread evenly over the report, or all when there are fewer;
-   - where anybody, in a sample or outside it, finds a lost limit, all lines are read that name the same aspect, such as
-     `exception` or `amount`, and each lost limit found is put back or has a person's reason;
+     others, each sample spread evenly over the report, or all when there are fewer. The first sample holds a line of
+     every aspect that its lines name, such as `exception` or `amount`: add one where the even spread missed it;
+   - where anybody, in a sample or outside it, finds a lost limit, all lines are read that name the same aspect, and
+     each lost limit found is put back or has a person's reason;
    - your summary gives the report's path, who read the samples, what they found, and how many lines nobody read. The
      limits in those lines stay unconfirmed: say so, and add it to the open points of the claims.
 10. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
