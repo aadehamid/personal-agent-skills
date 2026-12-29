@@ -107,10 +107,10 @@ Follow the steps in order. Each step has a purpose, the reference that holds
 its rules, and a "done when" gate in `SKILL.md`. Do not start a step until
 the previous gate is met, unless the gate itself says what may go on while
 it stays open: an answer the owner has not given yet (`governance.md`, rule
-3), or a registry search that cannot run offline (`external-ontologies.md`,
-"Offline"). Such a search leaves Step 0 open. Steps 1 to 9 may go on when
-such searches are all that is still open there, and the release needs them
-done or the owner's decision to go without. The order matters: identity before taxonomy, taxonomy
+3), or a search that cannot run (`external-ontologies.md`, "Offline"). Such
+a search leaves Step 0 open. Steps 1 to 9 may go on when such searches are
+all that is still open there, and each release needs Step 0 closed or the
+owner's decision to go without them. The order matters: identity before taxonomy, taxonomy
 before relationships, relationships before responsibilities, responsibilities before interfaces,
 integration before validation, and validation before publication. The one
 exception to the order is Step 8, the scope review. Do it early, right after
