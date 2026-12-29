@@ -1,7 +1,7 @@
-iri,kind,list,notation,slug_source,label,prior_label,rename_record,from,note
+iri,kind,scheme,notation,slug_source,label,prior_label,rename_record,from,note
 https://id.example.org/library/circulation,concept,,C,"minted 2026-10-22 from ""Circulation""",Circulation,,,T001,
-https://id.example.org/library/lending-activity,concept,,C1,"minted 2026-10-22 from ""Lending""",Lending,,,T002,
+https://id.example.org/library/lending-activity,concept,,C-1,"minted 2026-10-22 from ""Lending""",Lending,,,T002,
 https://id.example.org/library/Loan,class,,,"minted 2026-10-22 from ""Loan""",Loan,,,T002,The records of the lending activity
-https://id.example.org/library/loanState,property,,,minted 2026-10-22,loan state,,,T003,
-https://id.example.org/library/overdue,code value,https://id.example.org/library/loan-state,LS-2,lending system status code OD,Overdue,,,T004,
+https://id.example.org/library/loanState,property,,,"minted 2026-10-22 from ""loan state""",loan state,,,T003,
+https://id.example.org/library/overdue,code value,https://id.example.org/library/loan-state,LS-2,source ID OD of the lending system,Overdue,,,T004,
 ,left out,,,,room booking,,,T005,The scope review leaves room bookings out

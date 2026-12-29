@@ -5,7 +5,10 @@
 import contextlib
 import csv
 import io
+import os
 import pathlib
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -21,7 +24,7 @@ def row(**changes):
     return [values.get(name, "") for name in tool.COLUMNS]
 
 
-CODE = {"iri": BASE + "overdue", "kind": "code value", "list": BASE + "loan-state", "notation": "LS-2", "label": "Overdue"}
+CODE = {"iri": BASE + "overdue", "kind": "code value", "scheme": BASE + "loan-state", "notation": "LS-2", "label": "Overdue"}
 
 
 class IdentityTable(unittest.TestCase):
@@ -64,27 +67,33 @@ class IdentityTable(unittest.TestCase):
     def test_each_failure_is_found_alone(self):
         for name, fragment, *rows in (
                 ("kind", "'thing' is no kind", row(kind="thing")), ("kind", "no kind", row(kind="")),
-                ("kind", "needs the IRI of its list", row(**{**CODE, "list": ""})),
-                ("kind", "names no list", row(list=BASE + "loan-state")),
-                ("iri", "no IRI", row(iri="")), ("iri", "not below the base", row(iri="https://other.example/Loan")),
-                ("iri", "not below the base", row(iri="lib:Loan")), ("iri", "nothing after the base", row(iri=BASE)),
-                ("iri", "a character", row(iri=BASE + "a loan")), ("iri", "a character", row(iri=BASE + "a%2")),
-                ("iri", "longer than", row(iri=BASE + "1." * 60000)),
-                ("iri", "the list", row(**{**CODE, "list": "https://other.example/x"})),
+                ("kind", "needs the IRI of its scheme", row(**{**CODE, "scheme": ""})),
+                *(("kind", "names no scheme", row(kind=kind, scheme=BASE + "loan-state")) for kind in (
+                    "class", "property", "metadata property", "reference individual")),
+                ("kind", "names no scheme", row(kind="left out", iri="", note="x", scheme=BASE + "loan-state")),
+                ("iri", "no IRI", row(iri="")), ("iri", "start with the base", row(iri="https://other.example/Loan")),
+                ("iri", "nothing after the base", row(iri=BASE)),
+                *(("iri", "well-formed", row(iri=iri)) for iri in (
+                    "lib:Loan", BASE + "a loan", BASE + "a%2", BASE + "loan#one#two", BASE + "loan[1]", BASE + "loan\ue000", BASE + "a<b")),
+                ("iri", "the scheme", row(**{**CODE, "scheme": "https://other.example/x"})),
                 ("iri", "left out has no IRI", row(kind="left out", note="not in scope")),
                 ("repeated", "stands in line 2 too", row(), row(label="Loan again")),
                 ("repeated", "the notation LS-2", row(**CODE), row(**{**CODE, "iri": BASE + "lost"})),
                 ("repeated", "the notation C", row(notation="C"), row(iri=BASE + "Copy", notation="C")),
-                *(("version", "a version or a date", row(iri=BASE + part)) for part in (
-                    "v2/Loan", "1.2.0/Loan", "Loan-v2", "Loan/2026-01", "Loan-2026-01-31", "V2")),
-                ("version", "the list", row(**{**CODE, "list": BASE + "loan-state-v2"})),
-                ("slug", "where the slug came from", row(slug_source="")),
-                ("slug", "needs its day", row(slug_source="minted from the label")),
-                ("slug", "needs its day", row(slug_source="minted 2026-02-30 from the label")),
+                *(("version", "seems to hold", row(iri=BASE + part)) for part in (
+                    "v2/Loan", "1.2.0/Loan", "1.0.0-rc.1/Loan", "Loan?v=v2", "Loan-v2", "Loan/2026-01", "Loan-2026-01-31", "V2")),
+                ("version", "the scheme", row(**{**CODE, "scheme": BASE + "loan-state-v2"})),
+                *(("slug", "slug_source must be", row(slug_source=text)) for text in (
+                    "", "from the label", "minted from the label", "minted 2026-01-31", "source ID")),
+                ("slug", "is no day", row(slug_source="minted 2026-02-30 from the label")),
                 ("label", "no label", row(label="")), ("label", "a rename needs both", row(prior_label="Lending")),
                 ("label", "a rename needs both", row(rename_record="D-4")),
                 ("left-out", "no reason", row(kind="left out", iri="")),
-                ("columns", "9 cells", row()[:9]), ("columns", "no row")):
+                ("left-out", "'T1' is left out in line 3 and a node in line 2", row(**{"from": "T1"}),
+                 row(kind="left out", iri="", note="x", **{"from": "T1"})),
+                ("columns", "9 cells", row()[:9]), ("columns", "3 cells", row(), ["", "", ""]), ("columns", "no row"),
+                ("columns", "an empty row", row(), [""] * 10), ("columns", "the cell iri", row(iri=BASE + "Loan\n")),
+                ("columns", "the cell label", row(label=" Loan")), ("columns", "the cell kind", row(kind="bad\nFAIL iri: invented"))):
             with self.subTest(fragment, rows=str(rows)[:120]):
                 found = self.fails(*rows)
                 self.assertEqual(len(found), 1, found)
@@ -92,14 +101,27 @@ class IdentityTable(unittest.TestCase):
 
     def test_what_is_no_failure(self):
         for name, rows in (
-                ("one notation in two lists", [row(**CODE), row(**{**CODE, "iri": BASE + "lost", "list": BASE + "copy-state"})]),
-                ("two names that differ in case", [row(), row(iri=BASE + "loan", kind="concept")]),
-                ("a local ID that looks like a version", [row(iri=BASE + "10.2.1", notation="10.2.1", slug_source="process code 10.2.1")]),
-                ("a local ID with numbers", [row(iri=BASE + "LND-1-2", notation="LND 1.2", slug_source="LND 1.2")]),
+                ("one notation in two lists", [row(**CODE), row(**{**CODE, "iri": BASE + "lost", "scheme": BASE + "copy-state"})]),
+                ("one notation in two schemes of concepts", [
+                    row(kind="concept", iri=BASE + part, scheme=BASE + part + "-scheme", notation="C1") for part in ("a", "b")]),
+                ("one label for an activity and a class", [row(**{"from": "T1"}), row(iri=BASE + "loan", kind="concept", **{"from": "T1"})]),
+                ("a local ID that looks like a version", [row(iri=BASE + "10.2.1", notation="10.2.1", slug_source="source ID 10.2.1")]),
+                ("a local ID in another case", [row(iri=BASE + "v2", notation="V2", slug_source="source ID V2")]),
+                ("a local ID with numbers", [row(iri=BASE + "a.1.2"), row(iri=BASE + "LND-1-2", notation="LND 1.2")]),
+                ("a name that a person looked at", [row(iri=BASE + "model-v2", note="Not a version: the product is called V2")]),
                 ("a rename", [row(prior_label="Lending", rename_record="D-4")]),
-                ("a letter outside ASCII", [row(iri=BASE + "prêt", label="Prêt")])):
+                ("a letter outside ASCII", [row(iri=BASE + "prêt", label="Prêt")]),
+                ("a long IRI", [row(iri=BASE + "a" * 5000)])):
             with self.subTest(name):
                 self.assertEqual(self.fails(*rows), [])
+
+    def test_the_base(self):
+        for base, good in (("https://id.example.org#", True), ("https://id.example.org/library#", True), ("http://id.example.org/", True),
+                           ("https://id.example.org:8080/x/", True), ("https://id.example.org:bad/", False), ("https:///", False),
+                           ("https://id.example.org/library", False), ("urn:x:", False), ("", False)):
+            with self.subTest(base):
+                code, out, err = self.run_tool(self.table(row(iri=base + "Loan")), "--base", base)
+                self.assertEqual((code, "Traceback" in err), (0 if good else 2, False), out + err)
 
     def test_the_header_is_exact(self):
         self.assertIn("the first line must be", self.fails(row(), header=tool.COLUMNS[::-1])[0])
@@ -114,19 +136,36 @@ class IdentityTable(unittest.TestCase):
     def test_what_cannot_be_read_exits_2(self):
         good = self.table(row())
         (self.dir / "bytes.csv").write_bytes(b"\xff\xfe\x00")
-        (self.dir / "bad.toml").write_text("entry = 1\n", encoding="utf-8")
-        for args in ([self.dir / "none.csv", "--base", BASE], [self.dir / "bytes.csv", "--base", BASE], [good],
-                     [good, "--base", "https://id.example.org/library"], [good, "--base", "urn:x:"], [good, "--base", BASE + "v2/"],
-                     [good, "--base", BASE, "--glossary", self.dir / "bad.toml"], [good, "--base", BASE, "--gloss", "x"],
-                     [good, "--base", BASE, "--glossary", self.dir / "none.toml"]):
-            with self.subTest(str(args[1:])):
+        (self.dir / "quote.csv").write_text(",".join(tool.COLUMNS) + '\n"a"b\n', encoding="utf-8")
+        head = "glossary = 'ontology-glossary/1'\n"
+        damaged = {"entry": "entry = 1\n", "digits": head + "x = " + "9" * 5000 + "\n", "deep": head + ".".join("a" * 3000) + " = 1\n",
+                   "twice": head + "[[entry]]\nid = 'T1'\n" * 2, "version": "[[entry]]\nid = 'T1'\n", "space": head + "[[entry]]\nid = 'T 1'\n"}
+        for name, text in damaged.items():
+            (self.dir / f"{name}.toml").write_text(text, encoding="utf-8")
+        for args in ([self.dir / "none.csv", "--base", BASE], [self.dir / "bytes.csv", "--base", BASE], [self.dir / "quote.csv", "--base", BASE],
+                     [self.dir, "--base", BASE], ["a\0b", "--base", BASE], [good], [good, "--base", BASE, "--gloss", "x"],
+                     *([good, "--base", BASE, "--glossary", path] for path in ("", self.dir / "none.toml", *(
+                         self.dir / f"{name}.toml" for name in damaged)))):
+            with self.subTest(str(args[-1])[-20:]):
                 code, out, err = self.run_tool(*args)
                 self.assertEqual((code, out, "Traceback" in err), (2, "", False))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "this system has no named pipes")
+    def test_a_named_pipe_does_not_hang(self):
+        os.mkfifo(self.dir / "pipe")
+        self.assertEqual(self.run_tool(self.dir / "pipe", "--base", BASE)[0], 2)
 
     def test_a_table_that_excel_saved_is_read(self):
         path = self.dir / "excel.csv"
         path.write_bytes(b"\xef\xbb\xbf" + "\r\n".join(",".join(r) for r in (tool.COLUMNS, row())).encode() + b"\r\n")
         self.assertEqual(self.run_tool(path, "--base", BASE)[0], 0)
+
+    def test_the_command_line_gives_the_same_bytes_everywhere(self):
+        path = self.table(row(label="Prêt", prior_label="x"), row(kind="prêt"))
+        r = subprocess.run([sys.executable, str(HERE / "check_identity_table.py"), str(path), "--base", BASE], capture_output=True,
+                           env={**os.environ, "PYTHONIOENCODING": "ascii"})
+        self.assertEqual((r.returncode, r.stderr, b"\r" in r.stdout, "'prêt' is no kind".encode() in r.stdout),
+                         (1, b"3 failure(s)\n", False, True), r.stdout)
 
 
 if __name__ == "__main__":
