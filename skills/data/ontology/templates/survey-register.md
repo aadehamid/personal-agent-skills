@@ -54,4 +54,4 @@ Checked <YYYY-MM-DD>.
 
 ## Findings
 
-- <Each area no source covers, as a finding (external-ontologies.md, rule 8). While a source that might cover an area was not read (including one ignored by decision), or a search remains open, name the area and that source or search, and leave its coverage unresolved.>
+- <Each area no source covers, as a finding (external-ontologies.md, rule 8). Where coverage of an area remains unconfirmed because a source that might cover it was not read (including one ignored by decision) or a search remains open, name the area and that source or search, and leave its coverage unresolved.>
