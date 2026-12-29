@@ -124,8 +124,8 @@ holds the record format, the report format and the exit codes.
    prints each check's run digest). Give each decision the digest of each piece of evidence it was made on, and
    each approval the digest it approved and its intended use. Write the next action and what it needs.
    For each of these skills that the project uses, give each step a `[[step]]` table: `ontology`, `ontology-change`,
-   `ontology-discovery`, `ontology-to-lpg`, `ontology-validation` and `rdf-store`. A step is done with its proof, or open,
-   skipped or not applicable with the reason. Update a table when its step closes, and when you pass a step by. Other
+   `ontology-discovery`, `ontology-to-lpg`, `ontology-validation` and `rdf-store`. A step is done with its proof, skipped
+   or not applicable with the reason, or open, where a reason is optional. Update a table when its step closes, and when you pass a step by. Other
    skills have no single list of steps, so the record cannot hold them: put what is left there in the next action.
    Add `resume.py` to the project's check script, so that a stale record fails the check. The `ontology` skill's
    `templates/check.sh` has the line. It reads the files on disk, so commit the record before you push.
