@@ -186,16 +186,23 @@ set `UV_PYTHON` to a compatible version for this session.
    them approve. While nobody has signed, leave `approved_by` out and run it as a draft. Run
    `uv run --no-project --python=">=3.11" python scripts/qualifiers.py --sources sources.toml --cues cues.toml --source <id> --claim claim.toml --authority authority.toml --report <new-file>.json` (PDF: add `--with pypdf==7.4.2`)
    and add `--candidates <candidates>.json` to read every claim that step 2 found. The tool reads the whole sentence
-   around each quotation. When it says that your words leave something out, put it back: a condition, an exception, an
-   amount or a date belongs in the statement, or in `[exception]`. The tool settles no limit, and neither do you:
+   around each quotation. It lists the limits not found in the claim's own words, those that the claim
+   quotes itself first. Your words may say the same in another way, so compare them. Put back what is lost: a condition, an
+   exception, an amount or a date belongs in the statement, or in `[exception]`. The tool settles no limit, and neither do you:
    take each one, and what stands beside the claim, to a person. For many claims about one source, give `--claims` with
    files and folders in place of `--claim`: the document is read for all of them together, and each limit that no
-   claim quotes is listed once. A claim whose basis and exception quote nothing from this source is named under SKIPPED,
+   claim quotes is listed once. The console then shows counts for each claim and the lines to compare first; the report holds
+   every line. A claim whose basis and exception quote nothing from this source is named under SKIPPED,
    not read. Put only claims that one route allows in one run. Put each sign-off that is still missing in the claim's
    `open_points`, so that the trace repeats it. For two versions of a rule, run it with `--compare`
    and show each line that differs.
-   Done when the report exists, no `leave out` line remains without a person's reason, and every other `to_review` line
-   is confirmed by a person or carried into your summary.
+   When the tool says that a source is the code of a web page, record a copy of the page as text or PDF and cite that.
+   Done when the report exists, each limit not found in the claim's own words is put back or has a person's reason, and
+   every other `to_review` line is confirmed by a person or carried into your summary. With `--claims`, where nobody can
+   read every line, this is enough instead: each `quoted` line is put back or has a person's reason; somebody who did not
+   draft the claims has read at least 30 of the other lines, spread evenly over the report, or all when there are fewer;
+   where that sample shows a lost limit, all lines of its kind are read; and your summary gives the report's path, who
+   read the sample, what they found, and how many lines nobody read.
 10. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
    the caller and run it only after an explicit yes; it adds no action. Without it, write the transcript by hand,
    from `templates/interview-record.md` in ontology-engineering. Record the transcript as an `interview` source
@@ -222,6 +229,10 @@ set `UV_PYTHON` to a compatible version for this session.
    disposition and the `content_sha256` of the packet they read. An agent that marks for the owner needs the owner's
    written delegation, and its mark carries its model name. When you redraft a claim, leave the old mark in place: the
    trace then says that the claim needs a new one, and nobody takes the old mark for the new words.
+   A claim that was accepted before its file could hold a mark stays without one: never work out a digest afterwards. Keep
+   a list of which claim was accepted in which review file, by whom and when. That acceptance covers the words that were
+   read. Where the claim's statement, passages, exception, inference or open points changed since, or nobody can tell, ask
+   for a new reading first. The others get a mark when somebody next reads their packet.
    Done when every `to_review` line is in your summary, every mark given is in its claim, and you have called nothing
    approved.
 13. **Propose the glossary.** A glossary restates claims and proposes nothing for the ontology, so it may be drafted while

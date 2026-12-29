@@ -245,11 +245,35 @@ class Variants(Base):
         whole = f"{RULE[:-1]}, unless the board waives it."
         code, out, _ = self.desk.claim(RULE, RULE[:-1], (4, 4))
         self.assertEqual(code, 1)
-        self.assertIn("the claim's own words leave out what its source says in claim 1: exception: \"unless the board "
+        self.assertIn("the claim: beside its quotation, but not found in its own words: in claim 1: exception: \"unless the board "
                       "waives it.\"", out)
-        self.assertNotIn("leave out", self.desk.claim(whole, whole, (4, 4))[1])
-        self.assertNotIn("leave out", self.desk.claim(RULE, RULE[:-1], (4, 4), exception="The board can waive it.",
+        self.assertNotIn("own words", self.desk.claim(whole, whole, (4, 4))[1])
+        self.assertNotIn("own words", self.desk.claim(RULE, RULE[:-1], (4, 4), exception="The board can waive it.",
                                                       quote="unless the board waives it")[1])
+
+    def test_what_the_claim_quotes_itself_comes_first(self):
+        whole = f"{RULE[:-1]}, unless the board waives it."
+        for quote, held in ((whole, True), (RULE[:-1], False), (f"{RULE[:-1]}, unless the", True)):
+            with self.subTest(quote):
+                lines = [x for x in self.desk.claim("A loan needs approval.", quote, (4, 4))[2]["to_review"] if "own words" in x]
+                kinds = [x.split(", but")[0].removeprefix("the claim: ") for x in lines]
+                self.assertEqual(kinds, sorted(kinds, reverse=True))
+                self.assertEqual(next(k for k, x in zip(kinds, lines) if "exception" in x), "quoted" if held else "beside its quotation")
+
+    def test_a_date_word_without_a_date_is_nothing_that_a_claim_lost(self):
+        line = "The clerk takes the form from the desk."
+        out, report = Desk(self, line).claim("The clerk takes the form.", line, (1, 1))[1:]
+        self.assertNotIn("own words", out)
+        self.assertTrue(any("effective from: \"from\" (no date could be read beside it)" in x for x in report["to_review"]))
+        line = "The clerk takes the form from 1 March 2026."
+        self.assertIn("quoted, but not found in its own words", Desk(self, line).claim("The clerk takes the form.", line, (1, 1))[1])
+
+    def test_the_code_of_a_web_page_is_told(self):
+        for name, first, told in (("page.html", "Plain words.", True), ("page.md", "<!-- saved --> <!DOCTYPE html>", True),
+                                  ("page.txt", "<html lang='en'>", True), ("note.md", "A <b>bold</b> word, and <html>.", False)):
+            with self.subTest(name):
+                report = Desk(self, first, "> The clerk must sign.", name=name).read()[2]
+                self.assertEqual(any("is the code of a web page" in x for x in report["notes"]), told)
 
     def test_one_condition_does_not_stand_for_two(self):
         line = "If the vendor is approved, the clerk must pay provided that the invoice is valid."
@@ -258,7 +282,7 @@ class Variants(Base):
         self.assertIn("words give 1 of the 2 here: in claim 1: condition: \"If the vendor is approved, the clerk must "
                       "pay provided that the invoice is valid.\"; in claim 1: condition: \"provided that the invoice "
                       "is valid.\"", out)
-        self.assertNotIn("leave out", desk.claim(line, line, (1, 1))[1])
+        self.assertNotIn("own words", desk.claim(line, line, (1, 1))[1])
         quote = "A clerk must pay except for a city"
         for exception, lost in (("A city is not paid.", True), ("except for a city, unless the board objects", False)):
             with self.subTest(exception):
@@ -272,7 +296,7 @@ class Variants(Base):
             self.assertIn("give 1 of the 2 here", desk.claim(line.replace(f" {limit}.", "."), line, (1, 1))[1])
             for statement, quote in ((line, line), (line.lower(), line)):
                 out = desk.claim(statement, quote, (1, 1))[1]
-                self.assertNotIn("the claim's own words", out)
+                self.assertNotIn("own words", out)
 
     def test_conditions_of_two_passages_are_counted_together(self):
         desk = Desk(self, "A clerk must pay if the vendor is approved.", "A clerk must sign if the invoice is valid.")
@@ -315,7 +339,7 @@ class Variants(Base):
                 'source = "S1"\nlines = [3, 3]\nquote = "The board may waive the fee"\n')
         for more, lost in (("", True), (" until 1 March 2026", False)):
             desk.file("claim.toml", body.format(more))
-            self.assertEqual('leave out what its source says in claim 2: date, effective until: "2026-03-01"'
+            self.assertEqual('not found in its own words: in claim 2: date, effective until: "2026-03-01"'
                              in desk.read("--claim", "claim.toml")[1], lost)
 
     def test_a_conditional_statement_does_not_become_a_policy(self):
@@ -388,7 +412,7 @@ class Places(Base):
         desk = Desk(self, "The clerk must repay the loan unless approved. The clerk must pay the fee.")
         out, report = desk.claim("The clerk must pay the fee.", "pay", (1, 1))[1:]
         self.assertEqual([e["text"] for e in report["claims"]], ["The clerk must pay the fee."])
-        self.assertNotIn("leave out", out)
+        self.assertNotIn("own words", out)
 
     def test_a_quotation_that_is_not_there_is_not_read(self):
         code, out, report = Desk(self, RULE, "Other.").claim(RULE, RULE, (2, 2))
@@ -401,9 +425,9 @@ class Places(Base):
             desk = Desk(self, *rows, name="rules.CSV", end=end)
             code, out, report = desk.claim("File when due.", "one,File when due", (2, 2))
             self.assertEqual([e["text"] for e in report["claims"]], ["one,File when due"], out)
-            self.assertNotIn("leave out", out)
+            self.assertNotIn("own words", out)
             self.assertEqual(report["claims"][0]["reading"], "to confirm")
-        self.assertIn("leave out what its source says in claim 1: modality", Desk(self, *rows).claim(
+        self.assertIn("not found in its own words: in claim 1: modality", Desk(self, *rows).claim(
             "File when due.", "one,File when due", (2, 2))[1])      # running text still joins its lines
         both = Desk(self, *rows, name="rules.csv").claim("File when due.", "one,File when due two,Require a receipt", (2, 3))
         self.assertEqual([e["text"] for e in both[2]["claims"]], ["one,File when due", "two,Require a receipt"])
@@ -432,7 +456,7 @@ class Places(Base):
             desk = Desk(self, sep.join(("id", "what", "by")), f'one{sep}File when due{other}"now', f'two{sep}Must sign"{sep}ok', name=name)
             code, out, report = desk.claim("File when due.", "when due", (2, 2))
             self.assertEqual([e["lines"] for e in report["claims"]], [[2, 2]])
-            self.assertNotIn("leave out", out)
+            self.assertNotIn("own words", out)
 
     def test_where_a_record_ends_is_never_guessed(self):
         """Rows that may belong together are read together, with a warning: no limit is lost, and none is joined in silence."""
@@ -481,7 +505,7 @@ class Places(Base):
             desk = Desk(self, "#,what", 'one,"File when due', middle, 'unless waived"', "", "two,Must sign", name="rules.csv")
             code, out, report = desk.claim("File when due.", "when due", (2, 2))
             self.assertEqual([(e["lines"], e["headings"]) for e in report["claims"]], [([2, 4], [])])
-            self.assertIn("leave out what its source says in claim 1: exception", out)
+            self.assertIn("not found in its own words: in claim 1: exception", out)
 
     def test_what_is_said_of_a_table_does_not_depend_on_a_withheld_line(self):
         for hidden in ("X,secret", 'X,"secret', 'X;Y;Z;"secret"'):
@@ -490,7 +514,7 @@ class Places(Base):
                 lines.insert(at - 1, hidden)
                 out = Desk(self, *lines, name="rules.csv", restricted_lines=[[at, at]]).claim("File when due.", "when due", (3 - at, 3 - at))[1]
                 self.assertNotIn("the end of a record is not certain", out)
-                self.assertNotIn("leave out", out)
+                self.assertNotIn("own words", out)
 
     def test_a_large_table_is_read_in_time(self):
         began = time.monotonic()
@@ -507,7 +531,7 @@ class Places(Base):
         self.assertEqual([(e["text"], e["lines"]) for e in report["claims"]],
                          [("The clerk must sign\nthe form", [1, 2]), ("if the loan is new.", [4, 4])])
         self.assertIn("passage 1 of the claim runs over several blocks of text", out)
-        self.assertIn("leave out what its source says in claim 2: condition", out)
+        self.assertIn("not found in its own words: in claim 2: condition", out)
         self.assertNotIn("was not read", out)
         self.assertNotIn("several blocks", desk.claim("The clerk must sign.", "must sign the form", (1, 2))[1])
 
@@ -557,7 +581,15 @@ class Many(Base):
         self.assertEqual((code, many["origin"]), (1, {"claims": ["C1", "C2", "C3"]}))
         self.assertEqual([(e["lines"][0], e["quoted_by"], e["from"]) for e in many["claims"]], [
             (2, ["C1", "C3"], ["claim C1 passage 1", "claim C3 passage 1"]), (3, ["C2", "C3"], ["claim C2 passage 1", "claim C3 passage 1"])])
-        self.assertIn("   quoted by C1, C3\n", out)
+        self.assertEqual([line for line in out.splitlines() if re.match(r"C\d: |TO REVIEW|TOTAL", line)], [
+            "C1: not found in its own words: 1 quoted, 0 beside its quotation; sentences it quotes from: 0 with limits to confirm, 1 with limits beside them",
+            "C2: not found in its own words: 0 quoted, 1 beside its quotation; sentences it quotes from: 1 with limits to confirm, 0 with limits beside them",
+            "C3: not found in its own words: 1 quoted, 1 beside its quotation; sentences it quotes from: 1 with limits to confirm, 1 with limits beside them",
+            "TO REVIEW the claim C1: quoted, but not found in its own words: in claim 1: modality: \"obligation\"",
+            "TO REVIEW the claim C3: quoted, but not found in its own words: in claim 1: modality: \"obligation\"",
+            "TOTAL 3 claims: 9 lines to review in the report, 2 of them above"])
+        for line in many["to_review"]:
+            self.assertEqual(f"TO REVIEW {line}" in out, line in many["first"] or line in many["notes"], line)
         for cid in ("C1", "C2", "C3"):
             alone = desk.read("--claim", f"claims/{cid}.toml")[2]
             self.assertEqual(alone["sentences"], many["sentences"])
@@ -572,8 +604,8 @@ class Many(Base):
                     self.assertEqual(len(told), 1, line)
                     self.assertNotIn(cid, told[0].split(": ")[0])
                 elif "own words" in line:
-                    self.assertTrue(any(x.startswith(f"the claim {cid}: the claim's own words") and x.split("claim's own words")[1].split(" in claim ")[0]
-                                        == line.split("claim's own words")[1].split(" in claim ")[0] for x in many["to_review"]), line)
+                    start = line.replace("the claim: ", f"the claim {cid}: ").split("in claim ")[0]
+                    self.assertTrue(any(x.startswith(start) for x in many["to_review"]), line)
         told = [x for x in many["to_review"] if x.startswith("line ")]
         self.assertEqual([x.split(": ")[0] for x in told], [
             "line 3, in a sentence that C2, C3 quote without all its limits", "line 5, in no claim that was read",
@@ -835,7 +867,7 @@ class Reach(Base):
             "obligation = [", "obligation = ['requires two approvals', ", 1))
         out, report = desk.claim("The vendor requires approval.", "The vendor requires", (1, 1))[1:]
         self.assertEqual(report["claims"][0]["reading"], "to confirm")
-        self.assertIn('leave out what its source says in claim 1: amount: "two approvals"', out)
+        self.assertIn('not found in its own words: in claim 1: amount: "two approvals"', out)
 
     def test_case_is_ignored_where_a_letter_becomes_two(self):
         for cue, text in (("au\u00dfer", "AUSSER"), ("ausser", "au\u00dfer"), ("au\u00dfer", "AU\u1e9eER"),
@@ -964,7 +996,7 @@ class Reach(Base):
                          [["two approvals"], ["one approval"], []])
         self.assertIn('DIFFERS amount: first "two approvals"; second "one approval"',
                       desk.compare("q.json", 1, "q.json", 2)[1])
-        self.assertIn('leave out what its source says in claim 1: amount: "two approvals"', desk.claim(
+        self.assertIn('not found in its own words: in claim 1: amount: "two approvals"', desk.claim(
             "A loan needs one approval.", "A loan needs two approvals", (1, 1))[1])
 
     def test_no_limit_is_not_called_unconditional(self):

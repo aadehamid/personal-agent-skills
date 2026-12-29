@@ -88,6 +88,10 @@ the files of a folder by name. The console prints one line for each claim, one f
 each passage that is not verified, one for each claim that is named and not in the run (without the lines that would repeat restricted material), and a total; what a person must settle is in the report. If any claim is not
 valid, the errors of all of them are listed and nothing is written.
 
+A source that holds the code of a web page is read as plain text, so tags, widths and ids count as words. The console
+names each such source that the report shows, once, and its entry under sources carries page_code. This is a notice: it is
+no line to review and changes no exit code, because the quotations were compared with the file as it is.
+
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
 1 the packet is written and lists what the reviewer must settle (to_review); 2 invalid input, an existing report,
 restricted material that cannot be checked, or a claim that repeats restricted material: nothing is written (if the
@@ -812,6 +816,18 @@ def unread_parts(sources, docs):
                if withheld_whole(s, sources) or s["ranges"])
 
 
+# How a web page starts: a comment or an XML line may stand before its first tag.
+PAGE_START = re.compile(r"\s*(?:<\?xml[^>]*>\s*)?(?:<!--(?:(?!-->).)*-->\s*)*<(?:!doctype\s+html|html|head|body)\b", re.IGNORECASE | re.DOTALL)
+PAGE_NOTE = ("the file is the code of a web page and was read as plain text, so tags, widths and ids count as words, and one "
+             "sentence can run over several cells; record a copy of the page as text or PDF, and cite that")
+
+
+def page_code(source, start):
+    """Whether a source that is read as text is the code of a web page, by its name or by how it starts."""
+    return "format" not in source and bool(source["path"].lower().endswith((".html", ".htm", ".xhtml"))
+                                           or PAGE_START.match(start[:4096]))
+
+
 def discard(path, what):
     """Remove a file this run created, and say whether it is gone, without naming the path."""
     try:
@@ -921,6 +937,7 @@ def build(claim, sources, docs, runs):
         left_out = documents.leftovers(docs[sid].reading) if docs[sid].reading else []
         if left_out:
             to_review.append(f"{sid}: parts of the file were not read ({'; '.join(left_out)}); look at them in the file")
+    code = {sid for sid in {item["locator"]["source"] for item in shown} if page_code(sources[sid], docs[sid].text(1, 200))}
     return {
         "packet": PACKET_VERSION,
         "claim": {"id": claim["id"], "status": "proposed", "statement": claim["statement"],
@@ -940,7 +957,8 @@ def build(claim, sources, docs, runs):
         "names_claims": list(dict.fromkeys(other for _, other in named)),
         # Only the sources of passages the packet shows: a withheld passage leaves no trace of its source.
         "sources": [{"id": sid, "kind": sources[sid]["kind"], "version": sources[sid]["version"],
-                     "title": sources[sid]["title"], "sha256": docs[sid].digest}
+                     "title": sources[sid]["title"], "sha256": docs[sid].digest,
+                     **({"page_code": True} if sid in code else {})}
                     for sid in sorted({item["locator"]["source"] for item in every if item["status"] != "withheld"})],
     }
 
@@ -1034,7 +1052,7 @@ def console(packet):
                 if "text_at_locator" in item:
                     lines.append(f"  text at the cited lines: \"{item['text_at_locator']}\"")
     lines += [f"TO REVIEW {line}" for line in packet["to_review"]]
-    return "".join(visible(line) + "\n" for line in lines)
+    return "".join(visible(line) + "\n" for line in lines) + page_notice([packet])
 
 
 def visible(line):
@@ -1066,10 +1084,17 @@ def line_for(packet):
     return "".join(visible(line) + "\n" for line in out)
 
 
+def page_notice(packets):
+    """One line that names the shown sources that are the code of a web page, or nothing."""
+    code = sorted({s["id"] for p in packets for s in p["sources"] if "page_code" in s})
+    return f"NOTICE {', '.join(code)}: {PAGE_NOTE}\n" if code else ""
+
+
 def total(packets):
     every, bad = sum(len(passages(p)) for p in packets), sum(len(unverified(p)) for p in packets)
     waiting = sum(bool(p["to_review"]) for p in packets)
-    return (f"TOTAL {len(packets)} claim{'s' * (len(packets) != 1)}: {every - bad} of {every} quotations verified; "
+    return page_notice(packets) + (
+            f"TOTAL {len(packets)} claim{'s' * (len(packets) != 1)}: {every - bad} of {every} quotations verified; "
             f"{waiting} with something for a person to settle\n")
 
 

@@ -284,6 +284,17 @@ class Many(unittest.TestCase):
         path = self.p.dir / report
         return r.returncode, r.stdout, r.stderr, json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
+    def test_the_code_of_a_web_page_is_a_notice_and_nothing_to_settle(self):
+        self.p.source("S2", "page.md", "<!DOCTYPE html>\n<td width=12>Two approvals.</td>\n")
+        self.p.source("S3", "saved.HTML", "Plain words that nobody cites.\n")
+        self.sources = self.p.write_sources()
+        self.add("claims/a.toml", "C1", basis(source="S2", lines=(2, 2), quote="<td width=12>Two approvals.</td>"))
+        self.add("claims/b.toml", "C2")
+        code, out, _, report = self.trace(self.p.dir / "claims")
+        self.assertEqual((code, [c["to_review"] for c in report["claims"]]), (0, [[], []]), out)
+        self.assertEqual([[s.get("page_code") for s in c["sources"]] for c in report["claims"]], [[True], [None]])
+        self.assertEqual([x.split(": ")[0] for x in out.splitlines() if "code of a web page" in x], ["NOTICE S2"])
+
     def test_a_folder_gives_one_line_for_each_claim_and_a_total(self):
         self.add("claims/b.toml", "C2", disposition="disputed")
         self.add("claims/a.toml", "C1")

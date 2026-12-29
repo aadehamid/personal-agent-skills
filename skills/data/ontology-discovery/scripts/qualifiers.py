@@ -18,7 +18,9 @@ limit. Give at least one of
                 A passage over several blocks (paragraphs, headings, or records of a .csv or .tsv file) is read block by
                 block, and the report says so
   --claims      many claims about this source, as files and folders. The document is read for all of them together, and what stands in no
-                claim is listed once for all of them. quoted_by names the claims that quote a part of each sentence. A
+                claim is listed once for all of them. The console gives counts for each claim, and of the lines to review
+                only what could not be read and the first kind below (first in the report); the report holds them all,
+                and the counts. quoted_by names the claims that quote a part of each sentence. A
                 sentence is listed too unless every claim quotes all the limits in it. At least one must rest on this source; one that does
                 not is named under SKIPPED and not read. Give only claims that one route allows: the
                 report shows them side by side. Nothing is kept from one run for the next
@@ -43,7 +45,14 @@ The reading of a claim is
   to confirm          it holds a limit, or states two different forces
   limits beside it    it holds none, and something beside it does
   no limit found      neither does. This does not show that the claim holds without conditions
-When text of the document was withheld the report says so, because it may hold a limit.
+When text of the document was withheld the report says so, because it may hold a limit. It says so too when the source
+is the code of a web page, whose tags and widths are read as words.
+
+A claim's own words are compared with the sentences that it quotes from. to_review lists the cues not found in them:
+  quoted                 first, the cues that the claim quotes itself
+  beside its quotation   then those in the rest of a sentence that it quotes from
+The tool looks for the cue and does not know whether the claim says the same in other words: a person compares them. A
+word such as "from" beside which no date could be read is not listed here. It stays among the limits to confirm.
 
 --compare shows two claims, such as a rule and its later version, from two reports (or one, twice): what limits each,
 what stands beside each, and what differs. With --on it says whether the dates found in each cover a day (the days named
@@ -80,6 +89,7 @@ ENDS, CLOSES = ".!?\u2026", "\"'\u2019\u201d)]"         # what ends a sentence, 
 SENTENCE_END = re.compile(rf"[{ENDS}]+[{re.escape(CLOSES)}]*(?=\s)")
 COUNTED = ("condition", "exception", "negation")   # these reach further than their own words
 FORCE = ("obligation", "permission", "recommendation")
+QUOTED, BESIDE = "quoted", "beside its quotation"
 PARTS = 24           # the most further parts in the amount of a threshold
 
 
@@ -465,8 +475,9 @@ def aspects(qualifiers):
     return out
 
 
-def left_out(quotes, statement, exception):
-    """What the source's sentences say and the claim's own words do not, with the number of the claim it is in. Each cue
+def left_out(quotes, statement, exception, words):
+    """What the source's sentences say and is not found in the claim's own words, with the number of the claim it is in, as
+    (whether the claim quotes it, the line), the quoted ones first. words: the places of the claim's quotations. Each cue
     counts, so one limit does not stand for two; a force counts once. A person words a condition, an exception or a
     negation anew, so of those only the number is compared. quotes: for each sentence its number and its qualifiers,
     also of the passages behind the claim's exception. exception: the qualifiers of that exception, or None when this
@@ -479,16 +490,21 @@ def left_out(quotes, statement, exception):
     places = {}
     for n, qualifiers in quotes:
         for q in qualifiers:
+            if q["kind"] == "date" and not q["value"]:
+                continue            # "from" without a date is no date that a claim could have lost
             kind, value = aspect(q)
-            places.setdefault(same(q), []).append(f"in claim {n}: {kind}: \"{q.get('rest') or value}\"")
+            places.setdefault(same(q), []).append((any(a <= q["chars"][0] and q["chars"][1] <= b for a, b in words),
+                                                   f"in claim {n}: {kind}: \"{q.get('rest') or value}\""))
     out = []
-    for key, says in places.items():
+    for key, found in places.items():
         if key[0] == "modality":
-            says = says[:1]
-        if len(says) > have[key]:
-            out.append(f"the claim's own words give {have[key]} of the {len(says)} here: {'; '.join(says)}" if have[key]
-                       else f"the claim's own words leave out what its source says {'; '.join(says)}")
-    return out
+            found = [max(found, key=lambda f: f[0])]
+        held, says = sum(quoted for quoted, _ in found) > have[key], "; ".join(line for _, line in found)
+        if len(found) > have[key]:
+            out.append((held, (QUOTED if held else BESIDE) + (
+                f", but its own words give {have[key]} of the {len(found)} here: {says}" if have[key]
+                else f", but not found in its own words: {says}")))
+    return sorted(out, key=lambda line: not line[0])
 
 
 # Running.
@@ -631,6 +647,8 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
             if name not in spans.setdefault(at, []):
                 spans[at].append(name)
         to_review += notes_of[c["id"]]
+    if tc.page_code(source, page.doc.text):
+        to_review.append(tc.PAGE_NOTE)
     limits, entries = page.sentences(), []
     for n, (span, names) in enumerate(sorted(spans.items()), 1):
         first = page.part_of(*span)[0]
@@ -647,6 +665,20 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
         to_review.append("text of this document was withheld, and may limit a claim; a person with access must check")
     told = {line for lines in notes_of.values() for line in lines}
     notes = [line for line in to_review if not (many and line in told)]
+    number, counts, lost = {tuple(e["chars"]): e["n"] for e in entries}, {}, []
+    for c in claims:
+        found = quotes[c["id"]]
+        exception = c["exception"] if any(what != "basis" for _, what, _ in found) else None
+        spots = dict.fromkeys(at for *_, at in found)
+        lines = left_out([(number[at], page.read(*at)) for at in spots], own_words(c["statement"], cues),
+                         own_words(exception["statement"], cues) if exception else None, words[c["id"]])
+        lost += [(quoted, f"the claim {c['id']}: {line}" if many else f"the claim: {line}") for quoted, line in lines]
+        held = [entries[number[at] - 1] for at in spots]
+        counts[c["id"]] = {"quoted": sum(quoted for quoted, _ in lines), "beside_quotation": sum(not quoted for quoted, _ in lines),
+                           "to_confirm": sum(e["reading"] == "to confirm" for e in held),
+                           "limits_beside": sum(bool(beside(e, limits)) for e in held)}
+    first = [line for quoted, line in lost if quoted]
+    to_review += first + [line for quoted, line in lost if not quoted]
     for e in entries:
         near = beside(e, limits)
         if e["reading"] == "to confirm":
@@ -657,13 +689,6 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
             to_review.append(f"claim {e['n']}: a person says whether what stands beside it limits it: "
                              + some(near, "line {}", "sentence"))
     to_review += unlinked(limits, spans, words if many else {})
-    number = {tuple(e["chars"]): e["n"] for e in entries}
-    for c in claims:
-        found = quotes[c["id"]]
-        exception = c["exception"] if any(what != "basis" for _, what, _ in found) else None
-        to_review += [f"the claim {c['id']}: {line}" if many else line for line in left_out(
-            [(number[span], page.read(*span)) for span in dict.fromkeys(at for *_, at in found)],
-            own_words(c["statement"], cues), own_words(exception["statement"], cues) if exception else None)]
     if not entries:
         to_review.append("no claim was read; this does not show that the source makes none")
     report = {"qualifiers": REPORT_VERSION,
@@ -671,7 +696,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
                          "sha256": page.doc.sha256, "read_sha256": page.read_sha256},
               "cues": {k: cues[k] for k in ("file", "sha256", "approved_by", "approval", "language")}, "origin": origin,
               "parser": "none was run", "note": NOTE, "skipped": skipped, "claims": entries, "sentences": limits,
-              "notes": notes, **({"notes_of": notes_of} if many else {}), "to_review": list(dict.fromkeys(to_review))}
+              "notes": notes, **({"notes_of": notes_of, "counts": counts, "first": first} if many else {}), "to_review": list(dict.fromkeys(to_review))}
     report["digest"] = digest(report)
     return report, page
 
@@ -705,16 +730,33 @@ def said(q):
 
 def console(report):
     s = report["source"]
-    lines = [f"Source {s['id']} ({s['title']}, {s['version']}): "
-             + ex.plural(len(report["claims"]), "claim", "claims") + f" read. {NOTE}",
+    read = (f"{ex.plural(len(report['counts']), 'claim', 'claims')} read, which quote from "
+            f"{ex.plural(len(report['claims']), 'sentence', 'sentences')}" if "counts" in report
+            else f"{ex.plural(len(report['claims']), 'claim', 'claims')} read")
+    lines = [f"Source {s['id']} ({s['title']}, {s['version']}): {read}. {NOTE}",
              f"APPROVAL {ex.APPROVAL[report['cues']['approval']]}"]
+    if "counts" in report:
+        return "".join(tc.visible(line) + "\n" for line in (*lines, *in_short(report)))
     for e in report["claims"]:
         lines.append(f"{e['n']}. {e['reading'].upper()} lines {e['lines'][0]}-{e['lines'][1]}: \"{e['text']}\"")
-        lines += [f"   quoted by {', '.join(e['quoted_by'])}"] if e.get("quoted_by") else []
         lines += [f"   {said(q)}" for q in e["qualifiers"]]
     lines += [f"SKIPPED {line}" for line in report["skipped"]]
     lines += [f"TO REVIEW {line}" for line in report["to_review"]]
     return "".join(tc.visible(line) + "\n" for line in lines)
+
+
+def in_short(report):
+    """What the console says of many claims: a line for each, and the lines to review that come first. The rest stays in
+    the report, and the last line says how many there are."""
+    for cid, n in report["counts"].items():
+        yield (f"{cid}: not found in its own words: {n['quoted']} quoted, {n['beside_quotation']} beside its quotation; sentences "
+               f"it quotes from: {n['to_confirm']} with limits to confirm, {n['limits_beside']} with limits beside them")
+    yield from (f"SKIPPED {line}" for line in report["skipped"])
+    told = {*report["notes"], *report["first"], *(n for notes in report["notes_of"].values() for n in notes)}
+    told = [line for line in report["to_review"] if line in told]
+    yield from (f"TO REVIEW {line}" for line in told)
+    yield (f"TOTAL {ex.plural(len(report['counts']), 'claim', 'claims')}: {ex.plural(len(report['to_review']), 'line', 'lines')} "
+           f"to review in the report, {len(told)} of them above")
 
 
 def run(args):
