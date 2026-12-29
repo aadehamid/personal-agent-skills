@@ -96,7 +96,10 @@ class IdentityTable(unittest.TestCase):
                  row(kind="concept", iri=BASE + "b", notation="C1")),
                 ("version", "the scheme", row(**{**CODE, "scheme": BASE + "loan-state-v2"})),
                 *(("slug", "slug_source must be", row(slug_source=text)) for text in (
-                    "", "from the label", "minted from the label", "minted 2026-01-31", "source ID")),
+                    "", "from the label", "minted from the label", "minted 2026-01-31")),
+                *(("slug", "must be the row's notation", row(notation=notation, slug_source=text)) for notation, text in (
+                    ("", "source ID"), ("", "source ID LS-2"), ("LS-2", "source ID LS-20"))),
+                ("version", "looks like", row(iri=BASE + "v2/loan", notation="V2 Loan", slug_source="source ID V2 Loan")),
                 ("slug", "is no day", row(slug_source="minted 2026-02-30 from the label")),
                 ("label", "no label", row(label="")), ("label", "a rename needs both", row(prior_label="Lending")),
                 ("label", "a rename needs both", row(rename_record="D-4")),
@@ -118,9 +121,11 @@ class IdentityTable(unittest.TestCase):
                     row(kind="concept", iri=BASE + part, scheme=BASE + part + "-scheme", notation="C1") for part in ("a", "b")]),
                 ("one label for an activity and a class", [row(**{"from": "T1"}), row(iri=BASE + "loan", kind="concept", **{"from": "T1"})]),
                 ("a local ID that looks like a version", [row(iri=BASE + "10.2.1", notation="10.2.1", slug_source="source ID 10.2.1 of the process list")]),
-                ("a local ID before a slash or a fragment", [row(iri=BASE + part, slug_source="source ID 1.2.3") for part in ("1.2.3/", "1.2.3#record")]),
-                ("a local ID in another case", [row(iri=BASE + "v2", slug_source="source ID V2")]),
-                ("a local ID with numbers", [row(iri=BASE + "a.1.2", slug_source="source ID A.1.2"), row(iri=BASE + "LND-1-2", notation="LND 1.2")]),
+                *(("a local ID before a slash or a fragment", [row(iri=BASE + "1.2.3" + end, notation="1.2.3", slug_source="source ID 1.2.3")])
+                  for end in ("/", "#record")),
+                ("a local ID in another case", [row(iri=BASE + "v2", notation="V2", slug_source="source ID V2")]),
+                ("a local ID with numbers", [row(iri=BASE + "a.1.2", notation="A.1.2", slug_source="source ID A.1.2"),
+                                                 row(iri=BASE + "lnd-1.2", notation="LND 1.2", slug_source="source ID LND 1.2 of the list")]),
                 ("a name that a person looked at", [row(iri=BASE + "model-v2", note="Not a version: the product is called V2")]),
                 ("a scheme that a person looked at", [row(**{**CODE, "scheme": BASE + "states-v2", "note": "scheme not a version: a name"})]),
                 ("a rename", [row(prior_label="Lending", rename_record="D-4")]),
@@ -132,7 +137,7 @@ class IdentityTable(unittest.TestCase):
     def test_the_base(self):
         for base, good in (("https://id.example.org#", True), ("https://id.example.org/library#", True), ("http://id.example.org/", True),
                            ("https://id.example.org:8080/x/", True), ("https://id.example.org:bad/", False), ("https:///", False), ("https://id.example.org", False),
-                           ("https://id.example.org/library/term-", True), ("https://[2001:db8::1]/library/", True), ("HTTPS://id.example.org/x/", True),
+                           ("https://id.example.org/library/term-", True), ("https://[2001:db8::1]/library/", True), ("https://[:::]/", False), ("https://id!example.org/", True), ("HTTPS://id.example.org/x/", True),
                            ("https://id.example.org/v2/", True), ("urn:x:", False), ("", False)):
             with self.subTest(base):
                 code, out, err = self.run_tool(self.table(row(iri=base + "Loan")), "--base", base)
@@ -154,11 +159,11 @@ class IdentityTable(unittest.TestCase):
         (self.dir / "quote.csv").write_text(",".join(tool.COLUMNS) + '\n"a"b\n', encoding="utf-8")
         head = "glossary = 'ontology-glossary/1'\n"
         damaged = {"entry": "entry = 1\n", "digits": head + "x = " + "9" * 5000 + "\n", "deep": head + ".".join("a" * 3000) + " = 1\n",
-                   "twice": head + "[[entry]]\nid = 'T1'\n" * 2, "version": "[[entry]]\nid = 'T1'\n", "space": head + "[[entry]]\nid = 'T 1'\n",
+                   "twice": head + "[[entry]]\nid = 'T1'\n" * 2, "version": "[[entry]]\nid = 'T1'\n", "returns": head.replace("\n", "\r\r\n") + "[[entry]]\nid = 'T1'\n", "space": head + "[[entry]]\nid = 'T 1'\n",
                    "dot": head + "[[entry]]\nid = 'T.1'\n", "case": head + "[[entry]]\nid = 'T1'\n[[entry]]\nid = 't1'\n",
                    "escape": head + '[[entry]]\nid = "T1\\u001b[2J"\n'}
         for name, text in damaged.items():
-            (self.dir / f"{name}.toml").write_text(text, encoding="utf-8")
+            (self.dir / f"{name}.toml").write_bytes(text.encode())
         for args in ([self.dir / "none.csv", "--base", BASE], [self.dir / "bytes.csv", "--base", BASE], [self.dir / "quote.csv", "--base", BASE],
                      [self.dir, "--base", BASE], ["a\0b", "--base", BASE], [good], [good, "--base", BASE, "--gloss", "x"],
                      *([good, "--base", BASE, "--glossary", path] for path in ("", self.dir / "none.toml", *(
@@ -186,6 +191,10 @@ class IdentityTable(unittest.TestCase):
         self.assertEqual((len(out), out[-1]), (1001, "FAIL columns: stopped after 1000 failures"))
         path.write_text(HEADER + "\n" + "x\n" * (tool.LINES + 1), encoding="utf-8")
         self.assertEqual(self.run_tool(path, "--base", BASE)[0], 2)
+        path.write_text(HEADER + '\n"' + "\n" * (tool.LINES + 1) + '"\n', encoding="utf-8")
+        self.assertEqual(self.run_tool(path, "--base", BASE)[0], 2)
+        out = self.run_tool(self.table(row(**{"from": "X " * 5000 + "X"})), "--base", BASE, *self.glossary("T1"))[1].splitlines()
+        self.assertEqual(len(out), 1001)
 
     def test_a_table_that_excel_saved_is_read(self):
         path = self.dir / "excel.csv"
