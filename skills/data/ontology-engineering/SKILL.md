@@ -123,9 +123,14 @@ holds the record format, the report format and the exit codes.
    input it ran on, and, for each check it relies on, the run digest of the run it relied on (the resume report
    prints each check's run digest). Give each decision the digest of each piece of evidence it was made on, and
    each approval the digest it approved and its intended use. Write the next action and what it needs.
+   For each of these skills that the project uses, give each step a `[[step]]` table: `ontology`, `ontology-change`,
+   `ontology-discovery`, `ontology-to-lpg`, `ontology-validation` and `rdf-store`. A step is done with its proof, skipped
+   or not applicable with the reason, or open, where a reason is optional. Update a table when its step closes, and when you pass a step by. Other
+   skills have no single list of steps, so the record cannot hold them: put what is left there in the next action.
    Add `resume.py` to the project's check script, so that a stale record fails the check. The `ontology` skill's
    `templates/check.sh` has the line. It reads the files on disk, so commit the record before you push.
-   Done when `resume.py` exits 0 on the record and its next action is the one you would give a newcomer.
+   Done when `resume.py` exits 0 on the record, no step is `NOT LISTED` or has its proof in doubt, no skill
+   of that list that the project uses stands in the line `STEPS none recorded for`, and its next action is the one you would give a newcomer.
 2. **Resume from the record, not from recall.** On any host, run
    `uv run --no-project --python=">=3.11" python scripts/resume.py PATH/project.toml --report resume.json`. It needs only
    Linux, macOS or Windows with Python 3.11 or later and its standard library: no network, no memory store, no
@@ -137,7 +142,8 @@ holds the record format, the report format and the exit codes.
    lines say `NEXT`, do that too, also with exit 0: an edit that is not committed has no version to record. A route
    prints the versions in the profile and does not notice an update.
    Done when you can name the baseline digest, the next action and whether it is ready, each open decision and
-   who must answer it, each unresolved approval, each stale result with its reason, and each skill that changed.
+   who must answer it, each unresolved approval, each stale result with its reason, each step that is open,
+   skipped, not listed or in doubt, and each skill that changed.
 3. **Redo what is stale before relying on it.** Exit 1 means a file's digest differs from the record's or the
    file is missing, a check or approval is stale, or an accepted decision's evidence has changed. A check is
    stale when an input's file no longer has the digest the check ran on, or when a check it ran after has

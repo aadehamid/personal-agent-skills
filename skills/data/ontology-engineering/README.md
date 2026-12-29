@@ -14,9 +14,9 @@ can start directly, ontology-validation or ontology-discovery, runs a byte-ident
 gives a request it serves the same answer.
 
 A portable project record links to the project's authoritative
-files by relative path and sha256, and records its decisions, approvals, checks and next action. `resume.py`
+files by relative path and sha256, and records its decisions, approvals, checks, next action and the steps of the skills that were done, skipped or left open. `resume.py`
 hashes the files again and reports the approved baseline, the next action and whether it is ready, the open
-decisions, the unresolved approvals, and every recorded result that a changed or missing file has made stale. It
+decisions, the unresolved approvals, the steps that somebody has to look at, and every recorded result that a changed or missing file has made stale. It
 needs only the Python standard library: no network, no memory store and no conversation history.
 
 ## Start a new ontology
@@ -221,7 +221,9 @@ On each change, CI runs the tests of these scripts on Windows Server 2025 with P
 
 ## Status
 
-- Resuming added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-project-record.md`.
+- Resuming added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-project-record.md`. Since 2026-12-28 the
+  record can hold a table for each step of a skill, and `resume.py` prints each step that is open, skipped, not listed, or
+  done with a proof that does not hold now.
 - Spending limits added on 2026-12-21. Decided in `docs/decisions/2026-12-21-ontology-spend-limits.md`. The tests
   hold a reservation within the limit and refuse one beyond it, free what a settlement did not spend, keep a cost
   above its reservation from settling, make a worker wait for the lock and decide on what the holder wrote, race
@@ -271,7 +273,7 @@ On each change, CI runs the tests of these scripts on Windows Server 2025 with P
   subject, and a memory summary or report listed as evidence, with or without `--memory`, over 1 MiB
   or re-serialized, also behind a byte order mark; approvals of evidence or instances; one file under two roles, also through a hard link;
   names that match only in another case or Unicode form, which read as missing, including a misspelled name
-  that is a link; an identical rerun and a rerun with a new result; 57 kinds of malformed record; text that is
+  that is a link; an identical rerun and a rerun with a new result; 74 kinds of malformed record, 17 of them in a step table; text that is
   not a record, and values too large or too deep to print; a name too long, an unreadable folder and a folder
   that cannot be searched; a named pipe as the record or the memory summary; links on artifact paths (absolute,
   climbing out, inside the project, missing, to themselves, to a folder), all refused; a file or folder replaced
