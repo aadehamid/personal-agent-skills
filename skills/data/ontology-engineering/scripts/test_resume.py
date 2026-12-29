@@ -300,8 +300,8 @@ class Resume(ProjectCase):
 
     def test_a_record_without_steps_says_so(self):
         code, told, report = self.steps()
-        self.assertEqual((code, len(told), report["steps"]), (0, 1, []))
-        self.assertIn("none recorded", told[0])
+        self.assertEqual((code, told, report["steps"]), (0, [
+            f"STEPS none recorded for {', '.join(SKILL_STEPS)}: right only for a skill that this project does not use"], []))
 
     def test_steps_that_are_open_skipped_or_not_listed_are_told_before_the_next_action(self):
         code, told, report = self.steps(
@@ -310,7 +310,9 @@ class Resume(ProjectCase):
         self.assertEqual((code, told), (0, [
             "STEP rdf-store 3 open", "STEP rdf-store 4 skipped: no store yet", "STEP rdf-store 5 open: waits",
             "STEP rdf-store 6, 7 NOT LISTED",
-            "STEPS rdf-store: 1 done, 2 open, 1 skipped, 1 not-applicable, 2 not listed"]))
+            "STEPS rdf-store: 1 done, 2 open, 1 skipped, 1 not-applicable, 2 not listed",
+            "STEPS none recorded for ontology, ontology-change, ontology-discovery, ontology-to-lpg, ontology-validation: "
+            "right only for a skill that this project does not use"]))
         self.assertEqual(report["steps_not_listed"], {"rdf-store": [6, 7]})
         out = self.resume()[1].splitlines()
         self.assertLess(max(i for i, x in enumerate(out) if x.startswith("STEP")), next(i for i, x in enumerate(out) if x.startswith("NEXT")))
@@ -325,9 +327,15 @@ class Resume(ProjectCase):
         for proof, why in (("policy", "policy is changed"), ("C1", "C1 is stale"), ("Q1", "Q1's evidence changed")):
             with self.subTest(proof):
                 self.assertIn(why, self.steps(("ontology", 1, "done", {"proof": [proof]}))[1][0])
-        self.record["check"][0]["result"] = "fail"
-        self.write("sources/policy.md", self.FILES["sources/policy.md"])
-        self.assertIn("C1 is fail", self.steps(("ontology", 1, "done", {"proof": ["C1"]}))[1][0])
+        self.write("definitions/release.ttl", b"changed")
+        self.assertIn("A1 is stale", self.steps(("ontology", 1, "done", {"proof": ["A1"]}))[1][0])
+        (self.dir / "sources/policy.md").unlink()
+        self.assertIn("policy is missing", self.steps(("ontology", 1, "done", {"proof": ["policy"]}))[1][0])
+        for name, data in self.FILES.items():
+            self.write(name, data)
+        for result in ("fail", "blocked"):
+            self.record["check"][0]["result"] = result
+            self.assertIn(f"C1 is {result}", self.steps(("ontology", 1, "done", {"proof": ["C1"]}))[1][0])
 
     def test_the_known_steps_are_those_of_each_skill(self):
         for skill, (low, high) in SKILL_STEPS.items():
@@ -335,6 +343,10 @@ class Resume(ProjectCase):
                 body = (HERE.parents[1] / skill / "SKILL.md").read_text(encoding="utf-8")
                 section = re.search(r"^## The steps\n(.*?)(?=^## |\Z)", body, re.MULTILINE | re.DOTALL).group(1)
                 self.assertEqual([int(n) for n in re.findall(r"^(\d+)\. ", section, re.MULTILINE)], list(range(low, high + 1)))
+        # A skill whose steps stand in one list under "The steps" is known, so a new one or a lost one fails here.
+        one_list = {p.parent.name for p in HERE.parents[1].glob("*/SKILL.md")
+                    if re.search(r"^## The steps\n", p.read_text(encoding="utf-8"), re.MULTILINE)}
+        self.assertEqual(set(SKILL_STEPS), one_list)
         template = (HERE.parent / "templates" / "project.toml").read_text(encoding="utf-8")
         self.assertIn("steps to record: " + ", ".join(SKILL_STEPS) + ".", " ".join(template.replace("\n# ", " ").split()))
 

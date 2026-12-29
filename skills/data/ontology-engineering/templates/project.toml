@@ -30,7 +30,8 @@ needs = ["C1", "A1", "Q1"]
 # resume.py prints each step that is open, skipped, not listed, or done with a proof that does not hold now. It cannot tell
 # whether a proof shows that the step's "Done when" was met: whoever writes "done" has checked that. The skills with
 # steps to record: ontology, ontology-change, ontology-discovery, ontology-to-lpg, ontology-validation, rdf-store.
-# For ontology-change, record the steps of the change in progress.
+# For ontology-change, record the steps of the change in progress. A copy of resume.py from before 28 December 2026 refuses
+# these tables: copy it, project_state.py and portable.py again first.
 [[step]]
 skill = "ontology"
 number = 1

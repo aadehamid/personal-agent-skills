@@ -15,6 +15,9 @@ store, so the same record and files give the same report on any host.
 --summary writes what a memory store may keep about this resume. --memory compares such a summary with the
 records and lists where it disagrees; the records always win, and memory changes no result.
 
+A [[step]] table is read since 28 December 2026. An earlier copy of this file, such as one in a project's check script,
+refuses it as an unknown key (exit 2): copy resume.py, project_state.py and portable.py again before you add one.
+
 Each artifact path is hashed. The other text the record holds (a decision's or approval's recorded_in, a
 check's report, a memory locator) is a locator for people: resume.py never opens it. To have a decision
 record checked, list it as an evidence artifact and name it in the decision's evidence.
@@ -682,9 +685,8 @@ def write_outputs(outputs, files):
 
 
 def step_lines(found):
-    """The steps of the skills that somebody has to look at, and one line of counts for each skill."""
-    if not found["steps"]:
-        yield "STEPS none recorded: nothing here says which steps of the skills were done, skipped or left open"
+    """The steps of the skills that somebody has to look at, one line of counts for each skill, and the skills without a
+    recorded step: the record does not say which skills the project uses, so a person has to compare."""
     for skill, unlisted in found["steps_not_listed"].items():
         rows = [s for s in found["steps"] if s["skill"] == skill]
         for s in rows:
@@ -696,6 +698,9 @@ def step_lines(found):
             yield f"STEP {skill} {', '.join(map(str, unlisted))} NOT LISTED"
         counts = [(state, sum(s["state"] == state for s in rows)) for state in ("done", "in doubt", "open", "skipped", "not-applicable")]
         yield f"STEPS {skill}: " + ", ".join(f"{n} {state}" for state, n in [*counts, ("not listed", len(unlisted))] if n)
+    absent = [skill for skill in SKILL_STEPS if skill not in found["steps_not_listed"]]
+    if absent:
+        yield f"STEPS none recorded for {', '.join(absent)}: right only for a skill that this project does not use"
 
 
 def lines(record_sha256, found, memory):
