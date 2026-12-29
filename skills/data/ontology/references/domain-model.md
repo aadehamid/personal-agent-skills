@@ -6,7 +6,7 @@ Standards: OWL 2 Web Ontology Language Primer (Second Edition), W3C Recommendati
 
 ## Give every term one kind
 
-1. **Record each term's kind in the identity table before you write it** (`templates/identity-table.md`). Take the first test that fits:
+1. **Record each term's kind in the identity table before you write it** (`templates/identity-table.csv`). Take the first test that fits:
 
    | Kind | Test | Written as |
    |---|---|---|
