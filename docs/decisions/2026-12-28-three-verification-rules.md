@@ -8,35 +8,48 @@ Answers: [2026-12-28-three-verification-rules-answers.md](2026-12-28-three-verif
 
 This is the agent's account. A review of the checks in one project ended with nine lessons for the shared rules, and three more came up on the way. [The record on gates](2026-12-25-gate-consistency.md) and older text cover most of them. The agent compared the lessons with the `way-of-working` skill and proposed text for what was missing. That record left three topics as proposals. The second rule below takes them up.
 
-## Decision
+Q67, in the same message, asked about one project whose formal check runs out of time on a slow machine. The owner's one answer covers both. The agent reads it this way: the rule for every project is item 3 of Q66, on the conditions of the option chosen in Q67. Work in that project's own gate belongs to that project.
 
-The agent asked for three text changes, each with its own pull request, and recommended all three:
-
-> 1. Every excused check needs a reason and another control that covers it.
-> 2. A result counts only for the function and limits that were really checked.
-> 3. Tests need permission to use live services, sessions take turns with full checks, and an unfinished formal check may run once more. That last part depends on Q67.
->
-> ➡️ Yes, all three.
-
-Q67 was a separate question. The option that the owner chose there sets the conditions of the repeat:
-
-> (a) Repeat that one check once, alone, and record both results. Never repeat a check that found an error.
-
-The message ended with one question for both. The part left out names the project that Q67 is about, and only that project gets the repeat in its own gate:
-
-> Do you approve the three rule changes in your Home repository (Q66), and building option (a) [...] (Q67)?
-
-The owner answered on 28 December 2026:
-
-> I approved
-
-[The answers file](2026-12-28-three-verification-rules-answers.md) has the longer text of each rule.
+[The answers file](2026-12-28-three-verification-rules-answers.md) also has the longer text of each rule, from the plan that the message named.
 
 | Rule | Where it is |
 |---|---|
 | 1 | "Name the gates" in `guardrails.md`, step 5 |
 | 2 | Not in the skill yet. Its pull request follows |
 | 3 | Not in the skill yet. Its pull request follows |
+
+## Decision
+
+The quotes are without their Markdown and the two marker symbols, and "[...]" marks a part about another repository. The question:
+
+> Q66 - Add the missing shared rules to Home?: Three small text changes are left, each with its own pull request:
+> 1. Every excused check needs a reason and another control that covers it.
+> 2. A result counts only for the function and limits that were really checked.
+> 3. Tests need permission to use live services, sessions take turns with full checks, and an unfinished formal check may run once more. That last part depends on Q67.
+
+The recommendation:
+
+> Yes, all three.
+
+The option of Q67 that the message recommended:
+
+> (a) Repeat that one check once, alone, and record both results. Never repeat a check that found an error.
+
+The question at the end of the message:
+
+> Do you approve the three rule changes in your Home repository (Q66), and building option (a) [...] (Q67)?
+
+The owner's answer, 28 December 2026:
+
+> I approved
+
+## Alternatives considered
+
+These are the agent's summary, not the owner's words.
+
+- **Add all nine lessons as new text.** Most of them were in the skill already, and a second copy of a rule can drift from the first.
+- **Enforce the rules by script.** A script can see that an entry names another control. It cannot judge whether that control covers the requirement, or whether an application calls the verified function.
+- **Leave the rules to each project.** Each project would then have to meet the same gaps before it writes them down.
 
 ## Evidence
 
