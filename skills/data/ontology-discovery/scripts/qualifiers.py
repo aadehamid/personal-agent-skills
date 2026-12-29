@@ -46,7 +46,8 @@ The reading of a claim is
   limits beside it    it holds none, and something beside it does
   no limit found      neither does. This does not show that the claim holds without conditions
 When text of the document was withheld the report says so, because it may hold a limit. For a
-file whose name ends in .html, .htm or .xhtml the console, not the report, says that tags and widths are read as words, unless that line would repeat restricted material.
+file whose name ends in .html, .htm or .xhtml, the console of a run that writes a report says that tags and widths are
+read as words, unless that line would repeat restricted material. The report does not say it, nor does --compare.
 
 A claim's own words are compared with the sentences that it quotes from. to_review lists the cues not found in them:
   quoted                 first, the cues that the claim quotes itself

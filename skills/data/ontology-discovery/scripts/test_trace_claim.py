@@ -304,6 +304,16 @@ class Many(unittest.TestCase):
         code, out, err, again = self.trace(self.p.dir / "claims", report="again.json")
         self.assertEqual((code, err, told(out), again), (0, "", [], report))
 
+    def test_a_web_page_that_is_missing_is_not_said_to_be_read(self):
+        self.p.source("S2", "page.html", "Two approvals.\n")
+        self.sources = self.p.write_sources()
+        (self.p.dir / "page.html").unlink()
+        self.add("claims/a.toml", "C1", basis(source="S2", lines=(1, 1), quote="Two approvals."))
+        code, out, _, report = self.trace(self.p.dir / "claims")
+        self.assertEqual((code, report["claims"][0]["basis"][0]["status"]), (1, "unresolved"))
+        self.assertIn("NOTICE S2: a web page by its file name; it is treated as plain text", out)
+        self.assertNotIn("read as plain text", out)
+
     def test_a_web_page_whose_cited_line_is_withheld_is_not_named(self):
         self.p.source("S2", "page.html", "Open.\nSecret margin table.\n", restricted_lines=[[2, 2]])
         self.sources = self.p.write_sources()

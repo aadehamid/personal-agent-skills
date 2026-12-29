@@ -296,13 +296,16 @@ class Variants(Base):
             with self.subTest(name):
                 desk = Desk(self, "<html>", "The clerk must sign.", name=name)
                 code, out, report = desk.claim("The clerk must sign.", "The clerk must sign.", (2, 2))
-                self.assertEqual("NOTICE S1: a web page" in out, told)
+                self.assertEqual((code, "NOTICE S1: a web page" in out), (1 if report["to_review"] else 0, told))
                 self.assertNotIn("web page", json.dumps(report))
                 desk.source("R1", "closed.md", "Says count as words; record a copy of it.\n", access="restricted")
                 code, out, again = desk.claim("The clerk must sign.", "The clerk must sign.", (2, 2))
                 self.assertEqual(("NOTICE" in out, again["claims"]), (False, report["claims"]))
                 desk = Desk(self, "Words.", "The clerk must sign.", name=name)
                 self.assertEqual("NOTICE S1: a web page" in desk.claim("The clerk must sign.", "The clerk must sign.", (2, 2))[1], told)
+                desk = Desk(self, "Pay effective upon approval.", name=name)
+                code, out, report = desk.claim("Pay.", "Pay effective upon approval.", (1, 1))
+                self.assertEqual((code, bool(report["to_review"]), "NOTICE" in out), (1, True, told))
 
     def test_one_condition_does_not_stand_for_two(self):
         line = "If the vendor is approved, the clerk must pay provided that the invoice is valid."
