@@ -323,7 +323,9 @@ class Resume(ProjectCase):
                 code, told, report = self.steps(("ontology", 1, "done", {"proof": ["Q1", proof]}))
                 self.assertEqual((code, told[0]), (0, f"STEP ontology 1 done, PROOF IN DOUBT: {why}"))
                 self.assertEqual(report["steps"][0]["state"], "in doubt")
-        told = self.steps(("ontology", 1, "done", {"proof": ["A2", "Q2"]}))[1][0]
+        _, (told, *_), report = self.steps(("ontology", 1, "done", {"proof": ["A2", "Q2"]}))
+        self.assertEqual((report["steps"][0]["state"], report["steps"][0]["reasons"]),
+                         ("in doubt", ["A2 is pending", "Q2 is open, waiting on credit policy owner"]))
         self.assertEqual(told, "STEP ontology 1 done, PROOF IN DOUBT: A2 is pending; Q2 is open, waiting on credit policy owner")
         self.write("sources/policy.md", b"Changed.\n")
         for proof, why in (("policy", "policy is changed"), ("C1", "C1 is stale"), ("Q1", "Q1's evidence changed")):
@@ -359,6 +361,7 @@ class Resume(ProjectCase):
         code, out, report = self.resume(directory=empty)
         self.assertEqual(code, 1, out)   # it names files this folder does not hold
         self.assertEqual({a["state"] for a in report["artifacts"] if a["role"] != "memory"}, {"missing"})
+        self.assertIn("policies is missing", report["steps"][0]["reasons"])
 
     def test_the_console_report_is_the_same_whichever_way_the_record_is_named(self):
         outputs = [subprocess.run([sys.executable, str(HERE / "resume.py"), name], cwd=self.dir,
