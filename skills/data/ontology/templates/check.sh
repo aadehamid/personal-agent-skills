@@ -103,6 +103,10 @@ before="$(snapshot)"
 #    sections 4, 4b, 4c and 5 below.
 # TODO: uv run --no-project --with pyyaml python scripts/ontology/check_requirements.py requirements.yaml
 
+# 1b. Identity table: one row for each node (identity-taxonomy.md, Step 2). Copy check_identity_table.py to
+#     scripts/ontology/. Add --glossary <file> when the terms come from a glossary of ontology-discovery.
+# TODO: uv run --no-project --python=">=3.11" python scripts/ontology/check_identity_table.py identity-table.csv --base "<base IRI>"
+
 # 2. Taxonomy, classes and properties: the mechanical checks (identity-taxonomy.md, Step 3, rule 13), on
 #    data files only: shapes files (*-shapes.ttl) may hold blank nodes (identity-taxonomy.md, Step 2, rule 5).
 # TODO: data=(); while IFS= read -r -d '' f; do data+=("$f"); done < <(find modules -name '*.ttl' ! -name '*-shapes.ttl' -print0)

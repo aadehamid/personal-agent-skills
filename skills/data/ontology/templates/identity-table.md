@@ -1,16 +1,10 @@
-<!-- Copy at Step 2 and keep it as the identity map. Rules: references/identity-taxonomy.md, "Step 2", and references/domain-model.md, rule 1 (the kind). A slug, once minted, never changes when the label does; renames go in the overlay columns. Delete every comment. -->
+<!-- Copy at Step 2, beside templates/identity-table.csv, which holds the rows of the identity map. Rules: references/identity-taxonomy.md, "Step 2", and references/domain-model.md, rule 1 (the kind). A slug, once minted, never changes when the label does; a rename fills the columns prior_label and rename_record. Delete every comment. -->
 
 # Identity table
 
 Base IRI: `<https://id.example.org/library/>` (policy 4; <record, or "ASSUMED, not yet answered (Q<n>)">).
 
-| IRI | Kind (concept, class, property, metadata property, code value, reference individual) | `skos:notation` | Slug source (local ID, or "minted <YYYY-MM-DD> from the label then") | Current label | Prior label (overlay) | Rename record |
-|---|---|---|---|---|---|---|
-| `lib:circulation` | concept | C | minted 2026-10-22 from "Circulation" | Circulation | | |
-| `lib:Loan` | class | | minted 2026-10-22 from "Loan" | Loan | | |
-| `lib:loanState` | property | | minted 2026-10-22 | loan state | | |
-| `lib:overdue` | code value (`lib:loan-state`) | LS-2 | lending system status code `OD` | Overdue | | |
-| <IRI> | <kind> | <notation> | <source> | <label> | <prior label, if renamed> | <record> |
+The nodes are in `identity-table.csv`, one row for each node.
 
 ## Source strings mapped to code values
 
