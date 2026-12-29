@@ -323,6 +323,8 @@ class Resume(ProjectCase):
                 code, told, report = self.steps(("ontology", 1, "done", {"proof": ["Q1", proof]}))
                 self.assertEqual((code, told[0]), (0, f"STEP ontology 1 done, PROOF IN DOUBT: {why}"))
                 self.assertEqual(report["steps"][0]["state"], "in doubt")
+        told = self.steps(("ontology", 1, "done", {"proof": ["A2", "Q2"]}))[1][0]
+        self.assertEqual(told, "STEP ontology 1 done, PROOF IN DOUBT: A2 is pending; Q2 is open, waiting on credit policy owner")
         self.write("sources/policy.md", b"Changed.\n")
         for proof, why in (("policy", "policy is changed"), ("C1", "C1 is stale"), ("Q1", "Q1's evidence changed")):
             with self.subTest(proof):

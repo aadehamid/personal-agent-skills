@@ -36,7 +36,7 @@ needs = ["C1", "A1", "Q1"]
 skill = "ontology"
 number = 1
 status = "done"
-proof = ["Q1"]
+proof = ["policies", "Q1"]
 
 [[step]]
 skill = "ontology"
@@ -54,6 +54,12 @@ reason = "Replace with why nothing here calls for it"
 id = "policy"
 role = "evidence"
 path = "sources/policy.md"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[[artifact]]
+id = "policies"
+role = "evidence"
+path = "policies.md"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 
 [[artifact]]
