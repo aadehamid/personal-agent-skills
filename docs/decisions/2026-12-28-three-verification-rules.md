@@ -16,7 +16,7 @@ Q67, in the same message, asked about one project whose formal check runs out of
 |---|---|
 | 1 | "Name the gates" in `guardrails.md`, step 5 |
 | 2 | "Test the control" and "Check correspondence" in `formal-verification.md` |
-| 3 | Not in the skill yet. Its pull request follows |
+| 3 | The three bullets on repeats, live services and turns under "One check script, run everywhere" in `guardrails.md` |
 
 ## Decision
 
