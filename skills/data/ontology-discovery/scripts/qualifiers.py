@@ -46,14 +46,14 @@ The reading of a claim is
   limits beside it    it holds none, and something beside it does
   no limit found      neither does. This does not show that the claim holds without conditions
 When text of the document was withheld the report says so, because it may hold a limit. For a
-file whose name ends in .html, .htm or .xhtml the console, not the report, says that tags and widths are read as words.
+file whose name ends in .html, .htm or .xhtml the console, not the report, says that tags and widths are read as words, unless that line would repeat restricted material.
 
 A claim's own words are compared with the sentences that it quotes from. to_review lists the cues not found in them:
   quoted                 first, the cues that the claim quotes itself
   beside its quotation   then those in the rest of a sentence that it quotes from
 The tool looks for the cue and does not know whether the claim says the same in other words: a person compares them. Of
 conditions, exceptions and negations it compares only the number, so another one can stand for the one that is lost. When
-some are missing and the claim quotes one of them, the line comes first. A
+the same limit stands several times and the claim gives it less often, the line is of the first kind if one of them is quoted. A
 word such as "from" or "effective" beside which no date could be read is not listed here, because nobody can tell whether it
 limits the claim. It stays among the limits to confirm, and with --claims the console counts those that a claim quotes.
 
@@ -502,9 +502,8 @@ def left_out(quotes, statement, exception, words):
     for key, found in places.items():
         if key[0] == "modality":
             found = [max(found, key=lambda f: f[0])]
-        # Of a condition, an exception or a negation only the number is compared, so nobody can tell which one is missing:
-        # one that is quoted then puts them all first.
-        held = sum(quoted for quoted, _ in found) > (0 if key in COUNTED else have[key])
+        # When some of them are missing, nobody can tell which: one that is quoted puts them all first.
+        held = any(quoted for quoted, _ in found)
         says = "; ".join(line for _, line in found)
         if len(found) > have[key]:
             out.append((held, (QUOTED if held else BESIDE) + (
@@ -769,12 +768,11 @@ def in_short(report):
 def run(args):
     if os.path.lexists(args.report):
         raise Invalid("the report path already exists; nothing is replaced")
-    sources = tc.read_sources(args.sources)
     report, page = examine(args.sources, args.cues, args.source, args.candidates, args.claims or args.claim or [],
                            args.authority, bool(args.claims))
     summary = console(report)
     tc.refuse_repeats("report", [*tc.strings(report), summary], page.names, page.runs)
-    notice = tc.page_notice([args.source], sources)
+    notice = tc.page_notice([args.source], {args.source: page.source})
     if not tc.repeated(summary + notice, page.names, page.runs):
         summary += notice
     ex.write_report(report, args.report, "--compare reads", "read fewer claims at once")

@@ -267,10 +267,14 @@ class Variants(Base):
                 lines = [x for x in Desk(self, line).claim(statement, "The clerk must sign if approved", (1, 1))[2]["to_review"] if "own words" in x]
                 self.assertEqual(len(lines), 1)
                 self.assertTrue(lines[0].startswith("the claim: quoted, but its own words give 1 of the 2 here: "), lines[0])
-        # An amount has a value of its own, so the one that is kept is the one that is quoted.
+        # Of two equal amounts too, nobody can tell which one the claim kept.
         line = "Pay 5 days after 5 days."
-        found = Desk(self, line).claim("Pay 5 days.", "Pay 5 days", (1, 1))[2]["to_review"]
-        self.assertTrue(any(x.startswith("the claim: beside its quotation, but its own words give 1 of the 2") for x in found), found)
+        for quote in ("Pay 5 days", "after 5 days"):
+            found = Desk(self, line).claim("Pay 5 days.", quote, (1, 1))[2]["to_review"]
+            self.assertTrue(any(x.startswith("the claim: quoted, but its own words give 1 of the 2") for x in found), found)
+        # What the claim quotes for its exception is quoted too.
+        found = Desk(self, "Pay. Refund 5 days.").claim("Pay.", "Pay", (1, 1), exception="Refund.", quote="Refund 5 days")[2]["to_review"]
+        self.assertTrue(any(x.startswith("the claim: quoted, but not found") and '"5 days"' in x for x in found), found)
 
     def test_a_date_word_without_a_date_is_nothing_that_a_claim_lost(self):
         line = "The clerk takes the form from the desk."
@@ -287,6 +291,9 @@ class Variants(Base):
                 code, out, report = desk.claim("The clerk must sign.", "The clerk must sign.", (2, 2))
                 self.assertEqual("NOTICE S1: a web page" in out, told)
                 self.assertNotIn("web page", json.dumps(report))
+                desk.source("R1", "closed.md", "Says count as words; record a copy of it.\n", access="restricted")
+                code, out, again = desk.claim("The clerk must sign.", "The clerk must sign.", (2, 2))
+                self.assertEqual(("NOTICE" in out, again["claims"]), (False, report["claims"]))
                 desk = Desk(self, "Words.", "The clerk must sign.", name=name)
                 self.assertEqual("NOTICE S1: a web page" in desk.claim("The clerk must sign.", "The clerk must sign.", (2, 2))[1], told)
 
