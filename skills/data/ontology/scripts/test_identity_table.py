@@ -96,8 +96,10 @@ class IdentityTable(unittest.TestCase):
                  row(kind="concept", iri=BASE + "b", notation="C1")),
                 ("version", "the scheme", row(**{**CODE, "scheme": BASE + "loan-state-v2"})),
                 *(("slug", "slug_source must be", row(slug_source=text)) for text in (
-                    "", "from the label", "minted from the label", "minted 2026-01-31", "source ID")),
+                    "", "from the label", "minted from the label", "minted 2026-01-31", "source ID",
+                    "source ID ; note", "source ID V2;", "source ID V2 ; note", "source ID V2;note", "source ID  V2")),
                 ("version", "looks like", row(iri=BASE + "v2", notation="V20", slug_source="source ID V2")),
+                ("version", "looks like", row(iri=BASE + "v2", notation="V2", slug_source="source ID V2 East")),
                 ("version", "looks like", row(iri=BASE + "v2/loan", notation="V2 Loan", slug_source="source ID V2 Loan")),
                 ("slug", "is no day", row(slug_source="minted 2026-02-30 from the label")),
                 ("label", "no label", row(label="")), ("label", "a rename needs both", row(prior_label="Lending")),
@@ -119,12 +121,14 @@ class IdentityTable(unittest.TestCase):
                 ("one notation in two schemes of concepts", [
                     row(kind="concept", iri=BASE + part, scheme=BASE + part + "-scheme", notation="C1") for part in ("a", "b")]),
                 ("one label for an activity and a class", [row(**{"from": "T1"}), row(iri=BASE + "loan", kind="concept", **{"from": "T1"})]),
-                ("a local ID that looks like a version", [row(iri=BASE + "10.2.1", notation="10.2.1", slug_source="source ID 10.2.1 of the process list")]),
+                ("a local ID that looks like a version", [row(iri=BASE + "10.2.1", notation="10.2.1", slug_source="source ID 10.2.1; of the process list")]),
                 *(("a local ID before a slash or a fragment", [row(iri=BASE + "1.2.3" + end, notation="1.2.3", slug_source="source ID 1.2.3")])
                   for end in ("/", "#record")),
                 ("a local ID in another case", [row(iri=BASE + "v2", notation="V2", slug_source="source ID V2")]),
                 ("a local ID with numbers", [row(iri=BASE + "a.1.2", notation="A.1.2", slug_source="source ID A.1.2"),
-                                                 row(iri=BASE + "lnd-1.2", notation="LND 1.2", slug_source="source ID LND 1.2 of the list")]),
+                                                 row(iri=BASE + "lnd-1.2", notation="LND 1.2", slug_source="source ID LND 1.2; of the list")]),
+                ("a source ID with a note after a semicolon", [row(iri=BASE + "v2", notation="V2", slug_source="source ID V2; East; list 1")]),
+                ("a single-character source ID with a note", [row(iri=BASE + "a", notation="A", slug_source="source ID A; list 1")]),
                 ("a name that a person looked at", [row(iri=BASE + "model-v2", note="Not a version: the product is called V2")]),
                 ("a scheme that a person looked at", [row(**{**CODE, "scheme": BASE + "states-v2", "note": "scheme not a version: a name"})]),
                 ("a source ID beside a minted notation", [row(**{**CODE, "slug_source": "source ID OD"})]),
@@ -136,7 +140,7 @@ class IdentityTable(unittest.TestCase):
 
     def test_the_base(self):
         for base, good in (("https://id.example.org#", True), ("https://id.example.org/library#", True), ("http://id.example.org/", True),
-                           ("https://id.example.org:8080/x/", True), ("https://id.example.org:bad/", False), ("https:///", False), ("https://[v1.a]/library/", True),
+                           ("https://id.example.org:8080/x/", True), ("https://id.example.org:/", True), ("https://id.example.org:bad/", False), ("https:///", False), ("https://[v1.a]/library/", True),
                            ("https://id.example.org/library/term-", True), ("https://[2001:db8::1]/library/", True), ("https://[:::]/", False), ("https://id!example.org/", True), ("HTTPS://id.example.org/x/", True),
                            ("https://id.example.org/v2/", True), ("urn:x:", False), ("", False)):
             with self.subTest(base):
