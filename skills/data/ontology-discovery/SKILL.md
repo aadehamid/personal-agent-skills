@@ -201,8 +201,9 @@ set `UV_PYTHON` to a compatible version for this session.
    every other `to_review` line is confirmed by a person or carried into your summary. With `--claims`, where nobody can
    read every line, this is enough instead: each `quoted` line is put back or has a person's reason; somebody who did not
    draft the claims has read at least 30 of the other lines, spread evenly over the report, or all when there are fewer;
-   where that sample shows a lost limit, all lines of its kind are read; and your summary gives the report's path, who
-   read the sample, what they found, and how many lines nobody read.
+   where that sample shows a lost limit, all lines of its kind are read; each lost limit that anybody found is put back or
+   has a person's reason; and your summary gives the report's path, who read the sample, what they found, and how many
+   lines nobody read. The limits in those lines stay unconfirmed: say so, and add it to the open points of the claims.
 10. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
    the caller and run it only after an explicit yes; it adds no action. Without it, write the transcript by hand,
    from `templates/interview-record.md` in ontology-engineering. Record the transcript as an `interview` source

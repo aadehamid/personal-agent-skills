@@ -51,7 +51,9 @@ is the code of a web page, whose tags and widths are read as words.
 A claim's own words are compared with the sentences that it quotes from. to_review lists the cues not found in them:
   quoted                 first, the cues that the claim quotes itself
   beside its quotation   then those in the rest of a sentence that it quotes from
-The tool looks for the cue and does not know whether the claim says the same in other words: a person compares them. A
+The tool looks for the cue and does not know whether the claim says the same in other words: a person compares them. Of
+conditions, exceptions and negations it compares only the number, so another one can stand for the one that is lost. When
+some are missing and the claim quotes one of them, the line comes first. A
 word such as "from" beside which no date could be read is not listed here. It stays among the limits to confirm.
 
 --compare shows two claims, such as a rule and its later version, from two reports (or one, twice): what limits each,
@@ -499,7 +501,10 @@ def left_out(quotes, statement, exception, words):
     for key, found in places.items():
         if key[0] == "modality":
             found = [max(found, key=lambda f: f[0])]
-        held, says = sum(quoted for quoted, _ in found) > have[key], "; ".join(line for _, line in found)
+        # Of a condition, an exception or a negation only the number is compared, so nobody can tell which one is missing:
+        # one that is quoted then puts them all first.
+        held = sum(quoted for quoted, _ in found) > (0 if key in COUNTED else have[key])
+        says = "; ".join(line for _, line in found)
         if len(found) > have[key]:
             out.append((held, (QUOTED if held else BESIDE) + (
                 f", but its own words give {have[key]} of the {len(found)} here: {says}" if have[key]
@@ -647,7 +652,7 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
             if name not in spans.setdefault(at, []):
                 spans[at].append(name)
         to_review += notes_of[c["id"]]
-    if tc.page_code(source, page.doc.text):
+    if tc.page_code(source, page.doc.text.split("\n"), set(page.hidden)):
         to_review.append(tc.PAGE_NOTE)
     limits, entries = page.sentences(), []
     for n, (span, names) in enumerate(sorted(spans.items()), 1):

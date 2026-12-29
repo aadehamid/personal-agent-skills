@@ -260,6 +260,18 @@ class Variants(Base):
                 self.assertEqual(kinds, sorted(kinds, reverse=True))
                 self.assertEqual(next(k for k, x in zip(kinds, lines) if "exception" in x), "quoted" if held else "beside its quotation")
 
+    def test_every_quotation_of_a_claim_counts_and_an_unclear_loss_comes_first(self):
+        line = "The clerk must sign if approved and if insured."
+        for statement in ("The clerk must sign if insured.", "The clerk must sign if approved."):
+            with self.subTest(statement):
+                lines = [x for x in Desk(self, line).claim(statement, "The clerk must sign if approved", (1, 1))[2]["to_review"] if "own words" in x]
+                self.assertEqual(len(lines), 1)
+                self.assertTrue(lines[0].startswith("the claim: quoted, but its own words give 1 of the 2 here: "), lines[0])
+        # An amount has a value of its own, so the one that is kept is the one that is quoted.
+        line = "Pay 5 days after 5 days."
+        found = Desk(self, line).claim("Pay 5 days.", "Pay 5 days", (1, 1))[2]["to_review"]
+        self.assertTrue(any(x.startswith("the claim: beside its quotation, but its own words give 1 of the 2") for x in found), found)
+
     def test_a_date_word_without_a_date_is_nothing_that_a_claim_lost(self):
         line = "The clerk takes the form from the desk."
         out, report = Desk(self, line).claim("The clerk takes the form.", line, (1, 1))[1:]
@@ -269,7 +281,8 @@ class Variants(Base):
         self.assertIn("quoted, but not found in its own words", Desk(self, line).claim("The clerk takes the form.", line, (1, 1))[1])
 
     def test_the_code_of_a_web_page_is_told(self):
-        for name, first, told in (("page.html", "Plain words.", True), ("page.md", "<!-- saved --> <!DOCTYPE html>", True),
+        for name, first, told in (("page.html", "Plain words.", False), ("page.html", "<p>Plain</p>", True),
+                                  ("page.md", "\ufeff<!DOCTYPE html>", True), ("page.md", "<!-- saved --> <!DOCTYPE html>", True),
                                   ("page.txt", "<html lang='en'>", True), ("note.md", "A <b>bold</b> word, and <html>.", False)):
             with self.subTest(name):
                 report = Desk(self, first, "> The clerk must sign.", name=name).read()[2]

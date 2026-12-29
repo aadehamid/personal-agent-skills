@@ -293,7 +293,37 @@ class Many(unittest.TestCase):
         code, out, _, report = self.trace(self.p.dir / "claims")
         self.assertEqual((code, [c["to_review"] for c in report["claims"]]), (0, [[], []]), out)
         self.assertEqual([[s.get("page_code") for s in c["sources"]] for c in report["claims"]], [[True], [None]])
-        self.assertEqual([x.split(": ")[0] for x in out.splitlines() if "code of a web page" in x], ["NOTICE S2"])
+        told = lambda out: [x.split(": ")[0] for x in out.splitlines() if "code of a web page" in x]
+        self.assertEqual(told(out), ["NOTICE S2"])
+        r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(self.sources), "--claim",
+                            str(self.p.dir / "claims/a.toml"), "--report", str(self.p.dir / "one.json"), "--quotations"],
+                           capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual((r.returncode, told(r.stdout)), (0, ["NOTICE S2"]))
+
+    def test_the_notice_on_a_web_page_tells_nothing_withheld_and_stops_nothing(self):
+        for i, first in enumerate(("<html>", "Private")):
+            self.p.source(f"P{i}", f"page{i}.md", f"{first}\nTwo approvals.\n", restricted_lines=[[1, 1]])
+            self.add(f"some/{i}.toml", f"C{i}", basis(source=f"P{i}", lines=(2, 2), quote="Two approvals."))
+        self.p.source("S2", "page.htm", "<p>Two approvals.</p>\n")
+        self.add("some/2.toml", "C2", basis(source="S2", lines=(1, 1), quote="<p>Two approvals.</p>"))
+        self.sources = self.p.write_sources()
+        code, out, _, report = self.trace(self.p.dir / "some")
+        self.assertEqual([[s.get("page_code") for s in c["sources"]] for c in report["claims"]], [[None], [None], [True]])
+        self.assertEqual((code, "NOTICE S2: " in out), (0, True), out)
+        self.p.source("R1", "closed.md", "Says code of a web page and more.\n", access="restricted")
+        self.sources = self.p.write_sources()
+        code, out, err, report = self.trace(self.p.dir / "some", report="again.json")
+        self.assertEqual((code, err, "NOTICE" in out), (0, "", False))
+        self.assertEqual(report["claims"][2]["sources"][0]["page_code"], True)
+
+    def test_which_files_are_the_code_of_a_web_page(self):
+        for name, text, is_one in (("a.md", "\ufeff<!DOCTYPE html>", True), ("a.md", "<?xml version='1.0'?>\n<!-- x -->\n<HTML lang='en'>", True),
+                                   ("a.md", "<html-guide>Note</html-guide>", False), ("a.html", "Plain words, 1 < 2.", False),
+                                   ("a.XHTML", "Words.\n<td>12</td>", True), ("a.md", "Words.\n<td>12</td>", False), ("a.md", "", False)):
+            with self.subTest(text):
+                self.assertEqual(tracer.page_code({"path": name}, text.split("\n"), set()), is_one)
+        self.assertFalse(tracer.page_code({"path": "a.html", "format": "word"}, ["<html>"], set()))
+        self.assertFalse(tracer.page_code({"path": "a.html"}, ["<html>", "Words."], {1}))
 
     def test_a_folder_gives_one_line_for_each_claim_and_a_total(self):
         self.add("claims/b.toml", "C2", disposition="disputed")

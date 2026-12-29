@@ -817,15 +817,24 @@ def unread_parts(sources, docs):
 
 
 # How a web page starts: a comment or an XML line may stand before its first tag.
-PAGE_START = re.compile(r"\s*(?:<\?xml[^>]*>\s*)?(?:<!--(?:(?!-->).)*-->\s*)*<(?:!doctype\s+html|html|head|body)\b", re.IGNORECASE | re.DOTALL)
+PAGE_START = re.compile(r"\ufeff?\s*(?:<\?xml[^>]*>\s*)?(?:<!--(?:(?!-->).)*-->\s*)*<(?:!doctype\s+html|html|head|body)(?=[\s>])",
+                        re.IGNORECASE | re.DOTALL)
+TAG = re.compile(r"</?[a-z][^<>]*>", re.IGNORECASE)
 PAGE_NOTE = ("the file is the code of a web page and was read as plain text, so tags, widths and ids count as words, and one "
              "sentence can run over several cells; record a copy of the page as text or PDF, and cite that")
 
 
-def page_code(source, start):
-    """Whether a source that is read as text is the code of a web page, by its name or by how it starts."""
-    return "format" not in source and bool(source["path"].lower().endswith((".html", ".htm", ".xhtml"))
-                                           or PAGE_START.match(start[:4096]))
+def page_code(source, lines, hidden):
+    """Whether a source that is read as text is the code of a web page: it starts as one, or its name ends as one and a tag
+    stands in it. Only lines that may be read count, so the answer tells nothing of a withheld line. lines: the text of each
+    line, or None; hidden: the numbers of the lines that are withheld."""
+    if "format" in source:
+        return False
+    before = min(hidden, default=len(lines) + 1)
+    if PAGE_START.match(" ".join(line or "" for line in lines[:min(before - 1, 200)])[:4096]):
+        return True
+    return source["path"].lower().endswith((".html", ".htm", ".xhtml")) and any(
+        TAG.search(line) for n, line in enumerate(lines, 1) if line and n not in hidden)
 
 
 def discard(path, what):
@@ -937,7 +946,8 @@ def build(claim, sources, docs, runs):
         left_out = documents.leftovers(docs[sid].reading) if docs[sid].reading else []
         if left_out:
             to_review.append(f"{sid}: parts of the file were not read ({'; '.join(left_out)}); look at them in the file")
-    code = {sid for sid in {item["locator"]["source"] for item in shown} if page_code(sources[sid], docs[sid].text(1, 200))}
+    code = {sid for sid in {item["locator"]["source"] for item in shown}
+            if page_code(sources[sid], docs[sid].lines, {n for a, b in sources[sid]["ranges"] for n in range(a, b + 1)})}
     return {
         "packet": PACKET_VERSION,
         "claim": {"id": claim["id"], "status": "proposed", "statement": claim["statement"],
@@ -1052,7 +1062,7 @@ def console(packet):
                 if "text_at_locator" in item:
                     lines.append(f"  text at the cited lines: \"{item['text_at_locator']}\"")
     lines += [f"TO REVIEW {line}" for line in packet["to_review"]]
-    return "".join(visible(line) + "\n" for line in lines) + page_notice([packet])
+    return "".join(visible(line) + "\n" for line in lines)
 
 
 def visible(line):
@@ -1093,8 +1103,7 @@ def page_notice(packets):
 def total(packets):
     every, bad = sum(len(passages(p)) for p in packets), sum(len(unverified(p)) for p in packets)
     waiting = sum(bool(p["to_review"]) for p in packets)
-    return page_notice(packets) + (
-            f"TOTAL {len(packets)} claim{'s' * (len(packets) != 1)}: {every - bad} of {every} quotations verified; "
+    return (f"TOTAL {len(packets)} claim{'s' * (len(packets) != 1)}: {every - bad} of {every} quotations verified; "
             f"{waiting} with something for a person to settle\n")
 
 
@@ -1187,6 +1196,9 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
     text = "".join([*lines, *kept]) + last
     if repeated(text, names, runs):
         text = "".join(lines) + last
+    # Nor does the notice: the report holds page_code all the same.
+    if not repeated(text + page_notice(packets), names, runs):
+        text += page_notice(packets)
     write_new(report_path, report)
     return (1 if any(unverified(p) if quotations else p["to_review"] for p in packets) else 0), text
 
