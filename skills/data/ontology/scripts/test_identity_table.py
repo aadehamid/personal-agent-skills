@@ -136,12 +136,24 @@ class IdentityTable(unittest.TestCase):
 
     def test_the_base(self):
         for base, good in (("https://id.example.org#", True), ("https://id.example.org/library#", True), ("http://id.example.org/", True),
-                           ("https://id.example.org:8080/x/", True), ("https://id.example.org:bad/", False), ("https:///", False), ("https://id.example.org", False),
+                           ("https://id.example.org:8080/x/", True), ("https://id.example.org:bad/", False), ("https:///", False), ("https://[v1.a]/library/", True),
                            ("https://id.example.org/library/term-", True), ("https://[2001:db8::1]/library/", True), ("https://[:::]/", False), ("https://id!example.org/", True), ("HTTPS://id.example.org/x/", True),
                            ("https://id.example.org/v2/", True), ("urn:x:", False), ("", False)):
             with self.subTest(base):
                 code, out, err = self.run_tool(self.table(row(iri=base + "Loan")), "--base", base)
                 self.assertEqual((code, "Traceback" in err), (0 if good else 2, False), out + err)
+
+    def test_a_base_that_is_only_a_host(self):
+        for iri, code in (("https://id.example.org/Loan", 0), ("https://id.example.org#Loan", 0), ("https://id.example.org.other.example/Loan", 1),
+                          ("https://id.example.org", 1)):
+            with self.subTest(iri):
+                self.assertEqual(self.run_tool(self.table(row(iri=iri)), "--base", "https://id.example.org")[0], code)
+
+    def test_a_large_glossary_is_read(self):
+        more = self.glossary("T1")
+        with open(more[1], "a", encoding="utf-8") as f:
+            f.write("# " + "x" * (1 << 20) + "\n")
+        self.assertEqual(self.fails(row(**{"from": "T1"}), more=more), [])
 
     def test_the_header_is_exact(self):
         self.assertIn("the first line must be", self.fails(row(), header=tool.COLUMNS[::-1])[0])
@@ -187,14 +199,14 @@ class IdentityTable(unittest.TestCase):
     def test_a_table_with_very_many_failures_stops(self):
         path = self.dir / "many.csv"
         path.write_text(HEADER + "\n" + "x\n" * 5000, encoding="utf-8")
-        out = self.run_tool(path, "--base", BASE)[1].splitlines()
-        self.assertEqual((len(out), out[-1]), (1001, "FAIL columns: stopped after 1000 failures"))
-        path.write_text(HEADER + "\n" + "x\n" * (tool.LINES + 1), encoding="utf-8")
+        code, out, err = self.run_tool(path, "--base", BASE)
+        self.assertEqual((code, len(out.splitlines()), err), (1, 1000, "more than 1000 failures\n"))
+        path.write_text(HEADER + "\n" + "x\n" * (tool.LINES - 1) + "x", encoding="utf-8")
         self.assertEqual(self.run_tool(path, "--base", BASE)[0], 2)
         path.write_text(HEADER + '\n"' + "\n" * (tool.LINES + 1) + '"\n', encoding="utf-8")
         self.assertEqual(self.run_tool(path, "--base", BASE)[0], 2)
         out = self.run_tool(self.table(row(**{"from": "X " * 5000 + "X"})), "--base", BASE, *self.glossary("T1"))[1].splitlines()
-        self.assertEqual(len(out), 1001)
+        self.assertEqual(len(out), 1000)
 
     def test_a_table_that_excel_saved_is_read(self):
         path = self.dir / "excel.csv"

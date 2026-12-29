@@ -47,8 +47,8 @@ is the right one, whether two IRIs mean one thing, whether what slug_source or a
 the build finds a node by its label. When the base itself looks like a version it says so in a NOTE and goes on: the owner
 decided the base (policy 4).
 
-It reads a table of up to 16 MiB and 200,000 lines, with at most 131,072 characters in a cell, and a glossary of up to 1 MiB,
-as glossary.py does. It writes nothing, uses no network, and prints at most 1,000 failures. Exit 0 when the table passes, 1 when a check fails (one line for each failure),
+It reads files of up to 16 MiB, and a table of up to 200,000 lines with at most 131,072 characters in a cell. It writes
+nothing, uses no network, and prints at most 1,000 failures. Exit 0 when the table passes, 1 when a check fails (one line for each failure),
 2 when a file cannot be read or the arguments are wrong.
 """
 import argparse
@@ -65,7 +65,7 @@ import tomllib
 
 COLUMNS = ["iri", "kind", "scheme", "notation", "slug_source", "label", "prior_label", "rename_record", "from", "note"]
 KINDS = ("concept", "class", "property", "metadata property", "code value", "reference individual", "left out")
-TABLE_LIMIT, GLOSSARY_LIMIT, LINES, FAILURES = 16 << 20, 1 << 20, 200_000, 1000
+LIMIT, LINES, FAILURES = 16 << 20, 200_000, 1000   # LIMIT is what glossary.py takes
 CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 # RFC 3987, section 2.2: ucschar, and the private characters that only a query may hold.
@@ -73,10 +73,10 @@ WIDE = "\u00a0-\ud7ff\uf900-\ufdcf\ufdf0-\uffef" + "".join(
     f"{chr(plane * 0x10000 + (0x1000 if plane == 14 else 0))}-{chr(plane * 0x10000 + 0xfffd)}" for plane in range(1, 15))
 PRIVATE = "\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd"
 CHAR = rf"[A-Za-z0-9._~!$&'()*+,;=:@{WIDE}-]|%[0-9A-Fa-f]{{2}}"
-HOST = rf"(?:(?:[A-Za-z0-9._~!$&'()*+,;={WIDE}-]|%[0-9A-Fa-f]{{2}})+|\[(?P<six>[0-9A-Fa-f:.]+)\])"
+HOST = rf"(?:(?:[A-Za-z0-9._~!$&'()*+,;={WIDE}-]|%[0-9A-Fa-f]{{2}})+|\[(?P<six>[0-9A-Fa-f:.]+)\]|\[[vV][0-9A-Fa-f]+\.[A-Za-z0-9._~!$&'()*+,;=:-]+\])"
 START = rf"[Hh][Tt][Tt][Pp][Ss]?://{HOST}(?::[0-9]+)?"
 IRI = re.compile(rf"{START}(?:/(?:{CHAR}|/)*)?(?:\?(?:{CHAR}|[/?{PRIVATE}])*)?(?:#(?:{CHAR}|[/?])*)?")
-BASE = re.compile(rf"{START}[/?#].*")
+ONLY_HOST = re.compile(START)
 
 VERSION = re.compile(r"(?:^|[-_.])(?:v[-_.]?\d|\d+\.\d|\d{4}-\d{2}(?!\d))", re.IGNORECASE)
 NOT_A_VERSION = re.compile(r"(?<!scheme )not a version: *\S", re.IGNORECASE)
@@ -89,16 +89,16 @@ class Unreadable(Exception):
     """A file that cannot be read, or arguments that make no sense."""
 
 
-def read_text(path, limit):
+def read_text(path):
     # One message for every cause, because the systems name the causes differently.
-    fault = Unreadable(f"cannot read {path!r}: it must be a regular file of UTF-8 text of at most {limit} bytes")
+    fault = Unreadable(f"cannot read {path!r}: it must be a regular file of UTF-8 text of at most {LIMIT} bytes")
     try:
         # Without O_NONBLOCK, opening a named pipe that nobody writes to would wait for ever.
         with open(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)), "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 raise fault
-            data = f.read(limit + 1)
-        if len(data) > limit:
+            data = f.read(LIMIT + 1)
+        if len(data) > LIMIT:
             raise fault
         return data.decode("utf-8")
     except (OSError, ValueError):   # a path or bytes that are not text raise a ValueError
@@ -107,8 +107,8 @@ def read_text(path, limit):
 
 def read_table(path):
     """Each row of the table with the line that it ends on. An empty line is a row without cells."""
-    text = read_text(path, TABLE_LIMIT).removeprefix("\ufeff")   # Excel starts a CSV file with this mark
-    if max(text.count("\n"), text.count("\r")) > LINES:
+    text = read_text(path).removeprefix("\ufeff")   # Excel starts a CSV file with this mark
+    if max(text.count("\n"), text.count("\r")) + (text[-1:] not in "\r\n") > LINES:
         raise Unreadable(f"{path!r} has more than {LINES} lines")
     reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     try:
@@ -120,7 +120,7 @@ def read_table(path):
 def read_glossary(path):
     """The ids of a glossary's entries, in order, as the keys of a dict."""
     try:
-        data = tomllib.loads(read_text(path, GLOSSARY_LIMIT))
+        data = tomllib.loads(read_text(path))
     except (ValueError, RecursionError) as exc:   # tomllib gives more than its own error for a damaged file
         raise Unreadable(f"cannot read {path!r}: {type(exc).__name__}") from None
     entries = data.get("entry")
@@ -144,7 +144,7 @@ def iri_fault(iri, base):
     """What is wrong with an IRI of this build, or None."""
     if not well_formed(iri):
         return "is no well-formed http or https IRI"
-    if not iri.startswith(base):
+    if not iri.startswith(base) or ONLY_HOST.fullmatch(base) and iri[len(base):][:1] not in tuple("/?#"):
         return "does not start with the base"
     if not iri[len(base):].strip("/#?"):
         return "has nothing after the base"
@@ -204,8 +204,8 @@ def check(rows, base, entries=None):
         def fail(name, message, line=line):
             fails.append((name, f"line {line}: {message}"))
 
-        if len(fails) >= FAILURES:
-            return fails[:FAILURES] + [("columns", f"stopped after {FAILURES} failures")], kinds
+        if len(fails) > FAILURES:
+            return fails, kinds
         if fault := row_fault(cells):
             fail("columns", fault)
             continue
@@ -259,8 +259,6 @@ def check(rows, base, entries=None):
     for entry in entries or ():
         if entry not in nodes and entry not in left:
             fails.append(("glossary", f"the entry '{entry}' has no row"))
-    if len(fails) > FAILURES:
-        fails[FAILURES:] = [("columns", f"stopped after {FAILURES} failures")]
     return fails, kinds
 
 
@@ -271,8 +269,8 @@ def main(argv=None):
     parser.add_argument("--glossary")
     args = parser.parse_args(argv)
     try:
-        if not well_formed(args.base) or not BASE.fullmatch(args.base):
-            raise Unreadable("--base must be a well-formed http or https IRI that goes on after its host")
+        if not well_formed(args.base):
+            raise Unreadable("--base must be a well-formed http or https IRI")
         entries = read_glossary(args.glossary) if args.glossary is not None else None
         fails, kinds = check(read_table(args.table), args.base, entries)
     except Unreadable as exc:
@@ -280,10 +278,10 @@ def main(argv=None):
         return 2
     if versioned(re.sub("^[^:]+://[^/?#]+", "", args.base)):
         print("NOTE the base looks like it holds a version or a date; the owner decides on the base")
-    for name, message in fails:
+    for name, message in fails[:FAILURES]:
         print(f"FAIL {name}: {message}")
     if fails:
-        print(f"{len(fails)} failure(s)", file=sys.stderr)
+        print(f"more than {FAILURES} failures" if len(fails) > FAILURES else f"{len(fails)} failure(s)", file=sys.stderr)
         return 1
     print("identity table passes: " + ", ".join(f"{kinds[k]} {k}" for k in KINDS if kinds[k]))
     return 0
