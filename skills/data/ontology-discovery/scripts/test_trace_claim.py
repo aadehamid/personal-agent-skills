@@ -284,6 +284,50 @@ class Many(unittest.TestCase):
         path = self.p.dir / report
         return r.returncode, r.stdout, r.stderr, json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
+    def test_a_web_page_is_named_once_and_nothing_to_settle(self):
+        self.p.source("S2", "page.HTML", "<td width=12>Two approvals.</td>\n")
+        self.p.source("S3", "uncited.htm", "Words.\n")
+        self.sources = self.p.write_sources()
+        self.add("claims/a.toml", "C1", basis(source="S2", lines=(1, 1), quote="<td width=12>Two approvals.</td>"))
+        self.add("claims/b.toml", "C2")
+        code, out, _, report = self.trace(self.p.dir / "claims")
+        self.assertEqual((code, [c["to_review"] for c in report["claims"]]), (0, [[], []]), out)
+        told = lambda out: [x.split(": ")[0] for x in out.splitlines() if "a web page" in x]
+        self.assertEqual((told(out), "web page" in json.dumps(report)), (["NOTICE S2"], False))
+        r = subprocess.run([sys.executable, str(HERE / "trace_claim.py"), "--sources", str(self.sources), "--claim",
+                            str(self.p.dir / "claims/a.toml"), "--report", str(self.p.dir / "one.json"), "--quotations"],
+                           capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual((r.returncode, told(r.stdout)), (0, ["NOTICE S2"]))
+        # The notice never stops a report: a line that would repeat restricted material is not printed.
+        self.p.source("R1", "closed.md", "Says count as words; record a copy of it.\n", access="restricted")
+        self.sources = self.p.write_sources()
+        code, out, err, again = self.trace(self.p.dir / "claims", report="again.json")
+        self.assertEqual((code, err, told(out), again), (0, "", [], report))
+
+    def test_a_web_page_that_is_missing_is_not_said_to_be_read(self):
+        self.p.source("S2", "page.html", "Two approvals.\n")
+        self.sources = self.p.write_sources()
+        (self.p.dir / "page.html").unlink()
+        self.add("claims/a.toml", "C1", basis(source="S2", lines=(1, 1), quote="Two approvals."))
+        code, out, _, report = self.trace(self.p.dir / "claims")
+        self.assertEqual((code, report["claims"][0]["basis"][0]["status"]), (1, "unresolved"))
+        self.assertIn("NOTICE S2: a web page by its file name; it is treated as plain text", out)
+        self.assertNotIn("read as plain text", out)
+
+    def test_a_web_page_whose_cited_line_is_withheld_is_not_named(self):
+        self.p.source("S2", "page.html", "Open.\nSecret margin table.\n", restricted_lines=[[2, 2]])
+        self.sources = self.p.write_sources()
+        self.add("claims/a.toml", "C1", basis(), basis(source="S2", lines=(2, 2), quote="Secret margin table."))
+        out, _, report = self.trace(self.p.dir / "claims")[1:]
+        self.assertEqual((report["claims"][0]["withheld"], [s["id"] for s in report["claims"][0]["sources"]]), (1, ["S1"]))
+        self.assertNotIn("S2", out)
+
+    def test_a_web_page_is_known_by_its_name_alone(self):
+        for source, told in (({"path": "a.html"}, True), ({"path": "b/a.XHTML"}, True), ({"path": "a.htm"}, True), ({"path": "a.md"}, False),
+                             ({"path": "html"}, False), ({"path": "a.html", "format": "word"}, False)):
+            with self.subTest(source):
+                self.assertEqual(bool(tracer.page_notice(["S"], {"S": source})), told)
+
     def test_a_folder_gives_one_line_for_each_claim_and_a_total(self):
         self.add("claims/b.toml", "C2", disposition="disputed")
         self.add("claims/a.toml", "C1")

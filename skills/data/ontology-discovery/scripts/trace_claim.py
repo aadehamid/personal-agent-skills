@@ -88,6 +88,11 @@ the files of a folder by name. The console prints one line for each claim, one f
 each passage that is not verified, one for each claim that is named and not in the run (without the lines that would repeat restricted material), and a total; what a person must settle is in the report. If any claim is not
 valid, the errors of all of them are listed and nothing is written.
 
+A web page is read as plain text, so tags, widths and ids count as words. The console names each source of the report whose
+file name ends in .html, .htm or .xhtml, once, unless that line would repeat restricted material. This is a notice: it is in
+no report and changes no exit code, because the quotations were compared with the file as it is. A page saved under another
+name is not noticed.
+
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
 1 the packet is written and lists what the reviewer must settle (to_review); 2 invalid input, an existing report,
 restricted material that cannot be checked, or a claim that repeats restricted material: nothing is written (if the
@@ -812,6 +817,17 @@ def unread_parts(sources, docs):
                if withheld_whole(s, sources) or s["ranges"])
 
 
+# Web pages are known by the file's name alone: anything read in the file could tell something of a line that is withheld.
+PAGE_NAMES = (".html", ".htm", ".xhtml")
+
+
+def page_notice(ids, sources):
+    """One line that names the sources whose file is a web page read as plain text, or nothing."""
+    pages = sorted(sid for sid in ids if "format" not in sources[sid] and sources[sid]["path"].lower().endswith(PAGE_NAMES))
+    return (f"NOTICE {', '.join(pages)}: a web page by its file name; it is treated as plain text, so any tags, widths and ids in it "
+            "count as words; record a copy of the page as text or PDF, and cite that\n") if pages else ""
+
+
 def discard(path, what):
     """Remove a file this run created, and say whether it is gone, without naming the path."""
     try:
@@ -1162,6 +1178,10 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
     text = "".join([*lines, *kept]) + last
     if repeated(text, names, runs):
         text = "".join(lines) + last
+    # Nor does the notice.
+    notice = page_notice({s["id"] for p in packets for s in p["sources"]}, sources)
+    if not repeated(text + notice, names, runs):
+        text += notice
     write_new(report_path, report)
     return (1 if any(unverified(p) if quotations else p["to_review"] for p in packets) else 0), text
 
