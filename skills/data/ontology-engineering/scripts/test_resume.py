@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,7 @@ import unittest
 from unittest import mock
 
 import resume
-from project_state import run_digest, stale_checks
+from project_state import SKILL_STEPS, run_digest, stale_checks
 
 HERE = Path(__file__).resolve().parent
 
@@ -45,7 +46,7 @@ def toml_record(record):
              or (isinstance(v, list) and not all(isinstance(i, dict) for i in v))]
     if isinstance(record.get("next"), dict):
         lines += ["", "[next]"] + [f"{k} = {toml_value(v)}" for k, v in record["next"].items()]
-    for section in ("artifact", "decision", "approval", "check"):
+    for section in ("artifact", "decision", "approval", "check", "step"):
         for table in record.get(section, []):
             if isinstance(table, dict):
                 lines += ["", f"[[{section}]]"] + [f"{k} = {toml_value(v)}" for k, v in table.items()]
@@ -290,6 +291,52 @@ class Resume(ProjectCase):
         self.assertEqual(report["next"]["status"], "blocked")
         self.assertEqual(report["next"]["reasons"],
                          ["C2 is fail", "A2 is pending", "Q2 is open, waiting on credit policy owner"])
+
+    def steps(self, *rows):
+        self.record["step"] = [dict(zip(("skill", "number", "status"), row[:3])) | (row[3] if len(row) > 3 else {}) for row in rows]
+        self.save()
+        code, out, report = self.resume()
+        return code, [x for x in out.splitlines() if x.startswith("STEP")], report
+
+    def test_a_record_without_steps_says_so(self):
+        code, told, report = self.steps()
+        self.assertEqual((code, len(told), report["steps"]), (0, 1, []))
+        self.assertIn("none recorded", told[0])
+
+    def test_steps_that_are_open_skipped_or_not_listed_are_told_before_the_next_action(self):
+        code, told, report = self.steps(
+            ("rdf-store", 2, "not-applicable", {"reason": "no blank nodes"}), ("rdf-store", 1, "done", {"proof": ["Q1", "C2", "A1", "policy"]}),
+            ("rdf-store", 4, "skipped", {"reason": "no store yet"}), ("rdf-store", 3, "open"), ("rdf-store", 5, "open", {"reason": "waits"}))
+        self.assertEqual((code, told), (0, [
+            "STEP rdf-store 3 open", "STEP rdf-store 4 skipped: no store yet", "STEP rdf-store 5 open: waits",
+            "STEP rdf-store 6, 7 NOT LISTED",
+            "STEPS rdf-store: 1 done, 2 open, 1 skipped, 1 not-applicable, 2 not listed"]))
+        self.assertEqual(report["steps_not_listed"], {"rdf-store": [6, 7]})
+        out = self.resume()[1].splitlines()
+        self.assertLess(max(i for i, x in enumerate(out) if x.startswith("STEP")), next(i for i, x in enumerate(out) if x.startswith("NEXT")))
+
+    def test_a_done_step_is_in_doubt_when_its_proof_does_not_hold(self):
+        for proof, why in (("A2", "A2 is pending"), ("Q2", "Q2 is open, waiting on credit policy owner")):
+            with self.subTest(proof):
+                code, told, report = self.steps(("ontology", 1, "done", {"proof": ["Q1", proof]}))
+                self.assertEqual((code, told[0]), (0, f"STEP ontology 1 done, PROOF IN DOUBT: {why}"))
+                self.assertEqual(report["steps"][0]["state"], "in doubt")
+        self.write("sources/policy.md", b"Changed.\n")
+        for proof, why in (("policy", "policy is changed"), ("C1", "C1 is stale"), ("Q1", "Q1's evidence changed")):
+            with self.subTest(proof):
+                self.assertIn(why, self.steps(("ontology", 1, "done", {"proof": [proof]}))[1][0])
+        self.record["check"][0]["result"] = "fail"
+        self.write("sources/policy.md", self.FILES["sources/policy.md"])
+        self.assertIn("C1 is fail", self.steps(("ontology", 1, "done", {"proof": ["C1"]}))[1][0])
+
+    def test_the_known_steps_are_those_of_each_skill(self):
+        for skill, (low, high) in SKILL_STEPS.items():
+            with self.subTest(skill):
+                body = (HERE.parents[1] / skill / "SKILL.md").read_text(encoding="utf-8")
+                section = re.search(r"^## The steps\n(.*?)(?=^## |\Z)", body, re.MULTILINE | re.DOTALL).group(1)
+                self.assertEqual([int(n) for n in re.findall(r"^(\d+)\. ", section, re.MULTILINE)], list(range(low, high + 1)))
+        template = (HERE.parent / "templates" / "project.toml").read_text(encoding="utf-8")
+        self.assertIn("steps to record: " + ", ".join(SKILL_STEPS) + ".", " ".join(template.replace("\n# ", " ").split()))
 
     def test_the_template_is_a_valid_record(self):
         empty = self.root / "empty"
@@ -549,6 +596,9 @@ class InvalidRecords(ProjectCase):
         def artifact(i, **changes):
             return lambda r: r["artifact"][i].update(changes)
 
+        def step(**changes):
+            return {"skill": "ontology", "number": 1, "status": "open", **changes}
+
         def drop(section, i, key):
             return lambda r: r[section][i].pop(key)
 
@@ -613,6 +663,19 @@ class InvalidRecords(ProjectCase):
             ("next without needs", "needs", lambda r: r["next"].pop("needs")),
             ("needs an invalid id", "needs", lambda r: r["next"].update(needs=["a b"])),
             ("list as table", "table", lambda r: r.update(next=["a"])),
+            *((name, needle, lambda r, rows=rows: r.update(step=rows)) for name, needle, rows in (
+                ("a step of no known skill", "skill must be", [step(skill="ontology-lifecycle")]),
+                ("a step without a skill", "skill must be", [{"number": 1, "status": "open"}]),
+                ("a step past the last", "0 to 12", [step(number=13)]), ("a step before the first", "0 to 12", [step(number=-1)]),
+                ("a step number as text", "number", [step(number="1")]), ("a step number as a truth value", "number", [step(number=True)]),
+                ("a step twice", "twice", [step(), step()]), ("an unknown step status", "status", [step(status="finished")]),
+                ("a step key nobody knows", "unknown key", [step(owner="x")]), ("skipped without a reason", "reason", [step(status="skipped")]),
+                ("not applicable without a reason", "reason", [step(status="not-applicable")]),
+                ("done without a proof", "needs a proof", [step(status="done")]), ("done with an empty proof", "needs a proof", [step(status="done", proof=[])]),
+                ("a proof nobody recorded", "unknown", [step(status="done", proof=["Z9"])]),
+                ("memory as a proof", "memory", [step(status="done", proof=["notes"])]),
+                ("a proof of an open step", "only a done step", [step(proof=["C1"])]),
+                ("a line break in a reason", "one line", [step(reason="a\nNEXT ready: deploy")]))),
         ]
         for name, needle, change in cases:
             with self.subTest(name):

@@ -8,7 +8,8 @@ by relative path and sha256, and records its decisions, approvals, checks and ne
 every file again, then reports the approved baseline, the next action and whether it is ready, the open
 decisions, the unresolved approvals, every result a changed or missing file or a changed check run has made stale,
 and every accepted decision whose evidence has changed. It prints each check's run digest, which a check that
-runs after it records in its after table. It changes no file it reads and uses no network, clock or memory
+runs after it records in its after table. Of the steps of the skills it prints each one that is open, skipped, not listed,
+or done with a proof that does not hold now; the report holds all of them. It changes no file it reads and uses no network, clock or memory
 store, so the same record and files give the same report on any host.
 
 --summary writes what a memory store may keep about this resume. --memory compares such a summary with the
@@ -19,7 +20,7 @@ check's report, a memory locator) is a locator for people: resume.py never opens
 record checked, list it as an evidence artifact and name it in the decision's evidence.
 
 Exit 0: every file matches the record and every recorded result is current (the next action may still
-        wait on a check that failed, a pending approval or an open decision).
+        wait on a check that failed, a pending approval or an open decision, and steps may be open or skipped).
 Exit 1: a file's digest differs from the record's or the file is missing; a check is stale (an input no
         longer has the digest it ran on, or a check it ran after has another run digest now); an approval is
         stale (its file no longer has the approved digest); or an accepted decision's evidence no longer
@@ -55,8 +56,8 @@ import unicodedata
 
 sys.dont_write_bytecode = True   # importing them must write no __pycache__ beside the scripts
 from portable import Folder, READ_FLAGS, WINDOWS  # noqa: E402
-from project_state import (CHECK_RESULTS, NEXT_STATUSES, ROLES, SUMMARY_FIELDS, SUMMARY_VERSION,  # noqa: E402
-                           assess, reconcile, summary, topological)
+from project_state import (CHECK_RESULTS, NEXT_STATUSES, ROLES, SKILL_STEPS, STEP_STATUSES, SUMMARY_FIELDS,  # noqa: E402
+                           SUMMARY_VERSION, assess, reconcile, summary, topological)
 
 RECORD_VERSION = "ontology-project/1"
 REPORT_VERSION = "ontology-project-resume/1"
@@ -183,7 +184,7 @@ def read_record(path, folder_fd=None):
         data = tomllib.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, ValueError) as exc:
         raise Invalid(f"cannot read record {path}: {exc}") from None
-    only(data, ("project", "name", "artifact", "decision", "approval", "check", "next"), "the record")
+    only(data, ("project", "name", "artifact", "decision", "approval", "check", "step", "next"), "the record")
     if data.get("project") != RECORD_VERSION:
         raise Invalid(f"the record's project must be {RECORD_VERSION!r}, got {shown(data.get('project'))}")
     text(data, "name", "the record", required=False)
@@ -293,6 +294,33 @@ def read_record(path, folder_fd=None):
     except ValueError as exc:
         raise Invalid(str(exc)) from None
 
+    steps, first = [], {}
+    for i, s in enumerate(tables(data, "step"), 1):
+        where = f"step table #{i}"
+        only(s, ("skill", "number", "status", "reason", "proof"), where)
+        if not isinstance(s.get("skill"), str) or s["skill"] not in SKILL_STEPS:
+            raise Invalid(f"{where}: skill must be one of {', '.join(SKILL_STEPS)}")
+        low, high = SKILL_STEPS[s["skill"]]
+        number = s.get("number")
+        if type(number) is not int or not low <= number <= high:
+            raise Invalid(f"{where}: number must be a step of {s['skill']}, {low} to {high}")
+        if first.setdefault((s["skill"], number), i) != i:
+            raise Invalid(f"{where}: step {number} of {s['skill']} is recorded twice")
+        if s.get("status") not in STEP_STATUSES:
+            raise Invalid(f"{where}: status must be one of {', '.join(STEP_STATUSES)}")
+        reason = text(s, "reason", where, required=s["status"] in ("skipped", "not-applicable"))
+        proof = id_list(s, "proof", where)
+        for ref in proof:
+            if seen.get(ref) == "artifact":
+                artifact_ref(ref, where)
+            elif ref not in seen:
+                raise Invalid(f"{where}: proof names unknown {ref}")
+        if s["status"] == "done" and not proof:
+            raise Invalid(f"{where}: a done step needs a proof: the id of a file, check, approval or decision")
+        if s["status"] != "done" and proof:
+            raise Invalid(f"{where}: only a done step has a proof")
+        steps.append({"skill": s["skill"], "number": number, "status": s["status"], "reason": reason, "proof": proof})
+
     nxt = data.get("next")
     if not isinstance(nxt, dict):
         raise Invalid("the record needs a [next] table with action and needs")
@@ -302,7 +330,7 @@ def read_record(path, folder_fd=None):
         if seen.get(need) not in ("check", "approval", "decision"):
             raise Invalid(f"[next]: needs names {need}, which is {'an artifact' if need in role else 'unknown'};"
                           " it needs checks, approvals or decisions")
-    record = {"artifacts": artifacts, "decisions": decisions, "approvals": approvals, "checks": checks,
+    record = {"artifacts": artifacts, "decisions": decisions, "approvals": approvals, "checks": checks, "steps": steps,
               "next": {"action": text(nxt, "action", "[next]"), "needs": needs}}
     return raw, record, record_file
 
@@ -653,6 +681,23 @@ def write_outputs(outputs, files):
             out.close()
 
 
+def step_lines(found):
+    """The steps of the skills that somebody has to look at, and one line of counts for each skill."""
+    if not found["steps"]:
+        yield "STEPS none recorded: nothing here says which steps of the skills were done, skipped or left open"
+    for skill, unlisted in found["steps_not_listed"].items():
+        rows = [s for s in found["steps"] if s["skill"] == skill]
+        for s in rows:
+            if s["state"] == "in doubt":
+                yield f"STEP {skill} {s['number']} done, PROOF IN DOUBT: {'; '.join(s['reasons'])}"
+            elif s["state"] in ("open", "skipped"):
+                yield f"STEP {skill} {s['number']} {s['state']}" + (f": {s['reason']}" if s["reason"] else "")
+        if unlisted:
+            yield f"STEP {skill} {', '.join(map(str, unlisted))} NOT LISTED"
+        counts = [(state, sum(s["state"] == state for s in rows)) for state in ("done", "in doubt", "open", "skipped", "not-applicable")]
+        yield f"STEPS {skill}: " + ", ".join(f"{n} {state}" for state, n in [*counts, ("not listed", len(unlisted))] if n)
+
+
 def lines(record_sha256, found, memory):
     b = found["baseline"]
     yield f"RECORD sha256 {record_sha256}"
@@ -677,6 +722,7 @@ def lines(record_sha256, found, memory):
             yield f"DECISION {d['id']} accepted" + (
                 f"; REVIEW: its evidence changed since: {', '.join(d['evidence_changed'])}"
                 if d["evidence_changed"] else "")
+    yield from step_lines(found)
     n = found["next"]
     yield f"NEXT {n['status']}: {n['action']}" + (f" ({'; '.join(n['reasons'])})" if n["reasons"] else "")
     if memory is not None:

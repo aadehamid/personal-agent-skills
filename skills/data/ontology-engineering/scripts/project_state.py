@@ -10,6 +10,10 @@ import json
 ROLES = ("evidence", "definitions", "instances", "memory")
 CHECK_RESULTS = ("pass", "fail", "blocked")
 NEXT_STATUSES = ("ready", "blocked")
+STEP_STATUSES = ("done", "open", "skipped", "not-applicable")
+# The numbered steps of each skill that has one list of them, first and last. test_resume.py compares them with the SKILL.md files.
+SKILL_STEPS = {"ontology": (0, 12), "ontology-change": (1, 10), "ontology-discovery": (0, 14), "ontology-to-lpg": (1, 7),
+               "ontology-validation": (0, 8), "rdf-store": (1, 7)}
 
 
 def canonical_sha256(value):
@@ -82,6 +86,20 @@ def approval_row(approval, current):
     return row
 
 
+def step_rows(steps, doubt):
+    """Each recorded step, and for each skill that has one, the numbers of the steps nobody recorded. doubt(id) says why a
+    proof does not hold now, or None. A done step whose proof does not hold is in doubt, not done."""
+    rows = []
+    for s in sorted(steps, key=lambda s: (s["skill"], s["number"])):
+        reasons = [why for why in map(doubt, s["proof"]) if why] if s["status"] == "done" else []
+        rows.append({**s, "state": "in doubt" if reasons else s["status"], "reasons": reasons})
+    listed = {}
+    for s in rows:
+        listed.setdefault(s["skill"], set()).add(s["number"])
+    return rows, {skill: [n for n in range(SKILL_STEPS[skill][0], SKILL_STEPS[skill][1] + 1) if n not in numbers]
+                  for skill, numbers in listed.items()}
+
+
 def assess(record, current):
     """The resume report's findings. record is what resume.read_record returns; current maps each file
     artifact's id to its sha256 now, or None when the file is missing."""
@@ -115,26 +133,31 @@ def assess(record, current):
         decisions.append(row)
     decision = {d["id"]: d for d in decisions}
 
-    reasons = []
-    for need in record["next"]["needs"]:
-        if need in checks:
-            if need in stale:
-                reasons.append(f"{need} is stale")
-            elif checks[need]["result"] != "pass":
-                reasons.append(f"{need} is {checks[need]['result']}")
-        elif need in approval_state:
-            if approval_state[need] != "granted":
-                reasons.append(f"{need} is {approval_state[need]}")
-        elif decision[need]["status"] == "open":
-            reasons.append(f"{need} is open, waiting on {decision[need]['waiting_on']}")
-        elif decision[need]["evidence_changed"]:
-            reasons.append(f"{need}'s evidence changed since it was accepted, so its decider should review it")
+    file_state = {a["id"]: a["state"] for a in artifacts}
+
+    def doubt(ref):
+        """Why nobody can rely on this file, check, approval or decision now, or None."""
+        if ref in file_state:
+            return f"{ref} is {file_state[ref]}" if ref in changed else None
+        if ref in checks:
+            return (f"{ref} is stale" if ref in stale else
+                    f"{ref} is {checks[ref]['result']}" if checks[ref]["result"] != "pass" else None)
+        if ref in approval_state:
+            return f"{ref} is {approval_state[ref]}" if approval_state[ref] != "granted" else None
+        if decision[ref]["status"] == "open":
+            return f"{ref} is open, waiting on {decision[ref]['waiting_on']}"
+        if decision[ref]["evidence_changed"]:
+            return f"{ref}'s evidence changed since it was accepted, so its decider should review it"
+        return None
+
+    reasons = [why for why in map(doubt, record["next"]["needs"]) if why]
+    steps, unlisted = step_rows(record["steps"], doubt)
     nxt = {"action": record["next"]["action"], "status": "blocked" if reasons else "ready", "reasons": reasons}
 
     stale_results = sorted(stale) + sorted(a["id"] for a in approvals if a["state"] == "stale")
     to_review = sorted(d["id"] for d in decisions if d.get("evidence_changed"))
     return {"baseline": baseline, "next": nxt, "artifacts": artifacts, "checks": check_rows,
-            "approvals": approvals, "decisions": decisions, "changed_files": sorted(changed),
+            "approvals": approvals, "decisions": decisions, "steps": steps, "steps_not_listed": unlisted, "changed_files": sorted(changed),
             "stale_results": stale_results, "decisions_to_review": to_review}
 
 

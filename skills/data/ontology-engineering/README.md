@@ -14,9 +14,9 @@ can start directly, ontology-validation or ontology-discovery, runs a byte-ident
 gives a request it serves the same answer.
 
 A portable project record links to the project's authoritative
-files by relative path and sha256, and records its decisions, approvals, checks and next action. `resume.py`
+files by relative path and sha256, and records its decisions, approvals, checks, next action and the steps of the skills that were done, skipped or left open. `resume.py`
 hashes the files again and reports the approved baseline, the next action and whether it is ready, the open
-decisions, the unresolved approvals, and every recorded result that a changed or missing file has made stale. It
+decisions, the unresolved approvals, the steps that somebody has to look at, and every recorded result that a changed or missing file has made stale. It
 needs only the Python standard library: no network, no memory store and no conversation history.
 
 ## Start a new ontology

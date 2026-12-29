@@ -21,6 +21,28 @@ name = "Replace with the project's name"
 action = "Replace with the next action, in one sentence"
 needs = ["C1", "A1", "Q1"]
 
+# One table for each step of each skill the project uses, so that nobody has to remember what was left out.
+#   done             proof lists what shows it: ids of files, checks, approvals or decisions in this record. A step whose
+#                    result is a file needs that file listed as an artifact
+#   open             not finished; reason is optional
+#   skipped          it applied and was not done; reason says why, and who agreed when somebody did
+#   not-applicable   nothing in this project calls for it; reason says why
+# resume.py prints each step that is open, skipped, not listed, or done with a proof that does not hold now. It cannot tell
+# whether a proof shows that the step's "Done when" was met: whoever writes "done" has checked that. The skills with
+# steps to record: ontology, ontology-change, ontology-discovery, ontology-to-lpg, ontology-validation, rdf-store.
+# For ontology-change, record the steps of the change in progress.
+[[step]]
+skill = "ontology"
+number = 1
+status = "done"
+proof = ["Q1"]
+
+[[step]]
+skill = "ontology"
+number = 12
+status = "not-applicable"
+reason = "Replace with why nothing here calls for it"
+
 # One table per authoritative file. Each file holds exactly one role:
 #   evidence     sources: documents, interviews, spreadsheets the decisions rest on
 #   definitions  the ontology: approved release files and candidates for approval
