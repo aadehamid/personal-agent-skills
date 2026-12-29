@@ -13,9 +13,17 @@ Drafted <YYYY-MM-DD>; not yet locked (Q<n> to the owner).
 
 <!-- Status here is the regression status, separate from the lock state in requirements.yaml. One of: drafted (written, not locked or not yet run; element names are expected and may change until Step 3), answerable (every query runs on the released packages; a question of a module under new-module.md, rule 9, runs on them plus that module's example graph), partial (the graph part runs; name the rest), waiting (name the step, module or decision), parked (name the decision that parked it). Copy each row to regression/expected.csv (start from templates/regression-expected.csv), which scripts/run_regression.py reads, with the runner's status tokens: drafted, answerable, partial, waiting:<what it waits for>, parked:<decision>. Copy the query file names, bare and joined by ";", for answerable and partial rows, and for a drafted row whose queries you want to try (the runner prints their rows and counts them for nothing); waiting and parked rows leave the queries column empty, and a partial row puts the rest in waits_for. Put "(must be none)" in the query file's own first line, where the runner reads it; the note in this table is for readers. Partial and waiting close Step 11 only by a recorded decision (the Step 11 gate in SKILL.md). "Waits for" names whom or what: the owner, a process owner, the business, a release (governance.md, rule 14). Ask only what definitions and reference facts answer: never "which loans are overdue today" (foundations.md, policy 2), except the questions of a module whose terms describe records kept outside the ontology (new-module.md, rule 9). -->
 
+## Elements that only a requirement needs
+
+<!-- An explicit requirement of requirements.yaml that no question above covers. Delete this section when there is none. -->
+
+| Requirement | Elements it needs |
+|---|---|
+| <the requirement, as requirements.yaml words it> | <the classes and properties> |
+
 ## Left out on purpose
 
 | Element or area | Reason | Revival trigger |
 |---|---|---|
 | Holds | No holds export yet; out of scope in requirements.yaml and on the parked list | A holds export and a competency question about holds |
-| <term, or a reused vocabulary's term> | <no question needs it / no source supports it / parked by <record>> | <what would bring it back> |
+| <term, or a reused vocabulary's term> | <no question or requirement needs it / no source supports it / parked by <record>> | <what would bring it back> |
