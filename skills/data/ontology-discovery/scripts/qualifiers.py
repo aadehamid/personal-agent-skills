@@ -19,8 +19,8 @@ limit. Give at least one of
                 block, and the report says so
   --claims      many claims about this source, as files and folders. The document is read for all of them together, and what stands in no
                 claim is listed once for all of them. The console gives counts for each claim, and of the lines to review
-                only what could not be read and the first kind below (first in the report); the report holds them all,
-                and the counts. quoted_by names the claims that quote a part of each sentence. A
+                only the notes, such as open points and what could not be read, and the first kind below (first in the
+                report); the report holds them all, and the counts. quoted_by names the claims that quote a part of each sentence. A
                 sentence is listed too unless every claim quotes all the limits in it. At least one must rest on this source; one that does
                 not is named under SKIPPED and not read. Give only claims that one route allows: the
                 report shows them side by side. Nothing is kept from one run for the next
@@ -45,8 +45,8 @@ The reading of a claim is
   to confirm          it holds a limit, or states two different forces
   limits beside it    it holds none, and something beside it does
   no limit found      neither does. This does not show that the claim holds without conditions
-When text of the document was withheld the report says so, because it may hold a limit. It says so too when the source
-is the code of a web page, whose tags and widths are read as words.
+When text of the document was withheld the report says so, because it may hold a limit. For a
+file whose name ends in .html, .htm or .xhtml the console, not the report, says that tags and widths are read as words.
 
 A claim's own words are compared with the sentences that it quotes from. to_review lists the cues not found in them:
   quoted                 first, the cues that the claim quotes itself
@@ -54,7 +54,8 @@ A claim's own words are compared with the sentences that it quotes from. to_revi
 The tool looks for the cue and does not know whether the claim says the same in other words: a person compares them. Of
 conditions, exceptions and negations it compares only the number, so another one can stand for the one that is lost. When
 some are missing and the claim quotes one of them, the line comes first. A
-word such as "from" beside which no date could be read is not listed here. It stays among the limits to confirm.
+word such as "from" or "effective" beside which no date could be read is not listed here, because nobody can tell whether it
+limits the claim. It stays among the limits to confirm, and with --claims the console counts those that a claim quotes.
 
 --compare shows two claims, such as a rule and its later version, from two reports (or one, twice): what limits each,
 what stands beside each, and what differs. With --on it says whether the dates found in each cover a day (the days named
@@ -652,8 +653,6 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
             if name not in spans.setdefault(at, []):
                 spans[at].append(name)
         to_review += notes_of[c["id"]]
-    if tc.page_code(source, page.doc.text.split("\n"), set(page.hidden)):
-        to_review.append(tc.PAGE_NOTE)
     limits, entries = page.sentences(), []
     for n, (span, names) in enumerate(sorted(spans.items()), 1):
         first = page.part_of(*span)[0]
@@ -679,8 +678,10 @@ def examine(sources_path, cues_path, chosen, candidates_path, claim_paths, autho
                          own_words(exception["statement"], cues) if exception else None, words[c["id"]])
         lost += [(quoted, f"the claim {c['id']}: {line}" if many else f"the claim: {line}") for quoted, line in lines]
         held = [entries[number[at] - 1] for at in spots]
+        undated = {tuple(q["chars"]) for at in spots for q in page.read(*at) if q["kind"] == "date" and not q["value"]
+                   and any(a <= q["chars"][0] and q["chars"][1] <= b for a, b in words[c["id"]])}
         counts[c["id"]] = {"quoted": sum(quoted for quoted, _ in lines), "beside_quotation": sum(not quoted for quoted, _ in lines),
-                           "to_confirm": sum(e["reading"] == "to confirm" for e in held),
+                           "undated": len(undated), "to_confirm": sum(e["reading"] == "to confirm" for e in held),
                            "limits_beside": sum(bool(beside(e, limits)) for e in held)}
     first = [line for quoted, line in lost if quoted]
     to_review += first + [line for quoted, line in lost if not quoted]
@@ -754,7 +755,8 @@ def in_short(report):
     """What the console says of many claims: a line for each, and the lines to review that come first. The rest stays in
     the report, and the last line says how many there are."""
     for cid, n in report["counts"].items():
-        yield (f"{cid}: not found in its own words: {n['quoted']} quoted, {n['beside_quotation']} beside its quotation; sentences "
+        yield (f"{cid}: not found in its own words: {n['quoted']} quoted, {n['beside_quotation']} beside its quotation; "
+               f"date words without a date: {n['undated']} quoted; sentences "
                f"it quotes from: {n['to_confirm']} with limits to confirm, {n['limits_beside']} with limits beside them")
     yield from (f"SKIPPED {line}" for line in report["skipped"])
     told = {*report["notes"], *report["first"], *(n for notes in report["notes_of"].values() for n in notes)}
@@ -767,10 +769,14 @@ def in_short(report):
 def run(args):
     if os.path.lexists(args.report):
         raise Invalid("the report path already exists; nothing is replaced")
+    sources = tc.read_sources(args.sources)
     report, page = examine(args.sources, args.cues, args.source, args.candidates, args.claims or args.claim or [],
                            args.authority, bool(args.claims))
     summary = console(report)
     tc.refuse_repeats("report", [*tc.strings(report), summary], page.names, page.runs)
+    notice = tc.page_notice([args.source], sources)
+    if not tc.repeated(summary + notice, page.names, page.runs):
+        summary += notice
     ex.write_report(report, args.report, "--compare reads", "read fewer claims at once")
     return (1 if report["to_review"] else 0), summary
 

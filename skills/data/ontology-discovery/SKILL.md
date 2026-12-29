@@ -196,13 +196,15 @@ set `UV_PYTHON` to a compatible version for this session.
    not read. Put only claims that one route allows in one run. Put each sign-off that is still missing in the claim's
    `open_points`, so that the trace repeats it. For two versions of a rule, run it with `--compare`
    and show each line that differs.
-   When the tool says that a source is the code of a web page, record a copy of the page as text or PDF and cite that.
+   When the tool prints a `NOTICE` that a source is a web page, record a copy of the page as text or PDF and cite that. It
+   goes by the file's name, so look yourself at a page that was saved under another name.
    Done when the report exists, each limit not found in the claim's own words is put back or has a person's reason, and
    every other `to_review` line is confirmed by a person or carried into your summary. With `--claims`, where nobody can
-   read every line, this is enough instead: each `quoted` line is put back or has a person's reason; somebody who did not
+   read every line, this is enough instead: each `quoted` line is put back or has a person's reason; so is each quoted date word
+   without a date that the console counts, such as "effective upon approval"; somebody who did not
    draft the claims has read at least 30 of the other lines, spread evenly over the report, or all when there are fewer;
-   where that sample shows a lost limit, all lines of its kind are read; each lost limit that anybody found is put back or
-   has a person's reason; and your summary gives the report's path, who read the sample, what they found, and how many
+   where anybody, in the sample or outside it, finds a lost limit, all lines of its kind are read; each lost limit found is
+   put back or has a person's reason; and your summary gives the report's path, who read the sample, what they found, and how many
    lines nobody read. The limits in those lines stay unconfirmed: say so, and add it to the open points of the claims.
 10. **For an interview, offer the companion and record the answer.** When the route offers `grill-with-docs`, ask
    the caller and run it only after an explicit yes; it adds no action. Without it, write the transcript by hand,

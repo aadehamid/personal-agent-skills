@@ -280,13 +280,15 @@ class Variants(Base):
         line = "The clerk takes the form from 1 March 2026."
         self.assertIn("quoted, but not found in its own words", Desk(self, line).claim("The clerk takes the form.", line, (1, 1))[1])
 
-    def test_the_code_of_a_web_page_is_told(self):
-        for name, first, told in (("page.html", "Plain words.", False), ("page.html", "<p>Plain</p>", True),
-                                  ("page.md", "\ufeff<!DOCTYPE html>", True), ("page.md", "<!-- saved --> <!DOCTYPE html>", True),
-                                  ("page.txt", "<html lang='en'>", True), ("note.md", "A <b>bold</b> word, and <html>.", False)):
+    def test_a_web_page_is_told_by_its_name_and_stops_nothing(self):
+        for name, told in (("page.html", True), ("page.md", False)):
             with self.subTest(name):
-                report = Desk(self, first, "> The clerk must sign.", name=name).read()[2]
-                self.assertEqual(any("is the code of a web page" in x for x in report["notes"]), told)
+                desk = Desk(self, "<html>", "The clerk must sign.", name=name)
+                code, out, report = desk.claim("The clerk must sign.", "The clerk must sign.", (2, 2))
+                self.assertEqual("NOTICE S1: a web page" in out, told)
+                self.assertNotIn("web page", json.dumps(report))
+                desk = Desk(self, "Words.", "The clerk must sign.", name=name)
+                self.assertEqual("NOTICE S1: a web page" in desk.claim("The clerk must sign.", "The clerk must sign.", (2, 2))[1], told)
 
     def test_one_condition_does_not_stand_for_two(self):
         line = "If the vendor is approved, the clerk must pay provided that the invoice is valid."
@@ -588,6 +590,14 @@ class Many(Base):
         desk.file(f"claims/{cid}.toml", f'claim = "ontology-claim/1"\nid = "{cid}"\nstatement = "{statement}"\ndisposition = "open"\n{more}'
                   f'[[basis]]\nsource = "{source}"\nlines = [{first}, {last or first}]\nquote = "{words}"\n')
 
+    def test_a_quoted_date_word_without_a_date_is_counted(self):
+        desk = Desk(self, "Pay effective upon approval.", "Pay from the desk.")
+        self.put(desk, "C1", "Pay.", "Pay effective upon approval.", 1)
+        self.put(desk, "C2", "Pay.", "Pay", 2)
+        out, report = desk.read("--claims", "claims")[1:]
+        self.assertEqual({c: (n["quoted"], n["undated"]) for c, n in report["counts"].items()}, {"C1": (0, 1), "C2": (0, 0)})
+        self.assertIn("C1: not found in its own words: 0 quoted, 0 beside its quotation; date words without a date: 1 quoted; ", out)
+
     def test_the_document_is_listed_once_and_no_prompt_of_a_claim_is_lost(self):
         desk = self.desk()
         code, out, many = desk.read("--claims", "claims")
@@ -595,9 +605,9 @@ class Many(Base):
         self.assertEqual([(e["lines"][0], e["quoted_by"], e["from"]) for e in many["claims"]], [
             (2, ["C1", "C3"], ["claim C1 passage 1", "claim C3 passage 1"]), (3, ["C2", "C3"], ["claim C2 passage 1", "claim C3 passage 1"])])
         self.assertEqual([line for line in out.splitlines() if re.match(r"C\d: |TO REVIEW|TOTAL", line)], [
-            "C1: not found in its own words: 1 quoted, 0 beside its quotation; sentences it quotes from: 0 with limits to confirm, 1 with limits beside them",
-            "C2: not found in its own words: 0 quoted, 1 beside its quotation; sentences it quotes from: 1 with limits to confirm, 0 with limits beside them",
-            "C3: not found in its own words: 1 quoted, 1 beside its quotation; sentences it quotes from: 1 with limits to confirm, 1 with limits beside them",
+            "C1: not found in its own words: 1 quoted, 0 beside its quotation; date words without a date: 0 quoted; sentences it quotes from: 0 with limits to confirm, 1 with limits beside them",
+            "C2: not found in its own words: 0 quoted, 1 beside its quotation; date words without a date: 0 quoted; sentences it quotes from: 1 with limits to confirm, 0 with limits beside them",
+            "C3: not found in its own words: 1 quoted, 1 beside its quotation; date words without a date: 0 quoted; sentences it quotes from: 1 with limits to confirm, 1 with limits beside them",
             "TO REVIEW the claim C1: quoted, but not found in its own words: in claim 1: modality: \"obligation\"",
             "TO REVIEW the claim C3: quoted, but not found in its own words: in claim 1: modality: \"obligation\"",
             "TOTAL 3 claims: 9 lines to review in the report, 2 of them above"])

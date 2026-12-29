@@ -88,9 +88,10 @@ the files of a folder by name. The console prints one line for each claim, one f
 each passage that is not verified, one for each claim that is named and not in the run (without the lines that would repeat restricted material), and a total; what a person must settle is in the report. If any claim is not
 valid, the errors of all of them are listed and nothing is written.
 
-A source that holds the code of a web page is read as plain text, so tags, widths and ids count as words. The console
-names each such source that the report shows, once, and its entry under sources carries page_code. This is a notice: it is
-no line to review and changes no exit code, because the quotations were compared with the file as it is.
+A web page is read as plain text, so tags, widths and ids count as words. The console names each source of the report whose
+file name ends in .html, .htm or .xhtml, once, unless that line would repeat restricted material. This is a notice: it is in
+no report and changes no exit code, because the quotations were compared with the file as it is. A page saved under another
+name is not noticed.
 
 Exit codes: 0 the packet is written and every cited passage is verified, with nothing for the reviewer to settle;
 1 the packet is written and lists what the reviewer must settle (to_review); 2 invalid input, an existing report,
@@ -816,25 +817,15 @@ def unread_parts(sources, docs):
                if withheld_whole(s, sources) or s["ranges"])
 
 
-# How a web page starts: a comment or an XML line may stand before its first tag.
-PAGE_START = re.compile(r"\ufeff?\s*(?:<\?xml[^>]*>\s*)?(?:<!--(?:(?!-->).)*-->\s*)*<(?:!doctype\s+html|html|head|body)(?=[\s>])",
-                        re.IGNORECASE | re.DOTALL)
-TAG = re.compile(r"</?[a-z][^<>]*>", re.IGNORECASE)
-PAGE_NOTE = ("the file is the code of a web page and was read as plain text, so tags, widths and ids count as words, and one "
-             "sentence can run over several cells; record a copy of the page as text or PDF, and cite that")
+# Web pages are known by the file's name alone: anything read in the file could tell something of a line that is withheld.
+PAGE_NAMES = (".html", ".htm", ".xhtml")
 
 
-def page_code(source, lines, hidden):
-    """Whether a source that is read as text is the code of a web page: it starts as one, or its name ends as one and a tag
-    stands in it. Only lines that may be read count, so the answer tells nothing of a withheld line. lines: the text of each
-    line, or None; hidden: the numbers of the lines that are withheld."""
-    if "format" in source:
-        return False
-    before = min(hidden, default=len(lines) + 1)
-    if PAGE_START.match(" ".join(line or "" for line in lines[:min(before - 1, 200)])[:4096]):
-        return True
-    return source["path"].lower().endswith((".html", ".htm", ".xhtml")) and any(
-        TAG.search(line) for n, line in enumerate(lines, 1) if line and n not in hidden)
+def page_notice(ids, sources):
+    """One line that names the sources whose file is a web page read as plain text, or nothing."""
+    pages = sorted(sid for sid in ids if "format" not in sources[sid] and sources[sid]["path"].lower().endswith(PAGE_NAMES))
+    return (f"NOTICE {', '.join(pages)}: a web page by its file name, and read as plain text, so any tags, widths and ids in it "
+            "count as words; record a copy of the page as text or PDF, and cite that\n") if pages else ""
 
 
 def discard(path, what):
@@ -946,8 +937,6 @@ def build(claim, sources, docs, runs):
         left_out = documents.leftovers(docs[sid].reading) if docs[sid].reading else []
         if left_out:
             to_review.append(f"{sid}: parts of the file were not read ({'; '.join(left_out)}); look at them in the file")
-    code = {sid for sid in {item["locator"]["source"] for item in shown}
-            if page_code(sources[sid], docs[sid].lines, {n for a, b in sources[sid]["ranges"] for n in range(a, b + 1)})}
     return {
         "packet": PACKET_VERSION,
         "claim": {"id": claim["id"], "status": "proposed", "statement": claim["statement"],
@@ -967,8 +956,7 @@ def build(claim, sources, docs, runs):
         "names_claims": list(dict.fromkeys(other for _, other in named)),
         # Only the sources of passages the packet shows: a withheld passage leaves no trace of its source.
         "sources": [{"id": sid, "kind": sources[sid]["kind"], "version": sources[sid]["version"],
-                     "title": sources[sid]["title"], "sha256": docs[sid].digest,
-                     **({"page_code": True} if sid in code else {})}
+                     "title": sources[sid]["title"], "sha256": docs[sid].digest}
                     for sid in sorted({item["locator"]["source"] for item in every if item["status"] != "withheld"})],
     }
 
@@ -1094,12 +1082,6 @@ def line_for(packet):
     return "".join(visible(line) + "\n" for line in out)
 
 
-def page_notice(packets):
-    """One line that names the shown sources that are the code of a web page, or nothing."""
-    code = sorted({s["id"] for p in packets for s in p["sources"] if "page_code" in s})
-    return f"NOTICE {', '.join(code)}: {PAGE_NOTE}\n" if code else ""
-
-
 def total(packets):
     every, bad = sum(len(passages(p)) for p in packets), sum(len(unverified(p)) for p in packets)
     waiting = sum(bool(p["to_review"]) for p in packets)
@@ -1196,9 +1178,10 @@ def run(sources_path, claim_paths, report_path, many=False, quotations=False):
     text = "".join([*lines, *kept]) + last
     if repeated(text, names, runs):
         text = "".join(lines) + last
-    # Nor does the notice: the report holds page_code all the same.
-    if not repeated(text + page_notice(packets), names, runs):
-        text += page_notice(packets)
+    # Nor does the notice.
+    notice = page_notice({s["id"] for p in packets for s in p["sources"]}, sources)
+    if not repeated(text + notice, names, runs):
+        text += notice
     write_new(report_path, report)
     return (1 if any(unverified(p) if quotations else p["to_review"] for p in packets) else 0), text
 
