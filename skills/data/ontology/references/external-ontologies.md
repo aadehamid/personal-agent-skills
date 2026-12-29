@@ -57,7 +57,7 @@ When the build's own network blocks a registry that the internet can reach, the 
 
 **Cite each resource from its publisher's own copy, never from what a registry, an aggregator or a catalogue says about it.** An archived copy, such as an Archivo version, may pin the exact file you read, beside the publisher's citation, with its version and date (rule 7). *Why:* a listing can be stale or wrong about version and licence, and only the publisher's copy is authoritative.
 
-**A source's host may refuse automated readers.** A bot-protection page, such as one that says "Access Denied", is a refusal even when it comes with HTTP 200, so never record its text as the source. Where the host's terms allow it, read the source in a browser on another machine, such as the owner's computer, or ask the owner to fetch it. On a code host such as GitLab or GitHub, list the file names and paths through the host's documented REST API rather than its web pages. Note the machine and the commit or release you read in the source's row of the survey table. Where the terms do not allow it, ask the publisher or the owner for a copy, or record the gap as a finding (rule 8). Until the source is read, its row says "not checked" and why, and Step 0 stays open as it does for an offline registry ("Offline", above).
+**A source's host may refuse automated readers.** A bot-protection page, such as one that says "Access Denied", is a refusal even when it comes with HTTP 200, so never record its text as the source. Where the host's terms allow it, read the source in a browser on another machine, such as the owner's computer, or ask the owner to fetch it. On a code host such as GitLab or GitHub, list the file names and paths through the host's documented REST API rather than its web pages. Note the machine and the commit or release you read in the source's row of the survey table. Where the terms do not allow it, ask the publisher or the owner for a copy, or record the gap as a finding (rule 8). Until the source is read, or ignored by a decision that names it ("Choose one treatment"), its row says "not checked" and why, and Step 0 stays open. That is other work in the sense of "Offline" above, so the later steps wait for it.
 
 ### Collect an external research result
 
@@ -111,7 +111,7 @@ Some vocabularies recur across industries. Check each one whose topic your scope
 
 - **Map (the default).** Keep your own term and record its correspondence. Use `skos:exactMatch` for concepts that can substitute for each other across retrieval uses. Use `skos:closeMatch` for concepts that can substitute for each other in some retrieval uses. Decide which mappings enter the release graph under rule 10.
 - **Import:** only a small, stable, openly licensed source you would otherwise rebuild term for term.
-- **Ignore:** record why. *Why:* nobody repeats the search.
+- **Ignore:** record why. *Why:* nobody repeats the search. The owner, or a recorded delegation, may also ignore a source that nobody could read. That decision names the source, and its reason says that it was not read. Step 0 then no longer waits for that source. Where nothing else covers an area that it might cover, the finding names it as not read (rule 8).
 
 **Map by code only** is a limit on Map, not a fourth treatment: the external code goes on your node as an identifier with `rdfs:seeAlso` to its record (rule 3), and none of the source's terms, labels or structure is copied in. Use it for a source that is not published as RDF, or whose terms restrict copying.
 
