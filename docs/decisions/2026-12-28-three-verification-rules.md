@@ -15,7 +15,7 @@ Q67, in the same message, asked about one project whose formal check runs out of
 | Rule | Where it is |
 |---|---|
 | 1 | "Name the gates" in `guardrails.md`, step 5 |
-| 2 | Not in the skill yet. Its pull request follows |
+| 2 | "Test the control" and "Check correspondence" in `formal-verification.md` |
 | 3 | Not in the skill yet. Its pull request follows |
 
 ## Decision

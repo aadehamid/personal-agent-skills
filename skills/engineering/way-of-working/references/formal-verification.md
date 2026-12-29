@@ -90,6 +90,10 @@ For example, a policy admits people aged 18 or older. Check ages 17, 18 and
 19 and run CrossHair on the actual predicate. Changing `>= 18` to `> 18`
 must reject an eligible 18-year-old and fail the check at that boundary.
 
+Before you rely on an older check for a failure that would be costly, take
+the same steps with that fault. A failure in the past on another fault does
+not show that the check sees this one.
+
 ## Check correspondence
 
 Map each model action and variable to actual functions, data domains and
@@ -102,6 +106,21 @@ Preserve the trace and reproduction. A model failure may reveal a modeling
 error. If the real program violates an unchanged requirement, report a bug,
 keep the invariant and add a regression. If the mapping is stale, flag
 `VERIFICATION_DRIFT` and withhold the affected claim until rechecked.
+
+**Verify the function that the application calls.** Trace the call from
+the entry point. Before a result about a helper, a reference or a second
+implementation supports a claim about the application, test how the called
+function uses it or agrees with it. Limit the claim to what that test shows.
+
+**Compare the limits by script** when code and a proof both state them, such
+as a runtime guard and a solver's domain. Compare every stated limit, those on
+outputs and on combinations of values included. Report each difference, and
+say which cases the proof leaves uncovered.
+
+**Keep two numeric rules apart.** State how the software compares values:
+representation, rounding and which side a boundary falls on. State separately
+the tolerance that the responsible engineer or owner accepts in practice.
+A change to one leaves the other as it is.
 
 ## Check retries, locks and progress
 

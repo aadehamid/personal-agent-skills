@@ -281,3 +281,4 @@ the versions and commands a project actually uses before applying them.
 ## 11. Three rules on verification (2026-12-28)
 
 - Step 5 of "Name the gates" in `guardrails.md` asks for another control and for an entry for each excused check. In one project, a gate let 57 formal checks end without a result, and the repository gave no reason for any of them. [The decision record](https://github.com/aadehamid/personal-agent-skills/blob/main/docs/decisions/2026-12-28-three-verification-rules.md) quotes the question and the owner's answer.
+- "Test the control" and "Check correspondence" in `formal-verification.md` ask what a check covers. The same decision record lists the cases behind three of the four parts: a tested helper that the application did not call, a guard and proofs with different limits, and a computed 15.000000000000002 against a limit of 15. The part on older checks for a costly failure comes from the plan that the owner approved, without a recorded case.
