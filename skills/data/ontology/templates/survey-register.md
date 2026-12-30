@@ -1,4 +1,4 @@
-<!-- Copy at Step 0. Rules: references/foundations.md, "Step 0", and references/external-ontologies.md. In the framework, boundary and survey tables, every fact about a source is one you read in the publisher's own copy; write "not checked" rather than a guess, and the gate stays open. For a source you ignore, "not needed (ignored)" beside its treatment and reason is enough (external-ontologies.md, rule 1). Local concepts, boundary notes, treatments, reasons and target steps come from the project's own evidence and decisions. For a candidate that the project's documents name, cite the decision that approves its treatment. The registry-search table records your own searches instead (its note says how). Delete every comment. -->
+<!-- Copy at Step 0. Rules: references/foundations.md, "Step 0", and references/external-ontologies.md. In the framework, boundary and survey tables, every fact about a source is one you read in the publisher's own copy; write "not checked" rather than a guess, and the gate stays open. For a source you ignore, "not needed (ignored)" in the other cells beside its treatment and reason is enough (external-ontologies.md, rule 1); if the ignored source was not read, record "not read" and why in the Treatment cell. Local concepts, boundary notes, treatments, reasons and target steps come from the project's own evidence and decisions. For a candidate that the project's documents name, cite the decision that approves its treatment. The registry-search table records your own searches instead (its note says how). Delete every comment. -->
 
 # Step 0: reference framework and survey
 
@@ -6,25 +6,27 @@ Checked <YYYY-MM-DD>.
 
 ## Reference framework
 
-<!-- The sector's reference standard, classification or code list. If the sector has none, write "None found" with what you searched, and record it as a finding. -->
+<!-- Adopt each official reference framework that covers part or all of the scope (foundations.md, "Step 0"). Repeat the five bullets below for every adopted framework when more than one narrow framework applies side by side. Write "None found" for the whole scope (or for a named uncovered area) only after the bounded search below is complete with no open search and no unchecked potentially relevant candidate remaining, and record the search scope and date as a finding. Never write "None found" for an area while a candidate that might cover it stays "not checked" or a search stays open. -->
 
 - **Framework:** <name, version, publication date, publisher's URL>
 - **Licence and attribution notice:** <the notice as the publisher states it, and where it must travel>
-- **Copy stored at:** <path in the repository, with the notice intact; kept exactly as published (`references/external-ontologies.md`, rule 13)>
+- **Copy stored at:** <path in the repository, with the notice intact (`references/external-ontologies.md`, rule 13); if the licence forbids keeping a copy, state that restriction and cite the publisher's URL>
+- **Covered scope:** <the activities, questions or concepts this framework covers>
+- **Uncovered scope:** <what lies outside this framework; assess gaps across all adopted frameworks and surveyed sources together in Findings (`external-ontologies.md`, rule 8), not one framework at a time>
 
 ### Cited elements
 
 | Framework element ID | Name in the publisher's copy | Verified against (document, page or section) | Local concept |
 |---|---|---|---|
-| <ID> | <name> | <where you read it> | <local IRI, attached by `dcterms:references`> |
+| <framework, ID> | <name> | <where you read it> | <local IRI, attached by `dcterms:references`> |
 
 ### Boundary notes
 
-<!-- A boundary note records one place where the local model differs from the framework, and why. One row per divergence. -->
+<!-- A boundary note records one place where the local model differs from an adopted framework, and why. One row per divergence. -->
 
 | Local concept | Framework element | How they differ | Reason | Mapping (`exactMatch`, `closeMatch` or none) |
 |---|---|---|---|---|
-| <local term> | <ID and name> | <what the local term includes or excludes that the framework does not> | <the evidence, by tier> | <match> |
+| <local term> | <framework, ID and name> | <what the local term includes or excludes that the framework does not> | <the evidence, by tier> | <match> |
 
 ## Candidates the project already names
 

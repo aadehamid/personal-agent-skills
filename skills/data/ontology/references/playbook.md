@@ -185,10 +185,15 @@ evidence order governs (`stages.md`, "Input modes"):
 
 **Rules:** `foundations.md`, "Step 0"; `external-ontologies.md`.
 
-**Purpose.** Find what already exists before you invent anything. A
-published reference framework becomes your consistency check, and existing
-ontologies and code lists give you terms to link to. Your local model stays
-the source of truth; the framework only shows where you diverge, and every
+**Purpose.** Find what already exists before you invent anything. One or more
+published reference frameworks become your consistency check, and existing
+ontologies and code lists give you terms to link to. When no single standard covers the project's scope, adopt several narrow
+official frameworks side by side with explicit covered and uncovered scope
+rather than waiting for an all-purpose standard. Record "None found" only after the required bounded
+search finishes with no open search and no unchecked candidate; keep an unread
+potentially relevant candidate marked "not checked" so Step 0 and Steps 1 to 9
+wait until it is read or ignored by decision. Your local model stays
+the source of truth; each framework only shows where you diverge, and every
 divergence is written down so the next reviewer does not read it as an
 error. Mapping, not importing, is the default, because an import brings
 structure no competency question asked for. Expect gaps: public ontologies
