@@ -1,4 +1,4 @@
-<!-- Copy at Step 0. Rules: references/foundations.md, "Step 0", and references/external-ontologies.md. In the framework, boundary and survey tables, every fact about a source is one you read in the publisher's own copy; write "not checked" rather than a guess, and the gate stays open. For a source you ignore, "not needed (ignored)" beside its treatment and reason is enough (external-ontologies.md, rule 1). Local concepts, boundary notes, treatments, reasons and target steps come from the project's own evidence and decisions. For a candidate that the project's documents name, cite the decision that approves its treatment. The registry-search table records your own searches instead (its note says how). Delete every comment. -->
+<!-- Copy at Step 0. Rules: references/foundations.md, "Step 0", and references/external-ontologies.md. In the framework, boundary and survey tables, every fact about a source is one you read in the publisher's own copy; write "not checked" rather than a guess, and the gate stays open. For a source you ignore, "not needed (ignored)" in the other cells beside its treatment and reason is enough (external-ontologies.md, rule 1); if the ignored source was not read, record "not read" and why in the Treatment cell. Local concepts, boundary notes, treatments, reasons and target steps come from the project's own evidence and decisions. For a candidate that the project's documents name, cite the decision that approves its treatment. The registry-search table records your own searches instead (its note says how). Delete every comment. -->
 
 # Step 0: reference framework and survey
 
@@ -10,9 +10,9 @@ Checked <YYYY-MM-DD>.
 
 - **Framework:** <name, version, publication date, publisher's URL>
 - **Licence and attribution notice:** <the notice as the publisher states it, and where it must travel>
-- **Copy stored at:** <path in the repository, with the notice intact; kept exactly as published (`references/external-ontologies.md`, rule 13)>
+- **Copy stored at:** <path in the repository, with the notice intact (`references/external-ontologies.md`, rule 13); if the licence forbids keeping a copy, state that restriction and cite the publisher's URL>
 - **Covered scope:** <the activities, questions or concepts this framework covers>
-- **Uncovered scope:** <what lies outside this framework; record as a finding once no open search or unchecked candidate remains for it>
+- **Uncovered scope:** <what lies outside this framework; assess gaps across all adopted frameworks and surveyed sources together in Findings (`external-ontologies.md`, rule 8), not one framework at a time>
 
 ### Cited elements
 

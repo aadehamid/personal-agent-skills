@@ -187,10 +187,9 @@ evidence order governs (`stages.md`, "Input modes"):
 
 **Purpose.** Find what already exists before you invent anything. One or more
 published reference frameworks become your consistency check, and existing
-ontologies and code lists give you terms to link to. When no single standard
-covers the whole domain, adopt several narrow official frameworks side by side
-with explicit covered and uncovered scope rather than waiting for an
-all-purpose standard. Record "None found" only after the required bounded
+ontologies and code lists give you terms to link to. When no single standard covers the project's scope, adopt several narrow
+official frameworks side by side with explicit covered and uncovered scope
+rather than waiting for an all-purpose standard. Record "None found" only after the required bounded
 search finishes with no open search and no unchecked candidate; keep an unread
 potentially relevant candidate marked "not checked" so Step 0 and Steps 1 to 9
 wait until it is read or ignored by decision. Your local model stays
