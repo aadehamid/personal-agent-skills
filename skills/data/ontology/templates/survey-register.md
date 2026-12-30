@@ -36,7 +36,7 @@ Checked <YYYY-MM-DD>.
 
 ## Registry searches
 
-<!-- One row per core registry in references/external-ontologies.md, "The registries to search", one per further registry there that fits the domain, and one per further search you ran. Note anything about the run itself, such as where it ran or a changed endpoint, beside the registry's name. These cells record what you did, not a publisher's fact: the date, the exact query terms, and the hits by name as the registry listed them. "no hits" is a complete answer for a search that found nothing; never leave the row out. A search you could not run is "not run (offline)", or "not run" with another reason, dated the day you recorded it, with the terms you would use; Step 0 then stays open, and external-ontologies.md, "Offline", says when Step 1 may start. -->
+<!-- One row per core registry in references/external-ontologies.md, "The registries to search", one row for the required web search in "Where to look", one per further registry there that fits the domain, and one per further search you ran, tried or were told not to run. Note anything about the run itself, such as where it ran or a changed endpoint, beside the registry's name. These cells record what you did, not a publisher's fact: the date, the exact query terms, and the hits by name as the registry listed them. "no hits" is a complete answer for a search that found nothing; never leave the row out. A search you tried and could not run is "not run (offline)" with the error, and one the owner ruled out is "not run (the owner said to stay offline)", each with the date and the terms you would use; Step 0 then stays open, and external-ontologies.md, "Offline", says which steps may go on. -->
 
 | Registry | Date | Query terms | Hits (names), or "no hits" |
 |---|---|---|---|
@@ -44,6 +44,7 @@ Checked <YYYY-MM-DD>.
 | BARTOC | <YYYY-MM-DD> | <terms> | <hits> |
 | Open Knowledge Graphs | <YYYY-MM-DD> | <terms> | <hits> |
 | DBpedia Archivo | <YYYY-MM-DD> | <terms> | <hits> |
+| Web search (domain + "ontology", "OWL", "vocabulary", "code list") | <YYYY-MM-DD> | <terms> | <hits> |
 
 ## Survey of public ontologies and code lists
 
@@ -53,4 +54,4 @@ Checked <YYYY-MM-DD>.
 
 ## Findings
 
-- <Each area no source covers, as a finding (external-ontologies.md, rule 8).>
+- <Each area no source covers, as a finding (external-ontologies.md, rule 8). Where coverage of an area remains unconfirmed because a source that might cover it was not read (including one ignored by decision) or a search remains open, name the area and that source or search, and leave its coverage unresolved.>
