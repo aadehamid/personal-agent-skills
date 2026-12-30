@@ -6,25 +6,27 @@ Checked <YYYY-MM-DD>.
 
 ## Reference framework
 
-<!-- The sector's reference standard, classification or code list. If the sector has none, write "None found" with what you searched, and record it as a finding. -->
+<!-- Adopt each official reference framework that covers part or all of the scope (foundations.md, "Step 0"). Repeat the five bullets below for every adopted framework when more than one narrow framework applies side by side. Write "None found" for the whole scope (or for a named uncovered area) only after the bounded search below is complete with no open search and no unchecked potentially relevant candidate remaining, and record the search scope and date as a finding. Never write "None found" for an area while a candidate that might cover it stays "not checked" or a search stays open. -->
 
 - **Framework:** <name, version, publication date, publisher's URL>
 - **Licence and attribution notice:** <the notice as the publisher states it, and where it must travel>
 - **Copy stored at:** <path in the repository, with the notice intact; kept exactly as published (`references/external-ontologies.md`, rule 13)>
+- **Covered scope:** <the activities, questions or concepts this framework covers>
+- **Uncovered scope:** <what lies outside this framework; record as a finding once no open search or unchecked candidate remains for it>
 
 ### Cited elements
 
 | Framework element ID | Name in the publisher's copy | Verified against (document, page or section) | Local concept |
 |---|---|---|---|
-| <ID> | <name> | <where you read it> | <local IRI, attached by `dcterms:references`> |
+| <framework, ID> | <name> | <where you read it> | <local IRI, attached by `dcterms:references`> |
 
 ### Boundary notes
 
-<!-- A boundary note records one place where the local model differs from the framework, and why. One row per divergence. -->
+<!-- A boundary note records one place where the local model differs from an adopted framework, and why. One row per divergence. -->
 
 | Local concept | Framework element | How they differ | Reason | Mapping (`exactMatch`, `closeMatch` or none) |
 |---|---|---|---|---|
-| <local term> | <ID and name> | <what the local term includes or excludes that the framework does not> | <the evidence, by tier> | <match> |
+| <local term> | <framework, ID and name> | <what the local term includes or excludes that the framework does not> | <the evidence, by tier> | <match> |
 
 ## Candidates the project already names
 
