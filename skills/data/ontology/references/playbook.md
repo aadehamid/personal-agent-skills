@@ -172,9 +172,10 @@ evidence order governs (`stages.md`, "Input modes"):
 - **Minimal internal documents, relying on industry standards
   (`industry`).** A reference for a whole industry. Standards and sector
   bodies come first, then the public disclosures of three or more
-  independent organizations, term by term (`industry-reference.md`,
-  rule 3). Source types follow the domain and the claim; financial filings
-  are never a universal prerequisite.
+  independent organizations (or the number the requirements set under
+  rule 1), term by term (`industry-reference.md`, rule 3). Source types
+  follow the domain and the claim; financial filings are never a universal
+  prerequisite.
 - **Industry from organization (`industry-from-organization`).** A
   neutral industry reference built from one
   organization's own material plus industry evidence, such as an existing
