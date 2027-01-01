@@ -173,7 +173,8 @@ evidence order governs (`stages.md`, "Input modes"):
   (`industry`).** A reference for a whole industry. Standards and sector
   bodies come first, then the public disclosures of three or more
   independent organizations, term by term (`industry-reference.md`,
-  rule 3).
+  rule 3). Source types follow the domain and the claim; financial filings
+  are never a universal prerequisite.
 - **Industry from organization (`industry-from-organization`).** A
   neutral industry reference built from one
   organization's own material plus industry evidence, such as an existing
@@ -549,7 +550,7 @@ is a class.
 ### Dublin Core Terms: describing sources
 **What:** `dcterms:title`, `references`, `license`, `provenance`, `source`.
 **Why:** the ontology constantly describes its sources: which framework
-version, which filing, which license.
+version, which source or filing, which license.
 **Not for:** describing the domain itself.
 
 ### RDFS and OWL: the schema layer, used sparingly

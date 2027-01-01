@@ -16,7 +16,7 @@ The agent starts by sorting what you have into six kinds of input, and it stops 
 | Competency questions | The questions it must answer. Draft them at intake; you lock them at Step 1 | "Which events start and end a loan?" |
 | Representative data | **The backbone:** a hierarchy of the domain's processes or concepts. Tables and lists beside it, such as value streams and measure lists, return as overlays at Step 7 | A process map |
 | Reusable vocabularies | Frameworks, public ontologies and code lists to check against or map to | A published process framework, a code list |
-| Semantic evidence | Sources that say what things mean | Glossaries, policies, filings, definitions |
+| Semantic evidence | Sources that say what things mean | Glossaries, operating procedures, standards, regulator findings, investigation reports, policies, filings, definitions |
 | Constraints | What limits the work | Licences, privacy, hosting, deadlines |
 
 **The backbone is what Steps 2 and 3 turn into identities and a taxonomy.** A file of any format works if each node has a name and exactly one parent, except the top nodes, which have none. An ID is kept when a node has one, and Step 2 mints a slug when it does not. Levels and descriptions help. Nodes need no definitions on day one: Step 3 writes the missing ones with the owner.

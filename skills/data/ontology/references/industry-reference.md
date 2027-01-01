@@ -12,10 +12,12 @@ A single-organization ontology models one business from its own documents. An in
 ## Evidence order
 
 3. **Rank sources in this order instead of `foundations.md`, policy 3:**
-   1. standards and sector bodies;
-   2. the public disclosures of 3 or more independent organizations (filings, annual reports, published policies);
-   3. sector-specific sources;
+   1. standards and sector bodies (including engineering and technical standards);
+   2. the public disclosures of 3 or more independent organizations (published operating procedures, policies, technical disclosures, filings, annual reports);
+   3. sector-specific sources (including regulator findings and investigation reports);
    4. generic frameworks, as a crosswalk only. A generic framework may fill a naming gap only where the item is tied to work that practitioners are shown to do.
+
+   Match the source type to the domain and the specific claim (`foundations.md`, policy 3): financial evidence (such as annual reports or statutory filings like 10-K filings) supports relevant business, ownership or financial claims and is never a universal prerequisite. Operational, technical, safety and governance claims can cite operating procedures, engineering standards, regulator findings or investigation reports directly. Keep each source's link, stated purpose and actual use traceable. The 3-or-more independent organizations threshold (or the number set under rule 1) applies to shared common-practice claims covered by rules 1, 3, 6 and 9, not as a requirement to produce financial filings.
 
    An organization's private material may show what exists, but it is never cited. *Why:* in a reference, standards drive the design and organizations' disclosures only confirm it; the organization's own documents, which rank first for a single-organization build, would make the reference that organization's copy.
 
