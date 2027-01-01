@@ -453,11 +453,14 @@ The evidence order of Step 1 (`foundations.md`, policy 3) decides between
 sources. Make it decide the same way every time:
 
 1. **Rank the source types once,** in tiers, before any modeling: the
-   organization's own governing documents first, then peers' published
-   equivalents, then sector standards and sector-specific sources, then
-   generic frameworks, which support a decision but never settle one alone
-   (`foundations.md`, policy 3). An ontology of one published product has
-   one tier (`stages.md`, "One published product").
+   organization's own governing documents first (including its own or
+   formally adopted technical standards), then peers' published
+   equivalents, then sector and engineering standards not formally
+   adopted by the organization, regulator findings, investigation reports
+   and sector-specific sources, then generic frameworks, which support a
+   decision but never settle one alone (`foundations.md`, policy 3). An
+   ontology of one published product has one tier (`stages.md`, "One
+   published product").
 2. **Give every cited source exactly one tier, and every tier one rank.**
    Record the tiers as data in the integration package, not as prose, so a
    query can say which source wins. A source that an ontology of one
