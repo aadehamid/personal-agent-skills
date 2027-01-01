@@ -12,10 +12,12 @@ A single-organization ontology models one business from its own documents. An in
 ## Evidence order
 
 3. **Rank sources in this order instead of `foundations.md`, policy 3:**
-   1. standards and sector bodies;
-   2. the public disclosures of 3 or more independent organizations (filings, annual reports, published policies);
-   3. sector-specific sources;
+   1. standards and sector bodies (published standards, including engineering and technical standards);
+   2. the public disclosures of 3 or more independent organizations (published operating procedures, policies, technical disclosures, filings, annual reports);
+   3. sector-specific sources (including regulator findings and investigation reports, which stay in tier 3 even when the regulator also publishes standards);
    4. generic frameworks, as a crosswalk only. A generic framework may fill a naming gap only where the item is tied to work that practitioners are shown to do.
+
+   Match the source type to the domain and the specific claim (`foundations.md`, policy 3): financial evidence (such as annual reports or statutory filings like 10-K filings) supports relevant business, ownership or financial claims and is never a universal prerequisite. Operational, technical, safety and governance claims can cite operating procedures, engineering standards, regulator findings or investigation reports directly within the tiers above. Keep each source's link, stated purpose and actual use traceable. The 3-or-more independent organizations threshold (or the number set under rule 1) applies by each rule's own route, and never requires financial filings: rule 1 requires a published standard plus that count; rule 3 (term by term) requires a tier 1 source or that count, while a tier 3 source alone supports an example only; rule 6 requires a public occupational, governance or regulatory standard or that count; and rule 9 requires a published standard, that count, or physical or logical necessity (the only one of these rules that allows necessity).
 
    An organization's private material may show what exists, but it is never cited. *Why:* in a reference, standards drive the design and organizations' disclosures only confirm it; the organization's own documents, which rank first for a single-organization build, would make the reference that organization's copy.
 

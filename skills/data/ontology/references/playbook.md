@@ -172,8 +172,10 @@ evidence order governs (`stages.md`, "Input modes"):
 - **Minimal internal documents, relying on industry standards
   (`industry`).** A reference for a whole industry. Standards and sector
   bodies come first, then the public disclosures of three or more
-  independent organizations, term by term (`industry-reference.md`,
-  rule 3).
+  independent organizations (or the number the requirements set under
+  rule 1), term by term (`industry-reference.md`, rule 3). Source types
+  follow the domain and the claim; financial filings are never a universal
+  prerequisite.
 - **Industry from organization (`industry-from-organization`).** A
   neutral industry reference built from one
   organization's own material plus industry evidence, such as an existing
@@ -451,11 +453,14 @@ The evidence order of Step 1 (`foundations.md`, policy 3) decides between
 sources. Make it decide the same way every time:
 
 1. **Rank the source types once,** in tiers, before any modeling: the
-   organization's own governing documents first, then peers' published
-   equivalents, then sector standards and sector-specific sources, then
-   generic frameworks, which support a decision but never settle one alone
-   (`foundations.md`, policy 3). An ontology of one published product has
-   one tier (`stages.md`, "One published product").
+   organization's own governing documents first (including its own or
+   formally adopted technical standards), then peers' published
+   equivalents, then sector and engineering standards not formally
+   adopted by the organization, regulator findings, investigation reports
+   and sector-specific sources, then generic frameworks, which support a
+   decision but never settle one alone (`foundations.md`, policy 3). An
+   ontology of one published product has one tier (`stages.md`, "One
+   published product").
 2. **Give every cited source exactly one tier, and every tier one rank.**
    Record the tiers as data in the integration package, not as prose, so a
    query can say which source wins. A source that an ontology of one
@@ -549,7 +554,7 @@ is a class.
 ### Dublin Core Terms: describing sources
 **What:** `dcterms:title`, `references`, `license`, `provenance`, `source`.
 **Why:** the ontology constantly describes its sources: which framework
-version, which filing, which license.
+version, which source or filing, which license.
 **Not for:** describing the domain itself.
 
 ### RDFS and OWL: the schema layer, used sparingly
